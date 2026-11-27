@@ -135,24 +135,28 @@ def compare_visemes(unity, converted, slots, transforms, paired, excluded):
         for b in driver['bindings']:
             actual[(b['phoneme'], b['renderer'], b['shape'])] += 1
     expected = collections.Counter()
+    skin_paths = collections.Counter(s['path'] for s in skins.values() if s['transform'] not in excluded)
+    paired_components = set(paired.values())
     unknown = []
     for b in source_bindings:
         skin = skins[b['renderer']]
         owner = owners[skin['transform']]
         if skin['transform'] in excluded:
             continue
-        # Generated expression controls may share a name with the mesh. Resolve only if
-        # exactly one candidate has a skin, independently of whether it has a viseme driver.
-        candidates = [owner['target']] if owner['target'] else owner['candidates']
-        matches = [c['id'] for sid in candidates for c in slots[sid]['components']
-                   if c['type'] == '[FrooxEngine]FrooxEngine.SkinnedMeshRenderer']
-        if skin['id'] in paired:
-            matches = [paired[skin['id']]]
-        if len(matches) != 1 or sum(s['path'] == skin['path'] and s['transform'] not in excluded for s in skins.values()) != 1:
+        target = paired.get(skin['id'])
+        if target is None and skin_paths[skin['path']] == 1:
+            # Generated expression controls may share a name with the mesh. Only
+            # use an unclaimed, unique skin when there is no established pair.
+            candidates = [owner['target']] if owner['target'] else owner['candidates']
+            matches = [c['id'] for sid in candidates for c in slots[sid]['components']
+                       if c['type'] == '[FrooxEngine]FrooxEngine.SkinnedMeshRenderer']
+            if len(matches) == 1 and matches[0] not in paired_components:
+                target = matches[0]
+        if target is None:
             unknown.append(b)
         else:
             require(type(b['phoneme']) is int and 0 <= b['phoneme'] < len(phonemes), 'invalid Unity phoneme')
-            expected[(phonemes[b['phoneme']], matches[0], b['shape'])] += 1
+            expected[(phonemes[b['phoneme']], target, b['shape'])] += 1
     def bindings(counter):
         return [dict(phoneme=p, renderer=r, shape=s) for p, r, s in counter.elements()]
     # The converter leaves a shared speech vowel undriven at rest. An independent

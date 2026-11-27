@@ -6,6 +6,15 @@ compare = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/comp
 
 
 class MeshSurfaceTests(unittest.TestCase):
+    def test_no_drawable_surface_is_unverified_in_both_coordinate_formats(self):
+        points = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 0]]
+        for coordinates in ({}, {'savedPositions': points}):
+            for unity, saved in (([], []), ([[0, 1, 2]], [[0, 0, 3]]), ([], [[0, 1, 2]])):
+                mesh = dict(positions=points, unityTriangles=unity, savedTriangles=saved, **coordinates)
+                self.assertEqual('unverified', compare(mesh)['status'])
+                self.assertEqual('different', compare(dict(mesh, savedTriangles=[[0, 1, 3]]))['status'])
+                self.assertEqual('different', compare(dict(mesh, unityTriangles=[[0, 1, 3]]))['status'])
+
     def test_unused_and_degenerate_vertices_do_not_set_position_tolerance(self):
         points = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
         mesh = dict(positions=points.copy(), savedPositions=[[x, y, z+1] for x, y, z in points],

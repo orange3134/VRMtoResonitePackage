@@ -18,6 +18,10 @@ Unityの組み込みSphereをMeshFilterで参照する場合は、半径0.5 mの
 Resoniteの生成方式による。FBXのRootNodeが配置名に改名された後も、親を解決するときは
 元FBXの識別子を使う。子モデルにある別のRootNodeへ配置するとエフェクトの位置がずれる。
 
+Unityの静的な `.asset` メッシュと組み込みSphereの頂点はメートル単位で扱う。
+FBX配下ではメッシュ側と親FBXの単位の比をRendererのローカルスケールに掛ける。
+子の取付位置とスケールには逆の補正を掛け、Prefabで指定された配置と寸法を保つ。
+
 ## prefab参照とstable fileID
 
 Unity参照はGUIDとlocal fileIDの組で解決する。stripped objectは

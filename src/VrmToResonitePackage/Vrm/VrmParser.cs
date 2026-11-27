@@ -747,6 +747,7 @@ public static class VrmParser
                 }
                 result.Binds.Add(new VrmExpressionBind
                 {
+                    NodeIndex = nodeIndex,
                     MeshIndex = meshIndex,
                     MorphIndex = indexEl.GetInt32(),
                     Weight = bind.TryGetProperty("weight", out JsonElement w) ? w.GetSingle() : 1f,

@@ -151,6 +151,8 @@ public sealed class VrmExpression
 
 public sealed class VrmExpressionBind
 {
+    /// <summary>glTF renderer node for a VRM 1.0 bind. Mesh-wide binds have no node.</summary>
+    public int NodeIndex { get; set; } = -1;
     /// <summary>Exact renderer name for an explicit VRChat connection lacking a resolved transform identity.</summary>
     public string RequiredRendererName { get; set; }
     /// <summary>glTF mesh index the morph target lives on (resolved for both VRM versions).</summary>

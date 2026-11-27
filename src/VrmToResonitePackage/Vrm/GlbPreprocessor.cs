@@ -32,7 +32,8 @@ internal static class GlbPreprocessor
     /// <paramref name="mirroredX"/> is set when a proper-handed VRM1 (Blender add-on style)
     /// was X-mirrored to match the UniVRM/VRoid ReverseX convention.
     /// </summary>
-    public static bool CreateImportableGlb(string sourcePath, string targetPath, out bool mirroredX)
+    public static bool CreateImportableGlb(string sourcePath, string targetPath, out bool mirroredX,
+        IReadOnlyDictionary<int, string> nodeMarkers = null)
     {
         mirroredX = false;
         byte[] data = File.ReadAllBytes(sourcePath);
@@ -70,6 +71,19 @@ internal static class GlbPreprocessor
         byte[] appendedBin = Array.Empty<byte>();
         if (root != null)
         {
+            // The importer returns slots without glTF indices. Mark the owner with a
+            // temporary leaf so duplicate or absent node names do not lose identity.
+            if (nodeMarkers is { Count: > 0 })
+            {
+                var nodes = root["nodes"].AsArray();
+                foreach (var (index, marker) in nodeMarkers)
+                {
+                    var children = nodes[index]["children"] ??= new JsonArray();
+                    children.AsArray().Add(nodes.Count);
+                    nodes.Add(new JsonObject { ["name"] = marker });
+                }
+                changed = true;
+            }
             changed |= FixTextureTransforms(root);
             changed |= FixTargetNames(root);
             changed |= FixMorphTargetAttributes(root);

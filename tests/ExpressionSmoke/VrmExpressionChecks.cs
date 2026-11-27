@@ -38,6 +38,21 @@ internal static class VrmExpressionChecks
                 var face = avatar.AddSlot("Face").AttachComponent<SkinnedMeshRenderer>(); face.Mesh.Target = provider;
                 for (int i = 0; i < 7200 && face.BlendShapeWeights.Count != Shapes.Length; i++) await default(NextUpdate);
                 Check(face.BlendShapeWeights.Count == Shapes.Length, "VRM fixture mesh loaded");
+                if (version == 1)
+                {
+                    var aa = vrm.Expressions.Single(e => e.Preset == "aa").Binds.Single();
+                    var ih = vrm.Expressions.Single(e => e.Preset == "ih").Binds.Single();
+                    Check(new BlendshapeResolver(avatar, vrm).Resolve(aa) == null, "missing bound node cannot drive its mesh sibling");
+                    var second = avatar.AddSlot("SecondFace").AttachComponent<SkinnedMeshRenderer>();
+                    second.Mesh.Target = provider;
+                    for (int i = 0; i < 7200 && second.BlendShapeWeights.Count != Shapes.Length; i++) await default(NextUpdate);
+                    Check(second.BlendShapeWeights.Count == Shapes.Length, "second renderer weights are ready");
+                    second.Slot.Name = face.Slot.Name;
+                    var shared = new BlendshapeResolver(avatar, vrm, new Dictionary<int, Slot> { [0] = face.Slot, [1] = second.Slot });
+                    Check(shared.Resolve(aa) == second.GetBlendShape("TrackingOnly") && shared.Resolve(ih) == face.GetBlendShape("TrackingOnly"),
+                        "VRM1 vowels address the declared nodes even when their renderer names coincide");
+                    second.Slot.Name = "SecondFace";
+                }
                 face.GetBlendShape("Rest").Value = 0.12f;
                 var resolver = new BlendshapeResolver(avatar, vrm);
                 var eyes = avatar.AttachComponent<EyeManager>();
@@ -73,6 +88,7 @@ internal static class VrmExpressionChecks
         EquipAvatar(avatar); await Frames(30);
         var root = avatar.FindExpressionRoot();
         var face = avatar.FindChild("Face").GetComponent<SkinnedMeshRenderer>();
+        var second = avatar.FindChild("SecondFace")?.GetComponent<SkinnedMeshRenderer>();
         for (int i = 0; i < 7200 && face.BlendShapeWeights.Count != Shapes.Length; i++) await default(NextUpdate);
         Check(face.BlendShapeWeights.Count == Shapes.Length, "saved VRM mesh loaded");
         Check(root.WriteDynamicVariable("ExpressionSystem/Config.SmoothingSpeed", 1000f) == DynamicVariableWriteResult.Success, "set fixture speed");
@@ -115,6 +131,8 @@ internal static class VrmExpressionChecks
                     assigned && selected == 1 && shape == 6 ? 0.3f : 0;
                 Near(face.GetBlendShapeWeight(Shapes[shape]), expected, $"VRM pair {left},{right}: {Shapes[shape]}");
             }
+            if (version == 1)
+                Near(second.GetBlendShapeWeight("Smile"), selected == 1 ? .8f : 0f, "shared-mesh expression has independent outputs");
         }
         Gesture("Left", 0); Gesture("Right", 4); await Frames(12);
         var eyes = avatar.GetComponent<EyeManager>();
@@ -155,8 +173,9 @@ internal static class VrmExpressionChecks
         var groups = new List<object>();
         void Add(string key, string v0Key, int index, float weight, bool isCustom = false)
         {
-            var binds = new[] { new { node = 0, index, weight } }.ToList();
+            var binds = new[] { new { node = version == 1 && key == "aa" ? 1 : 0, index, weight } }.ToList();
             if (key == "happy") binds.Add(new { node = 0, index = 6, weight = 0.3f });
+            if (version == 1 && key == "happy") binds.Add(new { node = 1, index, weight = .8f });
             (isCustom ? custom : preset).Add(key, new { morphTargetBinds = binds });
             groups.Add(new { name = isCustom ? key : "Display " + v0Key, presetName = isCustom ? "unknown" : v0Key,
                 binds = binds.Select(b => new { mesh = 0, b.index, weight = b.weight * 100 }).ToArray() });
@@ -171,10 +190,12 @@ internal static class VrmExpressionChecks
             Add(Presets[i], v0[i], sparse && i == 5 ? 999 : i, i == 0 ? 0.45f : 0.2f + i * 0.1f);
         }
         Add("aa", "a", 8, 1); Add("blink", "blink", 8, 1); Add("lookUp", "lookup", 8, 1);
+        if (version == 1) Add("ih", "i", 8, 1);
         var extension = version == 0 ? (object)new { blendShapeMaster = new { blendShapeGroups = groups } } :
             new { expressions = new { preset, custom } };
         var json = JsonSerializer.Serialize(new {
-            asset = new { version = "2.0" }, nodes = new[] { new { name = "Face", mesh = 0 } },
+            asset = new { version = "2.0" }, nodes = (version == 1 ? new[] { "Face", "SecondFace" } : new[] { "Face" })
+                .Select(name => new { name, mesh = 0 }),
             meshes = new[] { new { extras = new { targetNames = Shapes } } },
             extensions = new Dictionary<string, object> { [version == 0 ? "VRM" : "VRMC_vrm"] = extension }
         });

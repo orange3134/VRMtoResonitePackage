@@ -1412,7 +1412,7 @@ internal sealed class BlendshapeResolver
             _identityRenderers[node] = _renderers.Where(skin => skin.Slot == slot).ToArray();
         }
         if (vrm.Source is ModelSource.Vrm0 or ModelSource.Vrm1)
-            foreach (var (node, _, skin) in FindVrmMeshRenderers(vrm, _renderers))
+            foreach (var (node, _, skin) in FindVrmMeshRenderers(vrm, _renderers, resolvedNodes))
                 _identityRenderers.TryAdd(node, [skin]);
 
         string RelativePath(Slot slot)
@@ -1424,13 +1424,19 @@ internal sealed class BlendshapeResolver
     }
 
     internal static IEnumerable<(int Node, int Mesh, SkinnedMeshRenderer Skin)> FindVrmMeshRenderers(
-        VrmModel vrm, IEnumerable<SkinnedMeshRenderer> renderers)
+        VrmModel vrm, IEnumerable<SkinnedMeshRenderer> renderers, IReadOnlyDictionary<int, Slot> resolvedNodes = null)
     {
         var sourceNames = vrm.NodeNames.ToLookup(name => name);
         var skins = renderers.ToLookup(skin => skin.Slot.Name);
         foreach (var (mesh, nodes) in vrm.MeshToNodes)
         foreach (int node in nodes)
         {
+            if (resolvedNodes != null && resolvedNodes.TryGetValue(node, out Slot slot))
+            {
+                if (slot?.GetComponents<SkinnedMeshRenderer>().ToArray() is [var renderer])
+                    yield return (node, mesh, renderer);
+                continue;
+            }
             string name = vrm.GetNodeName(node);
             if (!string.IsNullOrEmpty(name) && sourceNames[name].Count() == 1 && skins[name].Count() == 1)
                 yield return (node, mesh, skins[name].Single());
@@ -1538,12 +1544,19 @@ internal sealed class BlendshapeResolver
                 return (skin, skin.BlendShapeWeights.GetElement(bind.MorphIndex));
             }
         }
-        UniLog.Warning($"ブレンドシェイプが見つかりません: mesh={bind.MeshIndex}, morph={bind.MorphIndex}, name={targetName ?? "(なし)"}");
+        UniLog.Warning($"ブレンドシェイプが見つかりません: node={bind.NodeIndex}, mesh={bind.MeshIndex}, morph={bind.MorphIndex}, name={targetName ?? "(なし)"}");
         return (null, null);
     }
 
     private IEnumerable<SkinnedMeshRenderer> EnumerateCandidates(VrmExpressionBind bind)
     {
+        if (bind.NodeIndex >= 0)
+        {
+            if (_identityRenderers.TryGetValue(bind.NodeIndex, out var skins))
+                foreach (var skin in skins)
+                    if (!skin.IsDestroyed) yield return skin;
+            yield break;
+        }
         if (bind.RequiredRendererName != null)
         {
             var matches = _renderers.Where(r => r.Slot.Name == bind.RequiredRendererName).ToArray();

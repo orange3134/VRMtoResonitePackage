@@ -286,6 +286,27 @@ class ComparisonTests(unittest.TestCase):
         del converted['visemeDrivers']
         self.assertEqual('unverified', check()['status'])
 
+    def test_viseme_uses_mapped_renderer_identity_for_same_named_siblings(self):
+        unity, converted = fixtures(('Face', 'Face'))
+        face, = unity['sections']['renderers']
+        face['blendShapes'] = [dict(index=0, name='Open', weight=0.)]
+        twin = dict(face, id=face['id'].replace('r/1', 'r/0'), transform='r/0')
+        unity['sections']['renderers'].append(twin)
+        skin, = converted['slots'][2]['components']
+        skin.update(blendShapeNames=['Open'], blendShapeWeights=[0.])
+        converted['slots'][1]['components'].append(dict(copy.deepcopy(skin), id='r/0:0'))
+        unity['lipSync'] = [dict(mode=3, renderer=face['id'],
+                                 bindings=[dict(phoneme=10, renderer=face['id'], shape='Open')])]
+        binding = dict(phoneme='aa', renderer='r/1:0', index=0, shape='Open')
+        converted['visemeDrivers'] = [dict(component='r:0', enabled=True, analyzer='r:1', bindings=[binding])]
+        def check(mapping=None):
+            return comparison.compare(unity, unity, converted, mapping)['visemes']['status']
+        self.assertEqual('unverified', check())
+        mapping = {'r/0': 'r/0', 'r/1': 'r/1'}
+        self.assertEqual('matched', check(mapping))
+        binding['renderer'] = 'r/0:0'
+        self.assertEqual('different', check(mapping))
+
     def test_parameter_only_fills_unsampled_slots_from_the_declared_mesh(self):
         unity, converted = fixtures()
         skin, = unity['sections']['renderers']

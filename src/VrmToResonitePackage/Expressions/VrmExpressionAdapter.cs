@@ -30,7 +30,8 @@ internal static class VrmExpressionAdapter
                 if (field == null) continue;
                 if (!identities.TryGetValue(field, out var binding))
                 {
-                    binding = new("VRM/" + bind.MeshIndex, bind.MorphIndex.ToString());
+                    string path = bind.NodeIndex >= 0 ? "VRM/Node/" + bind.NodeIndex : "VRM/" + bind.MeshIndex;
+                    binding = new(path, bind.MorphIndex.ToString());
                     identities[field] = binding; fields[binding] = field;
                 }
                 weights[field] = Math.Max(weights.GetValueOrDefault(field), bind.Weight);

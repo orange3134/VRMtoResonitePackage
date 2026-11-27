@@ -222,6 +222,10 @@ def compare(data):
                 result[tuple(sorted(face))] += 1
         return result
     unity, saved = (faces(data[key]) for key in ('unityTriangles', 'savedTriangles'))
+    if not unity and not saved:
+        return dict(status='unverified', reason='no drawable faces',
+                    equivalentPlanarPatches=0, unmatchedUnity=0, unmatchedSaved=0,
+                    degenerateUnity=len(data['unityTriangles']), degenerateSaved=len(data['savedTriangles']))
     left, right = unity - saved, saved - unity
     # Connected residual patches must lie on one plane and cover the same area.
     # After orienting each triangle toward that plane, its signed boundary counts
