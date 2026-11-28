@@ -64,6 +64,7 @@ internal static class SkinBoneIndexChecks
             if (!context.ExportFile(scene, path, format)) throw new Exception("FBX weight fixture export failed");
             byte[] original = File.ReadAllBytes(path);
             var asset = new UnityAsset { DiskPath = path, LogicalPath = "Assets/Body.fbx", MetaPath = path + ".meta" };
+            FbxImportScaleChecks.Run(asset, format == "fbxa");
             foreach (var (custom, limit) in new[] { (false, 1), (true, 4), (true, 1), (true, 8) })
             {
                 File.WriteAllText(asset.MetaPath, $"ModelImporter:\n  meshes:\n    skinWeightsMode: {(custom ? 1 : 0)}\n    minBoneWeight: 0.1\n    maxBonesPerVertex: {limit}\n");

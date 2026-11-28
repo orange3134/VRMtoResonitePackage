@@ -1592,13 +1592,14 @@ public static partial class VrchatAvatarParser
     private static void ParseHumanoid(UnityPackage package, VrchatAvatar avatar)
     {
         UnityAsset fbx = package.ByGuid(avatar.FbxGuid);
+        var humanoidModel = package.ModelFileIds(avatar.FbxGuid);
+        if (fbx != null) ParseFbxImportScale(fbx, humanoidModel, avatar);
         if (fbx?.MetaPath == null || !File.Exists(fbx.MetaPath))
         {
             UniLog.Warning("FBXの.metaが見つからないため、ヒューマノイドボーンを取得できません。");
             return;
         }
         YamlNode meta = UnityYaml.ParseFlatDocument(File.ReadAllText(fbx.MetaPath));
-        ParseFbxImportScale(fbx, meta, avatar);
         ParseFbxMaterialMappings(package, fbx, meta, avatar.FbxMaterialGuids);
         YamlNode human = meta["ModelImporter"]?["humanDescription"]?["human"];
         if (human?.Seq != null)
@@ -1618,7 +1619,6 @@ public static partial class VrchatAvatarParser
         {
             ParseHumanoidFromSkeleton(meta, avatar);
         }
-        var humanoidModel = package.ModelFileIds(avatar.FbxGuid);
         foreach (var (bone, name) in avatar.HumanBones)
         {
             var paths = humanoidModel.NodePathsUnder(0).Where(path => path.Split('/')[^1] == name).ToArray();
@@ -1708,12 +1708,13 @@ public static partial class VrchatAvatarParser
         YamlNode meta = fbx.MetaPath != null && File.Exists(fbx.MetaPath)
             ? UnityYaml.ParseFlatDocument(File.ReadAllText(fbx.MetaPath))
             : null;
+        var model = package.ModelFileIds(guid);
         var additional = new VrchatFbxAsset
         {
             Guid = guid,
             IsMeshTemplate = fbx.IsMeshTemplate,
             Path = fbx.DiskPath,
-            ImportScale = GetFbxImportScale(fbx, meta),
+            ImportScale = model.ImportScale,
             InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath),
             ParentFbxGuid = placement?.ParentFbxGuid,
             ParentNodeName = placement?.ParentNodeName,
@@ -1721,7 +1722,7 @@ public static partial class VrchatAvatarParser
             LocalPosition = placement?.LocalPosition ?? default,
             LocalRotation = placement?.LocalRotation ?? Quat.Identity,
             LocalScale = NormalizeImportedModelRootScale(
-                fbx, meta, placement?.TransformNodeName, placement?.ParentFbxGuid,
+                fbx, model, placement?.TransformNodeName, placement?.ParentFbxGuid,
                 placement?.LocalScale ?? Vec3.One),
         };
         if (placement != null)
@@ -1748,33 +1749,18 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private static void ParseFbxImportScale(UnityAsset fbx, YamlNode meta, VrchatAvatar avatar)
+    private static void ParseFbxImportScale(UnityAsset fbx, UnityModelFileIdResolver model, VrchatAvatar avatar)
     {
-        avatar.FbxImportScale = GetFbxImportScale(fbx, meta);
-        YamlNode meshes = meta?["ModelImporter"]?["meshes"];
-        float globalScale = meshes?["globalScale"]?.AsFloat(1f) ?? 1f;
-        bool useFileUnits = meshes?["useFileUnits"]?.AsBool(
-            meshes?["useFileScale"]?.AsBool(true) ?? true) ?? true;
-        float fileScale = useFileUnits ? FbxUnits.MetersPerUnit(fbx.DiskPath) : 1f;
+        avatar.FbxImportScale = model.ImportScale;
         avatar.FbxLocalScale = NormalizeImportedModelRootScale(
-            fbx, meta, avatar.FbxTransformNodeName, avatar.FbxParentFbxGuid, avatar.FbxLocalScale);
-        avatar.FbxUpAxis = FbxUnits.UpAxisDescription(fbx.DiskPath);
+            fbx, model, avatar.FbxTransformNodeName, avatar.FbxParentFbxGuid, avatar.FbxLocalScale);
+        avatar.FbxUpAxis = model.UpAxis;
         UniLog.Log($"FBX import scale: {avatar.FbxImportScale:G6} " +
-                   $"(globalScale={globalScale:G6}, fileUnits={(useFileUnits ? fileScale.ToString("G6") : "off")})");
+                   $"(globalScale={model.GlobalScale:G6}, fileUnits={(model.UseFileScale ? model.FileScale.ToString("G6") : "off")})");
         UniLog.Log($"FBX up axis: {avatar.FbxUpAxis}");
     }
 
-    private static float GetFbxImportScale(UnityAsset fbx, YamlNode meta)
-    {
-        YamlNode meshes = meta?["ModelImporter"]?["meshes"];
-        float globalScale = meshes?["globalScale"]?.AsFloat(1f) ?? 1f;
-        bool useFileUnits = meshes?["useFileUnits"]?.AsBool(
-            meshes?["useFileScale"]?.AsBool(true) ?? true) ?? true;
-        float fileScale = useFileUnits ? FbxUnits.MetersPerUnit(fbx.DiskPath) : 1f;
-        return globalScale * fileScale;
-    }
-
-    private static Vec3 NormalizeImportedModelRootScale(UnityAsset fbx, YamlNode meta,
+    private static Vec3 NormalizeImportedModelRootScale(UnityAsset fbx, UnityModelFileIdResolver model,
         string transformNodeName, string parentFbxGuid, Vec3 scale)
     {
         // Some meter-unit FBXs (Kipfel is the reference case) serialize Unity's generated model
@@ -1790,11 +1776,7 @@ public static partial class VrchatAvatarParser
             return scale;
         }
 
-        YamlNode meshes = meta?["ModelImporter"]?["meshes"];
-        bool useFileUnits = meshes?["useFileUnits"]?.AsBool(
-            meshes?["useFileScale"]?.AsBool(true) ?? true) ?? true;
-        float metersPerUnit = useFileUnits ? FbxUnits.MetersPerUnit(fbx.DiskPath) : 1f;
-        if (MathF.Abs(metersPerUnit - 1f) > 1e-4f)
+        if (!model.UseFileScale || MathF.Abs(model.FileScale - 1f) > 1e-4f)
         {
             return scale;
         }

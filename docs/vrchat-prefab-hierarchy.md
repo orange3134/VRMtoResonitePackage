@@ -357,12 +357,18 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
 
 ## FBXの単位と軸
 
-- Unityのscaleは `globalScale * UnitScaleFactor / 100` をroot hierarchyへ適用する。
-  `ModelImportSettings.Scale` でmeshだけを拡縮しない。
+- Unityの「Convert Units」がオンなら `globalScale * UnitScaleFactor / 100`、オフなら
+  `globalScale` をモデルのルート階層に適用する。主モデル、追加FBX、変換前解析で同じ倍率を使う。
+  Unity 2022.3では `.meta` の `meshes.useFileScale` がこのスイッチに対応し、
+  オフでも `useFileUnits: 1` が残る。`useFileScale` のない旧形式に限り `useFileUnits` を読む。
+- 単位と上方向はAssimpで読み込んだFBXの `GlobalSettings` を参照する。
+  `UnitScaleFactor` が省略された場合は1単位を1 cmとして扱う。`OriginalUnitScaleFactor` は
+  作成時の単位なので、先に記録されていても換算には使わない。
 - 追加FBXを別FBX内へ配置するときは、local scaleに `追加モデルのImportScale / 親モデルのImportScale`、
   Unityで保存されたlocal positionに `1 / 親モデルのImportScale` を掛ける。
   親の実測global scaleでは割らない。ユーザーが設定した親の拡縮は子へ引き継ぐ。
-- `UnitScaleFactor=100` かつtop-level wrapperのuniform 0.01は、Unity生成scaleとの二重適用を避ける。
+- 「Convert Units」がオンで `UnitScaleFactor=100` のとき、top-level wrapperのuniform 0.01は
+  Unity生成scaleとの二重適用を避ける。オフのときはPrefabで指定された倍率を保持する。
 - `UpAxis` メタデータだけで事前回転せず、import後のHipsからHeadの実方向をY+へ最小回転で合わせる。
 - `FBX Import Alignment` は一時スロットであり、global transformを保持して畳む。
 - static meshをモデル階層外へ複製するときはimport scaleを保持し、配置先FBXの補正分を除く。

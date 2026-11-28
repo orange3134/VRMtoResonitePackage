@@ -109,8 +109,7 @@ internal sealed class ModelSnapshot
     private void Build()
     {
         var meshes = importer?["meshes"];
-        bool useFileUnits = meshes?["useFileUnits"]?.AsBool(meshes?["useFileScale"]?.AsBool(true) ?? true) ?? true;
-        float units = (meshes?["globalScale"]?.AsFloat(1) ?? 1) * (useFileUnits ? FbxUnits.MetersPerUnit(asset.DiskPath) : 1);
+        float units = resolver.ImportScale;
         var childrenByParent = UnityModelNode.ChildrenByParent(hierarchy, meshes?["sortHierarchyByName"]?.AsBool(true) ?? true);
         var nodesByName = hierarchy.ToLookup(n => n.Name, StringComparer.Ordinal);
         foreach (var node in hierarchy)

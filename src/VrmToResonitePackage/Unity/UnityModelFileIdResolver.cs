@@ -27,6 +27,11 @@ public sealed class UnityModelFileIdResolver
     public Dictionary<string, string[]> MeshBoneNamesByPath { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, bool[]> MeshWeightedBonesByPath { get; } = new(StringComparer.Ordinal);
     internal UnitySkinWeights SkinWeights { get; private set; } = UnitySkinWeights.Standard;
+    internal float GlobalScale { get; private set; } = 1f;
+    internal bool UseFileScale { get; private set; } = true;
+    internal float FileScale { get; private set; } = 1f;
+    internal float ImportScale => GlobalScale * (UseFileScale ? FileScale : 1f);
+    internal string UpAxis { get; private set; } = "unknown";
     private readonly Dictionary<string, IReadOnlyList<string>> _blendShapeNames =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _blendShapeAliasesByPath = new(StringComparer.Ordinal);
@@ -155,6 +160,8 @@ public sealed class UnityModelFileIdResolver
         }
         YamlNode importer = UnityYaml.ParseFlatDocument(File.ReadAllText(model.MetaPath))?["ModelImporter"];
         var meshes = importer?["meshes"];
+        GlobalScale = meshes?["globalScale"]?.AsFloat(1f) ?? 1f;
+        UseFileScale = (meshes?["useFileScale"] ?? meshes?["useFileUnits"])?.AsBool(true) ?? true;
         if (meshes?["skinWeightsMode"]?.AsInt() == 1)
             SkinWeights = new(meshes["minBoneWeight"]?.AsFloat(.001f) ?? .001f,
                 Math.Clamp(meshes["maxBonesPerVertex"]?.AsInt(4) ?? 4, 1, 4));
@@ -224,6 +231,17 @@ public sealed class UnityModelFileIdResolver
             if (scene?.RootNode == null)
             {
                 return;
+            }
+            // Assimp resolves the active GlobalSettings properties for ASCII and binary FBX,
+            // including the FBX default of one centimetre per unit when UnitScaleFactor is absent.
+            float centimeters = scene.Metadata.TryGetValue("UnitScaleFactor", out var units)
+                ? Convert.ToSingle(units.Data) : 1f;
+            if (float.IsFinite(centimeters) && centimeters > 0) FileScale = centimeters / 100f;
+            int axis = scene.Metadata.TryGetValue("UpAxis", out var up) ? Convert.ToInt32(up.Data) : -1;
+            if (axis is >= 0 and <= 2)
+            {
+                bool negative = scene.Metadata.TryGetValue("UpAxisSign", out var sign) && Convert.ToInt32(sign.Data) == -1;
+                UpAxis = "XYZ"[axis] + (negative ? "-" : "+");
             }
             foreach (Material material in scene.Materials)
             {
