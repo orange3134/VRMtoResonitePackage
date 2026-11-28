@@ -204,6 +204,8 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup` で
 `DynamicBoneChain` へ変換し、テンプレート設定を `modular_avatar` の動的変数として公開する。
 入力の参照解決・対応する形状・オフセット変換は各形式の資料を参照する。
+変換時は全チェーンの骨参照を確定してからコライダーと設定Slotを生成する。
+VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
 
 `generic` グループは袖などの揺れものが通常のGrabを妨げないよう `IsGrabbable=false` とする。
 他グループはtrueを維持する。テンプレートと各チェーンの `IsGrabbable` は他の設定と同様に

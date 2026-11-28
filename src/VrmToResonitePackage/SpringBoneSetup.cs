@@ -52,9 +52,27 @@ internal static class SpringBoneSetup
 
         public void Run(VrmModel vrm)
         {
-            int chains = 0;
+            var chains = new List<(DynamicBoneChain Chain, VrmSpringChain Source)>();
             foreach (VrmSpringChain chain in vrm.SpringChains)
             {
+                Predicate<Slot> include = null;
+                if (chain.JointNodes.Count > 0)
+                {
+                    var joints = chain.JointNodes.Select(index => ResolveNode(vrm, index)).ToHashSet();
+                    if (joints.Contains(null))
+                    {
+                        UniLog.Warning($"揺れもののジョイントを解決できないためスキップしました: {chain.Name}");
+                        continue;
+                    }
+                    include = joints.Contains;
+                }
+                else if (chain.ExcludedRootNodes.Count > 0)
+                {
+                    // FrooxEngine still visits children when the filter rejects their parent.
+                    var excluded = chain.ExcludedRootNodes.Select(index => ResolveNode(vrm, index))
+                        .Where(slot => slot != null).SelectMany(slot => slot.GetAllChildren().Prepend(slot)).ToHashSet();
+                    include = slot => !excluded.Contains(slot);
+                }
                 foreach (int rootNode in chain.RootNodes)
                 {
                     Slot boneRoot = ResolveNode(vrm, rootNode);
@@ -64,46 +82,35 @@ internal static class SpringBoneSetup
                         continue;
                     }
                     DynamicBoneChain dynamicChain = boneRoot.AttachComponent<DynamicBoneChain>();
-                    HashSet<Slot> excludedRootNames = chain.ExcludedRootNodes
-                        .Select(index => ResolveNode(vrm, index)).Where(slot => slot != null).ToHashSet();
-                    if (excludedRootNames.Count == 0)
-                    {
-                        dynamicChain.SetupFromChildren(boneRoot);
-                    }
-                    else
-                    {
-                        // PhysBone ignoreTransforms excludes each referenced transform and its whole
-                        // subtree. SetupFromChildren stops descending when its filter rejects a slot.
-                        dynamicChain.SetupFromChildren(boneRoot, false,
-                            slot => !excludedRootNames.Contains(slot));
-                    }
+                    dynamicChain.SetupFromChildren(boneRoot, false, include);
                     if (dynamicChain.Bones.Count == 0)
                     {
                         dynamicChain.Destroy();
                         continue;
                     }
 
-                    // Individual (non-templated) settings derived from the VRM chain itself.
                     dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, chain.HitRadius);
-
-                    foreach (int colliderIndex in chain.ColliderIndices.Distinct())
-                    {
-                        foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
-                        {
-                            dynamicChain.StaticColliders.Add().Target = collider;
-                        }
-                    }
-
-                    // Add the template / binding helper slots only AFTER SetupFromChildren so the
-                    // chain doesn't pick them up as physics bones.
-                    EnsureSettingsRoots();
-                    string templateName = GuessTemplateName(boneRoot);
-                    GenerateTemplateControls(dynamicChain, templateName);
-                    boneRoot.Tag = DynBoneControllerTag;
-                    chains++;
+                    chains.Add((dynamicChain, chain));
                 }
             }
-            UniLog.Log($"揺れものを {chains} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+
+            // A collider can live under another chain. Finish collecting every bone
+            // before creating any collider slots or template controls in those subtrees.
+            foreach (var (dynamicChain, source) in chains)
+            {
+                foreach (int colliderIndex in source.ColliderIndices.Distinct())
+                {
+                    foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
+                    {
+                        dynamicChain.StaticColliders.Add().Target = collider;
+                    }
+                }
+
+                EnsureSettingsRoots();
+                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot));
+                dynamicChain.Slot.Tag = DynBoneControllerTag;
+            }
+            UniLog.Log($"揺れものを {chains.Count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
         }
 
         /// <summary>
@@ -365,17 +372,7 @@ internal static class SpringBoneSetup
             return sphere;
         }
 
-        private Slot ResolveNode(VrmModel vrm, int nodeIndex)
-        {
-            if (vrm.NodeTargets.ContainsKey(nodeIndex))
-                return _resolvedNodes?.GetValueOrDefault(nodeIndex) is { IsDestroyed: false } resolved ? resolved : null;
-            string name = vrm.GetNodeName(nodeIndex);
-            if (name == null)
-            {
-                return null;
-            }
-            _slotsByName.TryGetValue(name, out Slot slot);
-            return slot;
-        }
+        private Slot ResolveNode(VrmModel vrm, int nodeIndex) =>
+            AvatarSetup.ResolveModelNode(vrm, nodeIndex, _slotsByName, _resolvedNodes);
     }
 }

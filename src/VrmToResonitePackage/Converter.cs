@@ -211,6 +211,8 @@ internal static class Converter
         string markerPrefix = "ResoPon-node-" + Path.GetFileName(workDirectory) + "-";
         var nodeMarkers = vrm.MeshToNodes.Values.SelectMany(nodes => nodes)
             .Concat(vrm.HumanBones.Values).Append(vrm.FirstPersonBoneIndex).Concat(vrm.SkinImportAliases.Keys)
+            .Concat(vrm.SpringChains.SelectMany(chain => chain.RootNodes.Concat(chain.JointNodes)))
+            .Concat(vrm.SpringColliders.Select(collider => collider.NodeIndex))
             .Where(node => node >= 0 && node < vrm.NodeNames.Count).Distinct()
             .ToDictionary(node => node, node => markerPrefix + node);
         vrm.OrientationBaked = GlbPreprocessor.CreateImportableGlb(vrmPath, glbPath, out bool mirroredX,
@@ -275,7 +277,6 @@ internal static class Converter
                 {
                     await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
                         options.TransparentCutoutMaterials);
-                    SpringBoneSetup.Apply(root, vrm);
                 }
                 else
                 {
@@ -298,9 +299,9 @@ internal static class Converter
                         options.TransparentCutoutMaterials);
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm, nodeSlots);
                     await Expressions.VrmExpressionAdapter.BuildAsync(root, vrm, expressionResolver, !options.NoExpressionMenu);
-                    SpringBoneSetup.Apply(root, vrm);
                 }
 
+                SpringBoneSetup.Apply(root, vrm, nodeSlots);
                 VrmMetadataSetup.Apply(root, vrm);
                 await SetupThumbnail(root, assetsSlot, vrm, vrmPath);
 

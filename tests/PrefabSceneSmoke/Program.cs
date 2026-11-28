@@ -89,6 +89,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             await NativeMeshSceneChecks.CheckReal(root, nativePrefab, nativeOutput, avatarName, primarySkinPackage);
             return;
         }
+        SpringBoneChecks.Run(root);
         SkeletonModelRendererChecks.Run(root);
         WrapperCleanupChecks.Run(root);
         ViewpointChecks.Run(root);
