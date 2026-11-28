@@ -75,6 +75,8 @@ def validate_structure(data):
                     'invalid component id')
             require(isinstance(component.get('type'), str) and component['type'], 'invalid component type')
             require(component.get('enabled') is None or type(component['enabled']) is bool, 'invalid enabled state')
+            drawn = component.get('hasGeometry')
+            require(drawn is None or type(drawn) is bool, 'invalid saved renderer geometry status')
             components.add(component['id'])
         slots[sid] = slot
     for slot in slots.values():
@@ -599,10 +601,11 @@ def compare(unity, parser, converted, overrides=None):
             elif renderer['transform'] in ambiguous_editor_only:
                 row.update(status='unverified', reason='ambiguous EditorOnly slot')
             continue
-        if renderer['id'] in exclusions and not candidates:
-            row.update(status='excluded', reason=exclusions[renderer['id']])
+        empty_reason = exclusions.get(renderer['id'])
+        if empty_reason and target and not candidates:
+            row.update(status='excluded', reason=empty_reason)
             continue
-        if renderer['id'] in source_skins:
+        if renderer['id'] in source_skins and not empty_reason:
             saved = (candidates[0].get('skinSize') if unique_pair else
                      {'reason': 'renderer missing or ambiguous on mapped slot'})
             scale = compare_skin_size(sizes.get(renderer['id']), saved)
@@ -620,6 +623,20 @@ def compare(unity, parser, converted, overrides=None):
             continue
         component = candidates[0]
         row.update(targetComponent=component['id'], convertedBones=component['bones'], status='compared')
+        if empty_reason:
+            drawn = component.get('hasGeometry')
+            # Earlier dumps can still prove that a SphereMesh is assigned.
+            radius = component.get('sphereRadius')
+            if radius is not None:
+                require(type(radius) in (int, float) and math.isfinite(radius) and drawn is not False,
+                        'invalid saved sphere geometry')
+                drawn = True
+            status = 'unverified' if drawn is None else 'different' if drawn else 'matched'
+            row.update(geometryStatus=status, reason=empty_reason)
+            if status != 'matched':
+                issues = differences if drawn else unverified
+                issues.append(dict(kind='empty-renderer-geometry', sourceId=renderer['id'],
+                                   targetComponent=component['id'], unityReason=empty_reason, savedHasGeometry=drawn))
         if renderer['type'] == 'UnityEngine.MeshRenderer' and renderer['mesh'] == {
                 'guid': '0000000000000000e000000000000000', 'fileId': '10207'}:
             sphere = compare_sphere(sources, renderer['transform'], slots, target, component, reverse)

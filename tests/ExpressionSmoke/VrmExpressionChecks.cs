@@ -48,9 +48,25 @@ internal static class VrmExpressionChecks
                     for (int i = 0; i < 7200 && second.BlendShapeWeights.Count != Shapes.Length; i++) await default(NextUpdate);
                     Check(second.BlendShapeWeights.Count == Shapes.Length, "second renderer weights are ready");
                     second.Slot.Name = face.Slot.Name;
-                    var shared = new BlendshapeResolver(avatar, vrm, new Dictionary<int, Slot> { [0] = face.Slot, [1] = second.Slot });
+                    var nodes = new Dictionary<int, Slot> { [0] = face.Slot, [1] = second.Slot };
+                    var shared = new BlendshapeResolver(avatar, vrm, nodes);
                     Check(shared.Resolve(aa) == second.GetBlendShape("TrackingOnly") && shared.Resolve(ih) == face.GetBlendShape("TrackingOnly"),
                         "VRM1 vowels address the declared nodes even when their renderer names coincide");
+                    var annotations = new[] {
+                        new VrmFirstPersonMeshAnnotation { NodeIndex = 0, MeshIndex = 0, Flag = VrmFirstPersonFlag.ThirdPersonOnly },
+                        new VrmFirstPersonMeshAnnotation { NodeIndex = 1, MeshIndex = 0, Flag = VrmFirstPersonFlag.FirstPersonOnly }
+                    };
+                    second.Slot.SetParent(face.Slot, false);
+                    var assigned = AvatarSetup.ResolveAnnotatedRenderers(avatar, vrm, annotations, nodes).ToArray();
+                    Check(assigned.Length == 2 && assigned[0] == (face, VrmFirstPersonFlag.ThirdPersonOnly) &&
+                        assigned[1] == (second, VrmFirstPersonFlag.FirstPersonOnly), "nested namesakes retain their own FirstPerson flags");
+                    var meshWide = new VrmFirstPersonMeshAnnotation { MeshIndex = 0, Flag = VrmFirstPersonFlag.Auto };
+                    Check(AvatarSetup.ResolveAnnotatedRenderers(avatar, vrm, [meshWide], nodes).Count() == 2,
+                        "mesh-wide annotation reaches both instances");
+                    nodes[1] = null;
+                    Check(!AvatarSetup.ResolveAnnotatedRenderers(avatar, vrm, [annotations[1]], nodes).Any(),
+                        "an unresolved node cannot apply its annotation to the other mesh instance");
+                    second.Slot.SetParent(avatar, false);
                     second.Slot.Name = "SecondFace";
                 }
                 face.GetBlendShape("Rest").Value = 0.12f;

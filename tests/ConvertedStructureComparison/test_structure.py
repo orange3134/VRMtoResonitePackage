@@ -173,6 +173,26 @@ class ComparisonTests(unittest.TestCase):
         renderer['activeInHierarchy'] = False
         self.assertEqual('renderer-count', check()['differences'][0]['kind'])
 
+    def test_retained_empty_renderer_requires_saved_geometry_evidence(self):
+        for skinned in (False, True):
+            if skinned:
+                unity, converted = fixtures()
+                component, = converted['slots'][-1]['components']
+            else:
+                unity, converted, component = sphere_fixture()
+            renderer, = unity['sections']['renderers']
+            for null_mesh in (False, True):
+                renderer['mesh'] = {'guid': '', 'fileId': '0'} if null_mesh else {'guid': 'a' * 32, 'fileId': '43'}
+                unity['emptyMeshRenderers'] = [] if null_mesh else [renderer['id']]
+                for evidence, expected in (({}, 'unverified'), ({'sphereRadius': .5}, 'different'),
+                                           ({'hasGeometry': True}, 'different'), ({'hasGeometry': False}, 'matched')):
+                    with self.subTest(skinned=skinned, null_mesh=null_mesh, evidence=evidence), mock.patch.dict(component, evidence):
+                        report = comparison.compare(unity, unity, converted, {'r': 'r'})
+                        self.assertEqual(expected, report['renderers'][0]['geometryStatus'])
+                        self.assertEqual(expected == 'matched', report['status'] == 'matched-covered-fields')
+                        for items, status in [('differences', 'different'), ('unverified', 'unverified')]:
+                            self.assertEqual(expected == status, any(i['kind'] == 'empty-renderer-geometry' for i in report[items]))
+
     def test_editor_only_subtree_is_required_to_be_absent(self):
         unity, converted = fixtures()
         unity['editorOnlyTransforms'] = ['r/1']

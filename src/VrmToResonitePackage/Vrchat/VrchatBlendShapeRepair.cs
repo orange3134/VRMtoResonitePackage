@@ -94,7 +94,7 @@ internal static class VrchatBlendShapeRepair
     {
         int repaired = 0;
         var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>();
-        foreach (var (_, meshIndex, skin) in BlendshapeResolver.FindVrmMeshRenderers(model, renderers, resolvedNodes))
+        foreach (var (_, meshIndex, skin) in AvatarSetup.FindVrmMeshRenderers(model, renderers, resolvedNodes))
         {
             if (meshIndex < 0 || meshIndex >= model.MeshTargetNames.Count) continue;
             var expected = model.MeshTargetNames[meshIndex];

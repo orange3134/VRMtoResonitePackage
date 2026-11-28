@@ -209,8 +209,8 @@ internal static class Converter
         // Records whether the VRM0 orientation was baked to +Z (or a proper-handed VRM1 was
         // X-mirrored) so collider offset conversion can pick the matching coordinate transform.
         string markerPrefix = "ResoPon-node-" + Path.GetFileName(workDirectory) + "-";
-        var nodeMarkers = vrm.Expressions.SelectMany(e => e.Binds).Select(b => b.NodeIndex)
-            .Where(node => node >= 0).Distinct().ToDictionary(node => node, node => markerPrefix + node);
+        var nodeMarkers = vrm.MeshToNodes.Values.SelectMany(nodes => nodes)
+            .ToDictionary(node => node, node => markerPrefix + node);
         vrm.OrientationBaked = GlbPreprocessor.CreateImportableGlb(vrmPath, glbPath, out bool mirroredX, nodeMarkers);
         vrm.OrientationMirroredX = mirroredX;
 
@@ -248,14 +248,14 @@ internal static class Converter
                         "インポート中の例外が原因の可能性があります（ログを確認してください）。");
                 }
                 await importTask;
-                var expressionNodes = new Dictionary<int, Slot>();
+                var meshNodes = new Dictionary<int, Slot>();
                 if (nodeMarkers.Count > 0)
                 {
                     var slots = root.GetAllChildren().ToLookup(slot => slot.Name);
                     foreach (var (node, marker) in nodeMarkers)
                     {
                         var leaves = slots[marker].ToArray();
-                        expressionNodes[node] = leaves.Length == 1 ? leaves[0].Parent : null;
+                        meshNodes[node] = leaves.Length == 1 ? leaves[0].Parent : null;
                         foreach (Slot leaf in leaves) leaf.Destroy();
                     }
                 }
@@ -263,7 +263,7 @@ internal static class Converter
                 Console.WriteLine("アセットの読み込みを待機中...");
                 await WaitForAssets(assetsSlot);
 
-                if (await Vrchat.VrchatBlendShapeRepair.ApplyVrm(root, vrm, expressionNodes) > 0)
+                if (await Vrchat.VrchatBlendShapeRepair.ApplyVrm(root, vrm, meshNodes) > 0)
                     await WaitForAssets(assetsSlot);
 
                 if (options.NoAvatar)
@@ -287,11 +287,11 @@ internal static class Converter
                     {
                         setupOptions.NearClip = options.NearClip.Value;
                     }
-                    var expressionResolver = new BlendshapeResolver(root, vrm, expressionNodes);
-                    AvatarSetup.Build(root, assetsSlot, vrm, setupOptions, expressionResolver);
+                    var expressionResolver = new BlendshapeResolver(root, vrm, meshNodes);
+                    AvatarSetup.Build(root, assetsSlot, vrm, setupOptions, expressionResolver, meshNodes);
                     await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
                         options.TransparentCutoutMaterials);
-                    await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm);
+                    await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm, meshNodes);
                     await Expressions.VrmExpressionAdapter.BuildAsync(root, vrm, expressionResolver, !options.NoExpressionMenu);
                     SpringBoneSetup.Apply(root, vrm);
                 }

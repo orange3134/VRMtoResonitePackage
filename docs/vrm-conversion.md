@@ -54,11 +54,9 @@ GUIとCLIの上下・前方オフセットはメートル単位。目を基準�
 
 glTFメッシュのターゲット名と順序は、表情・口形を接続する前に復元する。
 VRM 1.0 の `morphTargetBinds[].node` は同じメッシュを共有する各インスタンスを区別する。
-インポート用GLBでは参照先ノードに一時的な子を加え、読み込み直後に親Slotとノード番号を対応付けて子を取り除く。
-これにより名前の重複・省略があっても、口形・瞬き・感情表情は指定されたRendererのウェイトを個別に駆動する。
-VRM 0.x のメッシュ単位のバインドでは、glTF側でノード名が一意で、同名のSlotにある
-SkinnedMeshRendererが全体で一つなら、そのRendererを復元と接続に使う。
-描画ノードが `Mesh` の場合も、アセットを保管する `Assets/Meshes/Mesh` は候補から外れる。
+インポート用GLBではメッシュを持つ全ノードに一時的な子を加え、読み込み直後に親Slotとノード番号を対応付けて子を取り除く。
+モーフは各Slot上のRendererで復元する。同じメッシュの複数インスタンスは、表情から参照されていないものも
+同じチャンネル順になる。口形・瞬き・感情表情は、名前が重複・省略されていても指定先のウェイトを駆動する。
 欠落したチャンネルには空frameを割り当てる。特定したRendererで元の名前を解決できない場合は、
 添字の繰り上がりによる誤接続を防ぐため、そのバインドを未解決とする。
 メッシュの添字を照合するときは、口形の接続先の名前と添字も保存パッケージから確認する。
@@ -88,7 +86,8 @@ ResoPonでは同じ優先順位を固定Clip参照として表し、空の右手
 
 ## VRM FirstPerson
 
-- VRM0はmesh index、VRM1はnode indexでannotationを保持する。VRM1はnodeからmeshへ解決する。
+- VRM 0.xのannotationは同じmesh indexを持つ全ノード、VRM 1.0のannotationは指定された1ノードが対象。
+  明示指定と `Auto` のどちらも、モーフ復元と同じ対応表から対象Slot直下のRendererを取得する。
 - annotationがないrendererは `Both` ではなくUniVRM準拠の `Auto` として補完する。
 
 各flagの描画制御とheadless mesh生成は[共通のFirstPerson処理](avatar-conversion.md#firstpersonの描画制御)を参照する。
