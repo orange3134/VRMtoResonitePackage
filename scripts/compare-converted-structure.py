@@ -305,7 +305,7 @@ def weighted_palette(record):
     return names, used
 
 
-def compare_bone_targets(renderer, component, source_record, mapping, differences, unverified):
+def compare_bone_targets(renderer, component, source_record, mapping, differences, unverified, *, empty_geometry=False):
     bones, refs = renderer['bones'], component['bones']
     expected = [mapping.get(b) for b in bones]
     actual = [r['target'] for r in refs]
@@ -314,6 +314,8 @@ def compare_bone_targets(renderer, component, source_record, mapping, difference
     source = weighted_palette(source_record)
     saved_record = (component.get('skinSize') or {}).get('bindings')
     saved = weighted_palette(saved_record)
+    if empty_geometry and not bones and not refs and not (source and source[1]) and not (saved and saved[1]):
+        return dict(**layout, status='excluded', reason='empty geometry without bone targets')
     issues, unknown = [], []
     if saved is not None:
         saved_names, saved_used = saved
@@ -683,7 +685,8 @@ def compare(unity, parser, converted, overrides=None):
                         differences.append(dict(kind='blend-shape-weight', sourceId=renderer['id'], shape=name,
                                                 expected=expected, actual=weight, evaluatedNeutral=name in neutral))
             row['boneTargets'] = compare_bone_targets(renderer, component, palettes.get(renderer['id']),
-                                                      mapping, differences, unverified)
+                                                      mapping, differences, unverified,
+                                                      empty_geometry=bool(empty_reason) and row.get('geometryStatus') == 'matched')
     incoming = collections.defaultdict(list)
     unresolved = []
     for slot in slots.values():

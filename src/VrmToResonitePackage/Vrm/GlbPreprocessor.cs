@@ -33,7 +33,7 @@ internal static class GlbPreprocessor
     /// was X-mirrored to match the UniVRM/VRoid ReverseX convention.
     /// </summary>
     public static bool CreateImportableGlb(string sourcePath, string targetPath, out bool mirroredX,
-        IReadOnlyDictionary<int, string> nodeMarkers = null)
+        IReadOnlyDictionary<int, string> nodeMarkers = null, IReadOnlyDictionary<int, string> skinImportAliases = null)
     {
         mirroredX = false;
         byte[] data = File.ReadAllBytes(sourcePath);
@@ -71,6 +71,11 @@ internal static class GlbPreprocessor
         byte[] appendedBin = Array.Empty<byte>();
         if (root != null)
         {
+            if (skinImportAliases is { Count: > 0 })
+            {
+                foreach (var (node, alias) in skinImportAliases) root["nodes"][node]["name"] = alias;
+                changed = true;
+            }
             // The importer returns slots without glTF indices. Mark the owner with a
             // temporary leaf so duplicate or absent node names do not lose identity.
             if (nodeMarkers is { Count: > 0 })

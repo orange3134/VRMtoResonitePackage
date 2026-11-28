@@ -87,6 +87,25 @@ public static class VrmParser
             }
         }
 
+        if (root.TryGetProperty("skins", out JsonElement skins))
+        {
+            var joints = skins.EnumerateArray().Where(s => s.TryGetProperty("joints", out _))
+                .SelectMany(s => s.GetProperty("joints").EnumerateArray()).Select(j => j.GetInt32()).ToHashSet();
+            var names = model.NodeNames.ToHashSet(StringComparer.Ordinal);
+            // ModelImporter binds skin joints by name. Keep the first joint's name and
+            // disambiguate its namesakes for import, including unweighted decorations.
+            foreach (var group in Enumerable.Range(0, model.NodeNames.Count).GroupBy(i => model.NodeNames[i]))
+            {
+                if (!group.Any(joints.Contains)) continue;
+                foreach (int node in group.OrderByDescending(joints.Contains).Skip(1))
+                {
+                    string alias = $"{group.Key}_node_{node}";
+                    while (!names.Add(alias)) alias += "_";
+                    model.SkinImportAliases.Add(node, alias);
+                }
+            }
+        }
+
         if (root.TryGetProperty("meshes", out JsonElement meshes))
         {
             foreach (JsonElement mesh in meshes.EnumerateArray())

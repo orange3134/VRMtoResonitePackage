@@ -954,7 +954,7 @@ internal static class AvatarSetup
         Slot firstPersonBone = ResolveFirstPersonBone(root, vrm, slotsByName, nodeSlots);
         if (firstPersonBone == null)
         {
-            UniLog.Warning("VRM FirstPerson Auto skipped: head bone was not found.");
+            UniLog.Warning("FirstPerson Auto skipped: the visibility bone was not found.");
             return;
         }
 
@@ -1096,7 +1096,8 @@ internal static class AvatarSetup
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         // Explicit references never fall back to a same-named bone in another model.
-        Slot slot = model.NodeTargets.ContainsKey(index) ? nodeSlots?.GetValueOrDefault(index) :
+        bool useIdentity = model.Source == ModelSource.VrchatFbx ? model.NodeTargets.ContainsKey(index) : nodeSlots != null;
+        Slot slot = useIdentity ? nodeSlots?.GetValueOrDefault(index) :
             model.GetNodeName(index) is string name ? slotsByName.GetValueOrDefault(name) : null;
         return slot is { IsDestroyed: false } ? slot : null;
     }
@@ -1112,8 +1113,10 @@ internal static class AvatarSetup
             return vrm.HumanBones.TryGetValue("head", out int node) && vrm.NodeTargets.ContainsKey(node)
                 ? ResolveModelNode(vrm, node, slotsByName, nodeSlots) : null;
         }
-        if (vrm.HumanBones.TryGetValue("head", out int headIndex) &&
-            ResolveModelNode(vrm, headIndex, slotsByName, nodeSlots) is {} head) return head;
+        if (vrm.Source == ModelSource.Vrm0 && vrm.FirstPersonBoneIndex >= 0)
+            return ResolveModelNode(vrm, vrm.FirstPersonBoneIndex, slotsByName, nodeSlots);
+        if (vrm.HumanBones.TryGetValue("head", out int headIndex))
+            return ResolveModelNode(vrm, headIndex, slotsByName, nodeSlots);
         return root.GetComponentInChildren<BipedRig>()?.TryGetBone(BodyNode.Head);
     }
 

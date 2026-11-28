@@ -158,8 +158,9 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 - `Both` は変更しない。
 - `ThirdPersonOnly` / `FirstPersonOnly` はrendererのEnabledではなく `RenderMaterialOverride` で切り替える。
 - Invisible Materialは `Assets/Materials/Invisible Material` の透明な `PBS_RimSpecular` とする。
-- `Auto` は頭ボーン配下の影響頂点を除いたheadless meshを生成する。
-  元rendererを三人称用、headless rendererを一人称用にし、生成meshのblendshapeは除去する。
+- `Auto` は一人称非表示の基準ボーン自身とその子孫にウェイトを持つ三角形を取り除く。
+  全面が対象なら元のrendererを三人称専用にする。一部を残す場合は、残った面から一人称用の
+  headless meshを生成し、そのblendshapeのウェイトを元rendererに追従させる。
 
 ## メッシュ読み込み中の表示
 

@@ -20,6 +20,13 @@ internal static class VrmExpressionChecks
 
     public static async Task Run(Slot parent, string artifacts)
     {
+        var joints = WriteFixture(Path.Combine(artifacts, "duplicate-skin-nodes.vrm"), """
+            {"nodes":[{"name":"Head"},{"name":"Head"},{"name":"Head"},{"name":"Head_node_0"}],
+             "skins":[{"joints":[1,2]}],"extensions":{"VRM":{}}}
+            """);
+        var importNames = joints.NodeNames.Select((name, i) => joints.SkinImportAliases.GetValueOrDefault(i, name)).ToArray();
+        Check(importNames[1] == "Head" && importNames[3] == "Head_node_0" && importNames.Distinct().Count() == 4,
+            "Skin joints have distinct import names even with an earlier namesake and an authored alias collision");
         await CheckUnnamedMorphs(parent, artifacts);
         foreach (var (version, sparse) in new[] { (0, false), (0, true), (1, false), (1, true) })
         {

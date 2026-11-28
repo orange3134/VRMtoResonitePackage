@@ -193,6 +193,27 @@ class ComparisonTests(unittest.TestCase):
                         for items, status in [('differences', 'different'), ('unverified', 'unverified')]:
                             self.assertEqual(expected == status, any(i['kind'] == 'empty-renderer-geometry' for i in report[items]))
 
+    def test_empty_skinned_renderer_without_bones_needs_no_palette(self):
+        unity, converted = fixtures()
+        renderer, = unity['sections']['renderers']
+        renderer.update(mesh={'guid': '', 'fileId': '0'}, bones=[], rootBone='')
+        unity['emptyMeshRenderers'] = []
+        unity['skinBindings'] = [dict(rendererId=renderer['id'], reason='missing mesh')]
+        component, = converted['slots'][-1]['components']
+        component.update(hasGeometry=False, bones=[], slotReferences=[], skinSize=dict(reason='missing embedded StaticMesh'))
+
+        def report():
+            return comparison.compare(unity, unity, converted, {'r': 'r'})
+
+        self.assertEqual('matched-covered-fields', report()['status'])
+        self.assertEqual({'excluded': 1}, report()['summary']['boneTargets'])
+        with mock.patch.dict(renderer, bones=['r/0']):
+            self.assertEqual('unverified', report()['renderers'][0]['boneTargets']['status'])
+        with mock.patch.dict(component, hasGeometry=None):
+            self.assertEqual('unverified', report()['renderers'][0]['boneTargets']['status'])
+        with mock.patch.dict(component['skinSize'], bindings=dict(names=['Bone'], used=[0])):
+            self.assertEqual('different', report()['renderers'][0]['boneTargets']['status'])
+
     def test_populated_static_renderer_requires_saved_geometry(self):
         unity, converted, component = sphere_fixture()
         unity['sections']['renderers'][0]['mesh'] = {'guid': 'b' * 32, 'fileId': '4300000'}

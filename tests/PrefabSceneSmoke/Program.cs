@@ -563,11 +563,22 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             trueHead.Destroy();
             Check(Call("VrmToResonitePackage.AvatarSetup", "ResolveFirstPersonBone", headRoot, headModel, headNames, headNodes) == null,
                 "Destroyed explicit first-person head cannot fall back to a namesake");
-            var vrmHeadModel = new VrmToResonitePackage.Vrm.VrmModel();
-            vrmHeadModel.NodeNames.Add("Head");
-            vrmHeadModel.HumanBones["head"] = 0;
-            Check(Call("VrmToResonitePackage.AvatarSetup", "ResolveFirstPersonBone", headRoot, vrmHeadModel, headNames) == wrongHead,
-                "VRM first-person resolution retains its existing node-name behavior");
+            var vrm = new VrmToResonitePackage.Vrm.VrmModel();
+            var head = bodyRoot.AddSlot("Head");
+            var mask = head.AddSlot("Mask");
+            vrm.NodeNames.AddRange(["Head", "Head", "Mask"]);
+            vrm.HumanBones["head"] = 1;
+            var vrmSlots = new Dictionary<int, Slot> { [0] = wrongHead, [1] = head, [2] = mask };
+            var vrmRig = (BipedRig)Call("VrmToResonitePackage.AvatarSetup", "SetupRig", headRoot, vrm, headNames, vrmSlots);
+            Slot VisibilityBone() => (Slot)Call("VrmToResonitePackage.AvatarSetup", "ResolveFirstPersonBone", headRoot, vrm, headNames, vrmSlots);
+            Check(vrmRig.TryGetBone(BodyNode.Head) == head && VisibilityBone() == head,
+                "VRM humanoid and default visibility use the authored head node despite an earlier namesake");
+            vrm.FirstPersonBoneIndex = 2;
+            Check(VisibilityBone() == mask, "VRM0 visibility can use an authored non-humanoid bone");
+            vrmSlots.Remove(2);
+            Check(VisibilityBone() == null, "A missing explicit VRM0 visibility bone stays unresolved");
+            vrm.Source = VrmToResonitePackage.Vrm.ModelSource.Vrm1;
+            Check(VisibilityBone() == head, "VRM1 visibility uses the humanoid head");
         }
         var eyeDecoy = eyeReviewRoot.AddSlot("Eye");
         var eyeLeft = eyeReviewRoot.AddSlot("Eye");

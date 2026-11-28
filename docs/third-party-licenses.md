@@ -20,6 +20,12 @@ FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復�
 FBXの頂点ウェイト処理は、自作スキンをUnity 2022.3.22f1に取り込んだ実測値を基に独立実装した。
 テスト用FBXの生成には既存参照のAssimpを使用する。追加の配布依存・第三者通知はない。
 
+VRMのリグと一人称表示の実変換確認には、Polygonal Mind制作の
+[100Avatars](https://github.com/PolygonalMind/100Avatars/tree/ff07c2ad0017819c4e5366656ee1e5bcc4029bd4)
+のCrimsom、WireFriend、CactusBoy（Voxel版）をローカルで使用した。各VRMの作者欄はPolygonal Mind、
+ライセンス欄はCC0。配布元の `CCLicense.md` はCC BY 4.0で、READMEには原形での販売に関する記載がある。
+元データ、変換パッケージ、Unity採取物はローカル検証にだけ使用する。変換処理と回帰テストは独立実装。
+
 | 参照元 | 対象と確認範囲 |
 |---|---|
 | Avatar Expression Editor | コントローラー判定。著作権表示と許諾文をソース・配布物に保持。[入力資料](controller-gestures.md)参照 |

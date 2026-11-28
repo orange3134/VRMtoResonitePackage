@@ -60,6 +60,7 @@ public sealed class VrmModel
 
     /// <summary>glTF node index -> node name.</summary>
     public List<string> NodeNames { get; } = new();
+    internal Dictionary<int, string> SkinImportAliases { get; } = new();
     public Dictionary<int, Vrchat.VrchatBoneTarget> NodeTargets { get; } = new();
     public string MeshBindingRootPath { get; set; }
     public int ExpressionFaceMeshIndex { get; set; } = -1;
