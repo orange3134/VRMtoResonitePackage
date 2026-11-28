@@ -29,6 +29,7 @@ VRMのリグと一人称表示の実変換確認には、Polygonal Mind制作の
 のCrimsom、WireFriend、CactusBoy（Voxel版）をローカルで使用した。各VRMの作者欄はPolygonal Mind、
 ライセンス欄はCC0。配布元の `CCLicense.md` はCC BY 4.0で、READMEには原形での販売に関する記載がある。
 元データ、変換パッケージ、Unity採取物はローカル検証にだけ使用する。変換処理と回帰テストは独立実装。
+同時起動とGUIの一部失敗時の検証にも、同じCrimsomとCactusBoyを使用した。
 
 | 参照元 | 対象と確認範囲 |
 |---|---|

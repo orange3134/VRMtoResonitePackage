@@ -399,14 +399,15 @@ internal sealed class MainWindow : Window
         _detail.Visibility = Visibility.Visible;
         _settingsButton.IsEnabled = true;
         _outputFiles = result.OutputFiles.Where(File.Exists).ToArray();
-        _packageIcon.Visibility = result.ExitCode == 0 && _outputFiles.Count > 0
+        _packageIcon.Visibility = _outputFiles.Count > 0
             ? Visibility.Visible
             : Visibility.Collapsed;
         _lastLogPath = result.LogPath;
         _title.Text = result.ExitCode == 0
             ? AppLocalization.Get("ConversionComplete")
-            : AppLocalization.Get("ConversionFailed");
-        _message.Text = result.ExitCode == 0
+            : _outputFiles.Count > 0 ? AppLocalization.Format("PartialConversion", _outputFiles.Count)
+                                     : AppLocalization.Get("ConversionFailed");
+        _message.Text = _outputFiles.Count > 0
             ? AppLocalization.Get("DragPackageToResonite")
             : AppLocalization.Get("CheckLog");
         _detail.Text = result.ExitCode == 0
@@ -435,6 +436,7 @@ internal sealed class MainWindow : Window
             return;
         }
 
+        _lastLogPath = null;
         try
         {
             // Input analysis can also fail; show the same recoverable error UI.
@@ -445,29 +447,13 @@ internal sealed class MainWindow : Window
                 return;
             }
 
-            var outputs = new List<string>();
-            int exitCode = 0;
-            int failures = 0;
-            string logPath = null;
+            var results = new List<ConversionRunResult>();
             foreach (ConversionJob job in jobs)
             {
                 ShowConverting(job.DisplayName);
-                ConversionRunResult result = await RunConversionProcessAsync(
-                    job.Options,
-                    resonitePath,
-                    job.ExpectedOutputName);
-                outputs.AddRange(result.OutputFiles);
-                failures += result.Failures;
-                if (!string.IsNullOrWhiteSpace(result.LogPath))
-                {
-                    logPath = result.LogPath;
-                }
-                if (result.ExitCode != 0)
-                {
-                    exitCode = result.ExitCode;
-                }
+                results.Add(await RunConversionProcessAsync(job.Options, resonitePath));
             }
-            ShowComplete(new ConversionRunResult(exitCode, outputs, logPath, failures));
+            ShowComplete(ConversionRunResult.Combine(results));
         }
         catch (Exception ex)
         {
@@ -569,10 +555,7 @@ internal sealed class MainWindow : Window
                 string displayName = string.IsNullOrWhiteSpace(prefabName)
                     ? Path.GetFileName(file)
                     : $"{Path.GetFileName(file)}\n{prefabName}";
-                avatarJobs.Add(new ConversionJob(
-                    option,
-                    displayName,
-                    Path.GetFileNameWithoutExtension(selected?.SourcePath)));
+                avatarJobs.Add(new ConversionJob(option, displayName));
                 continue;
             }
             batchFiles.Add(file);
@@ -589,10 +572,7 @@ internal sealed class MainWindow : Window
         return jobs;
     }
 
-    private sealed record ConversionJob(
-        CliOptions Options,
-        string DisplayName,
-        string ExpectedOutputName = null);
+    private sealed record ConversionJob(CliOptions Options, string DisplayName);
 
     private bool _resolverInstalled;
 
@@ -660,35 +640,17 @@ internal sealed class MainWindow : Window
     }
 
     private static async Task<ConversionRunResult> RunConversionProcessAsync(
-        CliOptions options,
-        string resonitePath,
-        string expectedOutputName)
+        CliOptions options, string resonitePath)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
-        DateTime startTime = DateTime.Now;
 
         var startInfo = CreateConverterProcessStartInfo();
         startInfo.Environment["RESOPON_NOPAUSE"] = "1";
         AddCliArguments(startInfo.ArgumentList, options, resonitePath);
 
         var result = await Process.RunAndCaptureTextAsync(startInfo);
-        int exitCode = result.ExitStatus.ExitCode;
-
-        string logPath = FindLatestLogPath(logsDirectory, startTime);
-        string[] reportedOutputFiles = result.StandardOutput
-            .Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries)
-            .Where(line => line.StartsWith("RESOPON_OUTPUT:", StringComparison.Ordinal))
-            .Select(line => line["RESOPON_OUTPUT:".Length..].Trim())
-            .Where(File.Exists)
-            .ToArray();
-        string[] outputFiles = reportedOutputFiles.Length > 0
-            ? reportedOutputFiles
-            : GetExpectedOutputFiles(options, expectedOutputName).Where(File.Exists).ToArray();
-        if (exitCode != 0 && string.IsNullOrWhiteSpace(logPath))
-        {
-            logPath = WriteGuiProcessFailureLog(logsDirectory, result.StandardOutput, result.StandardError);
-        }
-        return new ConversionRunResult(exitCode, outputFiles, logPath, exitCode == 0 ? 0 : 1);
+        return ConversionRunResult.FromChildProcess(result.ExitStatus.ExitCode, result.StandardOutput,
+            result.StandardError, options.InputFiles.Count, logsDirectory);
     }
 
     private static ProcessStartInfo CreateConverterProcessStartInfo()
@@ -797,56 +759,6 @@ internal sealed class MainWindow : Window
 
         arguments.Add(name);
         arguments.Add(value.Value.ToString(CultureInfo.InvariantCulture));
-    }
-
-    private static string[] GetExpectedOutputFiles(CliOptions options, string expectedOutputName)
-    {
-        return options.InputFiles
-            .Select(file =>
-            {
-                string outputDirectory = options.OutputDirectory ?? Path.GetDirectoryName(file);
-                string outputName = string.Equals(
-                        Path.GetExtension(file), ".unitypackage", StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrWhiteSpace(expectedOutputName)
-                        ? expectedOutputName
-                        : Path.GetFileNameWithoutExtension(file);
-                return Path.Combine(
-                    outputDirectory,
-                    SanitizeFileName(outputName) + ".resonitepackage");
-            })
-            .ToArray();
-    }
-
-    private static string FindLatestLogPath(string logsDirectory, DateTime startTime)
-    {
-        if (!Directory.Exists(logsDirectory))
-        {
-            return null;
-        }
-
-        return Directory.GetFiles(logsDirectory, "convert_*.log")
-            .Select(file => new FileInfo(file))
-            .Where(file => file.LastWriteTime >= startTime.AddSeconds(-2))
-            .OrderByDescending(file => file.LastWriteTime)
-            .Select(file => file.FullName)
-            .FirstOrDefault();
-    }
-
-    private static string WriteGuiProcessFailureLog(string logsDirectory, string output, string error)
-    {
-        Directory.CreateDirectory(logsDirectory);
-        string logPath = Path.Combine(logsDirectory, $"gui_process_{DateTime.Now:yyyyMMdd_HHmmss}.log");
-        File.WriteAllText(logPath, output + Environment.NewLine + error);
-        return logPath;
-    }
-
-    private static string SanitizeFileName(string name)
-    {
-        foreach (char c in Path.GetInvalidFileNameChars())
-        {
-            name = name.Replace(c, '_');
-        }
-        return name;
     }
 
     private void WindowOnDragEnter(object sender, DragEventArgs e)

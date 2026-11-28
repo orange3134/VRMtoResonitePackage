@@ -24,6 +24,7 @@
     "ConversionLogLocation": "Logs are saved in the Logs folder next to the application.",
     "ConversionComplete": "Conversion complete!",
     "ConversionFailed": "Conversion failed",
+    "PartialConversion": "Conversion encountered an error ({0} saved)",
     "DragPackageToResonite": "Drag this icon into the Resonite window",
     "CheckLog": "Please check the log for details.",
     "OpenLogFolder": "Open log folder",

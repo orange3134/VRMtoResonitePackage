@@ -24,6 +24,7 @@
     "ConversionLogLocation": "ログは実行ファイル横の Logs フォルダに出力されます。",
     "ConversionComplete": "変換完了！",
     "ConversionFailed": "変換に失敗しました",
+    "PartialConversion": "変換中にエラーがありました（出力 {0} 件）",
     "DragPackageToResonite": "このアイコンをResoniteの画面にドラッグしてください",
     "CheckLog": "ログを確認してください。",
     "OpenLogFolder": "ログフォルダを開く",

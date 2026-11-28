@@ -33,9 +33,11 @@ SHA-256を使う。表示バージョンが同一でも、DLL差し替えによ�
 Resonite本体とResoPon、または複数のResoPonプロセスでDataディレクトリを共有してはいけない。
 `Instance.lock` や暗号鍵が競合し、`Invalid password` やDB破損につながる。
 
-- 実行ごとに `%LOCALAPPDATA%/ResoPon/Data-xxxxxxxx` を作る。
+- 実行ごとに `%LOCALAPPDATA%/ResoPon/Data-<GUID>` を作る。
 - 終了前はLocalKeyだけを保存してDataのロックを維持し、プロセス終了後の孤児ディレクトリを次回起動時に掃除する。
-- 掃除時は `Instance.lock` で生存中プロセスを判定する。
+- ディレクトリを作る前に、同じ親にある `Data-<GUID>.lock` を排他的に開く。
+  掃除側も同じロックを取得し、エンジンの `Instance.lock` を確認してから削除する。
+  これにより、エンジン起動前のディレクトリも並行実行中は保持される。
 - `LocalKey.bin` だけは共有し、MachineIDを安定させる。
 - Cacheは `%LOCALAPPDATA%/ResoPon/Cache` を共有する。
 
@@ -49,6 +51,10 @@ Resonite本体とResoPon、または複数のResoPonプロセスでDataディレ
 呼ばない。非同期のGatherJob等が残る間にWorkProcessorを破棄すると、`ToBackground.OnCompleted` の
 例外が `ThrowAsync` 経由で別スレッドに届き、Windowsの0xe0434352ダイアログと異常終了になる。
 Shutdown呼び出し元のtry/catchでは捕捉できない。
+
+CLIはログを開くと `RESOPON_LOG:`、パッケージの書き出しが完了すると `RESOPON_OUTPUT:` に続けて
+絶対パスを標準出力へ書く。GUIは各子プロセスの出力からその実行のファイルを特定する。
+複数ジョブの一部が失敗した場合は、最初の失敗のログと書き出し済みのパッケージを表示する。
 
 Windowsの同じ `0xe0434352` 表示はテストの未処理例外でも発生する。Applicationログの
 イベント1000/1026で実行ファイル名とスタックを確認し、変換本体の終了エラーと区別する。

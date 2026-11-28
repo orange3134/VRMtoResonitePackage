@@ -54,6 +54,8 @@ static void Run()
     // Keep fixtures for inspection; never recursively delete a computed directory.
     string root = Path.Combine(Path.GetTempPath(), "ResoPonPrefabSmoke", Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(Path.Combine(root, "ProjectSettings"));
+    ConversionResultChecks.Run(root);
+    ConversionResultChecks.CheckConcurrentStartup(root);
     var signedIds = UnityScene.Parse("--- !u!1102 &-9223372036854775808\nAnimatorState:\n  m_Name: Negative\n--- !u!1102 &42\nAnimatorState:\n  m_Name: Positive\n");
     Check(signedIds.Doc(long.MinValue)?.Root["m_Name"]?.AsString() == "Negative" && signedIds.Doc(42) != null,
         "Signed 64-bit YAML document IDs remain distinct");

@@ -137,6 +137,7 @@ Please post the following in the [ResoPon thread](https://discord.com/channels/1
 - The log file (in the log folder next to ResoPon)
 
 Use "Open log folder" at the bottom of Settings or on the conversion failure screen to find the log.
+If some inputs failed, you can still drag the icon into Resonite to import the packages that were saved.
 
 ### How do I upload a face-tracking-compatible avatar?
 

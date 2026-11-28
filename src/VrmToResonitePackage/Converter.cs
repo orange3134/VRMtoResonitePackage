@@ -25,7 +25,7 @@ internal static class Converter
         string appData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ResoPon");
-        string logPath = Path.Combine(AppContext.BaseDirectory, "Logs", $"convert_{DateTime.Now:yyyyMMdd_HHmmss}.log");
+        string logPath = ConversionRunResult.NewLogPath(Path.Combine(AppContext.BaseDirectory, "Logs"), "convert");
         Directory.CreateDirectory(Path.GetDirectoryName(logPath));
         using var logWriter = new StreamWriter(logPath) { AutoFlush = true };
         TextWriter synchronizedLog = TextWriter.Synchronized(logWriter);
@@ -38,6 +38,7 @@ internal static class Converter
         Action unhookLogging = HookLogging(synchronizedLog);
         try
         {
+        originalOut.WriteLine(ConversionRunResult.LogPrefix + logPath);
 
         using var runProfile = ConversionProfile.Start("run");
 
@@ -52,7 +53,7 @@ internal static class Converter
         var runner = new StandaloneFrooxEngineRunner();
         // Per-run data directory: the engine's LocalDB is single-process, and parallel
         // converter instances (GUI children, CLI) sharing one directory corrupt it.
-        string dataDirectory = LocalDbMaintenance.CreateRunDataDirectory();
+        using var runLock = LocalDbMaintenance.CurrentUser.CreateRunDataDirectory(out string dataDirectory);
         var launchOptions = new LaunchOptions
         {
             DataDirectory = dataDirectory,
@@ -102,7 +103,7 @@ internal static class Converter
                         ? await ConvertVrchat(world, inputFile, options).ConfigureAwait(false)
                         : await ConvertOne(world, inputFile, options).ConfigureAwait(false);
                     outputs.Add(output);
-                    Console.WriteLine($"RESOPON_OUTPUT:{output}");
+                    Console.WriteLine(ConversionRunResult.OutputPrefix + output);
                     Console.WriteLine($"=== 完了: {output} ===");
                 }
                 catch (Exception ex)
@@ -122,9 +123,15 @@ internal static class Converter
             // above have completed; Program exits the process after flushing the result/log.
             // Keep the live DB locked and let the next run sweep it after this process exits.
             Console.WriteLine("変換処理を終了します。");
-            LocalDbMaintenance.PreserveRunIdentity(dataDirectory);
+            LocalDbMaintenance.CurrentUser.PreserveRunIdentity(dataDirectory);
         }
         return new ConversionRunResult(failures == 0 ? 0 : 1, outputs, logPath, failures);
+        }
+        catch (Exception error)
+        {
+            // Main reports fatal errors to stderr after the conversion log has closed.
+            synchronizedLog.WriteLine(error);
+            throw;
         }
         finally
         {
@@ -1182,8 +1189,6 @@ internal static class Converter
         return name;
     }
 }
-
-internal sealed record ConversionRunResult(int ExitCode, IReadOnlyList<string> OutputFiles, string LogPath, int Failures);
 
 internal sealed class TeeTextWriter : TextWriter
 {

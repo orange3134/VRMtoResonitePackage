@@ -111,8 +111,8 @@ Unity参照の照合時には、登録引数で本番パーサが選ぶPrefabの
 Unity参照との一致も[採取対象のフィールド](unity-reference-tests.md#比較する範囲v1)に限られ、
 実変換・inspect・クライアントでの外観と動作は別途検証する。
 
-`-SkipBuild` で同じDLLを使う複数の変換を同秒に起動すると、DLL横の `Logs/convert_yyyyMMdd_HHmmss.log`
-が衝突する。並行検証には既定の実行別ビルドを使う。ただし `-o` で出力先を分けても
+`-SkipBuild` で同じDLLを使う並行変換も、実行ごとに別の `Logs/convert_*.log` を生成する。
+標準出力の `RESOPON_LOG:` でその実行のログを特定できる。`-o` でビルド出力先を分けても
 `obj/Release` は共有されるため、ビルド工程は順番に実行して中間DLLのロック競合を避ける。
 また、実行中のDLLへビルド出力を上書きしない。
 
