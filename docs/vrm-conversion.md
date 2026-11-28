@@ -46,12 +46,17 @@ GUIとCLIの上下・前方オフセットはメートル単位。目を基準�
 - 複数のスキンが逆バインド行列を共有する場合、VRM0のY180とVRM1のX反射はいずれも
   同じ保存位置の行列に一度だけ適用する。
 - Blender VRMアドオン製VRM1は通常のglTF配置になる場合がある。
-  `rightUpperLeg.x > leftUpperLeg.x` を手掛かりに判定し、
+  親階層の行列または移動・回転・スケールを合成した脚の位置で
+  `rightUpperLeg.x > leftUpperLeg.x` を判定する。上脚で左右を区別できない場合は足を使い、
   `MirrorXForProperHandedVrm1` でUniVRM規約へ合わせる。
 - X反射ではtranslation、quaternion、IBM、POSITION、NORMAL、TANGENT、三角windingを一貫して変換する。
   VRM0のY180回転と反射を混同しない。
+- 面は頂点番号の省略時も元の頂点順から復元し、stripの偶奇、fanの中心、疎アクセサの差し替えを
+  反映して表側を保つ。反転した三角形リストには専用のアクセサを割り当てるため、同じ元データを
+  参照する線や点は接続順を保持する。
 - 疎形式の頂点・モーフでは、ベースと `sparse.values` の両方を反射する。
   ベースが省略された場合の暗黙のゼロはそのまま扱い、差し替え値のオフセットは専用のbufferViewから求める。
+  モーフの位置と接線が同じアクセサを参照する場合も、X成分と範囲の補正は一度だけ行う。
 - コライダーオフセットは `VrmModel.OrientationMirroredX` とVRM世代を考慮して変換する。
 
 ## VRMのアバター設定と表情取り込み

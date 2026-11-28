@@ -68,7 +68,7 @@ internal static class GlbPreprocessor
         JsonNode root = JsonNode.Parse(new ReadOnlySpan<byte>(data, jsonOffset, jsonLength));
         bool changed = false;
         bool baked = false;
-        byte[] appendedBin = Array.Empty<byte>();
+        using var appendedBin = new MemoryStream();
         if (root != null)
         {
             if (skinImportAliases is { Count: > 0 })
@@ -102,14 +102,18 @@ internal static class GlbPreprocessor
             // ends up mirror-flipped by the importer's X mirror; VRIK then spins it 180° so the
             // body/head face backwards. Pre-mirror it across X so it matches the UniVRM/VRoid
             // convention the importer expects, collapsing the round trip to identity.
-            mirroredX = MirrorXForProperHandedVrm1(root, data, binOffset);
+            mirroredX = MirrorXForProperHandedVrm1(root, data, binOffset, binLength, appendedBin);
             changed |= mirroredX;
             // Stop JoinIdenticalVertices from collapsing morph-bearing vertices. Needs a BIN
             // chunk (GLB-embedded geometry) to append the guard channel's data to.
             if (binIndex >= 0)
             {
-                appendedBin = AddMorphVertexGuardChannel(root, binLength, out bool guarded);
-                changed |= guarded;
+                AddMorphVertexGuardChannel(root, binLength, appendedBin);
+                if (appendedBin.Length > 0)
+                {
+                    root["buffers"][0]["byteLength"] = checked(binLength + (int)appendedBin.Length);
+                    changed = true;
+                }
             }
         }
         if (!changed)
@@ -130,7 +134,7 @@ internal static class GlbPreprocessor
             if (i != jsonIndex)
             {
                 totalLength += 8 + chunks[i].length;
-                // The guard channel's data is appended to the BIN chunk (already 4-aligned).
+                // New index and vertex data are aligned to the GLB chunk boundary.
                 if (i == binIndex)
                 {
                     totalLength += appendedBin.Length;
@@ -161,7 +165,7 @@ internal static class GlbPreprocessor
                 writer.Write((uint)(length + appendedBin.Length));
                 writer.Write(type);
                 writer.Write(data, offset, length);
-                writer.Write(appendedBin);
+                appendedBin.WriteTo(stream);
             }
             else
             {
@@ -299,20 +303,16 @@ internal static class GlbPreprocessor
     /// UV channel are never candidates to join, so morph-distinct vertices survive intact. The
     /// channel is unused by the imported (toon) materials, so it has no visual effect, and the
     /// data is shared per POSITION accessor to keep the appended buffer small.
-    /// Returns the bytes to append to the BIN chunk; sets <paramref name="changed"/> when any
-    /// channel was added.
     /// </summary>
-    private static byte[] AddMorphVertexGuardChannel(JsonNode root, int binLength, out bool changed)
+    private static void AddMorphVertexGuardChannel(JsonNode root, int binLength, MemoryStream appended)
     {
-        changed = false;
         if (root["meshes"] is not JsonArray meshes ||
             root["accessors"] is not JsonArray accessors ||
             root["bufferViews"] is not JsonArray bufferViews)
         {
-            return Array.Empty<byte>();
+            return;
         }
 
-        var appended = new List<byte>();
         // One guard accessor per POSITION accessor, reused by every primitive that shares it.
         var guardForPosition = new Dictionary<int, int>();
         foreach (JsonNode meshNode in meshes)
@@ -347,13 +347,13 @@ internal static class GlbPreprocessor
                     }
                     // VEC2 float, u = vertex index (distinct, integer-spaced — beats any join
                     // epsilon), v = 0. byteOffset is the BIN chunk's current 4-aligned length.
-                    int byteOffset = binLength + appended.Count;
+                    int byteOffset = checked(binLength + (int)appended.Length);
                     var bytes = new byte[count * 8];
                     for (int v = 0; v < count; v++)
                     {
                         BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(v * 8), v);
                     }
-                    appended.AddRange(bytes);
+                    appended.Write(bytes);
                     bufferViews.Add(new JsonObject
                     {
                         ["buffer"] = 0,
@@ -370,7 +370,6 @@ internal static class GlbPreprocessor
                     });
                     guardAccessor = accessors.Count - 1;
                     guardForPosition[positionAccessor] = guardAccessor;
-                    changed = true;
                 }
                 int channel = 0;
                 while (attributes[$"TEXCOORD_{channel}"] != null)
@@ -380,13 +379,6 @@ internal static class GlbPreprocessor
                 attributes[$"TEXCOORD_{channel}"] = guardAccessor;
             }
         }
-        // The new bufferViews extend past the original buffer; grow buffer[0] to cover them.
-        if (changed && root["buffers"] is JsonArray buffers && buffers.Count > 0 &&
-            buffers[0] is JsonObject buffer)
-        {
-            buffer["byteLength"] = binLength + appended.Count;
-        }
-        return appended.ToArray();
     }
 
     /// <summary>Returns true when the JSON was modified.</summary>
@@ -668,12 +660,11 @@ internal static class GlbPreprocessor
     /// negative scale: node locals are conjugated by P (translation.x negated, quaternion
     /// (x,y,z,w) -> (x,-y,-z,w), scale unchanged), inverse bind matrices are conjugated (P·IBM·P),
     /// and every POSITION/NORMAL/TANGENT value (base mesh and morph deltas) has its X negated. The
-    /// triangle winding is intentionally left untouched: the importer's own FlipWindingOrder treats
-    /// it exactly as it does a UniVRM file.
+    /// triangle winding is reversed so the reflected surface keeps its front faces.
     ///
     /// Returns true when the mirror was applied.
     /// </summary>
-    private static bool MirrorXForProperHandedVrm1(JsonNode root, byte[] data, int binOffset)
+    private static bool MirrorXForProperHandedVrm1(JsonNode root, byte[] data, int binOffset, int binLength, MemoryStream appended)
     {
         if (binOffset < 0)
         {
@@ -720,9 +711,7 @@ internal static class GlbPreprocessor
         //    flips triangle winding; reversing the indices keeps the glTF a valid, normals-consistent
         //    CCW mesh so Resonite imports it the same way it does a UniVRM file (not inside out).
         //    (The VRM0 Y180 bake is a proper rotation and so deliberately leaves winding alone.)
-        var vecAccessors = new HashSet<int>();      // POSITION / NORMAL: negate X.
-        var tangentAccessors = new HashSet<int>();  // TANGENT (VEC4): negate X and the w handedness sign.
-        var indexAccessors = new HashSet<int>();
+        var vertexAccessors = new HashSet<int>();
         if (root["meshes"] is JsonArray meshes)
         {
             foreach (JsonNode meshNode in meshes)
@@ -737,35 +726,22 @@ internal static class GlbPreprocessor
                     {
                         continue;
                     }
-                    CollectXMirrorAccessors(primitive["attributes"], vecAccessors, tangentAccessors);
+                    CollectXMirrorAccessors(primitive["attributes"], vertexAccessors);
                     if (primitive["targets"] is JsonArray targets)
                     {
                         foreach (JsonNode target in targets)
                         {
-                            CollectXMirrorAccessors(target, vecAccessors, tangentAccessors);
+                            CollectXMirrorAccessors(target, vertexAccessors);
                         }
-                    }
-                    // Default primitive mode is TRIANGLES (4); only triangle lists are reversed.
-                    int mode = primitive["mode"]?.GetValue<int>() ?? 4;
-                    if (mode == 4 && primitive["indices"] is JsonValue indexRef)
-                    {
-                        indexAccessors.Add(indexRef.GetValue<int>());
                     }
                 }
             }
         }
-        foreach (int accessorIndex in vecAccessors)
+        foreach (int accessorIndex in vertexAccessors)
         {
-            NegateAccessorComponents(root, data, binOffset, accessorIndex, negateW: false);
+            NegateAccessorComponents(root, data, binOffset, accessorIndex);
         }
-        foreach (int accessorIndex in tangentAccessors)
-        {
-            NegateAccessorComponents(root, data, binOffset, accessorIndex, negateW: true);
-        }
-        foreach (int accessorIndex in indexAccessors)
-        {
-            ReverseTriangleWinding(root, data, binOffset, accessorIndex);
-        }
+        GlbTriangleWinding.Reverse(root, data.AsSpan(binOffset, binLength), appended);
 
         // 3) Conjugate every skin's inverse bind matrices: IBM' = P·IBM·P.
         MirrorInverseBindMatrices(root, data, binOffset, XConjugationIndices);
@@ -788,20 +764,15 @@ internal static class GlbPreprocessor
         {
             return false;
         }
-        (int left, int right) = (BoneNode(humanBones, "leftUpperLeg"), BoneNode(humanBones, "rightUpperLeg"));
-        if (left < 0 || right < 0)
-        {
-            (left, right) = (BoneNode(humanBones, "leftFoot"), BoneNode(humanBones, "rightFoot"));
-        }
-        if (left < 0 || right < 0)
-        {
-            return false;
-        }
         int[] parents = BuildParentMap(nodes);
-        float leftX = GlobalNodeX(nodes, parents, left);
-        float rightX = GlobalNodeX(nodes, parents, right);
-        // Proper-handed: the right-side bone is on the +X side of the left-side bone.
-        return rightX > leftX;
+        foreach (var (leftRole, rightRole) in new[] { ("leftUpperLeg", "rightUpperLeg"), ("leftFoot", "rightFoot") })
+        {
+            int left = BoneNode(humanBones, leftRole), right = BoneNode(humanBones, rightRole);
+            if (left < 0 || left >= nodes.Count || right < 0 || right >= nodes.Count) continue;
+            float leftX = GlobalNodeX(nodes, parents, left), rightX = GlobalNodeX(nodes, parents, right);
+            if (leftX != rightX) return rightX > leftX;
+        }
+        return false;
     }
 
     private static int BoneNode(JsonObject humanBones, string name)
@@ -832,33 +803,34 @@ internal static class GlbPreprocessor
         return parents;
     }
 
-    /// <summary>Global X of a node via forward kinematics (translation + rotation; scale ignored).</summary>
+    /// <summary>Transform the bone origin into scene space through each glTF local matrix or TRS.</summary>
     private static float GlobalNodeX(JsonArray nodes, int[] parents, int index)
     {
-        var chain = new List<int>();
+        float3 position = float3.Zero;
+        int depth = 0;
         for (int i = index; i >= 0; i = parents[i])
         {
-            chain.Add(i);
-        }
-        chain.Reverse();
-        float3 position = float3.Zero;
-        floatQ rotation = floatQ.Identity;
-        foreach (int ni in chain)
-        {
-            JsonObject node = nodes[ni] as JsonObject;
-            float3 t = ReadFloat3(node?["translation"]);
-            floatQ r = ReadQuaternion(node?["rotation"]);
-            position += rotation * t;
-            rotation *= r;
+            if (++depth > nodes.Count) throw new InvalidDataException("Cyclic VRM node hierarchy.");
+            var node = nodes[i];
+            if (node["matrix"] is JsonArray m)
+            {
+                float3 Column(int start) => new(m[start].GetValue<float>(), m[start + 1].GetValue<float>(), m[start + 2].GetValue<float>());
+                position = Column(0) * position.x + Column(4) * position.y + Column(8) * position.z + Column(12);
+            }
+            else
+            {
+                float3 scale = ReadFloat3(node["scale"], float3.One);
+                position = ReadQuaternion(node["rotation"]) * (scale * position) + ReadFloat3(node["translation"], float3.Zero);
+            }
         }
         return position.x;
     }
 
-    private static float3 ReadFloat3(JsonNode node)
+    private static float3 ReadFloat3(JsonNode node, float3 fallback)
     {
         return node is JsonArray a && a.Count == 3
             ? new float3(a[0].GetValue<float>(), a[1].GetValue<float>(), a[2].GetValue<float>())
-            : float3.Zero;
+            : fallback;
     }
 
     private static floatQ ReadQuaternion(JsonNode node)
@@ -868,31 +840,22 @@ internal static class GlbPreprocessor
             : floatQ.Identity;
     }
 
-    private static void CollectXMirrorAccessors(JsonNode attributes, HashSet<int> vecSet, HashSet<int> tangentSet)
+    private static void CollectXMirrorAccessors(JsonNode attributes, HashSet<int> accessors)
     {
         if (attributes is not JsonObject obj)
         {
             return;
         }
-        if (obj["POSITION"] is JsonValue position)
-        {
-            vecSet.Add(position.GetValue<int>());
-        }
-        if (obj["NORMAL"] is JsonValue normal)
-        {
-            vecSet.Add(normal.GetValue<int>());
-        }
-        if (obj["TANGENT"] is JsonValue tangent)
-        {
-            tangentSet.Add(tangent.GetValue<int>());
-        }
+        foreach (var (semantic, reference) in obj)
+            if (semantic is ("POSITION" or "NORMAL" or "TANGENT") && reference is JsonValue index)
+                accessors.Add(index.GetValue<int>());
     }
 
     /// <summary>
     /// Negates component 0 (X) of every element of a float accessor, in place in the BIN chunk.
     /// For TANGENT (VEC4) also negates component 3 (the w handedness sign), which a reflection flips.
     /// </summary>
-    private static void NegateAccessorComponents(JsonNode root, byte[] data, int binOffset, int accessorIndex, bool negateW)
+    private static void NegateAccessorComponents(JsonNode root, byte[] data, int binOffset, int accessorIndex)
     {
         if (root["accessors"] is not JsonArray accessors ||
             accessorIndex < 0 || accessorIndex >= accessors.Count ||
@@ -913,7 +876,8 @@ internal static class GlbPreprocessor
             _ => 0,
         };
         if (numComponents == 0) return;
-        int[] components = negateW && numComponents == 4 ? [0, 3] : [0];
+        // Only base tangents are VEC4. Morph tangents are VEC3 like positions and normals.
+        int[] components = numComponents == 4 ? [0, 3] : [0];
         foreach (int offset in StoredElementOffsets(root, accessor, binOffset, numComponents))
         {
             foreach (int component in components)
@@ -958,45 +922,6 @@ internal static class GlbPreprocessor
         BinaryPrimitives.WriteSingleLittleEndian(component, -BinaryPrimitives.ReadSingleLittleEndian(component));
     }
 
-    /// <summary>Reverses each triangle's winding (swaps the 2nd and 3rd index) of a scalar index accessor.</summary>
-    private static void ReverseTriangleWinding(JsonNode root, byte[] data, int binOffset, int accessorIndex)
-    {
-        if (root["accessors"] is not JsonArray accessors ||
-            accessorIndex < 0 || accessorIndex >= accessors.Count ||
-            accessors[accessorIndex] is not JsonObject accessor)
-        {
-            return;
-        }
-        int componentType = accessor["componentType"]?.GetValue<int>() ?? 0;
-        int componentSize = componentType switch
-        {
-            5121 => 1, // UNSIGNED_BYTE
-            5123 => 2, // UNSIGNED_SHORT
-            5125 => 4, // UNSIGNED_INT
-            _ => 0,
-        };
-        int count = accessor["count"]?.GetValue<int>() ?? 0;
-        int bufferViewIndex = accessor["bufferView"]?.GetValue<int>() ?? -1;
-        if (componentSize == 0 || count < 3 || bufferViewIndex < 0 ||
-            root["bufferViews"] is not JsonArray bufferViews || bufferViewIndex >= bufferViews.Count ||
-            bufferViews[bufferViewIndex] is not JsonObject bufferView)
-        {
-            return;
-        }
-        int accessorByteOffset = accessor["byteOffset"]?.GetValue<int>() ?? 0;
-        int bufferViewByteOffset = bufferView["byteOffset"]?.GetValue<int>() ?? 0;
-        int start = binOffset + bufferViewByteOffset + accessorByteOffset;
-        // Swap the 2nd and 3rd index of every triangle (tightly packed scalars).
-        for (int tri = 0; tri + 2 < count; tri += 3)
-        {
-            int b = start + (tri + 1) * componentSize;
-            int c = start + (tri + 2) * componentSize;
-            for (int k = 0; k < componentSize; k++)
-            {
-                (data[b + k], data[c + k]) = (data[c + k], data[b + k]);
-            }
-        }
-    }
 
     // Column-major mat4 indices negated by the X reflection conjugation P·M·P (P = diag(-1,1,1)):
     // the elements where exactly one of {row, col} is 0.

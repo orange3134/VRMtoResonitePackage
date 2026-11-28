@@ -31,6 +31,10 @@ VRMのリグと一人称表示の実変換確認には、Polygonal Mind制作の
 元データ、変換パッケージ、Unity採取物はローカル検証にだけ使用する。変換処理と回帰テストは独立実装。
 同時起動とGUIの一部失敗時の検証にも、同じCrimsomとCactusBoyを使用した。
 
+VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュで検証した独立実装。
+ノード変換、疎アクセサ、プリミティブの頂点順はKhronosの仕様の定義を参照した。
+仕様本文・サンプルコードの同梱はない。[glTF 2.0.1（8e798b0）](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)
+
 | 参照元 | 対象と確認範囲 |
 |---|---|
 | Avatar Expression Editor | コントローラー判定。著作権表示と許諾文をソース・配布物に保持。[入力資料](controller-gestures.md)参照 |
