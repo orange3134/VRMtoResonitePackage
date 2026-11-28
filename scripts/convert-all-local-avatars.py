@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,9 @@ import uuid
 
 import avatar_registry
 from avatar_registry import sha256
+import vrm_reference
+
+check_package = runpy.run_path(str(Path(__file__).with_name("check-converted-batch.py")))["check_case"]
 
 
 def write_json(path, data):
@@ -25,7 +29,18 @@ def write_json(path, data):
 def compare_unity(case, input_path, directory, build, repo, timeout):
     """Replay the registered capture, never an earlier parity result or a learned baseline."""
     if input_path.suffix.lower() == ".vrm":
-        return {"status": "not-applicable", "reason": "Unity prefab projection does not cover VRM inputs"}, None
+        try:
+            reference = vrm_reference.prepare(case, repo / ".local", sha256(input_path))
+            if reference.get("status") == "not-captured":
+                return reference, None
+            snapshot = directory / "vrm-parser.json"
+            with (directory / "vrm-parser.log").open("xb") as log:
+                subprocess.run(["dotnet", str(build / "UnityReferenceDump.dll"), "--vrm-bones",
+                                str(input_path), str(snapshot)], stdout=log, stderr=subprocess.STDOUT,
+                               timeout=timeout, check=True)
+            return dict(reference, status="awaiting-package", parserPath=str(snapshot), parserSha256=sha256(snapshot)), None
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            return {"status": "failed", "error": str(error)}, None
     capture = case.get("unityResolvedCollection", {})
     coverage_name = capture.get("coveragePath") or case.get("prefabUnityCheck", {}).get("coveragePath")
     if not coverage_name:
@@ -80,7 +95,7 @@ def validation_status(conversion, comparison):
         return "failed"
     if comparison.get("dependencyScope"):
         return "incomplete"
-    return "passed" if unity in ("matched", "not-applicable") else "incomplete"
+    return "passed" if unity == "matched" else "incomplete"
 
 
 def main():
@@ -125,6 +140,10 @@ def main():
         result = subprocess.run(["dotnet", "build", "tests/UnityReferenceDump", "-c", "Release",
                                  "-o", str(build)], cwd=repo, env=environment,
                                 stdout=log, stderr=subprocess.STDOUT)
+        if not result.returncode and any(c.get("unityVrmCollection", {}).get("status") == "captured" for c in cases):
+            result = subprocess.run(["dotnet", "build", "tests/PackageRegressionDump", "-c", "Release",
+                                     "-o", str(root / "package-dump")], cwd=repo, env=environment,
+                                    stdout=log, stderr=subprocess.STDOUT)
     if result.returncode:
         report.update(status="build-failed", buildExitCode=result.returncode)
         write_json(root / "report.json", report)
@@ -182,6 +201,13 @@ def main():
                 raise RuntimeError("Collected package hash differs from inspected output")
             item.update(status="passed", outputPackage=str(target), packageSha256=source_hash,
                         packageBytes=target.stat().st_size)
+            unity = item["unityComparison"]
+            if unity["status"] == "awaiting-package":
+                result = check_package(item, directory / "vrm-comparison", root / "package-dump/PackageRegressionDump.dll",
+                                       args.timeout)
+                unity.update(status="matched" if result["status"] == "matched-covered-fields" else result["status"],
+                             **{k: result[k] for k in ("comparisonPath", "parserStatus", "summary", "error", "reason")
+                                if k in result})
         except Exception as error:
             item.update(status="failed", error=str(error))
         item["validationStatus"] = validation_status(item["status"], item["unityComparison"])

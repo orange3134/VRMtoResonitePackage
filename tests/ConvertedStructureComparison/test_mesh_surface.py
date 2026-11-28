@@ -6,6 +6,13 @@ compare = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/comp
 
 
 class MeshSurfaceTests(unittest.TestCase):
+    def test_coincident_independently_indexed_faces_keep_multiplicity(self):
+        points = [[0, 0, 0], [1, 0, 0], [0, 1, 0]] * 96
+        faces = [[i, i + 1, i + 2] for i in range(0, len(points), 3)]
+        mesh = dict(positions=points, savedPositions=points, unityTriangles=faces, savedTriangles=faces[1:])
+        result = compare(mesh)
+        self.assertEqual((95, 1, 0), (result['matchedTriangles'], result['unmatchedUnity'], result['unmatchedSaved']))
+
     def test_no_drawable_surface_is_unverified_in_both_coordinate_formats(self):
         points = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 0]]
         for coordinates in ({}, {'savedPositions': points}):

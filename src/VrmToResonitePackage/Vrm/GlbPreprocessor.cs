@@ -551,41 +551,7 @@ internal static class GlbPreprocessor
         // 2) Left-multiply each skin's inverseBindMatrices by R. glTF mat4 is column-major,
         //    so R = diag(-1,1,-1) negates rows 0 and 2 = column-major indices 0,4,8,12 and
         //    2,6,10,14. Edit the float群 in place in the binary chunk.
-        if (root["skins"] is JsonArray skins)
-        {
-            JsonArray accessors = root["accessors"] as JsonArray;
-            JsonArray bufferViews = root["bufferViews"] as JsonArray;
-            foreach (JsonNode skinNode in skins)
-            {
-                if (skinNode is not JsonObject skin ||
-                    skin["inverseBindMatrices"] is not JsonValue ibmRef)
-                {
-                    continue;
-                }
-                int accessorIndex = ibmRef.GetValue<int>();
-                JsonObject accessor = accessors?[accessorIndex] as JsonObject;
-                int count = accessor?["count"]?.GetValue<int>() ?? 0;
-                int bufferViewIndex = accessor?["bufferView"]?.GetValue<int>() ?? -1;
-                int accessorByteOffset = accessor?["byteOffset"]?.GetValue<int>() ?? 0;
-                JsonObject bufferView = bufferViewIndex >= 0 ? bufferViews?[bufferViewIndex] as JsonObject : null;
-                int bufferViewByteOffset = bufferView?["byteOffset"]?.GetValue<int>() ?? 0;
-                if (count <= 0 || bufferView == null || binOffset < 0)
-                {
-                    continue;
-                }
-
-                int matStart = binOffset + bufferViewByteOffset + accessorByteOffset;
-                for (int m = 0; m < count; m++)
-                {
-                    int baseOffset = matStart + m * 64; // 16 floats * 4 bytes
-                    foreach (int floatIndex in new[] { 0, 4, 8, 12, 2, 6, 10, 14 })
-                    {
-                        int byteIndex = baseOffset + floatIndex * 4;
-                        NegateFloatAt(data, byteIndex);
-                    }
-                }
-            }
-        }
+        MirrorInverseBindMatrices(root, data, binOffset, [0, 2, 4, 6, 8, 10, 12, 14]);
 
         UniLog.Log("VRM0の向きを+Zに正規化しました（CenteredRoot回転0）。");
         return true;
@@ -802,16 +768,7 @@ internal static class GlbPreprocessor
         }
 
         // 3) Conjugate every skin's inverse bind matrices: IBM' = P·IBM·P.
-        if (root["skins"] is JsonArray skins)
-        {
-            foreach (JsonNode skinNode in skins)
-            {
-                if (skinNode is JsonObject skin && skin["inverseBindMatrices"] is JsonValue ibmRef)
-                {
-                    ConjugateMat4AccessorX(root, data, binOffset, ibmRef.GetValue<int>());
-                }
-            }
-        }
+        MirrorInverseBindMatrices(root, data, binOffset, XConjugationIndices);
 
         UniLog.Log("VRM1の手系をX鏡映でUniVRM規約に正規化しました（前後反転を解消）。");
         return true;
@@ -955,27 +912,43 @@ internal static class GlbPreprocessor
             "VEC4" => 4,
             _ => 0,
         };
-        int count = accessor["count"]?.GetValue<int>() ?? 0;
-        int bufferViewIndex = accessor["bufferView"]?.GetValue<int>() ?? -1;
-        if (numComponents == 0 || count <= 0 || bufferViewIndex < 0 ||
-            root["bufferViews"] is not JsonArray bufferViews || bufferViewIndex >= bufferViews.Count ||
-            bufferViews[bufferViewIndex] is not JsonObject bufferView)
+        if (numComponents == 0) return;
+        int[] components = negateW && numComponents == 4 ? [0, 3] : [0];
+        foreach (int offset in StoredElementOffsets(root, accessor, binOffset, numComponents))
         {
-            return;
+            foreach (int component in components)
+                NegateFloatAt(data, offset + component * sizeof(float));
         }
-        int accessorByteOffset = accessor["byteOffset"]?.GetValue<int>() ?? 0;
-        int bufferViewByteOffset = bufferView["byteOffset"]?.GetValue<int>() ?? 0;
-        int stride = bufferView["byteStride"]?.GetValue<int>() ?? numComponents * 4;
-        int start = binOffset + bufferViewByteOffset + accessorByteOffset;
-        bool flipW = negateW && numComponents == 4;
-        for (int i = 0; i < count; i++)
+        // Mirroring reverses the extrema of each affected component.
+        if (accessor["min"] is JsonArray min && accessor["max"] is JsonArray max)
         {
-            int elementStart = start + i * stride;
-            NegateFloatAt(data, elementStart);              // component 0 (X)
-            if (flipW)
+            foreach (int component in components)
             {
-                NegateFloatAt(data, elementStart + 3 * 4);  // component 3 (w handedness sign)
+                float previousMin = min[component].GetValue<float>();
+                min[component] = -max[component].GetValue<float>();
+                max[component] = -previousMin;
             }
+        }
+    }
+
+    private static IEnumerable<int> StoredElementOffsets(JsonNode root, JsonObject accessor, int binOffset, int components)
+    {
+        if (binOffset < 0 || root["bufferViews"] is not JsonArray views) yield break;
+        int size = components * sizeof(float);
+        foreach (int offset in Offsets(accessor, accessor, packed: false)) yield return offset;
+        // Sparse replacements are tightly packed. The base can be implicit zeroes.
+        if (accessor["sparse"] is JsonObject sparse && sparse["values"] is JsonObject values)
+            foreach (int offset in Offsets(values, sparse, packed: true)) yield return offset;
+
+        IEnumerable<int> Offsets(JsonObject storage, JsonObject layout, bool packed)
+        {
+            if (storage["bufferView"] is not JsonValue reference) yield break;
+            int index = reference.GetValue<int>();
+            if (index < 0 || index >= views.Count || views[index] is not JsonObject view) yield break;
+            int start = binOffset + (view["byteOffset"]?.GetValue<int>() ?? 0) + (storage["byteOffset"]?.GetValue<int>() ?? 0);
+            int stride = packed ? size : view["byteStride"]?.GetValue<int>() ?? size;
+            int count = layout["count"]?.GetValue<int>() ?? 0;
+            for (int i = 0; i < count; i++) yield return start + i * stride;
         }
     }
 
@@ -1029,38 +1002,21 @@ internal static class GlbPreprocessor
     // the elements where exactly one of {row, col} is 0.
     private static readonly int[] XConjugationIndices = { 1, 2, 3, 4, 8, 12 };
 
-    /// <summary>Conjugates a float MAT4 accessor by P (IBM' = P·IBM·P), in place in the BIN chunk.</summary>
-    private static void ConjugateMat4AccessorX(JsonNode root, byte[] data, int binOffset, int accessorIndex)
+    private static void MirrorInverseBindMatrices(JsonNode root, byte[] data, int binOffset, int[] components)
     {
-        if (root["accessors"] is not JsonArray accessors ||
-            accessorIndex < 0 || accessorIndex >= accessors.Count ||
-            accessors[accessorIndex] is not JsonObject accessor)
+        if (root["skins"] is not JsonArray skins || root["accessors"] is not JsonArray accessors) return;
+        var mirrored = new HashSet<int>();
+        foreach (var skin in skins.OfType<JsonObject>())
         {
-            return;
-        }
-        if ((accessor["componentType"]?.GetValue<int>() ?? 0) != 5126 ||
-            accessor["type"]?.GetValue<string>() != "MAT4" || accessor["sparse"] != null)
-        {
-            return;
-        }
-        int count = accessor["count"]?.GetValue<int>() ?? 0;
-        int bufferViewIndex = accessor["bufferView"]?.GetValue<int>() ?? -1;
-        if (count <= 0 || bufferViewIndex < 0 ||
-            root["bufferViews"] is not JsonArray bufferViews || bufferViewIndex >= bufferViews.Count ||
-            bufferViews[bufferViewIndex] is not JsonObject bufferView)
-        {
-            return;
-        }
-        int accessorByteOffset = accessor["byteOffset"]?.GetValue<int>() ?? 0;
-        int bufferViewByteOffset = bufferView["byteOffset"]?.GetValue<int>() ?? 0;
-        int start = binOffset + bufferViewByteOffset + accessorByteOffset;
-        for (int m = 0; m < count; m++)
-        {
-            int baseOffset = start + m * 64; // 16 floats * 4 bytes
-            foreach (int floatIndex in XConjugationIndices)
+            if (skin["inverseBindMatrices"] is not JsonValue reference) continue;
+            int index = reference.GetValue<int>();
+            if (index < 0 || index >= accessors.Count || accessors[index] is not JsonObject accessor ||
+                accessor["componentType"]?.GetValue<int>() != 5126 || accessor["type"]?.GetValue<string>() != "MAT4") continue;
+            foreach (int offset in StoredElementOffsets(root, accessor, binOffset, 16))
             {
-                int byteIndex = baseOffset + floatIndex * 4;
-                NegateFloatAt(data, byteIndex);
+                // Skins can share the accessor, or distinct accessors can share its bytes.
+                if (!mirrored.Add(offset)) continue;
+                foreach (int component in components) NegateFloatAt(data, offset + component * sizeof(float));
             }
         }
     }

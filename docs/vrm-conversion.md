@@ -43,11 +43,15 @@ GUIとCLIの上下・前方オフセットはメートル単位。目を基準�
 
 - VRM0はUniVRMのReverseZ、一般的なVRM1はReverseXを前提とする。
 - VRM0は条件を満たす階層へY180をベイクし、CenteredRootの不要なY180を防ぐ。
+- 複数のスキンが逆バインド行列を共有する場合、VRM0のY180とVRM1のX反射はいずれも
+  同じ保存位置の行列に一度だけ適用する。
 - Blender VRMアドオン製VRM1は通常のglTF配置になる場合がある。
   `rightUpperLeg.x > leftUpperLeg.x` を手掛かりに判定し、
   `MirrorXForProperHandedVrm1` でUniVRM規約へ合わせる。
 - X反射ではtranslation、quaternion、IBM、POSITION、NORMAL、TANGENT、三角windingを一貫して変換する。
   VRM0のY180回転と反射を混同しない。
+- 疎形式の頂点・モーフでは、ベースと `sparse.values` の両方を反射する。
+  ベースが省略された場合の暗黙のゼロはそのまま扱い、差し替え値のオフセットは専用のbufferViewから求める。
 - コライダーオフセットは `VrmModel.OrientationMirroredX` とVRM世代を考慮して変換する。
 
 ## VRMのアバター設定と表情取り込み

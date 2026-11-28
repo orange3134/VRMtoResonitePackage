@@ -96,7 +96,8 @@ class BatchInputTests(BatchFixture, unittest.TestCase):
         with mock.patch.object(batch.uuid, "uuid4", side_effect=edit_registry), \
              mock.patch.object(self, "invoke", side_effect=build_and_convert):
             code, report = self.run_batch([self.input.name])
-        self.assertEqual(0, code)
+        self.assertEqual("passed", report["conversionStatus"])
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
         saved = Path(report["packageDirectory"]).parent / "registry.json"
         self.assertEqual(original, saved.read_bytes())
         self.assertEqual(batch.sha256(saved), report["registrySha256"])
@@ -122,7 +123,7 @@ class BatchInputTests(BatchFixture, unittest.TestCase):
     def test_relative_input_uses_registry_directory_for_hash_and_conversion(self):
         (self.caller / self.input.name).write_bytes(b"different avatar at the same relative path")
         code, report = self.run_batch([self.input.name])
-        self.assertEqual(0, code)
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
         self.assertEqual([str(self.input)], self.converted)
         self.assertEqual(str(self.input), report["cases"][0]["inputPath"])
         self.assertEqual(batch.sha256(self.input), report["cases"][0]["inputSha256"])
@@ -130,7 +131,7 @@ class BatchInputTests(BatchFixture, unittest.TestCase):
 
     def test_absolute_input_preserved(self):
         code, report = self.run_batch([str(self.input)])
-        self.assertEqual(0, code)
+        self.assertEqual((1, {"not-captured": 1}), (code, report["unityComparisonSummary"]))
         self.assertEqual([str(self.input)], self.converted)
         self.assertEqual("passed", report["cases"][0]["status"])
 

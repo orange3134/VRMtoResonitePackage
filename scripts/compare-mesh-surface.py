@@ -65,17 +65,22 @@ def compare_positioned(data):
     for j in {i for face in saved_faces for i in face}:
         p = saved[j]
         x, y, z = cell(p)
-        candidates[j] = [i for a, b, c in product((-1, 0, 1), repeat=3)
-                         for i in grid.get((x+a, y+b, z+c), ()) if math.dist(p, points[i]) <= tolerance]
+        candidates[j] = {i for a, b, c in product((-1, 0, 1), repeat=3)
+                         for i in grid.get((x+a, y+b, z+c), ()) if math.dist(p, points[i]) <= tolerance}
     # Each source triangle occurrence can be claimed once. An augmenting path
     # can revise an earlier choice when several near-coincident corners compete.
-    source = defaultdict(list)
-    for i, face in enumerate(unity_faces):
-        source[tuple(sorted(face))].append(i)
+    incident = defaultdict(list)
+    for index, (a, b, c) in enumerate(unity_faces):
+        incident[a].append((index, b, c))
+        incident[b].append((index, c, a))
+        incident[c].append((index, a, b))
+    degrees = {j: sum(len(incident[i]) for i in group) for j, group in candidates.items()}
     choices = []
-    for a, b, c in saved_faces:
-        options = {index for corners in product(candidates[a], candidates[b], candidates[c])
-                   for index in source.get(tuple(sorted(corners)), ())}
+    for face in saved_faces:
+        a, b, c = sorted(face, key=degrees.__getitem__)
+        left, right = candidates[b], candidates[c]
+        options = {index for i in candidates[a] for index, u, v in incident[i]
+                   if (u in left and v in right) or (v in left and u in right)}
         choices.append(options)
     owner = {}
     def assign(start):

@@ -141,7 +141,7 @@ python -B scripts/convert-all-local-avatars.py --jobs 3
 実行中に登録を編集しても、その実行の引数と記録は一致する。個別ログは `cases/<caseId>/` に残る。
 既存の単体テストの直近結果は更新しない。
 
-網羅的テストには次の解析比較を必ず含める。このバッチでは各ケースの変換前に自動実行する。
+網羅的テストでは、Prefab・unitypackageの解析を変換前に照合する。VRMは変換後に保存したリグまで照合する。
 
 1. 登録ケースの `unityResolvedCollection.coveragePath`（未登録なら
    `prefabUnityCheck.coveragePath`）から同じID・入力のUnity v2参照を選ぶ。
@@ -156,8 +156,16 @@ python -B scripts/convert-all-local-avatars.py --jobs 3
    あれば `failed`、未採取・未対応・再採取必要なら `incomplete` とする。アーカイブ外の依存を
    補って解析が一致した場合も、`unityComparison.status=matched` と `dependencyScope` を記録し、
    アーカイブ単独で実行した変換の `validationStatus` は `incomplete` とする。どちらも終了コード1。
-   VRMはUnity Prefab投影の対象外として `not-applicable` を理由付きで記録し、一致件数に含めない。
    対象ケースの比較と全変換が成功した場合だけ `passed`・終了コード0になる。
+
+VRMには `unityVrmCollection` を登録する。`status=captured`、`inputSha256`、
+`unityVersion`、`uniVrmVersion` と、UnityのTransform一覧 `structurePath`、
+Humanoidの役割・パス・ワールド位置を含む `bonesAndVisibilityPath` を指定する。
+相対パスの基準は登録ファイルのあるディレクトリ。バッチは入力ハッシュを照合して本番パーサの
+ボーンパスを採取し、保存後のBipedRigの参照先・パス・アバタールート基準の位置をUnityと比較する。
+位置の許容差は0.1 mm。レポートの `projection=vrm-humanoid` はこの項目の一致を表す。
+視点や一人称の描画は別途検証する。UnityのVRM解析が未登録なら `not-captured` とし、
+変換とinspectが成功しても全体は `incomplete` になる。
 
 Unity参照がない、または依存が変わった場合は[Unity参照の採取手順](unity-reference-tests.md)で
 再採取し、登録先を更新して再実行する。期待値は比較結果から自動更新しない。

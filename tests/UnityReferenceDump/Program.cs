@@ -4,6 +4,18 @@ using System.Text.Json;
 using VrmToResonitePackage;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Vrm;
+
+if (args.Length == 3 && args[0] == "--vrm-bones")
+{
+    try
+    {
+        ResoniteLocator.InstallAssemblyResolver(ResoniteLocator.Locate(null));
+        WriteVrmBones(args[1], args[2]);
+        return 0;
+    }
+    catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+}
 
 if ((args.Length == 3 || args.Length == 5 && args[3] == "--avatar") && args[0] is "--viewpoint" or "--prefab-root")
 {
@@ -96,6 +108,38 @@ catch (Exception error)
 {
     Console.Error.WriteLine($"Unity reference dump failed: {error.Message}");
     return 1;
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+static void WriteVrmBones(string input, string output)
+{
+    using var stream = File.OpenRead(input);
+    var model = VrmParser.Parse(input);
+    using var json = JsonDocument.Parse(VrmParser.ReadGlbJsonChunk(stream));
+    var parents = new Dictionary<int, int>();
+    int parent = 0;
+    foreach (var node in json.RootElement.GetProperty("nodes").EnumerateArray())
+    {
+        if (node.TryGetProperty("children", out var children))
+            foreach (var child in children.EnumerateArray()) parents.Add(child.GetInt32(), parent);
+        parent++;
+    }
+    string[] BonePath(int node)
+    {
+        var path = new Stack<string>();
+        do
+        {
+            if (path.Count >= model.NodeNames.Count) throw new InvalidDataException("Cyclic VRM bone path");
+            path.Push(model.NodeNames[node]);
+        } while (parents.TryGetValue(node, out node));
+        return path.ToArray();
+    }
+    stream.Position = 0;
+    var snapshot = new { format = "resopon.vrm-humanoid", schemaVersion = 1,
+        inputSha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)),
+        bones = model.HumanBones.ToDictionary(b => b.Key, b => BonePath(b.Value)) };
+    using var file = new FileStream(output, FileMode.CreateNew);
+    JsonSerializer.Serialize(file, snapshot);
 }
 
 [MethodImpl(MethodImplOptions.NoInlining)]

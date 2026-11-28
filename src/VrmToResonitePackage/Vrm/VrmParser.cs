@@ -40,7 +40,7 @@ public static class VrmParser
         throw new InvalidDataException("VRM拡張が見つかりません。VRM 0.x / 1.0 のファイルか確認してください。");
     }
 
-    private static byte[] ReadGlbJsonChunk(Stream stream)
+    internal static byte[] ReadGlbJsonChunk(Stream stream)
     {
         using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
         uint magic = reader.ReadUInt32();

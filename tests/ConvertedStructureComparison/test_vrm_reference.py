@@ -1,0 +1,68 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from test_structure import ROOT, comparison, fixtures
+import vrm_reference
+
+
+class VrmReferenceTests(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory(dir=ROOT / ".tmp_verify")
+        self.addCleanup(workspace.cleanup)
+        self.directory = Path(workspace.name)
+        self.unity, converted = fixtures(("Pelvis", "Cranium"))
+        self.slots = {s["id"]: s for s in converted["slots"]}
+        self.slots["r"].update(localPosition=[3, 4, 5], localRotation=[0, 1, 0, 0])
+        self.slots["r/1"]["localPosition"][1] = 1
+        self.unity["sections"]["transforms"][2]["localPosition"]["y"] = 1
+        refs = self.slots["r/1"]["components"][0]["bones"]
+        self.slots["r"]["components"] = [dict(type="[FrooxEngine]FrooxEngine.BipedRig",
+                                              rigBones=dict(Hips=refs[0], Head=refs[1]))]
+        self.digest = "a" * 64
+        bones = dict(version="Unity", importer="UniVRM", bones=[
+            dict(role="Hips", path="Pelvis", world=dict(x=0, y=0, z=0)),
+            dict(role="Head", path="Cranium", world=dict(x=0, y=1, z=0))])
+        self.parser = dict(format="resopon.vrm-humanoid", schemaVersion=1, inputSha256=self.digest,
+                           bones=dict(hips=["Pelvis"], head=["Cranium"]))
+        for name, data in (("structure", self.unity), ("bones", bones)):
+            (self.directory / name).write_text(json.dumps(data))
+        self.capture = dict(status="captured", inputSha256=self.digest, unityVersion="Unity", uniVrmVersion="UniVRM",
+                            structurePath="structure", bonesAndVisibilityPath="bones")
+
+    def compare(self):
+        reference = vrm_reference.prepare({"unityVrmCollection": self.capture}, self.directory, self.digest)
+        path = self.directory / "parser.json"
+        path.write_text(json.dumps(self.parser))
+        reference.update(parserPath=str(path), parserSha256=comparison.sha256(path))
+        return vrm_reference.compare(reference, self.slots, self.digest, comparison.unity_compare.validate_snapshot)
+
+    def test_package_placement_is_independent_but_scale_is_measured_in_metres(self):
+        self.assertEqual("matched-covered-fields", self.compare()["status"])
+        self.slots["r"]["localScale"] = [2, 2, 2]
+        result = self.compare()
+        self.assertEqual("different", result["status"])
+        self.assertEqual(1, result["summary"]["maxBonePositionErrorMeters"])
+        self.assertEqual("matched", result["parserStatus"])
+
+    def test_incorrect_parser_path_or_missing_saved_target_is_a_difference(self):
+        self.parser["bones"]["hips"] = ["Cranium"]
+        self.slots["r"]["components"][0]["rigBones"]["Head"] = dict(status="null")
+        result = self.compare()
+        self.assertEqual("different", result["parserStatus"])
+        self.assertEqual({"parser-bone-path", "package-bone-path"}, {d["kind"] for d in result["differences"]})
+
+    def test_mismatched_or_modified_evidence_cannot_pass(self):
+        self.parser["inputSha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "mismatched"):
+            self.compare()
+        self.capture["structureSha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "evidence changed"):
+            self.compare()
+
+    def test_ambiguous_saved_path_needs_review(self):
+        self.slots["r/2"] = dict(self.slots["r/1"], id="r/2", components=[])
+        result = self.compare()
+        self.assertEqual("needs-review", result["status"])
+        self.assertEqual("Head", result["unverified"][0]["role"])

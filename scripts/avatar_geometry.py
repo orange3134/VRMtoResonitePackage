@@ -27,9 +27,9 @@ def values(v, axes):
     return [v[k] for k in axes] if isinstance(v, dict) else v
 
 
-def world(slots, sid, point=None, *, rotation_only=False):
+def world(slots, sid, point=None, *, rotation_only=False, relative_to=None):
     point = [0, 0, 0] if point is None else point
-    while sid:
+    while sid and sid != relative_to:
         slot = slots[sid]
         q = values(slot['localRotation'], 'xyzw')
         if abs(dot(q, q) - 1) > 1e-4:

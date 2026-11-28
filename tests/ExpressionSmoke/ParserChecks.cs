@@ -2,6 +2,7 @@ internal static class ParserChecks
 {
     public static void Run(string artifacts)
     {
+        VrmStorageChecks.Run(artifacts);
         CacExpressionChecks.Run(artifacts);
         NormalExpressionPatternChecks.Run(artifacts);
         IndirectFaceEmoChecks.Run(artifacts);

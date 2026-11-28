@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import vrm_reference
 
 
 def module(name):
@@ -39,6 +40,13 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
     if case['status'] != 'passed':
         return dict(result, reason='Conversion/inspection did not pass', conversionError=case.get('error'))
     directory.mkdir()
+    def record(report):
+        target = directory / 'comparison.json'
+        write(target, report)
+        return dict(result, status=report['status'], comparisonPath=str(target), summary=report['summary'],
+                    differenceKinds=dict(collections.Counter(d['kind'] for d in report['differences'])),
+                    unverifiedKinds=dict(collections.Counter(d['kind'] for d in report['unverified'])))
+
     try:
         package = Path(case['outputPackage'])
         source = Path(case['inputPath'])
@@ -60,6 +68,12 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
         result.update(captureStatus='captured', snapshotPath=str(snapshot), packageSha256=case['packageSha256'],
                       convertedSlots=len(slots), boneReferenceStatuses=dict(collections.Counter(r['status'] for r in refs)))
         unity = case.get('unityComparison', {})
+        if unity.get('projection') == 'vrm-humanoid' and unity.get('parserPath'):
+            report = vrm_reference.compare(unity, slots, case['inputSha256'], comparison.unity_compare.validate_snapshot)
+            require(comparison.sha256(source) == case['inputSha256'] and comparison.sha256(package) == case['packageSha256'],
+                    'VRM input or package changed during comparison')
+            result.update(projection=report['projection'], parserStatus=report['parserStatus'])
+            return record(report)
         if unity.get('status') not in ('matched', 'different'):
             return dict(result, reason='No verified same-input Unity/parser pair',
                         unityReason=unity.get('error', unity.get('reason', unity.get('status'))))
@@ -87,11 +101,7 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
             {'unity': expected, 'parser': actual, 'converted': snapshot}, mapping_path, initial_pose)
         verify()
         require(comparison.sha256(package) == case['packageSha256'], 'Package changed during comparison')
-        target = directory / 'comparison.json'
-        write(target, report)
-        result.update(status=report['status'], comparisonPath=str(target), summary=report['summary'],
-                      differenceKinds=dict(collections.Counter(d['kind'] for d in report['differences'])),
-                      unverifiedKinds=dict(collections.Counter(d['kind'] for d in report['unverified'])))
+        return record(report)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         result.update(status='failed', error=str(error))
     return result
@@ -133,7 +143,8 @@ def main():
               'conversionGitHead': batch['gitHead'], 'converterSha256': batch['converterSha256'],
               'dumpSha256': comparison.sha256(dump),
               'comparisonSourceSha256': comparison.sha256(Path(comparison.__file__)),
-              'geometrySourceSha256': comparison.sha256(comparison.geometry.__file__), 'cases': [],
+              'geometrySourceSha256': comparison.sha256(comparison.geometry.__file__),
+              'vrmComparisonSourceSha256': comparison.sha256(vrm_reference.__file__), 'cases': [],
               'limitations': ['Name/path candidates are not provenance; unmapped slots can be required support.',
                               'Skin bone pruning, merged hierarchies and unsupported fields need review.',
                               'World pose, bind poses, visuals and runtime behavior need separate checks.']}
