@@ -114,12 +114,19 @@ def compare_visemes(unity, converted, slots, transforms, paired, excluded):
         return {'status': 'unverified', 'reason': 'Expected one selected avatar descriptor'}
     descriptor, = descriptors
     reason = descriptor.get('reason')
-    if reason and descriptor['mode'] != 4:
+    if reason and descriptor['mode'] not in (3, 4):
         return {'status': 'unverified', 'reason': descriptor['reason']}
     phonemes = ('Silence', 'PP', 'FF', 'TH', 'DD', 'kk', 'CH', 'SS', 'nn', 'RR', 'aa', 'E', 'ih', 'oh', 'ou')
     skins = {s['id']: s for s in unity['sections']['renderers'] if s['type'] == 'UnityEngine.SkinnedMeshRenderer'}
     source_bindings = list(descriptor['bindings'])
     sampled = {b['phoneme'] for b in source_bindings}
+    unavailable = set()
+    if reason and descriptor['mode'] == 3:
+        # Older Unity captures reported "-none-" as unavailable. Only an authored,
+        # uncaptured shape can leave a direct viseme uncertain.
+        names = descriptor.get('declaredShapes')
+        unavailable = {phonemes[i] for i in range(len(phonemes)) if i not in sampled and
+                       (names is None or i < len(names) and names[i] and names[i] != '-none-')}
     declared = []
     if descriptor['mode'] == 4:
         skin = skins.get(descriptor.get('renderer'))
@@ -171,13 +178,18 @@ def compare_visemes(unity, converted, slots, transforms, paired, excluded):
     missing, extra = bindings(expected - actual), bindings(actual - expected)
     incomplete = descriptor['mode'] == 4 and {b['phoneme'] for b in source_bindings} != set(range(len(phonemes)))
     forbidden_silence = actual.keys() & shared_silence.keys()
-    status = ('different' if missing or invalid or forbidden_silence or (extra and not unknown and not incomplete) else
-              'unverified' if unknown or incomplete else 'matched')
+    if descriptor['mode'] == 3:
+        uncertain = unavailable | {phonemes[b['phoneme']] for b in unknown}
+        unexpected = any(b['phoneme'] not in uncertain for b in extra)
+    else:
+        unexpected = extra and not unknown and not incomplete
+    status = ('different' if missing or invalid or forbidden_silence or unexpected else
+              'unverified' if unknown or incomplete or unavailable else 'matched')
     return dict(status=status, mode=descriptor['mode'], expected=expected.total() + len(unknown),
                 sharedSilence=bindings(collections.Counter(shared_silence)),
                 matched=sum((expected & actual).values()), missing=missing, extra=extra, invalidDrivers=invalid,
                 unmapped=unknown, incompleteSampling=descriptor['mode'] == 4 and len(sampled) < len(phonemes),
-                declaredFallbacks=len(declared), samplingReason=reason)
+                declaredFallbacks=len(declared), unavailablePhonemes=sorted(unavailable), samplingReason=reason)
 
 
 def compare_skin_size(source, saved):
@@ -623,7 +635,10 @@ def compare(unity, parser, converted, overrides=None):
             continue
         component = candidates[0]
         row.update(targetComponent=component['id'], convertedBones=component['bones'], status='compared')
-        if empty_reason:
+        sphere_mesh = renderer['type'] == 'UnityEngine.MeshRenderer' and renderer['mesh'] == {
+            'guid': '0000000000000000e000000000000000', 'fileId': '10207'}
+        check_geometry = renderer['type'] == 'UnityEngine.MeshRenderer' or 'emptyMeshRenderers' in unity
+        if empty_reason or (check_geometry and not sphere_mesh):
             drawn = component.get('hasGeometry')
             # Earlier dumps can still prove that a SphereMesh is assigned.
             radius = component.get('sphereRadius')
@@ -631,14 +646,17 @@ def compare(unity, parser, converted, overrides=None):
                 require(type(radius) in (int, float) and math.isfinite(radius) and drawn is not False,
                         'invalid saved sphere geometry')
                 drawn = True
-            status = 'unverified' if drawn is None else 'different' if drawn else 'matched'
-            row.update(geometryStatus=status, reason=empty_reason)
+            expected = False if empty_reason else True if 'emptyMeshRenderers' in unity else None
+            status = 'unverified' if drawn is None or expected is None else 'matched' if drawn == expected else 'different'
+            row.update(geometryStatus=status)
+            if empty_reason:
+                row['reason'] = empty_reason
             if status != 'matched':
-                issues = differences if drawn else unverified
-                issues.append(dict(kind='empty-renderer-geometry', sourceId=renderer['id'],
-                                   targetComponent=component['id'], unityReason=empty_reason, savedHasGeometry=drawn))
-        if renderer['type'] == 'UnityEngine.MeshRenderer' and renderer['mesh'] == {
-                'guid': '0000000000000000e000000000000000', 'fileId': '10207'}:
+                issues = differences if status == 'different' else unverified
+                issues.append(dict(kind='empty-renderer-geometry' if empty_reason else 'renderer-geometry',
+                                   sourceId=renderer['id'], targetComponent=component['id'], unityReason=empty_reason,
+                                   unityHasGeometry=expected, savedHasGeometry=drawn))
+        if sphere_mesh:
             sphere = compare_sphere(sources, renderer['transform'], slots, target, component, reverse)
             row['sphere'] = sphere
             if sphere['status'] != 'matched':

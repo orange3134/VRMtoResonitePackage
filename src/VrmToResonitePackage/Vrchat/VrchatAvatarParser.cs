@@ -296,8 +296,7 @@ public static partial class VrchatAvatarParser
             }
             var resolver = package.ModelFileIds(guid);
             if (!resolver.ImportBlendShapes) avatar.ModelsWithoutBlendShapes.Add(guid);
-            foreach (var (path, unused) in resolver.UnusedWeightBonesByPath)
-                avatar.UnusedWeightBones[new(guid, path)] = unused;
+            avatar.ModelSkinWeights[guid] = resolver.SkinWeights;
             if (resolver.ShapeGeometryNames is { Count: > 0 } geometryNames)
                 avatar.ShapeGeometryNamesByModel.Add(guid, geometryNames);
             foreach ((string rendererName, IReadOnlyList<string> names) in resolver.BlendShapeNames)

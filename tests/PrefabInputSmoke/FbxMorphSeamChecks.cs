@@ -22,6 +22,7 @@ internal static class FbxMorphSeamChecks
         }
         string directory = Path.GetFullPath(Path.Combine(".tmp_verify", "morph-seams", Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(directory);
+        SkinBoneIndexChecks.CheckWeightImport(directory);
         string model = Path.Combine(directory, "import-settings.fbx");
         Write(model, 7400, false, true, false);
         var asset = new UnityAsset { DiskPath = model, LogicalPath = "Assets/import-settings.fbx", MetaPath = model + ".meta" };

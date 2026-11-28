@@ -1,4 +1,6 @@
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Unity;
+using Assimp;
 
 internal static class SkinBoneIndexChecks
 {
@@ -24,43 +26,75 @@ internal static class SkinBoneIndexChecks
         if (copy.BoneTargets[indices[0]].Name != "RenamedShoulder" || copy.BoneTargets[indices[1]].Name != null)
             throw new Exception("Compacted skin must preserve original-index prefab overrides");
         Console.WriteLine("PASS: Compacted/reordered skin tables retain prefab indices, duplicates and explicit overrides");
-        CheckUnusedWeights();
-    }
-
-    private static void CheckUnusedWeights()
-    {
-        var source = new Assimp.Mesh();
-        source.Vertices.AddRange(new Assimp.Vector3D[2]);
-        void Bone(string name, int vertex, float weight)
-        {
-            var bone = new Assimp.Bone { Name = name };
-            bone.VertexWeights.Add(new Assimp.VertexWeight(vertex, weight));
-            source.Bones.Add(bone);
-        }
-        Bone("Main", 0, 1.2f);
-        Bone("Elbow", 0, .001f); // At the threshold before normalization, below it afterwards.
-        Bone("Unused", 0, .0008f);
-        Bone("Only", 1, .0004f); // No larger influence at this vertex.
-        var unused = VrmToResonitePackage.Unity.UnityModelFileIdResolver.FindUnusedWeightBones([source], .001f);
-        if (!unused.SetEquals(["Unused"])) throw new Exception("Threshold must use raw FBX weights");
-        var mesh = new Elements.Assets.MeshX { HasBoneBindings = true };
-        foreach (string name in new[] { "Elbow", "Unused", "Main" }) mesh.AddBone(name);
-        mesh.AddVertex(Elements.Core.float3.Zero);
-        mesh.RawBoneBindings[0] = new Elements.Assets.BoneBinding {
-            boneIndex0 = 2, weight0 = .9985f, boneIndex1 = 0, weight1 = .0008f, boneIndex2 = 1, weight2 = .0007f };
-        if (VrchatSkinRetargeter.RemoveUnusedWeights(mesh, unused) != 1 ||
-            VrchatSkinRetargeter.RemoveUnusedWeights(mesh, unused) != 0)
-            throw new Exception("Unused weight removal must be idempotent");
-        var saved = mesh.RawBoneBindings[0];
-        if (saved.boneIndex1 != 0 || Math.Abs(saved.weight1 - .0008f / .9993f) > 1e-8f ||
-            Math.Abs(saved.TotalWeight - 1) > 1e-6f || saved.weight2 != 0f || saved.weight3 != 0f)
-            throw new Exception("Normalize surviving influences without pruning the normalized elbow weight");
-        Console.WriteLine("PASS: FBX weight threshold precedes normalization and preserves supported bones");
     }
 
     private static void Check(string[] source, string[] imported, int[] expected)
     {
         if (!VrchatSceneSetup.MapSourceBoneIndices(source, imported).SequenceEqual(expected))
             throw new Exception("Incorrect original bone indices after mesh import");
+    }
+
+    internal static void CheckWeightImport(string directory)
+    {
+        var scene = new Scene { RootNode = new Node("Root") };
+        scene.Materials.Add(new Material { Name = "Material" });
+        var body = new Node("Body", scene.RootNode);
+        scene.RootNode.Children.Add(body);
+        body.MeshIndices.Add(0);
+        var mesh = new Mesh("Body", PrimitiveType.Triangle);
+        scene.Meshes.Add(mesh);
+        for (int i = 0; i < 6; i++) mesh.Vertices.Add(new Vector3D(i, i % 3 == 2 ? 1 : 0, 0));
+        mesh.Faces.Add(new Face([0, 1, 2]));
+        mesh.Faces.Add(new Face([3, 4, 5]));
+        float[][] weights = [[.95f, .05f], [.8f, .2f], [.01f, .04f], [1.2f, .1f, .0008f],
+                              [.25f, .20f, .20f, .20f, .15f], [1.2f, .001f, .0008f]];
+        for (int i = 0; i < 5; i++)
+        {
+            string name = ((char)('A' + i)).ToString();
+            scene.RootNode.Children.Add(new Node(name, scene.RootNode));
+            var bone = new Bone { Name = name, OffsetMatrix = Matrix4x4.Identity };
+            for (int v = 0; v < weights.Length; v++)
+                if (i < weights[v].Length) bone.VertexWeights.Add(new VertexWeight(v, weights[v][i]));
+            mesh.Bones.Add(bone);
+        }
+        using var context = new AssimpContext();
+        foreach (string format in new[] { "fbxa", "fbx" })
+        {
+            string path = Path.Combine(directory, $"weights-{format}.fbx");
+            if (!context.ExportFile(scene, path, format)) throw new Exception("FBX weight fixture export failed");
+            byte[] original = File.ReadAllBytes(path);
+            var asset = new UnityAsset { DiskPath = path, LogicalPath = "Assets/Body.fbx", MetaPath = path + ".meta" };
+            foreach (var (custom, limit) in new[] { (false, 1), (true, 4), (true, 1), (true, 8) })
+            {
+                File.WriteAllText(asset.MetaPath, $"ModelImporter:\n  meshes:\n    skinWeightsMode: {(custom ? 1 : 0)}\n    minBoneWeight: 0.1\n    maxBonesPerVertex: {limit}\n");
+                var settings = new UnityModelFileIdResolver(asset).SkinWeights;
+                string prepared = UnityFbxMorphSeams.Prepare(path, skinWeights: settings, importBlendShapes: !custom);
+                var imported = context.ImportFile(prepared, PostProcessSteps.None).Meshes.Single();
+                if (imported.VertexCount != weights.Length) throw new Exception("FBX weight fixture lost vertices");
+                foreach (int v in Enumerable.Range(0, imported.VertexCount))
+                {
+                    int vertex = (int)imported.Vertices[v].X;
+                    var observed = imported.Bones.SelectMany(b => b.VertexWeights.Where(w => w.VertexID == v && w.Weight > 0)
+                        .Select(w => (b.Name, w.Weight))).ToDictionary(p => p.Name, p => p.Weight);
+                    int[] expectedBones = (custom, limit, vertex) switch
+                    {
+                        (true, _, 2) => [1],
+                        (true, 1, _) or (true, _, 0 or 5) => [0],
+                        (_, _, 4) => [0, 1, 2, 3],
+                        _ => [0, 1]
+                    };
+                    float sum = expectedBones.Sum(i => weights[vertex][i]);
+                    // Assimp returns untouched raw weights when no correction was required.
+                    // ModelImporter normalizes them as it builds the MeshX.
+                    float observedSum = observed.Values.Sum();
+                    if (observed.Count != expectedBones.Length || expectedBones.Any(i =>
+                        !observed.TryGetValue(((char)('A' + i)).ToString(), out float w) ||
+                        Math.Abs(w / observedSum - weights[vertex][i] / sum) > 1e-6f))
+                        throw new Exception($"FBX skin mismatch: {format}, custom={custom}, limit={limit}, vertex={vertex}");
+                }
+                if (!original.SequenceEqual(File.ReadAllBytes(path))) throw new Exception("Modified input FBX");
+            }
+        }
+        Console.WriteLine("PASS: FBX weights filtered per control point before normalization in ASCII and binary models");
     }
 }

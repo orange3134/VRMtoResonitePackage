@@ -233,7 +233,7 @@ public static class ResoPonResolvedReference
         {
             for (int i = 0; i < Math.Min(15, record.declaredShapes.Count); i++)
             {
-                if (string.IsNullOrEmpty(record.declaredShapes[i])) continue;
+                if (string.IsNullOrEmpty(record.declaredShapes[i]) || record.declaredShapes[i] == "-none-") continue;
                 if (skin != null && skin.sharedMesh != null && skin.sharedMesh.GetBlendShapeIndex(record.declaredShapes[i]) >= 0)
                     record.bindings.Add(new LipShape { phoneme = i, renderer = ids[skin], shape = record.declaredShapes[i] });
                 else record.reason = "Configured viseme renderer, mesh or shape unavailable";

@@ -193,6 +193,22 @@ class ComparisonTests(unittest.TestCase):
                         for items, status in [('differences', 'different'), ('unverified', 'unverified')]:
                             self.assertEqual(expected == status, any(i['kind'] == 'empty-renderer-geometry' for i in report[items]))
 
+    def test_populated_static_renderer_requires_saved_geometry(self):
+        unity, converted, component = sphere_fixture()
+        unity['sections']['renderers'][0]['mesh'] = {'guid': 'b' * 32, 'fileId': '4300000'}
+        unity['emptyMeshRenderers'] = []
+        for evidence, expected in ((True, 'matched'), (False, 'different'), (None, 'unverified')):
+            with self.subTest(evidence=evidence), mock.patch.dict(component, hasGeometry=evidence):
+                report = comparison.compare(unity, unity, converted, {'r': 'r'})
+                self.assertEqual(expected, report['renderers'][0]['geometryStatus'])
+                self.assertEqual(expected == 'matched', report['status'] == 'matched-covered-fields')
+                self.assertEqual(expected == 'different', any(i['kind'] == 'renderer-geometry' for i in report['differences']))
+        # The older Unity exporter did not distinguish populated and empty mesh assets.
+        del unity['emptyMeshRenderers']
+        component['hasGeometry'] = False
+        report = comparison.compare(unity, unity, converted, {'r': 'r'})
+        self.assertEqual('unverified', report['renderers'][0]['geometryStatus'])
+
     def test_editor_only_subtree_is_required_to_be_absent(self):
         unity, converted = fixtures()
         unity['editorOnlyTransforms'] = ['r/1']
@@ -305,6 +321,28 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual('different', check()['status'])
         del converted['visemeDrivers']
         self.assertEqual('unverified', check()['status'])
+
+    def test_direct_visemes_retain_evidence_when_one_name_is_unavailable(self):
+        unity, converted = fixtures()
+        renderer = unity['sections']['renderers'][0]['id']
+        names = ['-none-'] + [''] * 9 + ['Open']
+        unity['lipSync'] = [dict(mode=3, renderer=renderer, declaredShapes=names,
+                                 bindings=[dict(phoneme=10, renderer=renderer, shape='Open')],
+                                 reason='Configured viseme renderer, mesh or shape unavailable')]
+        converted['visemeDrivers'] = []
+        def check():
+            return comparison.compare(unity, unity, converted)['visemes']
+        self.assertEqual('different', check()['status'])
+        self.assertEqual(['aa'], [entry['phoneme'] for entry in check()['missing']])
+        saved = [dict(phoneme='aa', renderer='r/1:0', index=0, shape='Open')]
+        converted['visemeDrivers'] = [dict(component='r/1:1', enabled=True, analyzer='r/0:2', bindings=saved)]
+        self.assertEqual('matched', check()['status'])  # legacy capture with just the unset sentinel
+        names[1] = 'MissingShape'
+        self.assertEqual('unverified', check()['status'])
+        saved.append(dict(saved[0], phoneme='Silence'))
+        self.assertEqual('different', check()['status'])  # Silence was explicitly unset
+        saved.clear()
+        self.assertEqual('different', check()['status'])
 
     def test_viseme_uses_mapped_renderer_identity_for_same_named_siblings(self):
         unity, converted = fixtures(('Face', 'Face'))

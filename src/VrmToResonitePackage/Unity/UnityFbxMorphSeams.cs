@@ -8,15 +8,17 @@ namespace VrmToResonitePackage.Unity;
 internal static partial class UnityFbxMorphSeams
 {
     public static string Prepare(string path, bool importBlendShapes = true, string outputPath = null,
-        IReadOnlyDictionary<long, string> shapeGeometryNames = null, bool matchUnityPolygons = false)
+        IReadOnlyDictionary<long, string> shapeGeometryNames = null, bool matchUnityPolygons = false,
+        UnitySkinWeights skinWeights = null)
     {
         byte[] bytes = File.ReadAllBytes(path);
         if (bytes.Length < 27 || !bytes.AsSpan().StartsWith("Kaydara FBX Binary"u8))
-            return importBlendShapes ? path : DisconnectAsciiBlendShapes(path, bytes);
-        var document = new Document(bytes, importBlendShapes || matchUnityPolygons);
+            return importBlendShapes && skinWeights == null ? path : PrepareAscii(path, bytes, importBlendShapes, outputPath, skinWeights);
+        var document = new Document(bytes, importBlendShapes || matchUnityPolygons || skinWeights != null);
         var objects = document.Roots.FirstOrDefault(n => n.Name == "Objects")?.Children;
         var connections = document.Roots.FirstOrDefault(n => n.Name == "Connections")?.Children;
         if (objects == null || connections == null) return path;
+        bool weightsChanged = skinWeights != null && FilterBinaryWeights(objects, connections, skinWeights);
         bool topologyChanged = false;
         if (matchUnityPolygons)
             foreach (var mesh in objects.Where(n => IsGeometry(n, "Mesh")))
@@ -32,8 +34,8 @@ internal static partial class UnityFbxMorphSeams
                     deformers.Contains(Convert.ToInt64(n.Values[1])));
             foreach (var mesh in objects.Where(n => IsGeometry(n, "Mesh")))
                 removed += mesh.Children.RemoveAll(n => n.Name == "Shape");
-            if (removed == 0 && !topologyChanged) return path;
-            string filtered = Path.ChangeExtension(path, ".no-morphs.fbx");
+            if (removed == 0 && !topologyChanged && !weightsChanged) return path;
+            string filtered = outputPath ?? Path.ChangeExtension(path, ".no-morphs.fbx");
             document.Save(filtered);
             return filtered;
         }
@@ -101,7 +103,7 @@ internal static partial class UnityFbxMorphSeams
             layer.Children.Add(Node.New("LayerElement", null, Node.New("Type", "LayerElementColor"), Node.New("TypedIndex", channel)));
             protectedMeshes++;
         }
-        if (!topologyChanged && protectedMeshes == 0 && embeddedShapes == 0 && shapeGeometryNames is not { Count: > 0 }) return path;
+        if (!weightsChanged && !topologyChanged && protectedMeshes == 0 && embeddedShapes == 0 && shapeGeometryNames is not { Count: > 0 }) return path;
         string output = outputPath ?? Path.ChangeExtension(path, ".morph-seams.fbx");
         document.Save(output);
         if (protectedMeshes > 0) UniLog.Log($"Protected morph seams in {protectedMeshes} FBX mesh(es): {Path.GetFileName(path)}.");
@@ -162,24 +164,43 @@ internal static partial class UnityFbxMorphSeams
         return count;
     }
 
-    private static string DisconnectAsciiBlendShapes(string path, byte[] bytes)
+    private static string PrepareAscii(string path, byte[] bytes, bool importBlendShapes, string outputPath, UnitySkinWeights settings)
     {
         // Latin-1 keeps character offsets identical to byte offsets, including in UTF-8
-        // names. Edit only the BlendShape -> mesh connections in the temporary file.
+        // names. Preserve all text outside the weight arrays and removed morph connections.
         string text = Encoding.Latin1.GetString(bytes);
         var deformers = new HashSet<long>();
-        var connections = new List<(long Source, int Start, int End)>();
+        var skins = new HashSet<long>();
+        var clusters = new Dictionary<long, SkinCluster>();
+        var connections = new List<(long Source, long Target, int Start, int End)>();
+        var edits = new List<(int Start, int End, string Value)>();
+        SkinCluster cluster = null;
         int depth = 0, cursor = 0;
         bool objects = false, links = false;
         while (cursor < text.Length)
         {
             var token = Next(ref cursor);
             if (token.SequenceEqual("{")) { depth++; continue; }
-            if (token.SequenceEqual("}")) { depth--; continue; }
+            if (token.SequenceEqual("}"))
+            {
+                if (--depth < 2) cluster = null;
+                continue;
+            }
             if (depth == 0 && !token.SequenceEqual(":"))
             {
                 objects = token.SequenceEqual("Objects");
                 links = token.SequenceEqual("Connections");
+            }
+            if (depth == 2 && cluster != null)
+            {
+                if (token.SequenceEqual("Indexes"))
+                    cluster.Indices = ReadArray<int>(ref cursor, out _, out _);
+                else if (token.SequenceEqual("Weights"))
+                {
+                    cluster.Weights = ReadArray<double>(ref cursor, out int first, out int last);
+                    cluster.Write = values => edits.Add((first, last,
+                        string.Join(",", values.Select(w => w.ToString("R", CultureInfo.InvariantCulture)))));
+                }
             }
             if (depth != 1) continue;
             int start = cursor - token.Length, end = cursor;
@@ -188,31 +209,66 @@ internal static partial class UnityFbxMorphSeams
                 var id = Next(ref end);
                 if (!Next(ref end).SequenceEqual(",")) continue;
                 Next(ref end); // Object name.
-                if (Next(ref end).SequenceEqual(",") && Next(ref end).SequenceEqual("\"BlendShape\"") &&
-                    long.TryParse(id, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long deformerId))
-                    deformers.Add(deformerId);
+                if (!Next(ref end).SequenceEqual(",") ||
+                    !long.TryParse(id, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long deformerId)) continue;
+                var kind = Next(ref end);
+                if (!importBlendShapes && kind.SequenceEqual("\"BlendShape\"")) deformers.Add(deformerId);
+                if (settings != null && kind.SequenceEqual("\"Skin\"")) skins.Add(deformerId);
+                if (settings != null && kind.SequenceEqual("\"Cluster\"")) clusters.Add(deformerId, cluster = new());
             }
             if (links && token.SequenceEqual("C") && Next(ref end).SequenceEqual(":") &&
                 Next(ref end).SequenceEqual("\"OO\"") && Next(ref end).SequenceEqual(","))
             {
                 var source = Next(ref end);
                 if (!Next(ref end).SequenceEqual(",")) continue;
-                Next(ref end); // Destination object ID.
-                if (long.TryParse(source, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long sourceId))
-                    connections.Add((sourceId, start, end));
+                var target = Next(ref end);
+                if (long.TryParse(source, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long sourceId) &&
+                    long.TryParse(target, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long targetId))
+                    connections.Add((sourceId, targetId, start, end));
             }
         }
-        bool changed = false;
+        if (settings != null) FilterSkinWeights(settings, clusters, skins, connections.Select(c => (c.Source, c.Target)));
         foreach (var connection in connections)
             if (deformers.Contains(connection.Source))
-            {
-                bytes.AsSpan(connection.Start, connection.End - connection.Start).Fill((byte)' ');
-                changed = true;
-            }
-        if (!changed) return path;
-        string output = Path.ChangeExtension(path, ".no-morphs.fbx");
-        File.WriteAllBytes(output, bytes);
+                edits.Add((connection.Start, connection.End, ""));
+        if (edits.Count == 0) return path;
+        string output = outputPath ?? Path.ChangeExtension(path, importBlendShapes ? ".skin-weights.fbx" : ".no-morphs.fbx");
+        using var writer = new StreamWriter(output, false, Encoding.Latin1);
+        int copied = 0;
+        foreach (var edit in edits.OrderBy(e => e.Start))
+        {
+            writer.Write(text.AsSpan(copied, edit.Start - copied));
+            writer.Write(edit.Value);
+            copied = edit.End;
+        }
+        writer.Write(text.AsSpan(copied));
         return output;
+
+        T[] ReadArray<T>(ref int pos, out int first, out int last) where T : ISpanParsable<T>
+        {
+            if (!Next(ref pos).SequenceEqual(":")) throw new InvalidDataException("Expected FBX skin array.");
+            var token = Next(ref pos);
+            bool bracketed = token.StartsWith("*");
+            if (bracketed)
+            {
+                if (!Next(ref pos).SequenceEqual("{") || !Next(ref pos).SequenceEqual("a") || !Next(ref pos).SequenceEqual(":"))
+                    throw new InvalidDataException("Expected FBX skin array data.");
+                token = Next(ref pos);
+            }
+            first = last = pos - token.Length;
+            var values = new List<T>();
+            while (T.TryParse(token, CultureInfo.InvariantCulture, out var value))
+            {
+                values.Add(value);
+                last = pos;
+                token = Next(ref pos);
+                if (!token.SequenceEqual(",")) break;
+                token = Next(ref pos);
+            }
+            if (bracketed && !token.SequenceEqual("}")) throw new InvalidDataException("Invalid FBX skin array.");
+            if (!bracketed) pos = last;
+            return values.ToArray();
+        }
 
         ReadOnlySpan<char> Next(ref int i)
         {

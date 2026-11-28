@@ -404,7 +404,7 @@ internal static class Converter
             // control points where morph deltas differ, before handing it the temporary FBX.
             string PrepareModel(string path, string guid) => Unity.UnityFbxMorphSeams.Prepare(path,
                 !avatar.ModelsWithoutBlendShapes.Contains(guid), shapeGeometryNames: avatar.ShapeGeometryNamesByModel.GetValueOrDefault(guid),
-                matchUnityPolygons: true);
+                matchUnityPolygons: true, skinWeights: avatar.ModelSkinWeights.GetValueOrDefault(guid, Unity.UnitySkinWeights.Standard));
             fbxPath = PrepareModel(fbxPath, avatar.FbxGuid);
             for (int i = 0; i < additionalFbxPaths.Count; i++)
             {

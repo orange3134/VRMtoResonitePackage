@@ -74,15 +74,6 @@ internal static class VrchatSceneSetup
         var staticScaleCorrections = new Dictionary<Slot, float>();
         var replacedRenderers = new HashSet<MeshRenderer>();
         var skins = new VrchatSkinRetargeter();
-        void QueueUnusedWeights(Slot source, Slot destination, string guid)
-        {
-            if (importedPaths.TryGetValue(source, out string path) &&
-                avatar.UnusedWeightBones.TryGetValue(new(guid, path), out var unused))
-                foreach (var renderer in destination.GetComponents<SkinnedMeshRenderer>())
-                    skins.ExcludeUnusedBones(renderer, unused);
-        }
-        foreach (var (slot, guid) in importedSources)
-            if (!slot.IsDestroyed) QueueUnusedWeights(slot, slot, guid);
         foreach (VrchatMeshCopy copy in avatar.MeshCopies)
         {
             var matchesBySource = importedSources.Where(entry => !entry.Key.IsDestroyed && entry.Value == copy.FbxGuid &&
@@ -139,7 +130,6 @@ internal static class VrchatSceneSetup
                 foreach (var material in materials) meshRenderer.Materials.Add().Target = material;
             }
             meshRenderer.Enabled = copy.Enabled;
-            if (!copy.HasGeneratedTemplate) QueueUnusedWeights(source, duplicate, copy.FbxGuid);
             foreach (Slot slot in EnumerateSlots(duplicate)) sources[slot] = copy.FbxGuid;
             UniLog.Log($"Prefab mesh copy: {copy.Name} <- {copy.SourceName} (fbx={copy.FbxGuid})");
         }
