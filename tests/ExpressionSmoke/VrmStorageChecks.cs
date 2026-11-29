@@ -38,9 +38,29 @@ internal static class VrmStorageChecks
             root["accessors"].AsArray().Add(root["accessors"][2].DeepClone());
             targets["NORMAL"] = 4;
             root["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = 2;
+            root["bufferViews"].AsArray().Add(JsonNode.Parse("""{"buffer":0,"byteOffset":32,"byteLength":32}"""));
+            root["accessors"].AsArray().Add(JsonNode.Parse("""{"bufferView":6,"componentType":5126,"type":"VEC4","count":2}"""));
+            root["meshes"][0]["primitives"][0]["attributes"]["COLOR_1"] = 5;
+            if (vrm1)
+                root["accessors"][0]["sparse"] = JsonNode.Parse(
+                    """{"count":1,"indices":{"bufferView":2,"componentType":5121},"values":{"bufferView":0}}""");
             var (result, data, baked, mirrored) = Preprocess(input, root, binary);
-            if (baked == vrm1 || mirrored != vrm1 || BitConverter.ToSingle(data, 48) != -0.75f)
+            var matrices = result["skins"].AsArray().Select(s => result["accessors"][s["inverseBindMatrices"].GetValue<int>()]);
+            if (baked == vrm1 || mirrored != vrm1 || matrices.Any(m => Read(m, component: 12) != -0.75f))
                 throw new Exception("Shared inverse bind matrix was not mirrored exactly once");
+            if (vrm1 && matrices.Any(m => Read(m["sparse"]["values"], component: 12) != -0.75f))
+                throw new Exception("Sparse inverse bind matrices must use the same reflection as the base");
+            var colors = result["meshes"][0]["primitives"][0]["attributes"]["COLOR_1"];
+            if (Read(result["accessors"][colors.GetValue<int>()], element: 1, width: 16) != 0.75f)
+                throw new Exception("Mirroring a skin matrix changed a vertex color sharing its storage");
+            if (!vrm1)
+            {
+                root["buffers"].AsArray().Add(JsonNode.Parse("""{"byteLength":64,"uri":"external.bin"}"""));
+                root["bufferViews"][0]["buffer"] = 1;
+                var external = Preprocess(Path.Combine(artifacts, "external-matrices.vrm"), root, binary);
+                if (external.Baked || external.Root["nodes"][0]["translation"][0].GetValue<float>() != -1)
+                    throw new Exception("A VRM0 bake must leave the skeleton intact when its matrices are external");
+            }
             if (vrm1)
             {
                 var primitive = result["meshes"][0]["primitives"][0];

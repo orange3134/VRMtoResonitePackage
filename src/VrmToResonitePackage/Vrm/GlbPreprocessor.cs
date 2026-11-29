@@ -96,7 +96,7 @@ internal static class GlbPreprocessor
             // Y180 (origin-centered) into the glTF makes the imported model face +Z with a
             // zero CenteredRoot rotation. Combined with the importer's X mirror and UniVRM's
             // ReverseZ export this collapses to identity, so engine space becomes Unity space.
-            baked = BakeVrm0Y180(root, data, binOffset, binLength);
+            baked = BakeVrm0Y180(root, data, binOffset, binLength, appendedBin);
             changed |= baked;
             // A proper-handed VRM1 (Blender add-on: anatomical left at -X, no UniVRM ReverseX)
             // ends up mirror-flipped by the importer's X mirror; VRIK then spins it 180° so the
@@ -514,14 +514,14 @@ internal static class GlbPreprocessor
     /// vertex world coordinates exactly R·(original world coordinate). Vertex, normal and morph
     /// data need no change. Returns true when the bake was applied.
     /// </summary>
-    private static bool BakeVrm0Y180(JsonNode root, byte[] data, int binOffset, int binLength)
+    private static bool BakeVrm0Y180(JsonNode root, byte[] data, int binOffset, int binLength, MemoryStream appended)
     {
         if (root["extensions"] is not JsonObject extensions || extensions["VRM"] == null)
         {
             return false; // Not VRM0 — bake is VRM0-specific.
         }
 
-        if (!CanBakeVrm0(root, out string reason))
+        if (!CanBakeVrm0(root, binOffset >= 0, out string reason))
         {
             UniLog.Warning($"VRM0の向き正規化をスキップしました（{reason}）。");
             return false;
@@ -542,8 +542,8 @@ internal static class GlbPreprocessor
 
         // 2) Left-multiply each skin's inverseBindMatrices by R. glTF mat4 is column-major,
         //    so R = diag(-1,1,-1) negates rows 0 and 2 = column-major indices 0,4,8,12 and
-        //    2,6,10,14. Edit the float群 in place in the binary chunk.
-        MirrorInverseBindMatrices(root, data, binOffset, [0, 2, 4, 6, 8, 10, 12, 14]);
+        //    2,6,10,14. Vertex attributes stay in their original coordinate space.
+        TransformAccessors(root, data, binOffset, binLength, appended, mirrorVertices: false);
 
         UniLog.Log("VRM0の向きを+Zに正規化しました（CenteredRoot回転0）。");
         return true;
@@ -553,7 +553,7 @@ internal static class GlbPreprocessor
     /// Verifies the strict preconditions under which the Y180 bake's "rotation-free hierarchy"
     /// math holds. Sets <paramref name="reason"/> to a Japanese explanation when it does not.
     /// </summary>
-    private static bool CanBakeVrm0(JsonNode root, out string reason)
+    private static bool CanBakeVrm0(JsonNode root, bool hasEmbeddedBuffer, out string reason)
     {
         // Animations would be baked against the old orientation.
         if (root["animations"] is JsonArray animations && animations.Count > 0)
@@ -596,8 +596,7 @@ internal static class GlbPreprocessor
             }
         }
 
-        // Every skin's IBM accessor must be a plain float MAT4 (no sparse) so the in-place
-        // binary edit applies cleanly.
+        // Limit the optional VRM0 bake to skins with an explicit, tightly packed float MAT4.
         JsonArray accessors = root["accessors"] as JsonArray;
         if (root["skins"] is JsonArray skins)
         {
@@ -625,11 +624,14 @@ internal static class GlbPreprocessor
                     reason = "inverseBindMatricesがfloat MAT4(非sparse)でないため";
                     return false;
                 }
-                // A byteStride other than the tight 64-byte mat4 size would break the in-place
-                // packing assumption (the spec allows interleaving, though MAT4 IBMs never do).
                 int bufferViewIndex = accessor["bufferView"]?.GetValue<int>() ?? -1;
                 JsonObject bufferView = bufferViewIndex >= 0
                     ? (root["bufferViews"] as JsonArray)?[bufferViewIndex] as JsonObject : null;
+                if (!hasEmbeddedBuffer || bufferView?["buffer"]?.GetValue<int>() != 0)
+                {
+                    reason = "inverseBindMatricesが埋め込みバッファに無いため";
+                    return false;
+                }
                 int byteStride = bufferView?["byteStride"]?.GetValue<int>() ?? 0;
                 if (byteStride != 0 && byteStride != 64)
                 {
@@ -711,11 +713,9 @@ internal static class GlbPreprocessor
         //    flips triangle winding; reversing the indices keeps the glTF a valid, normals-consistent
         //    CCW mesh so Resonite imports it the same way it does a UniVRM file (not inside out).
         //    (The VRM0 Y180 bake is a proper rotation and so deliberately leaves winding alone.)
-        MirrorVertexAttributes(root, data, binOffset, binLength, appended);
+        // Conjugate inverse bind matrices by the same reflection: IBM' = P·IBM·P.
+        TransformAccessors(root, data, binOffset, binLength, appended, mirrorVertices: true);
         GlbTriangleWinding.Reverse(root, data.AsSpan(binOffset, binLength), appended);
-
-        // 3) Conjugate every skin's inverse bind matrices: IBM' = P·IBM·P.
-        MirrorInverseBindMatrices(root, data, binOffset, XConjugationIndices);
 
         UniLog.Log("VRM1の手系をX鏡映でUniVRM規約に正規化しました（前後反転を解消）。");
         return true;
@@ -811,18 +811,33 @@ internal static class GlbPreprocessor
             : floatQ.Identity;
     }
 
-    private static void MirrorVertexAttributes(JsonNode root, byte[] data, int binOffset, int binLength, MemoryStream appended)
+    private static void TransformAccessors(JsonNode root, byte[] data, int binOffset, int binLength,
+        MemoryStream appended, bool mirrorVertices)
     {
-        if (root["meshes"] is not JsonArray meshes || root["accessors"] is not JsonArray accessors) return;
+        if (root["accessors"] is not JsonArray accessors) return;
         var views = (root["bufferViews"] ??= new JsonArray()).AsArray();
         var mirrored = new Dictionary<int, int>();
         var streams = new Dictionary<(int Start, int Stride, int Count, int Width), int>();
-        foreach (var primitives in meshes.Select(mesh => mesh?["primitives"]).OfType<JsonArray>())
-        foreach (var primitive in primitives.OfType<JsonObject>())
+        if (root["skins"] is JsonArray skins)
         {
-            MirrorAttributes(primitive["attributes"] as JsonObject);
-            if (primitive["targets"] is JsonArray targets)
-                foreach (var target in targets.OfType<JsonObject>()) MirrorAttributes(target);
+            int[] matrixComponents = mirrorVertices ? XConjugationIndices : [0, 2, 4, 6, 8, 10, 12, 14];
+            foreach (var skin in skins.OfType<JsonObject>())
+            {
+                if (skin["inverseBindMatrices"] is not JsonValue reference) continue;
+                int index = reference.GetValue<int>();
+                if ((uint)index < accessors.Count && accessors[index]?["type"]?.GetValue<string>() == "MAT4")
+                    skin["inverseBindMatrices"] = Transform(index, 64, matrixComponents);
+            }
+        }
+        if (mirrorVertices && root["meshes"] is JsonArray meshes)
+        {
+            foreach (var primitives in meshes.Select(mesh => mesh?["primitives"]).OfType<JsonArray>())
+            foreach (var primitive in primitives.OfType<JsonObject>())
+            {
+                MirrorAttributes(primitive["attributes"] as JsonObject);
+                if (primitive["targets"] is JsonArray targets)
+                    foreach (var target in targets.OfType<JsonObject>()) MirrorAttributes(target);
+            }
         }
 
         void MirrorAttributes(JsonObject attributes)
@@ -832,48 +847,50 @@ internal static class GlbPreprocessor
             {
                 if (attributes[semantic] is not JsonValue reference) continue;
                 int index = reference.GetValue<int>();
-                if (!mirrored.TryGetValue(index, out int replacement))
+                switch (accessors[index]["type"]?.GetValue<string>())
                 {
-                    var source = accessors[index];
-                    if (source["componentType"]?.GetValue<int>() != 5126) continue;
-                    int width = source["type"]?.GetValue<string>() switch { "VEC3" => 12, "VEC4" => 16, _ => 0 };
-                    if (width == 0) continue;
-                    // A color or another unreflected attribute may use this very accessor.
-                    var accessor = source.DeepClone();
-                    CopyValues(accessor, accessor["count"].GetValue<int>(), width, sparse: false);
-                    if (accessor["sparse"] is JsonObject sparse)
-                        CopyValues(sparse["values"], sparse["count"].GetValue<int>(), width, sparse: true);
-                    if (accessor["min"] is JsonArray min && accessor["max"] is JsonArray max)
-                    {
-                        MirrorBounds(0);
-                        if (width == 16) MirrorBounds(3);
-                        void MirrorBounds(int axis)
-                        {
-                            float lower = min[axis].GetValue<float>();
-                            min[axis] = -max[axis].GetValue<float>();
-                            max[axis] = -lower;
-                        }
-                    }
-                    else
-                    {
-                        // Optional one-sided bounds cannot describe the reflected extrema.
-                        accessor.AsObject().Remove("min");
-                        accessor.AsObject().Remove("max");
-                    }
-                    replacement = accessors.Count;
-                    accessors.Add(accessor);
-                    mirrored.Add(index, replacement);
+                    case "VEC3": attributes[semantic] = Transform(index, 12, [0]); break;
+                    case "VEC4": attributes[semantic] = Transform(index, 16, [0, 3]); break;
                 }
-                attributes[semantic] = replacement;
             }
         }
 
-        void CopyValues(JsonNode storage, int count, int width, bool sparse)
+        int Transform(int index, int width, ReadOnlySpan<int> components)
+        {
+            if (mirrored.TryGetValue(index, out int replacement)) return replacement;
+            var source = accessors[index];
+            if (source["componentType"]?.GetValue<int>() != 5126) return index;
+            // Other accessors can use any subset of these bytes as colors, UVs or weights.
+            var accessor = source.DeepClone();
+            CopyValues(accessor, accessor["count"].GetValue<int>(), width, components, sparse: false);
+            if (accessor["sparse"] is JsonObject sparse)
+                CopyValues(sparse["values"], sparse["count"].GetValue<int>(), width, components, sparse: true);
+            if (accessor["min"] is JsonArray min && accessor["max"] is JsonArray max)
+            {
+                foreach (int axis in components)
+                {
+                    float lower = min[axis].GetValue<float>();
+                    min[axis] = -max[axis].GetValue<float>();
+                    max[axis] = -lower;
+                }
+            }
+            else
+            {
+                accessor.AsObject().Remove("min");
+                accessor.AsObject().Remove("max");
+            }
+            replacement = accessors.Count;
+            accessors.Add(accessor);
+            mirrored.Add(index, replacement);
+            return replacement;
+        }
+
+        void CopyValues(JsonNode storage, int count, int width, ReadOnlySpan<int> components, bool sparse)
         {
             if (storage["bufferView"] == null) return; // Implicit zero base.
             var view = views[storage["bufferView"].GetValue<int>()];
             if (view["buffer"].GetValue<int>() != 0)
-                throw new InvalidDataException("VRM vertex attributes must be in the embedded GLB buffer.");
+                throw new InvalidDataException("VRM accessor data must be in the embedded GLB buffer.");
             int viewStart = view["byteOffset"]?.GetValue<int>() ?? 0;
             int offset = storage["byteOffset"]?.GetValue<int>() ?? 0;
             int stride = sparse ? width : view["byteStride"]?.GetValue<int>() ?? width;
@@ -891,8 +908,8 @@ internal static class GlbPreprocessor
                 for (int i = 0; i < count; i++)
                 {
                     if (stride != width) source.Slice(i * stride, width).CopyTo(destination[(i * width)..]);
-                    NegateFloatAt(buffer, start + i * width);
-                    if (width == 16) NegateFloatAt(buffer, start + i * width + 12);
+                    foreach (int component in components)
+                        NegateFloatAt(buffer, start + i * width + component * sizeof(float));
                 }
                 appended.Position = appended.Length;
                 streams.Add(key, start);
@@ -900,27 +917,6 @@ internal static class GlbPreprocessor
             storage["bufferView"] = views.Count;
             storage.AsObject().Remove("byteOffset");
             views.Add(new JsonObject { ["buffer"] = 0, ["byteOffset"] = checked(binLength + start), ["byteLength"] = length });
-        }
-    }
-
-    private static IEnumerable<int> StoredElementOffsets(JsonNode root, JsonObject accessor, int binOffset, int components)
-    {
-        if (binOffset < 0 || root["bufferViews"] is not JsonArray views) yield break;
-        int size = components * sizeof(float);
-        foreach (int offset in Offsets(accessor, accessor, packed: false)) yield return offset;
-        // Sparse replacements are tightly packed. The base can be implicit zeroes.
-        if (accessor["sparse"] is JsonObject sparse && sparse["values"] is JsonObject values)
-            foreach (int offset in Offsets(values, sparse, packed: true)) yield return offset;
-
-        IEnumerable<int> Offsets(JsonObject storage, JsonObject layout, bool packed)
-        {
-            if (storage["bufferView"] is not JsonValue reference) yield break;
-            int index = reference.GetValue<int>();
-            if (index < 0 || index >= views.Count || views[index] is not JsonObject view) yield break;
-            int start = binOffset + (view["byteOffset"]?.GetValue<int>() ?? 0) + (storage["byteOffset"]?.GetValue<int>() ?? 0);
-            int stride = packed ? size : view["byteStride"]?.GetValue<int>() ?? size;
-            int count = layout["count"]?.GetValue<int>() ?? 0;
-            for (int i = 0; i < count; i++) yield return start + i * stride;
         }
     }
 
@@ -934,25 +930,6 @@ internal static class GlbPreprocessor
     // Column-major mat4 indices negated by the X reflection conjugation P·M·P (P = diag(-1,1,1)):
     // the elements where exactly one of {row, col} is 0.
     private static readonly int[] XConjugationIndices = { 1, 2, 3, 4, 8, 12 };
-
-    private static void MirrorInverseBindMatrices(JsonNode root, byte[] data, int binOffset, int[] components)
-    {
-        if (root["skins"] is not JsonArray skins || root["accessors"] is not JsonArray accessors) return;
-        var mirrored = new HashSet<int>();
-        foreach (var skin in skins.OfType<JsonObject>())
-        {
-            if (skin["inverseBindMatrices"] is not JsonValue reference) continue;
-            int index = reference.GetValue<int>();
-            if (index < 0 || index >= accessors.Count || accessors[index] is not JsonObject accessor ||
-                accessor["componentType"]?.GetValue<int>() != 5126 || accessor["type"]?.GetValue<string>() != "MAT4") continue;
-            foreach (int offset in StoredElementOffsets(root, accessor, binOffset, 16))
-            {
-                // Skins can share the accessor, or distinct accessors can share its bytes.
-                if (!mirrored.Add(offset)) continue;
-                foreach (int component in components) NegateFloatAt(data, offset + component * sizeof(float));
-            }
-        }
-    }
 
     /// <summary>Conjugates a column-major mat4 stored as a JSON number array by P (M' = P·M·P).</summary>
     private static void NegateMatrixConjugationX(JsonArray matrix)
