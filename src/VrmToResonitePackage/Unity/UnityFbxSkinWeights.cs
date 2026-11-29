@@ -41,25 +41,21 @@ internal static partial class UnityFbxMorphSeams
         public Action<double[]> Write;
     }
 
-    private static bool FilterBinaryWeights(List<Node> objects, List<Node> connections, UnitySkinWeights settings)
+    private static bool FilterBinaryWeights(FbxBinaryDocument document, UnitySkinWeights settings)
     {
         var clusters = new Dictionary<long, SkinCluster>();
         var skins = new HashSet<long>();
-        foreach (var node in objects.Where(n => n.Name == "Deformer"))
+        foreach (var node in document.Objects.Where(n => n.Name == "Deformer"))
         {
-            if (node.Values is not [long or int, _, string kind, ..]) continue;
-            long id = Convert.ToInt64(node.Values[0]);
+            if (node.Values is not [long id, _, string kind, ..]) continue;
             if (kind == "Skin") skins.Add(id);
             if (kind != "Cluster") continue;
             var field = node.Children.FirstOrDefault(c => c.Name == "Weights");
             if (field == null) continue; // An unused palette entry may have no weights.
-            bool singlePrecision = field.Properties.FirstOrDefault() == (byte)'f';
-            var weights = singlePrecision
-                ? MemoryMarshal.Cast<byte, float>(ReadArrayBytes(field)).ToArray().Select(w => (double)w).ToArray()
-                : Array<double>(node, "Weights");
+            bool singlePrecision = !field.Properties.IsEmpty && field.Properties.Span[0] == (byte)'f';
             clusters.Add(id, new SkinCluster
             {
-                Indices = Array<int>(node, "Indexes"), Weights = weights,
+                Indices = Array<int>(node, "Indexes"), Weights = Array<double>(node, "Weights"),
                 Write = values =>
                 {
                     if (singlePrecision) StoreArray(field, MemoryMarshal.AsBytes(values.Select(w => (float)w).ToArray().AsSpan()));
@@ -67,9 +63,7 @@ internal static partial class UnityFbxMorphSeams
                 }
             });
         }
-        var links = connections.Where(n => n.Name == "C" && n.Values is ["OO", long or int, long or int, ..])
-            .Select(n => (Convert.ToInt64(n.Values[1]), Convert.ToInt64(n.Values[2])));
-        return FilterSkinWeights(settings, clusters, skins, links);
+        return FilterSkinWeights(settings, clusters, skins, document.ObjectLinks);
     }
 
     // FBX cluster indices address control points, before material splits, vertex welding

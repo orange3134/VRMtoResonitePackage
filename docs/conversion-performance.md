@@ -110,15 +110,15 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 
 ### FBXの数値配列を必要な箇所だけ展開する
 
-既定ウェイトを取得する `UnityFbxBlendShapeDefaults.Reader` は、`FullWeights` の先頭プロパティの
+既定ウェイトとインポート用FBXは `FbxBinaryDocument` で読み取る。メタデータ解析では `FullWeights` の
 `f` / `d` 配列を復元し、その末尾を最終フレームのウェイトとして使う。配列が空なら既定値は100。
-頂点・法線などの配列はプロパティ範囲内に収まることを確認し、格納長で読み飛ばす。
+頂点・法線はノード内のプロパティ範囲だけを記録し、配列を展開しない。
 
-数値配列そのものが必要な例は、モーフ補正の `UnityFbxMorphSeams.ReadProperty` が読む
+数値配列そのものが必要な例は、モーフ補正で頂点差分やインデックスを比較するために読む
 `double[]` / `int[]`。Windows x64では、.NET 11の `ZLibDecoder.Decompress` に
 圧縮範囲と `MemoryMarshal.AsBytes(result.AsSpan())` を渡して最終配列に直接展開する。
 要素数と型幅の積を検査し、伸長の完了・消費した入力長・出力長を確認する。
-この経路は保存時に元のプロパティバイト列も使う。圧縮・非圧縮の両方で
+未編集のプロパティは入力バッファ上の範囲をそのまま保存し、書き換える配列だけに新しい格納領域を割り当てる。圧縮・非圧縮の両方で
 インデックスと頂点差分を照合し、空配列と切り詰めた入力も確認する。
 工程全体の効果は `fbx-fileids:<asset>` とモーフ補正を実行する入力で個別に測る。
 [FBX既定値](../src/VrmToResonitePackage/Unity/UnityFbxBlendShapeDefaults.cs)・[FBXモーフ補正](../src/VrmToResonitePackage/Unity/UnityFbxMorphSeams.cs)

@@ -28,6 +28,7 @@ internal static class FbxMorphSeamChecks
         var asset = new UnityAsset { DiskPath = model, LogicalPath = "Assets/import-settings.fbx", MetaPath = model + ".meta" };
         CheckEmbeddedShapes(directory, model);
         CheckChannelNames(directory);
+        CheckMixedIds(directory);
         foreach (bool enabled in new[] { true, false })
         {
             File.WriteAllText(asset.MetaPath, $"ModelImporter:\n  meshes:\n    importBlendShapes: {(enabled ? 1 : 0)}\n");
@@ -118,6 +119,22 @@ internal static class FbxMorphSeamChecks
             Write(noSeam, version, existingColor, seam: false, duplicateTextures);
             Require(UnityFbxMorphSeams.Prepare(noSeam) == noSeam, "matching morph deltas need no protection");
         }
+    }
+
+    private static void CheckMixedIds(string directory)
+    {
+        string mixedIds = Path.Combine(directory, "mixed-ids.fbx");
+        Write(mixedIds, 7400, false, true, false, mixedIds: true);
+        Require(UnityFbxBlendShapeDefaults.Read(mixedIds).Single().Weight == 25,
+            "FBX scene links resolve across mixed integer ID widths");
+        byte[] originalBytes = File.ReadAllBytes(mixedIds);
+        string roundTrip = Path.Combine(directory, "mixed-ids-roundtrip.fbx");
+        new FbxBinaryDocument(originalBytes, FbxBinaryDocument.ReadMode.Metadata).Save(roundTrip);
+        Require(originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(roundTrip)),
+            "Reading metadata preserves the encoded ID widths and mesh arrays on save");
+        string preparedMixedIds = UnityFbxMorphSeams.Prepare(mixedIds);
+        Require(preparedMixedIds != mixedIds && UnityFbxBlendShapeDefaults.Read(preparedMixedIds).Single().Weight == 25,
+            "FBX morph preparation preserves mixed-width scene links");
     }
 
     private static void CheckEmbeddedShapes(string directory, string modern)
@@ -219,7 +236,7 @@ internal static class FbxMorphSeamChecks
     }
 
     private static void Write(string path, int version, bool color, bool seam, bool duplicateTextures, bool embedded = false,
-        bool collidingNames = false, bool polygons = false, bool singlePrecision = false)
+        bool collidingNames = false, bool polygons = false, bool singlePrecision = false, bool mixedIds = false)
     {
         // Two overlapping triangles have identical base attributes. Only control point 0
         // moves; point 3 must stay still, despite occupying the same base position.
@@ -317,6 +334,8 @@ internal static class FbxMorphSeamChecks
                 switch (value)
                 {
                     case int i: writer.Write((byte)'I'); writer.Write(i); break;
+                    case long l when mixedIds && (node.Name == "C" || l == 50):
+                        writer.Write((byte)'I'); writer.Write(checked((int)l)); break;
                     case long l: writer.Write((byte)'L'); writer.Write(l); break;
                     case double d when singlePrecision: writer.Write((byte)'F'); writer.Write((float)d); break;
                     case double d: writer.Write((byte)'D'); writer.Write(d); break;

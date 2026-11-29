@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using Node = VrmToResonitePackage.Unity.FbxBinaryDocument.Node;
 
 namespace VrmToResonitePackage.Unity;
 
@@ -67,12 +68,12 @@ internal static partial class UnityFbxMorphSeams
         return true;
     }
 
-    private static int ArrayCount(Node n) => BinaryPrimitives.ReadInt32LittleEndian(n.Properties.AsSpan(1));
+    private static int ArrayCount(Node n) => BinaryPrimitives.ReadInt32LittleEndian(n.Properties.Span[1..]);
 
     private static Node[] MappedArrays(Node layer, string reference)
     {
         var fields = layer.Children.Where(n => n.PropertyCount == 1 && n.Properties.Length >= 13 &&
-            (char)n.Properties[0] is 'd' or 'f' or 'i' or 'l' or 'b' or 'c');
+            (char)n.Properties.Span[0] is 'd' or 'f' or 'i' or 'l' or 'b' or 'c');
         return reference switch
         {
             "Direct" => fields.ToArray(),
@@ -82,20 +83,21 @@ internal static partial class UnityFbxMorphSeams
         };
     }
 
-    private static int ElementSize(Node field) => (char)field.Properties[0] switch { 'd' or 'l' => 8, 'f' or 'i' => 4, _ => 1 };
+    private static int ElementSize(Node field) => (char)field.Properties.Span[0] switch { 'd' or 'l' => 8, 'f' or 'i' => 4, _ => 1 };
 
-    private static byte[] ReadArrayBytes(Node field) => FbxNumericArray.Decode<byte>(field.Properties.AsSpan(13),
-        checked(ArrayCount(field) * ElementSize(field)), BinaryPrimitives.ReadInt32LittleEndian(field.Properties.AsSpan(5)));
+    private static byte[] ReadArrayBytes(Node field) => FbxNumericArray.Decode<byte>(field.Properties.Span[13..],
+        checked(ArrayCount(field) * ElementSize(field)), BinaryPrimitives.ReadInt32LittleEndian(field.Properties.Span[5..]));
 
     private static void StoreArray(Node node, ReadOnlySpan<byte> data)
     {
         using var output = new MemoryStream();
-        output.Write(node.Properties, 0, 13);
+        output.Write(node.Properties.Span[..13]);
         using (var compressed = new ZLibStream(output, CompressionLevel.Fastest, leaveOpen: true))
             compressed.Write(data);
-        node.Properties = output.ToArray();
-        BinaryPrimitives.WriteInt32LittleEndian(node.Properties.AsSpan(1), data.Length / ElementSize(node));
-        BinaryPrimitives.WriteInt32LittleEndian(node.Properties.AsSpan(5), 1);
-        BinaryPrimitives.WriteInt32LittleEndian(node.Properties.AsSpan(9), node.Properties.Length - 13);
+        byte[] encoded = output.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(encoded.AsSpan(1), data.Length / ElementSize(node));
+        BinaryPrimitives.WriteInt32LittleEndian(encoded.AsSpan(5), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(encoded.AsSpan(9), encoded.Length - 13);
+        node.Properties = encoded;
     }
 }

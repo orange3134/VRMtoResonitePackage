@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Node = VrmToResonitePackage.Unity.FbxBinaryDocument.Node;
 
 namespace VrmToResonitePackage.Unity;
 
@@ -118,7 +119,7 @@ internal static partial class UnityFbxMorphSeams
                 {
                     if (edgeIndices?.Length != ArrayCount(field) || Property("ReferenceInformationType") != "Direct" ||
                         field.Name is not ("Smoothing" or "EdgeCrease") ||
-                        (field.Name == "Smoothing" && (char)field.Properties[0] is not ('i' or 'l' or 'b' or 'c'))) return false;
+                        (field.Name == "Smoothing" && (char)field.Properties.Span[0] is not ('i' or 'l' or 'b' or 'c'))) return false;
                     edgeLayers.Add(field);
                 }
                 else

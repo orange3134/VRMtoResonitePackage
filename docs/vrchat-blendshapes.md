@@ -14,6 +14,11 @@ Rengyo v1.9 同梱の `rengyo_v1.3` はこの形式のFBX 7.1を使う。Unity E
 `Body` が135個、素体の `sotal` が4個で、素体の初期ウェイトは順に 0、100、0、100。
 保存後の名前・順序・初期値に加え、Descriptorの15音素と、FXの顔カーブが実際のRendererを駆動することを確認する。
 
+既定ウェイト、スキンの骨順、モデルのローカル変換、インポート前のモーフ補正は、いずれも
+ルートの `Objects` 直下にあるオブジェクトと `Connections` 直下の `OO` 接続を使う。
+補助セクション内の同名レコードはこの索引に加えない。32ビット・64ビットの整数IDは同じ数値として照合し、
+スキンのクラスタ順は接続の記録順を保持する。
+
 `UnityFbxMorphSeams` のID索引は、Shape → BlendShapeChannel → BlendShape → Meshを辿るための
 `Geometry` と `Deformer` に限定する。NagmaのFBXには同じIDの`Texture`が複数記録されており、
 全Objectsを一意なIDで辞書化するとインポート前に失敗する。テクスチャを含む無関係なノードは
