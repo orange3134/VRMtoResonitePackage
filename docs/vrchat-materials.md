@@ -21,6 +21,9 @@ Ekuの `Hair_Front` はUnityでも1サブメッシュに2材質（髪とfake sha
 material variantは `m_Parent` chainをbaseから継承し、子の差分を上書きする。
 FBX `externalObjects` がない場合は、埋め込みmaterial名と `.mat` filename、diffuse texture basenameから
 一意な対応を推定する。prefab rendererの明示overrideが最優先である。
+Prefab側で `m_Materials` 配列を持つRendererは、空配列を含めて保存時のスロット数をその配列に合わせる。
+FBXインスタンスの部分上書きでは未指定の材質を継承し、`{fileID: 0}` は指定スロットを空にする。
+`m_Materials.Array.size` で縮めた後に派生Prefabが再び配列を広げても、削除した材質は復活しない。
 
 ### 半透明材質のAlpha / Cutout選択
 

@@ -2342,12 +2342,12 @@ public static partial class VrchatAvatarParser
                 }
                 if (materials?.Seq != null)
                 {
-                    renderer.MaterialGuids.Clear();
-                    foreach (YamlNode material in materials.Seq)
+                    if (!smr.Stripped && (smr.Root["m_CorrespondingSourceObject"]?.FileID ?? 0) == 0)
+                        renderer.ResizeMaterialSlots(materials.Seq.Count);
+                    for (int index = 0; index < materials.Seq.Count; index++)
                     {
-                        string guid = material?.Guid;
-                        renderer.MaterialGuids.Add(guid);
-                        if (!string.IsNullOrEmpty(guid))
+                        renderer.SetMaterialSlot(index, materials.Seq[index]);
+                        if (!string.IsNullOrEmpty(renderer.MaterialGuids[index]))
                         {
                             materialAssignments++;
                         }
@@ -2471,12 +2471,14 @@ public static partial class VrchatAvatarParser
                 var materialMatch = propertyPath != null ? MaterialSlotPath.Match(propertyPath) : null;
                 bool isBlendShape = blendShapeMatch?.Success == true;
                 bool isMaterial = materialMatch?.Success == true;
-                if (!isBlendShape && !isMaterial)
+                bool resizeMaterials = propertyPath == "m_Materials.Array.size";
+                if (!isBlendShape && !isMaterial && !resizeMaterials)
                 {
                     continue;
                 }
                 System.Text.RegularExpressions.Match match = isBlendShape ? blendShapeMatch : materialMatch;
-                if (!int.TryParse(match.Groups[1].Value, out int index))
+                int index = 0;
+                if (!resizeMaterials && !int.TryParse(match.Groups[1].Value, out index))
                 {
                     continue;
                 }
@@ -2508,13 +2510,13 @@ public static partial class VrchatAvatarParser
                     };
                     renderers.Add(rendererKey, renderer);
                 }
-                if (isMaterial)
+                if (resizeMaterials)
                 {
-                    while (renderer.MaterialGuids.Count <= index)
-                    {
-                        renderer.MaterialGuids.Add(null);
-                    }
-                    renderer.MaterialGuids[index] = modification["objectReference"]?.Guid;
+                    renderer.ResizeMaterialSlots(modification["value"]?.AsInt(-1) ?? -1);
+                }
+                else if (isMaterial)
+                {
+                    renderer.SetMaterialSlot(index, modification["objectReference"]);
                     if (!string.IsNullOrEmpty(renderer.MaterialGuids[index]))
                     {
                         materialAssignments++;

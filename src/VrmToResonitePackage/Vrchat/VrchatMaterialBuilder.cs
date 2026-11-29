@@ -124,11 +124,18 @@ internal static partial class VrchatMaterialBuilder
                 continue;
             }
             assignedRendererSlots.Add(renderer.Slot);
+            if (rm.HasMaterialSlotCount)
+            {
+                while (renderer.Materials.Count > rm.MaterialGuids.Count)
+                    renderer.Materials.RemoveAt(renderer.Materials.Count - 1);
+                while (renderer.Materials.Count < rm.MaterialGuids.Count) renderer.Materials.Add();
+            }
             for (int i = 0; i < rm.MaterialGuids.Count; i++)
             {
                 string guid = rm.MaterialGuids[i];
-                if (guid == null || !materialCache.TryGetValue(
-                        guid, out IAssetProvider<FrooxEngine.Material> material))
+                IAssetProvider<FrooxEngine.Material> material = null;
+                if (!rm.ClearedMaterialSlots.Contains(i) &&
+                    (guid == null || !materialCache.TryGetValue(guid, out material)))
                 {
                     continue;
                 }

@@ -22,7 +22,30 @@ internal static class TransparentMaterialChecks
         Directory.CreateDirectory(Path.Combine(folder, "Assets"));
         Directory.CreateDirectory(Path.Combine(folder, "ProjectSettings"));
         string prefab = Path.Combine(folder, "Assets/Test.prefab");
-        File.WriteAllText(prefab, "%YAML 1.1\n");
+        const string modelGuid = "acf00000000000000000000000000001";
+        File.WriteAllText(prefab, $$"""
+            --- !u!1 &1
+            GameObject:
+              m_Name: Surface
+            --- !u!4 &2
+            Transform:
+              m_GameObject: {fileID: 1}
+              m_Father: {fileID: 0}
+            --- !u!114 &3
+            MonoBehaviour:
+              m_GameObject: {fileID: 1}
+              m_Script: {fileID: 11500000, guid: 67cc4cb7839cd3741b63733d5adf0442}
+            --- !u!137 &4
+            SkinnedMeshRenderer:
+              m_GameObject: {fileID: 1}
+              m_Mesh: {fileID: 4300000, guid: {{modelGuid}}}
+              m_Materials:
+              - {fileID: 0}
+              - {fileID: 2100000, guid: {{GuidFor(4)}}}
+            """);
+        string model = Path.Combine(folder, "Assets/Body.fbx");
+        File.WriteAllBytes(model, []);
+        File.WriteAllText(model + ".meta", $"guid: {modelGuid}\nModelImporter:\n  internalIDToNameTable:\n  - first:\n      43: 4300000\n    second: Body\n");
         File.WriteAllText(prefab + ".meta", "guid: ffffffffffffffffffffffffffffffff\n");
         Material(1, "Duplicate", 10, 3005);
         Material(2, "Duplicate", 10, 3010);
@@ -39,7 +62,7 @@ internal static class TransparentMaterialChecks
                          .Where(path => !path.EndsWith(".meta", StringComparison.Ordinal)))
             {
                 string meta = File.ReadAllText(asset + ".meta");
-                string guid = meta.Trim()[6..];
+                string guid = meta.Split('\n')[0][6..].Trim();
                 Write(guid + "/asset", File.ReadAllBytes(asset));
                 Write(guid + "/asset.meta", Encoding.UTF8.GetBytes(meta));
                 Write(guid + "/pathname", Encoding.UTF8.GetBytes("Assets/" + Path.GetFileName(asset)));
@@ -79,6 +102,15 @@ internal static class TransparentMaterialChecks
                 "Alpha choices distinguish namesakes, inherit variant modes and exclude unused/non-Alpha materials: " + Path.GetExtension(input));
 
             Slot root = parent.AddSlot("Transparent regression " + Path.GetExtension(input));
+            var parsedAvatar = VrchatAvatarParser.Parse(package);
+            var copy = parsedAvatar.MeshCopies.Single();
+            var copied = root.AddSlot("Material copy").AttachComponent<SkinnedMeshRenderer>();
+            var placeholder = root.AddSlot("Imported material").AttachComponent<UnlitMaterial>();
+            for (int i = 0; i < 3; i++) copied.Materials.Add(placeholder);
+            await VrchatMaterialBuilder.Apply(root, root.AddSlot("Copy assets"), parsedAvatar, package,
+                new Dictionary<Slot, string> { [copied.Slot] = copy.FbxGuid },
+                new Dictionary<string, Slot> { [copy.Transform.GameObjectKey] = copied.Slot });
+            CheckCopy(copied);
             var baseline = await Build(root.AddSlot("Default"), null);
             Check(baseline[0].BlendMode.Value == BlendMode.Alpha && baseline[0].ZWrite.Value == ZWrite.Off &&
                   baseline[0].RenderQueue.Value == 3005 && baseline[2].BlendMode.Value == BlendMode.Alpha,
@@ -103,6 +135,7 @@ internal static class TransparentMaterialChecks
             Slot restored = parent.AddSlot("Restored transparent modes");
             await PackageImporter.ImportPackage(output, restored);
             await default(ToWorld);
+            CheckCopy(restored.GetComponentsInChildren<SkinnedMeshRenderer>().Single(r => r.Slot.Name == "Material copy"));
             var renderer = restored.GetComponentsInChildren<MeshRenderer>()
                 .Single(r => r.Slot.Parent.Name == "Selected");
             AssertSelection(renderer.Materials.Select(m => (XiexeToonMaterial)m).ToArray());
@@ -133,6 +166,10 @@ internal static class TransparentMaterialChecks
     }
 
     private static string GuidFor(int id) => id.ToString("x32");
+
+    private static void CheckCopy(SkinnedMeshRenderer copy) =>
+        Check(copy.Materials.Count == 2 && copy.Materials[0] == null && copy.Materials[1] is XiexeToonMaterial,
+            "authored material slots keep explicit null and remove trailing FBX materials");
 
     private static void AssertSelection(XiexeToonMaterial[] materials)
     {

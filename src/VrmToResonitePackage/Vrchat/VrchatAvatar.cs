@@ -359,6 +359,38 @@ public sealed class VrchatRendererMaterials
     public string FbxGuid { get; set; }
     public string RendererGameObjectName { get; set; }
     public List<string> MaterialGuids { get; } = new();
+    internal bool HasMaterialSlotCount { get; private set; }
+    internal HashSet<int> ClearedMaterialSlots { get; } = new();
+
+    internal void ResizeMaterialSlots(int count)
+    {
+        if (count < 0 || count > UnityPropertyOverrides.MaxArrayLength)
+            throw new InvalidDataException($"Invalid prefab material slot count: {count}");
+        if (count < MaterialGuids.Count)
+        {
+            MaterialGuids.RemoveRange(count, MaterialGuids.Count - count);
+            ClearedMaterialSlots.RemoveWhere(i => i >= count);
+        }
+        while (MaterialGuids.Count < count)
+        {
+            // If a variant already truncated the base array, regrowth must not revive those materials.
+            if (HasMaterialSlotCount) ClearedMaterialSlots.Add(MaterialGuids.Count);
+            MaterialGuids.Add(null);
+        }
+        HasMaterialSlotCount = true;
+    }
+
+    internal void SetMaterialSlot(int index, YamlNode reference)
+    {
+        if ((uint)index >= UnityPropertyOverrides.MaxArrayLength)
+            throw new InvalidDataException($"Invalid prefab material slot index: {index}");
+        if (HasMaterialSlotCount && index >= MaterialGuids.Count) ResizeMaterialSlots(index + 1);
+        while (MaterialGuids.Count <= index) MaterialGuids.Add(null);
+        bool cleared = reference?.FileID == 0 || (reference?.FileID == null && string.IsNullOrEmpty(reference?.Guid));
+        MaterialGuids[index] = cleared ? null : reference.Guid;
+        if (cleared) ClearedMaterialSlots.Add(index);
+        else ClearedMaterialSlots.Remove(index);
+    }
 
     /// <summary>A standalone prefab renderer owns its weight array, including its implicit zero tail.</summary>
     public bool HasAuthoredWeightArray { get; set; }

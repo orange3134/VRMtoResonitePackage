@@ -5,7 +5,7 @@ namespace VrmToResonitePackage.Unity;
 /// <summary>Applies Unity serialized property paths without depending on a component type.</summary>
 internal static class UnityPropertyOverrides
 {
-    private const int MaxArrayLength = 1_000_000;
+    internal const int MaxArrayLength = 1_000_000;
 
     public static YamlNode Clone(YamlNode node) => node == null ? null : new YamlNode
     {

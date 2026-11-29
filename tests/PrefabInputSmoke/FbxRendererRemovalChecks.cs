@@ -25,6 +25,26 @@ internal static class FbxRendererRemovalChecks
             return avatar;
         }
 
+        long rendererId = Id("MeshRenderer", ownerPath);
+        string MaterialChange(string path, string value, string reference = "{fileID: 0}") =>
+            $"    - target: {{fileID: {rendererId}, guid: {modelGuid}}}\n      propertyPath: m_Materials.Array.{path}\n      value: {value}\n      objectReference: {reference}\n";
+        string sparse = asset("Assets/FbxRemovalOuter.prefab", outerGuid,
+            Instance(200, modelGuid, "    m_Modifications:\n" + MaterialChange("data[1]", "")));
+        var slots = Read(sparse).RendererMaterials.Single();
+        if (slots.HasMaterialSlotCount || slots.MaterialGuids.Count != 2 || !slots.ClearedMaterialSlots.SetEquals([1]))
+            throw new Exception("A sparse null material override must preserve inherited slots and size.");
+
+        asset("Assets/FbxRemovalWrapper.prefab", wrapperGuid,
+            Instance(100, modelGuid, "    m_Modifications:\n" + MaterialChange("size", "1")));
+        string regrown = asset("Assets/FbxRemovalOuter.prefab", outerGuid,
+            Instance(200, wrapperGuid, "    m_Modifications:\n" + MaterialChange("size", "4") +
+                MaterialChange("data[2]", "", "{fileID: 2100000, guid: replacement}")));
+        slots = Read(regrown).RendererMaterials.Single();
+        if (!slots.HasMaterialSlotCount || !slots.MaterialGuids.SequenceEqual(new string[] { null, null, "replacement", null }) ||
+            !slots.ClearedMaterialSlots.SetEquals([1, 3]))
+            throw new Exception("Regrowing a variant material array must preserve the prefix and clear newly added slots.");
+        Console.WriteLine("PASS: FBX material overrides preserve inherited slots through sparse clears and nested array resizing");
+
         foreach (var (type, classId) in new[] { ("MeshRenderer", 23), ("SkinnedMeshRenderer", 137), ("MeshFilter", 33) })
         foreach (string alias in new[] { "direct", "omitted", "explicit" })
         {
