@@ -213,22 +213,22 @@ internal static class Converter
         // The preprocessor also fixes morph target naming quirks of older exporters.
         string workDirectory = Path.Combine(Path.GetTempPath(), "ResoPon", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDirectory);
-        string glbPath = Path.Combine(workDirectory, SanitizeFileName(Path.GetFileNameWithoutExtension(vrmPath)) + ".glb");
-        // Records whether the VRM0 orientation was baked to +Z (or a proper-handed VRM1 was
-        // X-mirrored) so collider offset conversion can pick the matching coordinate transform.
-        string markerPrefix = "ResoPon-node-" + Path.GetFileName(workDirectory) + "-";
-        var nodeMarkers = vrm.MeshToNodes.Values.SelectMany(nodes => nodes)
-            .Concat(vrm.HumanBones.Values).Append(vrm.FirstPersonBoneIndex).Concat(vrm.SkinImportAliases.Keys)
-            .Concat(vrm.SpringChains.SelectMany(chain => chain.RootNodes.Concat(chain.JointNodes)))
-            .Concat(vrm.SpringColliders.Select(collider => collider.NodeIndex))
-            .Where(node => node >= 0 && node < vrm.NodeNames.Count).Distinct()
-            .ToDictionary(node => node, node => markerPrefix + node);
-        vrm.OrientationBaked = GlbPreprocessor.CreateImportableGlb(vrmPath, glbPath, out bool mirroredX,
-            nodeMarkers, vrm.SkinImportAliases);
-        vrm.OrientationMirroredX = mirroredX;
-
         try
         {
+            string glbPath = Path.Combine(workDirectory, SanitizeFileName(Path.GetFileNameWithoutExtension(vrmPath)) + ".glb");
+            // Records whether the VRM0 orientation was baked to +Z (or a proper-handed VRM1 was
+            // X-mirrored) so collider offset conversion can pick the matching coordinate transform.
+            string markerPrefix = "ResoPon-node-" + Path.GetFileName(workDirectory) + "-";
+            var nodeMarkers = vrm.MeshToNodes.Values.SelectMany(nodes => nodes)
+                .Concat(vrm.HumanBones.Values).Append(vrm.FirstPersonBoneIndex).Concat(vrm.SkinImportAliases.Keys)
+                .Concat(vrm.SpringChains.SelectMany(chain => chain.RootNodes.Concat(chain.JointNodes)))
+                .Concat(vrm.SpringColliders.Select(collider => collider.NodeIndex))
+                .Where(node => node >= 0 && node < vrm.NodeNames.Count).Distinct()
+                .ToDictionary(node => node, node => markerPrefix + node);
+            vrm.OrientationBaked = GlbPreprocessor.CreateImportableGlb(vrmPath, glbPath, out bool mirroredX,
+                nodeMarkers, vrm.SkinImportAliases);
+            vrm.OrientationMirroredX = mirroredX;
+
             await world.Coroutines.StartTask(async () =>
             {
                 await default(ToWorld);
@@ -400,20 +400,20 @@ internal static class Converter
         // extension, so copy it to a real .fbx path.
         string workDirectory = Path.Combine(Path.GetTempPath(), "ResoPon", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDirectory);
-        string fbxPath = Path.Combine(workDirectory, SanitizeFileName(displayName) + ".fbx");
-        File.Copy(avatar.FbxPath, fbxPath, overwrite: true);
-        var additionalFbxPaths = new List<(string Path, Vrchat.VrchatFbxAsset Asset)>();
-        for (int i = 0; i < avatar.AdditionalFbxs.Count; i++)
-        {
-            Vrchat.VrchatFbxAsset additional = avatar.AdditionalFbxs[i];
-            string path = Path.Combine(workDirectory,
-                $"{SanitizeFileName(displayName)}_additional_{i + 1}.fbx");
-            File.Copy(additional.Path, path, overwrite: true);
-            additionalFbxPaths.Add((path, additional));
-        }
-
         try
         {
+            string fbxPath = Path.Combine(workDirectory, SanitizeFileName(displayName) + ".fbx");
+            File.Copy(avatar.FbxPath, fbxPath, overwrite: true);
+            var additionalFbxPaths = new List<(string Path, Vrchat.VrchatFbxAsset Asset)>();
+            for (int i = 0; i < avatar.AdditionalFbxs.Count; i++)
+            {
+                Vrchat.VrchatFbxAsset additional = avatar.AdditionalFbxs[i];
+                string path = Path.Combine(workDirectory,
+                    $"{SanitizeFileName(displayName)}_additional_{i + 1}.fbx");
+                File.Copy(additional.Path, path, overwrite: true);
+                additionalFbxPaths.Add((path, additional));
+            }
+
             // ModelImporter always welds vertices using base attributes. Retain distinct
             // control points where morph deltas differ, before handing it the temporary FBX.
             string PrepareModel(string path, string guid) => Unity.UnityFbxMorphSeams.Prepare(path,

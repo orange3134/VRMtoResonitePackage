@@ -24,8 +24,9 @@ GUIとCLIの上下・前方オフセットはメートル単位。目を基準�
 
 ### ブレンドシェイプ名と属性
 
-- 旧UniVRMで `targetNames` がprimitive側にしかない場合はmesh側へ昇格・補完する。
-  名前の省略・空文字には元の添字から `morph_0` などの名前を付け、重複名には順に `_` を足す。
+- モーフ名は添字ごとにmesh側の `targetNames` を優先し、欠けている名前はprimitive順で最初に見つかる
+  同じ添字の名前で補う。どこにも名前がない場合は `morph_0` など元の添字から名前を付け、
+  重複名には順に `_` を足す。
   パーサー、インポート用GLB、表情の参照解決でこの名前表を共有する。
   例えば先頭のモーフが空でも、復元後の添字1は引き続き `morph_1` を指す。
 - 同一mesh内のprimitive間でモーフNORMAL/TANGENTの有無が一致しない場合は、先頭primitiveを基準に
@@ -37,7 +38,7 @@ GUIとCLIの上下・前方オフセットはメートル単位。目を基準�
 
 `GlbPreprocessor.AddMorphVertexGuardChannel` はモーフを持つprimitiveへ頂点ごとに一意な追加TEXCOORDを
 付与し、結合を防ぐ。値は頂点index、型はVEC2 floatで、BINチャンクと `buffer[0].byteLength` を更新する。
-診断には `--assimp-dump` の `movedVerts` を使う。
+診断には `--assimp-dump` の `movedVerts` を使う。VRM診断用に生成した一時GLBは前処理の失敗時も削除する。
 
 ## 座標系
 

@@ -6,6 +6,7 @@ internal static class VrmStorageChecks
 {
     public static void Run(string artifacts)
     {
+        CheckPartialMorphNames(artifacts);
         foreach (bool vrm1 in new[] { false, true })
         {
             var root = JsonNode.Parse("""
@@ -69,6 +70,26 @@ internal static class VrmStorageChecks
 
             void Put(int offset, float value) => BitConverter.TryWriteBytes(binary.AsSpan(offset), value);
         }
+    }
+
+    private static void CheckPartialMorphNames(string artifacts)
+    {
+        var root = JsonNode.Parse("""
+            {"asset":{"version":"2.0"},"extensions":{"VRM":{}},"buffers":[{"byteLength":36}],
+             "bufferViews":[{"buffer":0,"byteLength":36}],
+             "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3}],
+             "meshes":[{"extras":{"targetNames":["Blink",""]},"primitives":[
+               {"attributes":{"POSITION":0},"targets":[{"POSITION":0},{"POSITION":0},{"POSITION":0}],
+                "extras":{"targetNames":["Ignored","Smile"]}},
+               {"attributes":{"POSITION":0},"targets":[{"POSITION":0},{"POSITION":0},{"POSITION":0}],
+                "extras":{"targetNames":["Other","Later","Frown"]}}]}]}
+            """);
+        string input = Path.Combine(artifacts, "partial-morph-names.vrm");
+        var output = Preprocess(input, root, new byte[36]).Root;
+        string[] expected = ["Blink", "Smile", "Frown"];
+        if (!VrmParser.Parse(input).MeshTargetNames.Single().SequenceEqual(expected) ||
+            !output["meshes"][0]["extras"]["targetNames"].AsArray().Select(n => n.GetValue<string>()).SequenceEqual(expected))
+            throw new Exception("Missing mesh morph names must retain the names authored on individual primitives");
     }
 
     internal static (JsonNode Root, byte[] Binary, bool Baked, bool Mirrored) Preprocess(string input, JsonNode root, byte[] binary)

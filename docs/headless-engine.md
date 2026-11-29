@@ -72,6 +72,9 @@ Windowsの同じ `0xe0434352` 表示はテストの未処理例外でも発生�
 
 ## パッケージ出力
 
+変換用のGLBとFBXは入力ごとに一時ディレクトリへ準備する。VRMの前処理や追加FBXのコピーの途中で
+失敗した場合も後片付けの対象に含める。`--keep-working-files` 指定時はディレクトリを保持し、ログにパスを出す。
+
 現在の出力経路は次の順序である。
 
 1. `Slot.SaveObject(DependencyHandling.CollectAssets)`

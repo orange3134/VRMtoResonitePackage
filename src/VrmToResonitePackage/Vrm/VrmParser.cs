@@ -266,16 +266,26 @@ public static class VrmParser
     {
         static JsonArray Names(JsonNode node) => (node?["extras"] as JsonObject)?["targetNames"] as JsonArray;
         var primitives = mesh["primitives"] as JsonArray;
-        var authored = Names(mesh) ?? primitives?.Select(Names).FirstOrDefault(names => names != null);
+        var meshNames = Names(mesh);
         // The importer merges primitives. GLB preprocessing trims their targets to the common count.
         int count = primitives is { Count: > 0 }
             ? primitives.Min(p => (p?["targets"] as JsonArray)?.Count ?? 0)
-            : authored?.Count ?? 0;
+            : meshNames?.Count ?? 0;
+        var authored = new string[count];
+        void FillMissing(JsonArray table)
+        {
+            if (table == null) return;
+            for (int i = 0; i < Math.Min(table.Count, count); i++)
+                if (string.IsNullOrEmpty(authored[i])) authored[i] = table[i]?.GetValue<string>();
+        }
+        FillMissing(meshNames);
+        if (primitives != null)
+            foreach (var primitive in primitives) FillMissing(Names(primitive));
         var names = new List<string>(count);
         var used = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < count; i++)
         {
-            string name = i < (authored?.Count ?? 0) ? authored[i]?.GetValue<string>() : null;
+            string name = authored[i];
             if (string.IsNullOrEmpty(name)) name = $"morph_{i}";
             while (!used.Add(name)) name += "_";
             names.Add(name);
