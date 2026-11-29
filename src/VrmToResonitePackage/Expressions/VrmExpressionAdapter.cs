@@ -13,8 +13,8 @@ internal static class VrmExpressionAdapter
         var presets = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var expression in vrm.Expressions)
         {
-            if (expression.Preset is "aa" or "ih" or "ou" or "ee" or "oh" or "blink" or "blinkLeft" or "blinkRight"
-                or "lookUp" or "lookDown" or "lookLeft" or "lookRight") continue;
+            if (!expression.IsCustom && expression.Preset is ("aa" or "ih" or "ou" or "ee" or "oh" or "blink"
+                or "blinkLeft" or "blinkRight" or "lookUp" or "lookDown" or "lookLeft" or "lookRight")) continue;
             // VRM0 has no surprised preset; exporters store it as a named custom expression.
             // Share the compatibility preset between menu icons and gesture mapping.
             string preset = !expression.IsCustom ? expression.Preset :

@@ -45,32 +45,46 @@ internal sealed class LocalDbMaintenance(string managedDataRoot)
 
     private void CleanupOrphans()
     {
-        foreach (string directory in Directory.GetDirectories(_root, "Data-*"))
-        {
-            TryDeleteDirectory(directory);
-        }
         // The shared data directory used by older versions is no longer needed.
         string legacy = Path.Combine(_root, "Data");
-        if (Directory.Exists(legacy))
+        if (Directory.Exists(legacy)) TryDeleteDirectory(legacy);
+        foreach (string directory in Directory.GetDirectories(_root, "Data-*"))
         {
-            PreserveRunIdentity(legacy);
-            TryDeleteDirectory(legacy);
+            // Earlier releases used just the first eight hex digits of the run GUID.
+            string suffix = Path.GetFileName(directory)["Data-".Length..];
+            if (suffix.Length is 8 or 32 && suffix.All(char.IsAsciiHexDigit))
+                TryDeleteDirectory(directory);
         }
     }
 
-    public void PreserveRunIdentity(string directory)
+    public bool PreserveRunIdentity(string directory)
     {
         try
         {
             string keyFile = Path.Combine(directory, "LocalKey.bin");
-            if (File.Exists(keyFile) && !File.Exists(SharedLocalKeyFile))
+            if (File.Exists(SharedLocalKeyFile)) return true;
+            // Publish only a complete key. Concurrent first runs keep the first published identity.
+            string temporary = Path.Combine(directory, $"LocalKey-{Guid.NewGuid():N}.tmp");
+            try
             {
-                File.Copy(keyFile, SharedLocalKeyFile);
+                File.Copy(keyFile, temporary);
+                try { File.Move(temporary, SharedLocalKeyFile); }
+                catch (IOException) when (File.Exists(SharedLocalKeyFile)) { }
             }
+            catch (FileNotFoundException) when (!File.Exists(keyFile))
+            {
+                // The engine can exit before generating a key.
+            }
+            finally
+            {
+                File.Delete(temporary);
+            }
+            return true;
         }
         catch (Exception ex)
         {
             UniLog.Warning("LocalKeyの保存に失敗しました: " + ex.Message);
+            return false;
         }
     }
 
@@ -84,11 +98,13 @@ internal sealed class LocalDbMaintenance(string managedDataRoot)
         {
             // Never operate outside the managed root.
             string fullPath = Path.GetFullPath(directory);
-            if (!string.Equals(Path.GetDirectoryName(fullPath), _root, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(Path.GetDirectoryName(fullPath), _root, StringComparison.OrdinalIgnoreCase) ||
+                (File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
             {
                 return;
             }
             using var runLock = OpenRunLock(fullPath, FileMode.OpenOrCreate);
+            if (!PreserveRunIdentity(fullPath)) return;
             string instanceLock = Path.Combine(fullPath, "Instance.lock");
             if (File.Exists(instanceLock))
             {

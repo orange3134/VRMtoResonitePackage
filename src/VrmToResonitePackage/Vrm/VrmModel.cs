@@ -97,6 +97,9 @@ public sealed class VrmModel
 
     public List<VrmExpression> Expressions { get; } = new();
 
+    internal VrmExpression FindPreset(string preset) => Expressions.FirstOrDefault(
+        expression => !expression.IsCustom && string.Equals(expression.Preset, preset, StringComparison.OrdinalIgnoreCase));
+
     public List<VrmSpringChain> SpringChains { get; } = new();
 
     public List<VrmSpringCollider> SpringColliders { get; } = new();

@@ -77,10 +77,25 @@ internal static class ConversionResultChecks
 
     internal static void CheckConcurrentStartup(string root)
     {
-        var db = new LocalDbMaintenance(Path.Combine(root, "ResoPon"));
+        string managed = Path.Combine(root, "ResoPon");
+        var db = new LocalDbMaintenance(managed);
+        string backupFile = Path.Combine(managed, "Data-backup", "saved.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(backupFile));
+        File.WriteAllText(backupFile, "user backup");
+        string interrupted;
+        using (db.CreateRunDataDirectory(out interrupted))
+            File.WriteAllText(Path.Combine(interrupted, "LocalKey.bin"), "test identity");
+        using (File.Open(Path.Combine(interrupted, "LocalKey.bin"), FileMode.Open, FileAccess.Read, FileShare.None))
+        using (db.CreateRunDataDirectory(out _))
+            if (!Directory.Exists(interrupted) || File.Exists(Path.Combine(managed, "LocalKey.bin")))
+                throw new Exception("A locked orphan identity must be retained for the next cleanup");
+        string oldRun = Path.Combine(managed, "Data-aef013bc");
+        Directory.CreateDirectory(oldRun);
         using var first = db.CreateRunDataDirectory(out string starting);
         string key = Path.Combine(starting, "LocalKey.bin");
-        File.WriteAllText(key, "test identity");
+        if (!File.Exists(key) || File.ReadAllText(key) != "test identity" || !File.Exists(backupFile) ||
+            Directory.Exists(interrupted) || Directory.Exists(oldRun))
+            throw new Exception("Cleanup must recover the identity after interruption and preserve Data-backup");
         string second;
         using (db.CreateRunDataDirectory(out second))
         {

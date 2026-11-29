@@ -32,6 +32,10 @@ internal static class VrmExpressionChecks
         {
             string name = $"VRM{version}-{(sparse ? "missing" : "full")}";
             var vrm = Fixture(Path.Combine(artifacts, name + ".vrm"), version, sparse);
+            Check(vrm.FindPreset("blinkLeft") == null && vrm.FindPreset("blink") is { IsCustom: false },
+                "only the declared blink preset supplies tracking");
+            Check(sparse ? vrm.FindPreset("sad") == null : vrm.FindPreset("sad") is { IsCustom: false },
+                "a custom expression cannot shadow or replace the standard preset");
             var avatar = parent.AddSlot(name);
             Slot restored = null;
             try
@@ -120,7 +124,8 @@ internal static class VrmExpressionChecks
         var api = root.FindChild("API");
         Check(table.Children.Count == 64 && table.FindChild("L7R7") != null && table.FindChild("L8R8") == null,
             "VRM exports exactly 0..7 on each hand");
-        Check(clips.Children.Count == (version == 0 ? sparse ? 4 : 6 : sparse ? 5 : 7), "only resolved emotional/custom clips, without neutral or tracking presets");
+        Check(clips.Children.Any(c => c.Name == "blinkLeft"), "a custom tracking namesake remains selectable after export");
+        Check(clips.Children.Count == (version == 0 ? sparse ? 5 : 7 : sparse ? 6 : 8), "only resolved emotional/custom clips, without neutral or tracking presets");
         var customSurprised = clips.Children.SingleOrDefault(c => c.Name == "Surprised");
         if (customSurprised != null)
         {
@@ -205,6 +210,7 @@ internal static class VrmExpressionChecks
         }
         // Put a custom namesake before standard groups to catch name-based assignment.
         Add("sad", "unknown", 7, 0.9f, isCustom: true);
+        Add("blinkLeft", "unknown", 7, 0.65f, isCustom: true);
         if (version != 0 || !sparse) Add("Surprised", "unknown", 5, 0.7f, isCustom: true);
         string[] v0 = { "neutral", "joy", "angry", "sorrow", "fun", "unknown" };
         for (int i = 5; i >= 0; i--)
@@ -279,6 +285,8 @@ internal static class VrmExpressionChecks
             Check(face.Mesh.Asset.Data.BlendShapes.Select(s => s.Name).SequenceEqual(new[] { "morph_0", "morph_1", "morph_2" }),
                 "restored unnamed morphs retain source order");
             var resolver = new BlendshapeResolver(root, vrm);
+            Check(resolver.Resolve(new VrmExpressionBind { MeshIndex = 1, MorphIndex = 0 }) == null,
+                "an uninstantiated mesh must not drive its namesake shape on another mesh");
             Check(resolver.Resolve(vowel) == face.GetBlendShape("morph_0"), "vowel drives the restored first channel");
             Check(resolver.Resolve(vrm.Expressions.Single(e => e.Preset == "happy").Binds.Single()) == face.GetBlendShape("morph_1"),
                 "second morph drives the authored renderer even when another mesh has the same channel");

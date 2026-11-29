@@ -594,8 +594,7 @@ internal static class AvatarSetup
         BlendshapeResolver resolver, VrmModel vrm, string preset)
     {
         var result = new List<(IField<float> field, float weight)>();
-        VrmExpression expression = vrm.Expressions.FirstOrDefault(
-            e => string.Equals(e.Preset, preset, StringComparison.OrdinalIgnoreCase));
+        VrmExpression expression = vrm.FindPreset(preset);
         if (expression == null)
         {
             return result;
@@ -763,8 +762,7 @@ internal static class AvatarSetup
 
         foreach ((string preset, Viseme viseme) in VisemePresets)
         {
-            VrmExpression expression = vrm.Expressions.FirstOrDefault(
-                e => string.Equals(e.Preset, preset, StringComparison.OrdinalIgnoreCase));
+            VrmExpression expression = vrm.FindPreset(preset);
             if (expression == null)
             {
                 continue;
@@ -1566,7 +1564,9 @@ internal sealed class BlendshapeResolver
             if (matches.Length == 1) yield return matches[0];
             yield break;
         }
-        // Renderers under slots named like the glTF nodes that reference the mesh come first.
+        // A VRM mesh can be uninstantiated or ambiguous. Only its identified renderers are eligible.
+        if (_vrm.Source is ModelSource.Vrm0 or ModelSource.Vrm1) yield break;
+        // VRChat bindings without an exact path can use the legacy name search.
         if (_vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out List<int> nodes))
         {
             foreach (int nodeIndex in nodes)
