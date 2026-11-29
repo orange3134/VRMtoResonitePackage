@@ -1,8 +1,6 @@
 using System.Collections.Specialized;
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
@@ -536,21 +534,19 @@ internal sealed class MainWindow : Window
                 VrchatAvatarChoice selected = avatars.Count == 1 ? avatars[0] : null;
                 if (avatars.Count > 1)
                 {
-                    string chosen = SelectAvatar(file, avatars);
-                    if (chosen == null)
+                    selected = SelectAvatar(file, avatars);
+                    if (selected == null)
                     {
                         return null; // cancelled
                     }
-                    selected = avatars.FirstOrDefault(avatar =>
-                        string.Equals(avatar.Name, chosen, StringComparison.Ordinal));
                 }
 
                 CliOptions option = _settings.ToCliOptions(new[] { file });
-                option.AvatarName = selected?.Name;
+                option.AvatarId = selected?.Id;
                 if (_settings.PromptMtoonTransparentBlendMode)
                 {
                     IReadOnlyList<string> transparentMaterials = await Task.Run(() =>
-                        ListUnityTransparentMaterials(file, option.AvatarName));
+                        ListUnityTransparentMaterials(file, option.AvatarId));
                     if (transparentMaterials.Count > 0)
                     {
                         IReadOnlyList<string> cutoutMaterials = SelectTransparentModes(transparentMaterials);
@@ -630,14 +626,14 @@ internal sealed class MainWindow : Window
             .ToArray();
     }
 
-    private static IReadOnlyList<string> ListUnityTransparentMaterials(string path, string avatarName)
+    private static IReadOnlyList<string> ListUnityTransparentMaterials(string path, AvatarCandidateId id)
     {
         using Unity.UnityPackage package = Unity.UnityPackage.Open(path);
-        Vrchat.VrchatAvatar avatar = Vrchat.VrchatAvatarParser.Parse(package, avatarName);
+        Vrchat.VrchatAvatar avatar = Vrchat.VrchatAvatarParser.Parse(package, null, id);
         return Vrchat.VrchatMaterialBuilder.ListTransparentMaterials(avatar, package);
     }
 
-    private string SelectAvatar(string packageFile, IReadOnlyList<VrchatAvatarChoice> avatars)
+    private VrchatAvatarChoice SelectAvatar(string packageFile, IReadOnlyList<VrchatAvatarChoice> avatars)
     {
         var dialog = new AvatarSelectionWindow(Path.GetFileName(packageFile), avatars) { Owner = this };
         return dialog.ShowDialog() == true ? dialog.SelectedAvatar : null;
@@ -653,123 +649,12 @@ internal sealed class MainWindow : Window
         CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
-
         return ConversionRunResult.RunChildAsync(() =>
         {
-            var startInfo = CreateConverterProcessStartInfo();
-            startInfo.Environment["RESOPON_NOPAUSE"] = "1";
+            var startInfo = ConversionProcess.CreateStartInfo(options, resonitePath, options.InputFiles);
             if (batchFile != null) startInfo.Environment[PackageOutput.BatchFileVariable] = batchFile;
-            AddCliArguments(startInfo.ArgumentList, options, resonitePath);
             return startInfo;
         }, options.InputFiles.Count, logsDirectory);
-    }
-
-    private static ProcessStartInfo CreateConverterProcessStartInfo()
-    {
-        string processPath = Environment.ProcessPath;
-        string commandPath = Environment.GetCommandLineArgs().FirstOrDefault();
-        ProcessStartInfo startInfo;
-        if (IsDotNetHost(processPath) && !string.IsNullOrWhiteSpace(commandPath) && File.Exists(commandPath))
-        {
-            startInfo = new ProcessStartInfo(processPath);
-            startInfo.ArgumentList.Add(Path.GetFullPath(commandPath));
-        }
-        else if (!string.IsNullOrWhiteSpace(processPath) && File.Exists(processPath))
-        {
-            startInfo = new ProcessStartInfo(processPath);
-        }
-        else if (!string.IsNullOrWhiteSpace(commandPath) && File.Exists(commandPath))
-        {
-            startInfo = new ProcessStartInfo(Path.GetFullPath(commandPath));
-        }
-        else
-        {
-            throw new InvalidOperationException(AppLocalization.Get("ExecutablePathUnavailable"));
-        }
-
-        startInfo.UseShellExecute = false;
-        startInfo.RedirectStandardOutput = true;
-        startInfo.RedirectStandardError = true;
-        startInfo.StandardOutputEncoding = Encoding.UTF8;
-        startInfo.StandardErrorEncoding = Encoding.UTF8;
-        startInfo.CreateNoWindow = true;
-        startInfo.WorkingDirectory = AppContext.BaseDirectory;
-        return startInfo;
-    }
-
-    private static bool IsDotNetHost(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        return string.Equals(Path.GetFileNameWithoutExtension(path), "dotnet", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void AddCliArguments(Collection<string> arguments, CliOptions options, string resonitePath)
-    {
-        arguments.Add("--resonite-path");
-        arguments.Add(resonitePath);
-        if (!string.IsNullOrWhiteSpace(options.OutputDirectory))
-        {
-            arguments.Add("--output");
-            arguments.Add(options.OutputDirectory);
-        }
-        if (!string.IsNullOrWhiteSpace(options.AvatarName))
-        {
-            arguments.Add("--avatar");
-            arguments.Add(options.AvatarName);
-        }
-        if (options.NoAvatar)
-        {
-            arguments.Add("--no-avatar");
-        }
-        if (options.FaceTracking)
-        {
-            arguments.Add("--face-tracking");
-        }
-        if (options.NoProtection)
-        {
-            arguments.Add("--no-protection");
-        }
-        if (options.NoExpressionMenu)
-        {
-            arguments.Add("--no-expression-menu");
-        }
-        if (options.DefaultUserScale)
-        {
-            arguments.Add("--default-user-scale");
-        }
-        if (options.KeepWorkingFiles)
-        {
-            arguments.Add("--keep-working-files");
-        }
-        AddNullableFloat(arguments, "--view-forward", options.ViewForward);
-        AddNullableFloat(arguments, "--view-up", options.ViewUp);
-        AddNullableFloat(arguments, "--near-clip", options.NearClip);
-        arguments.Add("--import-timeout");
-        arguments.Add(options.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
-        foreach (string material in options.TransparentCutoutMaterials)
-        {
-            arguments.Add("--transparent-cutout");
-            arguments.Add(material);
-        }
-        foreach (string file in options.InputFiles)
-        {
-            arguments.Add(file);
-        }
-    }
-
-    private static void AddNullableFloat(Collection<string> arguments, string name, float? value)
-    {
-        if (!value.HasValue)
-        {
-            return;
-        }
-
-        arguments.Add(name);
-        arguments.Add(value.Value.ToString(CultureInfo.InvariantCulture));
     }
 
     private void WindowOnDragEnter(object sender, DragEventArgs e)
@@ -1236,7 +1121,7 @@ internal sealed class AvatarSelectionWindow : Window
 {
     private readonly ListBox _list = new();
 
-    public string SelectedAvatar { get; private set; }
+    public VrchatAvatarChoice SelectedAvatar { get; private set; }
 
     public AvatarSelectionWindow(string packageName, IReadOnlyList<VrchatAvatarChoice> avatars)
     {
@@ -1306,12 +1191,13 @@ internal sealed class AvatarSelectionWindow : Window
             });
             content.Children.Add(new TextBlock
             {
-                Text = avatar.SourcePath,
+                Text = avatars.Any(other => other.Id != avatar.Id && other.Name == avatar.Name && other.SourcePath == avatar.SourcePath)
+                    ? $"{avatar.SourcePath}  ({avatar.Id.DescriptorId})" : avatar.SourcePath,
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(140, 140, 140)),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
-            _list.Items.Add(new ListBoxItem { Content = content, Tag = avatar.Name });
+            _list.Items.Add(new ListBoxItem { Content = content, Tag = avatar });
         }
         _list.SelectedIndex = 0;
         _list.MouseDoubleClick += (_, _) => Confirm();
@@ -1320,9 +1206,9 @@ internal sealed class AvatarSelectionWindow : Window
 
     private void Confirm()
     {
-        if (_list.SelectedItem is ListBoxItem item && item.Tag is string name)
+        if (_list.SelectedItem is ListBoxItem item && item.Tag is VrchatAvatarChoice avatar)
         {
-            SelectedAvatar = name;
+            SelectedAvatar = avatar;
             DialogResult = true;
         }
     }

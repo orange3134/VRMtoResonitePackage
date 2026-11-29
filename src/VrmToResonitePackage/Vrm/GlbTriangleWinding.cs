@@ -30,7 +30,7 @@ internal static class GlbTriangleWinding
             {
                 int type = accessor?["componentType"]?.GetValue<int>() ??
                     (count <= byte.MaxValue ? 5121 : count <= ushort.MaxValue ? 5123 : 5125);
-                int size = IndexSize(type);
+                int size = GlbEmbeddedBuffer.IndexSize(type);
                 ReadOnlySpan<byte> indices = Indices(accessor, count, size, views, data, embedded);
                 int triangles = mode == Triangles ? count / 3 : count - 2;
                 int offset = embedded.AppendedOffset(appended.Length);
@@ -61,12 +61,6 @@ internal static class GlbTriangleWinding
         }
     }
 
-    private static int IndexSize(int type) => type switch
-    {
-        5121 => 1, 5123 => 2, 5125 => 4,
-        _ => throw new InvalidDataException($"Invalid glTF index component type {type}.")
-    };
-
     private static ReadOnlySpan<byte> Indices(JsonNode accessor, int count, int size, JsonArray views, byte[] data, GlbEmbeddedBuffer embedded)
     {
         int length = checked(count * size);
@@ -88,7 +82,7 @@ internal static class GlbTriangleWinding
 
         var expanded = values.IsEmpty ? new byte[length] : values.ToArray();
         int replacements = sparse["count"].GetValue<int>();
-        int slotSize = IndexSize(sparse["indices"]["componentType"].GetValue<int>());
+        int slotSize = GlbEmbeddedBuffer.IndexSize(sparse["indices"]["componentType"].GetValue<int>());
         var slots = View(sparse["indices"], checked(replacements * slotSize));
         var overrides = View(sparse["values"], checked(replacements * size));
         for (int i = 0; i < replacements; i++)

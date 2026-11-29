@@ -88,12 +88,14 @@ internal static class Converter
         runProfile?.Mark("world-open");
 
         int failures = 0;
+        bool restart = false;
         var outputs = new List<string>();
         var packages = new PackageOutput(Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable));
         try
         {
-            foreach (string inputFile in options.InputFiles)
+            for (int i = 0; i < options.InputFiles.Count; i++)
             {
+                string inputFile = options.InputFiles[i];
                 Console.WriteLine();
                 Console.WriteLine($"=== 変換中: {Path.GetFileName(inputFile)} ===");
                 try
@@ -112,6 +114,15 @@ internal static class Converter
                     failures++;
                     Console.Error.WriteLine($"=== 失敗: {Path.GetFileName(inputFile)} ===");
                     Console.Error.WriteLine(ex.ToString());
+                    if (ex is UnfinishedImportException)
+                    {
+                        if (i + 1 < options.InputFiles.Count && options.BatchCheckpoint != null)
+                        {
+                            ConversionProcess.SaveContinuation(options.BatchCheckpoint, i + 1, outputs);
+                            restart = true;
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -126,7 +137,8 @@ internal static class Converter
             Console.WriteLine("変換処理を終了します。");
             LocalDbMaintenance.CurrentUser.PreserveRunIdentity(dataDirectory);
         }
-        return new ConversionRunResult(failures == 0 ? 0 : 1, outputs, logPath, failures);
+        int exitCode = restart ? ConversionProcess.RestartAfterTimeout : failures == 0 ? 0 : 1;
+        return new ConversionRunResult(exitCode, outputs, logPath, failures);
         }
         catch (Exception error)
         {
@@ -193,6 +205,33 @@ internal static class Converter
         };
     }
 
+    private sealed class UnfinishedImportException(string message, Exception cause) : TimeoutException(message, cause);
+
+    private static Task WithAvatarRoot(World world, string name, Func<Slot, Task> convert)
+        => world.Coroutines.StartTask(async () =>
+        {
+            await default(ToWorld);
+            var root = world.AddSlot(name);
+            try
+            {
+                await convert(root);
+            }
+            catch (UnfinishedImportException)
+            {
+                // The engine may still be writing here. Its worker will exit before the next input.
+                root = null;
+                throw;
+            }
+            finally
+            {
+                if (root != null)
+                {
+                    await default(ToWorld);
+                    if (!root.IsDestroyed) root.Destroy();
+                }
+            }
+        });
+
     private static async Task ImportModel(string path, Slot root, Slot assets, double timeoutSeconds, bool unityFbx)
     {
         var settings = ModelImportSettings.XiexeToon(generateColliders: false, importBones: true, importAnimations: false);
@@ -212,8 +251,29 @@ internal static class Converter
         }
         catch (TimeoutException ex) when (!import.IsFaulted)
         {
-            throw new TimeoutException(
+            throw new UnfinishedImportException(
                 $"{Path.GetFileName(path)} のインポートが {timeoutSeconds} 秒以内に完了しませんでした。エンジンのログを確認してください。", ex);
+        }
+    }
+
+    private static async Task WithWorkingDirectory(CliOptions options, Func<string, Task> convert)
+    {
+        string parent = options.BatchCheckpoint != null && !options.KeepWorkingFiles
+            ? Path.GetDirectoryName(options.BatchCheckpoint) : Path.Combine(Path.GetTempPath(), "ResoPon");
+        string directory = Directory.CreateDirectory(Path.Combine(parent, Guid.NewGuid().ToString("N"))).FullName;
+        bool pendingImport = false;
+        try { await convert(directory).ConfigureAwait(false); }
+        catch (UnfinishedImportException) { pendingImport = true; throw; }
+        finally
+        {
+            if (options.KeepWorkingFiles) Console.WriteLine($"作業ファイル: {directory}");
+            else if (!pendingImport)
+            {
+                // On timeout the controller removes the importer's files after the worker has exited.
+                try { Directory.Delete(directory, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
 
@@ -235,9 +295,7 @@ internal static class Converter
 
         // Resonite's importer keys its behavior off the file extension; a VRM is a GLB container.
         // The preprocessor also fixes morph target naming quirks of older exporters.
-        string workDirectory = Path.Combine(Path.GetTempPath(), "ResoPon", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(workDirectory);
-        try
+        await WithWorkingDirectory(options, async workDirectory =>
         {
             string glbPath = Path.Combine(workDirectory, SanitizeFileName(Path.GetFileNameWithoutExtension(vrmPath)) + ".glb");
             // Records whether the VRM0 orientation was baked to +Z (or a proper-handed VRM1 was
@@ -253,10 +311,8 @@ internal static class Converter
                 nodeMarkers, vrm.SkinImportAliases);
             vrm.OrientationMirroredX = mirroredX;
 
-            await world.Coroutines.StartTask(async () =>
+            await WithAvatarRoot(world, displayName, async root =>
             {
-                await default(ToWorld);
-                Slot root = world.AddSlot(displayName);
                 // Match Resonite's "Place Assets On Object" import option so meshes,
                 // textures, and materials are packaged under the imported object.
                 Slot assetsSlot = root.AddSlot("Assets");
@@ -328,25 +384,7 @@ internal static class Converter
                 Console.WriteLine("パッケージを書き出し中...");
                 outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
             }).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (!options.KeepWorkingFiles)
-            {
-                try
-                {
-                    Directory.Delete(workDirectory, recursive: true);
-                }
-                catch
-                {
-                    // Temp cleanup is best-effort.
-                }
-            }
-            else
-            {
-                Console.WriteLine($"作業ファイル: {workDirectory}");
-            }
-        }
+        }).ConfigureAwait(false);
 
         if (!File.Exists(outputPath))
         {
@@ -370,7 +408,7 @@ internal static class Converter
         Vrchat.VrchatAvatar avatar = null;
         try
         {
-            avatar = Vrchat.VrchatAvatarParser.Parse(package, options.AvatarName);
+            avatar = Vrchat.VrchatAvatarParser.Parse(package, options.AvatarName, options.AvatarId);
             profile?.Mark("avatar-parse");
             Vrchat.VrchatDiagnostics.LogAvatarSummary(package, avatar, "parsed");
         }
@@ -401,9 +439,20 @@ internal static class Converter
 
         // The extracted FBX content file is named "asset"; Resonite's importer keys off the
         // extension, so copy it to a real .fbx path.
-        string workDirectory = Path.Combine(Path.GetTempPath(), "ResoPon", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(workDirectory);
-        try
+        try { await WithWorkingDirectory(options, ConvertModels).ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            Vrchat.VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
+            throw;
+        }
+
+        if (!File.Exists(outputPath))
+        {
+            throw new IOException($"パッケージが出力されませんでした: {outputPath}");
+        }
+        return outputPath;
+
+        async Task ConvertModels(string workDirectory)
         {
             string fbxPath = Path.Combine(workDirectory, SanitizeFileName(displayName) + ".fbx");
             File.Copy(avatar.FbxPath, fbxPath, overwrite: true);
@@ -429,12 +478,9 @@ internal static class Converter
                 additionalFbxPaths[i] = (PrepareModel(path, asset.Guid), asset);
             }
             profile?.Mark("prepare-fbx");
-            await world.Coroutines.StartTask(async () =>
+            await WithAvatarRoot(world, displayName, async root =>
             {
-                await default(ToWorld);
-                Slot root = world.AddSlot(displayName);
                 Slot assetsSlot = root.AddSlot("Assets");
-
 
                 Slot importRoot = root.AddSlot("FBX Import Alignment");
                 var importedFbxRoots = new Dictionary<string, Slot>(StringComparer.OrdinalIgnoreCase);
@@ -613,35 +659,6 @@ internal static class Converter
                 profile?.Mark("export-package");
             }).ConfigureAwait(false);
         }
-        catch (Exception ex)
-        {
-            Vrchat.VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
-            throw;
-        }
-        finally
-        {
-            if (!options.KeepWorkingFiles)
-            {
-                try
-                {
-                    Directory.Delete(workDirectory, recursive: true);
-                }
-                catch
-                {
-                    // Temp cleanup is best-effort.
-                }
-            }
-            else
-            {
-                Console.WriteLine($"作業ファイル: {workDirectory}");
-            }
-        }
-
-        if (!File.Exists(outputPath))
-        {
-            throw new IOException($"パッケージが出力されませんでした: {outputPath}");
-        }
-        return outputPath;
     }
 
     private static (Slot DescriptorRoot, Vrchat.VrchatSkinRetargeter Skins) ApplyVrchatPrefabHierarchy(Slot importRoot, Vrchat.VrchatAvatar avatar,

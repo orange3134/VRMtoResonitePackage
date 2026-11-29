@@ -292,7 +292,25 @@ public sealed record VrchatAvatarChoice(
     int Size,
     bool HasOwnDescriptor,
     bool IsPrefabVariant,
-    bool IsComposedPrefab);
+    bool IsComposedPrefab)
+{
+    internal AvatarCandidateId Id { get; init; }
+}
+
+internal sealed record AvatarCandidateId(string SourceGuid, long DescriptorId)
+{
+    public override string ToString() => FormattableString.Invariant($"{SourceGuid}:{DescriptorId}");
+
+    public static AvatarCandidateId Parse(string text)
+    {
+        var parts = text.Split(':');
+        if (parts.Length != 2 || !Guid.TryParseExact(parts[0], "N", out var guid) ||
+            !long.TryParse(parts[1], System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out long descriptor))
+            throw new ArgumentException($"Invalid avatar candidate ID: {text}");
+        return new(guid.ToString("N"), descriptor);
+    }
+}
 
 public sealed class VrchatViseme
 {

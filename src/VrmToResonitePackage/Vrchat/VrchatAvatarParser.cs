@@ -54,6 +54,9 @@ public static partial class VrchatAvatarParser
         /// <summary>A prefab variant whose hierarchy lives in an FBX (descriptor added on a stripped root).</summary>
         public bool IsVariantOfFbx => FbxGuidOverrides?.Count > 0;
         public int Size => IsVariantOfFbx ? FbxGuidOverrides.Count : Subtree?.Count ?? 0;
+        public AvatarCandidateId Id => new(Source.Guid.ToLowerInvariant(), Descriptor.FileId);
+        public VrchatAvatarChoice Choice() => new(Name, Source.LogicalPath, Size, HasOwnDescriptor,
+            IsVariantOfFbx, IsComposedPrefab) { Id = Id };
 
         public AvatarSelection Selection()
         {
@@ -77,24 +80,14 @@ public static partial class VrchatAvatarParser
     }
 
     /// <summary>
-    /// Lists the distinct avatars (by root GameObject name) a package contains, ordered with the
-    /// recommended primary first. Engine-independent, so the GUI can prompt for a choice without
+    /// Lists the distinct source descriptors a package contains. Engine-independent, so the GUI can prompt without
     /// booting the engine. Empty when the package has no VRChat avatar.
     /// </summary>
     public static IReadOnlyList<VrchatAvatarChoice> ListAvatars(UnityPackage package)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<VrchatAvatarChoice>();
-        foreach (Candidate c in OrderByPrimary(FindCandidates(package)))
-        {
-            if (!string.IsNullOrEmpty(c.Name) && seen.Add(c.Name))
-            {
-                result.Add(new VrchatAvatarChoice(
-                    c.Name, c.Source.LogicalPath, c.Size, c.HasOwnDescriptor,
-                    c.IsVariantOfFbx, c.IsComposedPrefab));
-            }
-        }
-        AddComposedPrefabChoices(package, result, seen);
+        var result = OrderByPrimary(FindCandidates(package)).Where(c => !string.IsNullOrEmpty(c.Name))
+            .DistinctBy(c => c.Id).Select(c => c.Choice()).ToList();
+        AddComposedPrefabChoices(package, result);
         return result
             .OrderBy(choice => choice.SourcePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(choice => choice.Name, StringComparer.OrdinalIgnoreCase)
@@ -106,7 +99,7 @@ public static partial class VrchatAvatarParser
     /// root/file name (exact match preferred, otherwise substring) when the package holds more than one.
     /// </summary>
     public static VrchatAvatar Parse(UnityPackage package, string avatarOverride = null)
-        => Parse(package, avatarOverride, false);
+        => Parse(package, avatarOverride, null);
 
     internal sealed record AvatarSelection(string SourceGuid, HashSet<long> Subtree, long SceneInstanceId, long? PrefabChildId)
     {
@@ -115,12 +108,29 @@ public static partial class VrchatAvatarParser
             : UnityPrefabInstances.CreateView(package, SourceGuid, Subtree);
     }
 
-    internal static AvatarSelection SelectAvatar(UnityPackage package, string avatarOverride)
-        => SelectCandidate(package, avatarOverride).Selected.Selection();
+    internal static AvatarSelection SelectAvatar(UnityPackage package, string avatarOverride, AvatarCandidateId id = null)
+        => SelectCandidate(package, avatarOverride, id).Selected.Selection();
 
-    private static (List<Candidate> Candidates, Candidate Selected) SelectCandidate(UnityPackage package, string avatarOverride)
+    private static (List<Candidate> Candidates, Candidate Selected) SelectCandidate(UnityPackage package, string avatarOverride,
+        AvatarCandidateId id)
     {
         List<Candidate> candidates = FindCandidates(package);
+        if (id != null)
+        {
+            var selected = candidates.FirstOrDefault(c => c.Id == id);
+            if (selected == null && package.AvatarSources.FirstOrDefault(a => a.Extension == ".prefab" &&
+                string.Equals(a.Guid, id.SourceGuid, StringComparison.OrdinalIgnoreCase)) is {} source &&
+                !candidates.Any(c => string.Equals(c.Source.Guid, source.Guid, StringComparison.OrdinalIgnoreCase)))
+            {
+                var composed = TryCreateComposedCandidate(package, source);
+                if (composed?.Id == id)
+                {
+                    candidates.Add(composed);
+                    selected = composed;
+                }
+            }
+            return (candidates, selected ?? throw new InvalidDataException($"選択したアバターが見つかりません: {id}"));
+        }
         if (package.InputPrefab != null && candidates.Count == 0)
         {
             Candidate composed = TryCreateComposedCandidate(package, package.InputPrefab);
@@ -137,19 +147,20 @@ public static partial class VrchatAvatarParser
         return (candidates, SelectPrimary(candidates, avatarOverride));
     }
 
-    private static VrchatAvatar Parse(UnityPackage package, string avatarOverride, bool instanceView)
+    internal static VrchatAvatar Parse(UnityPackage package, string avatarOverride, AvatarCandidateId id)
     {
-        using var profile = ConversionProfile.Start(instanceView ? "parse-view" : "parse-input");
-        var (candidates, selected) = SelectCandidate(package, avatarOverride);
+        using var profile = ConversionProfile.Start("parse-input");
+        var (_, selected) = SelectCandidate(package, avatarOverride, id);
         profile?.Mark("find-candidates");
-        if (!instanceView)
-        {
-            // All collectors must see the same selected hierarchy and instance identities.
-            // Re-discover the descriptor in the view so inherited references use its scenes too.
-            using var view = selected.Selection().CreateView(package);
-            profile?.Mark("create-view");
-            return Parse(view, selected.Name, true);
-        }
+        using var view = selected.Selection().CreateView(package);
+        profile?.Mark("create-view");
+        return ParseSelectedView(view, selected.Id);
+    }
+
+    private static VrchatAvatar ParseSelectedView(UnityPackage package, AvatarCandidateId id)
+    {
+        using var profile = ConversionProfile.Start("parse-view");
+        var (candidates, selected) = SelectCandidate(package, null, id);
         foreach (Candidate c in OrderByPrimary(candidates))
         {
             string mark = c == selected ? "=> 選択" : "   スキップ";
@@ -566,25 +577,22 @@ public static partial class VrchatAvatarParser
     /// placements, renderer overrides or model metadata. Those details are deferred until selection.
     /// </summary>
     private static void AddComposedPrefabChoices(
-        UnityPackage package, List<VrchatAvatarChoice> result, HashSet<string> seenNames)
+        UnityPackage package, List<VrchatAvatarChoice> result)
     {
         var existingSources = new HashSet<string>(
-            result.Select(choice => choice.SourcePath), StringComparer.OrdinalIgnoreCase);
+            result.Select(choice => choice.Id.SourceGuid), StringComparer.OrdinalIgnoreCase);
         foreach (UnityAsset source in package.AvatarSources.Where(asset => asset.Extension == ".prefab"))
         {
-            string name = Path.GetFileNameWithoutExtension(source.LogicalPath);
-            if (existingSources.Contains(source.LogicalPath) || seenNames.Contains(name))
+            if (existingSources.Contains(source.Guid))
             {
                 continue;
             }
             Candidate candidate = TryCreateComposedCandidate(package, source);
-            if (candidate == null || !seenNames.Add(name))
+            if (candidate == null)
             {
                 continue;
             }
-            result.Add(new VrchatAvatarChoice(
-                name, source.LogicalPath, candidate.Size, HasOwnDescriptor: false,
-                IsPrefabVariant: true, IsComposedPrefab: true));
+            result.Add(candidate.Choice());
         }
     }
 
@@ -595,16 +603,17 @@ public static partial class VrchatAvatarParser
     private static void AddRequestedComposedCandidate(
         UnityPackage package, List<Candidate> candidates, string avatarOverride)
     {
-        if (string.IsNullOrWhiteSpace(avatarOverride) ||
-            candidates.Any(candidate =>
-                string.Equals(candidate.Name, avatarOverride, StringComparison.OrdinalIgnoreCase)))
+        if (string.IsNullOrWhiteSpace(avatarOverride) || candidates.Any(c => c.Name == avatarOverride))
         {
             return;
         }
+        bool hasNameMatch = candidates.Any(c => string.Equals(c.Name, avatarOverride, StringComparison.OrdinalIgnoreCase));
         IEnumerable<UnityAsset> sources = package.AvatarSources.Where(asset => asset.Extension == ".prefab")
+            .Where(source => !hasNameMatch || Path.GetFileNameWithoutExtension(source.LogicalPath) == avatarOverride)
             .Where(source => candidates.All(candidate =>
                 !string.Equals(candidate.Source.Guid, source.Guid, StringComparison.OrdinalIgnoreCase)))
-            .OrderByDescending(source => string.Equals(
+            .OrderByDescending(source => Path.GetFileNameWithoutExtension(source.LogicalPath) == avatarOverride)
+            .ThenByDescending(source => string.Equals(
                 Path.GetFileNameWithoutExtension(source.LogicalPath), avatarOverride,
                 StringComparison.OrdinalIgnoreCase))
             .ThenBy(source => source.LogicalPath.Length);
@@ -1435,13 +1444,14 @@ public static partial class VrchatAvatarParser
         {
             // Exact root-name match first (so "Tolass4.5" never resolves to "Tolass4.5_BodyModel"),
             // then fall back to a substring match on the name or file.
-            Candidate exact = OrderByPrimary(candidates).FirstOrDefault(c =>
-                string.Equals(c.Name, avatarOverride, StringComparison.OrdinalIgnoreCase));
+            var ordered = OrderByPrimary(candidates).ToList();
+            Candidate exact = ordered.FirstOrDefault(c => c.Name == avatarOverride)
+                ?? ordered.FirstOrDefault(c => string.Equals(c.Name, avatarOverride, StringComparison.OrdinalIgnoreCase));
             if (exact != null)
             {
                 return exact;
             }
-            Candidate match = OrderByPrimary(candidates).FirstOrDefault(c =>
+            Candidate match = ordered.FirstOrDefault(c =>
                 (c.Name ?? "").Contains(avatarOverride, StringComparison.OrdinalIgnoreCase) ||
                 Path.GetFileNameWithoutExtension(c.Source.LogicalPath).Contains(avatarOverride, StringComparison.OrdinalIgnoreCase));
             if (match != null)

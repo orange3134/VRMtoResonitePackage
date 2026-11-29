@@ -122,9 +122,7 @@ internal static class ViewpointChecks
         var forwardOnly = CliOptions.Parse(new[] { "--view-forward", "0" });
         var gui = new GuiSettings { ViewUp = -.01f };
         var arguments = new Collection<string>();
-        typeof(GuiApp).Assembly.GetType("VrmToResonitePackage.MainWindow")!
-            .GetMethod("AddCliArguments", BindingFlags.NonPublic | BindingFlags.Static)!
-            .Invoke(null, new object[] { arguments, gui.ToCliOptions(Array.Empty<string>()), "Resonite" });
+        ConversionProcess.AddCliArguments(arguments, gui.ToCliOptions([]), "Resonite", []);
         var upOnly = CliOptions.Parse(arguments.ToArray());
         Near(Compute(forwardOnly), fixture.LocalPointToGlobal(new float3(0, .0666f, .025f)),
             "A CLI forward override keeps the default eye height");

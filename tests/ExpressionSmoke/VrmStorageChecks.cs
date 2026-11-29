@@ -151,6 +151,16 @@ internal static class VrmStorageChecks
         ExpectInvalid(() => Preprocess(input, root, bin), "Mirrored vertex positions included BIN alignment padding");
         root["bufferViews"][0].AsObject().Remove("byteOffset");
 
+        root["accessors"][0]["sparse"] = JsonNode.Parse(
+            """{"count":1,"indices":{"bufferView":2,"componentType":5121},"values":{"bufferView":0}}""");
+        root["bufferViews"].AsArray().Add(JsonNode.Parse("""{"buffer":0,"byteOffset":39,"byteLength":1}"""));
+        ExpectInvalid(() => Preprocess(input, root, bin), "Appending geometry made an out-of-bounds sparse index valid");
+        root["bufferViews"][2]["byteOffset"] = 38;
+        root["accessors"][0]["sparse"]["indices"]["byteOffset"] = 1;
+        ExpectInvalid(() => Preprocess(input, root, bin), "Sparse index offset exceeded its original view");
+        root["accessors"][0].AsObject().Remove("sparse");
+        root["bufferViews"].AsArray().RemoveAt(2);
+
         root["buffers"][0]["uri"] = "external.bin";
         var external = Preprocess(input, root, bin);
         if (external.Mirrored || !external.Binary.SequenceEqual(bin) || external.Root["buffers"][0]["byteLength"].GetValue<int>() != 39 ||

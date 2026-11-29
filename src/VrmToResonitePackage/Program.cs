@@ -24,10 +24,6 @@ internal static class Program
             return GuiApp.Run(args.Where(File.Exists).Select(Path.GetFullPath).ToArray());
         }
 
-        Console.WriteLine("ResoPon");
-        Console.WriteLine($"バージョン: {AppVersion.Display}");
-        Console.WriteLine();
-
         CliOptions options;
         try
         {
@@ -41,6 +37,12 @@ internal static class Program
             return 2;
         }
 
+        if (options.BatchCheckpoint == null)
+        {
+            Console.WriteLine("ResoPon");
+            Console.WriteLine($"バージョン: {AppVersion.Display}");
+            Console.WriteLine();
+        }
         if (options.ShowHelp || options.InputFiles.Count == 0)
         {
             CliOptions.PrintUsage();
@@ -64,7 +66,7 @@ internal static class Program
             return 3;
         }
 
-        Console.WriteLine($"Resonite: {resonitePath}");
+        if (options.BatchCheckpoint == null) Console.WriteLine($"Resonite: {resonitePath}");
         ResoniteLocator.InstallAssemblyResolver(resonitePath);
 
         // Child processes (LocalDB probe) reuse the resolved installation.
@@ -133,11 +135,13 @@ internal static class Program
             foreach (string file in options.InputFiles)
             {
                 Console.WriteLine();
-                result |= Vrchat.VrchatDump.Dump(file, options.AvatarName);
+                result |= Vrchat.VrchatDump.Dump(file, options.AvatarName, options.AvatarId);
             }
             return result;
         }
-        return Converter.Run(options, resonitePath).GetAwaiter().GetResult();
+        return (options.BatchCheckpoint == null
+            ? ConversionProcess.RunBatch(options, resonitePath)
+            : Converter.Run(options, resonitePath)).GetAwaiter().GetResult();
     }
 
     /// <summary>
@@ -191,6 +195,8 @@ internal sealed class CliOptions
 
     /// <summary>Selects a specific avatar by name when a .unitypackage contains several.</summary>
     public string AvatarName { get; set; }
+    internal Vrchat.AvatarCandidateId AvatarId { get; set; }
+    internal string BatchCheckpoint { get; set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -242,6 +248,12 @@ internal sealed class CliOptions
                     break;
                 case "--avatar":
                     options.AvatarName = RequireValue(args, ref i, arg);
+                    break;
+                case "--avatar-id":
+                    options.AvatarId = Vrchat.AvatarCandidateId.Parse(RequireValue(args, ref i, arg));
+                    break;
+                case "--batch-worker":
+                    options.BatchCheckpoint = Path.GetFullPath(RequireValue(args, ref i, arg));
                     break;
                 case "--keep-working-files":
                     options.KeepWorkingFiles = true;
@@ -321,6 +333,8 @@ internal sealed class CliOptions
         Console.WriteLine("オプション:");
         Console.WriteLine("  -o, --output <dir>       出力先フォルダ");
         Console.WriteLine("  --resonite-path <dir>    Resoniteのインストールフォルダ");
+        Console.WriteLine("  --avatar <name>          パッケージ内のアバターを名前で選択");
+        Console.WriteLine("  --avatar-id <guid:fileID>  --vrchat-dump に表示された候補IDで選択");
         Console.WriteLine("  --no-avatar              アバターセットアップを行わずモデルのみ変換");
         Console.WriteLine("  --face-tracking          フェイストラッキング用AvatarExpressionDriverを生成");
         Console.WriteLine("  --no-protection          SimpleAvatarProtection（アバター保護）を付けない");

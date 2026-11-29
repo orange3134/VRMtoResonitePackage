@@ -97,6 +97,38 @@ internal readonly record struct GlbEmbeddedBuffer(long FileOffset, long Declared
 {
     public int AppendedOffset(long position) => checked((int)(ChunkLength + position));
 
+    // Appending a new view increases buffers[0].byteLength. Check the original references
+    // first, including views that are carried over without reading their contents.
+    public void ValidateSourceViews(JsonNode root)
+    {
+        if (root["bufferViews"] is not JsonArray views) return;
+        foreach (var view in views)
+            if (view?["buffer"]?.GetValue<int>() == 0) LocateView(view);
+
+        if (root["accessors"] is not JsonArray accessors) return;
+        foreach (var accessor in accessors)
+        {
+            if (accessor?["sparse"] is not JsonObject sparse) continue;
+            var indices = sparse["indices"];
+            int index = indices?["bufferView"]?.GetValue<int>() ?? -1;
+            if ((uint)index >= views.Count) throw new InvalidDataException("Invalid sparse index bufferView.");
+            var view = views[index];
+            if (view?["buffer"]?.GetValue<int>() != 0) continue;
+            long offset = indices["byteOffset"]?.GetValue<long>() ?? 0;
+            int count = sparse["count"].GetValue<int>();
+            int size = IndexSize(indices["componentType"].GetValue<int>());
+            if (count < 0 || count > accessor["count"].GetValue<int>() || offset < 0 ||
+                offset > view["byteLength"].GetValue<int>() - (long)count * size)
+                throw new InvalidDataException("Sparse indices exceed their source bufferView.");
+        }
+    }
+
+    internal static int IndexSize(int type) => type switch
+    {
+        5121 => 1, 5123 => 2, 5125 => 4,
+        _ => throw new InvalidDataException($"Invalid glTF index component type {type}.")
+    };
+
     public (long Offset, int Length) LocateView(JsonNode view)
     {
         if (view?["buffer"]?.GetValue<int>() != 0)

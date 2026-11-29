@@ -21,6 +21,12 @@ prefab合成、初期状態、マテリアルはVRChat専用処理で補う。
 
 ### Prefab解決と変換の責務
 
+GUIで選んだ候補は、元のPrefabまたはシーンのGUIDとAvatar DescriptorのfileIDで識別する。
+材質の事前解析と変換の子プロセスには同じIDを渡す。同名の候補はパスで、同じファイル内では
+DescriptorのfileIDで区別できる。CLIでは `--vrchat-dump` の候補一覧に出るIDを
+`--avatar-id` に指定できる。入力の更新で候補が消えた場合、ID指定の変換はエラーになる。
+`--avatar` の名前指定では、大文字小文字まで一致する候補を優先する。
+
 Unity Editorを起動せず、プロジェクトの保存済みYAML・meta・FBXから次の順序で変換する。
 UnityのLibraryやVRChat SDKの実行環境は不要。
 

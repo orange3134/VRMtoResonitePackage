@@ -10,7 +10,7 @@ namespace VrmToResonitePackage.Vrchat;
 /// </summary>
 internal static class VrchatDump
 {
-    public static int Dump(string packagePath, string avatarOverride)
+    public static int Dump(string packagePath, string avatarOverride, AvatarCandidateId id = null)
     {
         Console.WriteLine($"### VRChat dump: {packagePath}");
         void Log(object m) => Console.WriteLine(m);
@@ -33,12 +33,12 @@ internal static class VrchatDump
                 string kind = choice.IsComposedPrefab ? "composition" :
                     choice.IsPrefabVariant ? "variant" : "scene";
                 string descriptor = choice.HasOwnDescriptor ? "direct" : "inherited";
-                Console.WriteLine($"  {choice.Name} [{kind}, descriptor={descriptor}] {choice.SourcePath}");
+                Console.WriteLine($"  {choice.Name} [{kind}, descriptor={descriptor}, id={choice.Id}] {choice.SourcePath}");
             }
             Console.WriteLine();
             VrchatAvatarParser.DiagnoseCandidates(package);
 
-            VrchatAvatar avatar = VrchatAvatarParser.Parse(package, avatarOverride);
+            VrchatAvatar avatar = VrchatAvatarParser.Parse(package, avatarOverride, id);
             foreach (var merge in avatar.ModularMergeArmatures)
                 Console.WriteLine($"Merge Armature: {merge.SourceBoneTarget} -> {merge.TargetBoneTarget}, path={merge.TargetPath}");
 

@@ -37,6 +37,7 @@ internal static class GlbPreprocessor
         var container = new GlbContainer(source);
         JsonNode root = JsonNode.Parse(data.AsSpan(checked((int)container.Json.Offset), checked((int)container.Json.Length)));
         var embedded = container.GetEmbeddedBuffer(root);
+        embedded?.ValidateSourceViews(root);
         bool changed = false;
         bool baked = false;
         using var appendedBin = new MemoryStream();

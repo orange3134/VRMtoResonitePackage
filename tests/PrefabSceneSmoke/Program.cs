@@ -1286,6 +1286,12 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
     Check(saved.MainRecord.Name == "ConversionVariant" && saved.AssetCount > 1 &&
           savedTree.TryGetNode("Object") is DataTreeDictionary savedRoot && ContainsSlot(savedRoot, "ResolvedConversion"),
         "Saved package retains the selected prefab name, overridden hierarchy and embedded model assets");
+    await world.Coroutines.StartTask(async () =>
+    {
+        await default(ToWorld);
+        Check(world.RootSlot.Children.All(child => child.Name != saved.MainRecord.Name),
+            "A completed conversion releases its root before the next input");
+    });
 
     // Exercise the new removal through the production parser/importer and saved output.
     string removalPath;

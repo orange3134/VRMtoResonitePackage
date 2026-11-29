@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Formats.Tar;
 using System.IO.Compression;
+using VrmToResonitePackage;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
@@ -280,6 +281,12 @@ AnimatorState:
         Entry(selectedGuid + "/pathname", "Assets/Selected.prefab");
         Entry(selectedGuid + "/asset", Avatar("Selected"));
         Entry(selectedGuid + "/asset.meta", "guid: " + selectedGuid);
+        foreach (var (guid, name) in new[] { (new string('e', 32), "selected"), (new string('f', 32), "Selected") })
+        {
+            Entry(guid + "/pathname", $"Assets/Variants/{guid}.prefab");
+            Entry(guid + "/asset", Avatar(name));
+            Entry(guid + "/asset.meta", "guid: " + guid);
+        }
         void Entry(string name, string contents)
         {
             using var data = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(contents));
@@ -290,7 +297,21 @@ AnimatorState:
     using (UnityPackage package = UnityPackage.Open(archive))
     {
         Check(package.InputPrefab == null, "Unitypackage remains unscoped");
-        Check(VrchatAvatarParser.ListAvatars(package).Single().Name == "Selected", "Unitypackage avatar selection regression");
+        var choices = VrchatAvatarParser.ListAvatars(package);
+        Check(choices.Count == 3, "Same-named and case-only avatar variants remain selectable");
+        Check(VrchatAvatarParser.SelectAvatar(package, "selected").SourceGuid == new string('e', 32)
+            && VrchatAvatarParser.SelectAvatar(package, "SELECTED").SourceGuid == selectedGuid,
+            "Name selection prefers the requested spelling and retains the case-insensitive fallback");
+        foreach (var choice in choices)
+        {
+            var forwarded = new System.Collections.ObjectModel.Collection<string>();
+            ConversionProcess.AddCliArguments(forwarded, new CliOptions { AvatarId = choice.Id }, "Resonite", [archive]);
+            var options = CliOptions.Parse(forwarded.ToArray());
+            var selection = VrchatAvatarParser.SelectAvatar(package, options.AvatarName, options.AvatarId);
+            Check(package.ByGuid(selection.SourceGuid).LogicalPath == choice.SourcePath,
+                "GUI choice retains source identity through worker CLI arguments");
+        }
+        ExpectInvalid(() => VrchatAvatarParser.SelectAvatar(package, "Selected", choices[0].Id with { DescriptorId = 999 }));
         package.SetViewAsset(new UnityAsset { Guid = otherGuid, LogicalPath = "Assets/Other.prefab",
             DiskPath = Path.Combine(root, "Assets", "Other.prefab"), IsReferenceOnly = true });
         Check(package.ByGuid(otherGuid)?.HasContent == true && VrchatAvatarParser.SelectAvatar(package, "Other").SourceGuid == selectedGuid,
@@ -434,6 +455,9 @@ MonoBehaviour:
         foreach (var (name, rootId) in new[] { ("Body", 10L), ("Preview", 30L) })
         {
             var selection = VrchatAvatarParser.SelectAvatar(package, name);
+            var choice = VrchatAvatarParser.ListAvatars(package).Single(c => c.Name == name);
+            Check(VrchatAvatarParser.SelectAvatar(package, null, choice.Id).PrefabChildId == rootId,
+                "Descriptor ID selects the intended child within the same prefab: " + name);
             using var view = selection.CreateView(package);
             Check(selection.PrefabChildId == rootId && view.PrefabGraph.Scene(selection.SourceGuid).GameObjects.Single().FileId == rootId,
                 "Unity capture and parser view select the same child: " + name);
