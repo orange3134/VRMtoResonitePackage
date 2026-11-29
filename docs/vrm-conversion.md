@@ -36,15 +36,19 @@ VRMのメタデータ解析、インポート用の書き換え、サムネイ�
   重複名には順に `_` を足す。
   パーサー、インポート用GLB、表情の参照解決でこの名前表を共有する。
   例えば先頭のモーフが空でも、復元後の添字1は引き続き `morph_1` を指す。
-- 同一mesh内のprimitive間でモーフNORMAL/TANGENTの有無が一致しない場合は、先頭primitiveを基準に
-  不一致属性を除去する。Resonite側のマージで配列範囲外になるのを防ぐ。
+- 同一mesh内のprimitiveでターゲット数が異なるときは、全primitiveで参照できる個数に名前とターゲットを揃える。
+- Resoniteは先頭primitiveのモーフ属性を基に全primitiveをマージする。NORMALまたはTANGENTの差分が
+  一部で省略されているときは、元の差分を保持し、省略したprimitiveに頂点数分のゼロ差分を補う。
+  座標補正の後に追記し、同じ頂点数ではゼロのVEC3アクセサを共用する。
+  省略側に対応するベース属性がない場合や埋め込みBINがない場合は、そのターゲットの該当属性を全primitiveから外す。
 
 ### JoinIdenticalVertices対策
 
 [ModelImporterの共通制約](avatar-conversion.md#modelimporterの共通制約)に対し、GLBでは追加UVで頂点を区別する。
 
-`GlbPreprocessor.AddMorphVertexGuardChannel` はモーフを持つprimitiveへ頂点ごとに一意な追加TEXCOORDを
-付与し、結合を防ぐ。値は頂点index、型はVEC2 floatで、BINチャンクと `buffer[0].byteLength` を更新する。
+`GlbMorphTargets.AddVertexGuardChannel` はモーフを持つprimitiveにVEC2 floatのTEXCOORDを追加する。
+第1成分に頂点index、第2成分にprimitiveごとの番号を入れる。これにより、同一primitive内での
+頂点結合に加え、基底形状が同じでモーフ差分だけが異なるprimitiveの `FindInstances` による統合を防ぐ。
 診断には `--assimp-dump` の `movedVerts` を使う。VRM診断用に生成した一時GLBは前処理の失敗時も削除する。
 
 ## 座標系

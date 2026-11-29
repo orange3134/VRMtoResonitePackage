@@ -9,6 +9,7 @@ internal static class VrmStorageChecks
         CheckImageStorage(artifacts);
         CheckGeometryStorage(artifacts);
         CheckPartialMorphNames(artifacts);
+        CheckMixedMorphAttributes(artifacts);
         foreach (bool vrm1 in new[] { false, true })
         {
             var root = JsonNode.Parse("""
@@ -118,6 +119,64 @@ internal static class VrmStorageChecks
         if (!VrmParser.Parse(input).MeshTargetNames.Single().SequenceEqual(expected) ||
             !output["meshes"][0]["extras"]["targetNames"].AsArray().Select(n => n.GetValue<string>()).SequenceEqual(expected))
             throw new Exception("Missing mesh morph names must retain the names authored on individual primitives");
+    }
+
+    private static void CheckMixedMorphAttributes(string artifacts)
+    {
+        var root = JsonNode.Parse("""
+            {"asset":{"version":"2.0"},"extensions":{"VRM":{}},"scene":0,"scenes":[{"nodes":[0]}],
+             "nodes":[{"name":"Face","mesh":0}],"buffers":[{"byteLength":156}],
+             "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+              {"buffer":0,"byteOffset":72,"byteLength":48},{"buffer":0,"byteOffset":120,"byteLength":36}],
+             "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3,"min":[0,0,0],"max":[1,1,0]},
+              {"bufferView":1,"componentType":5126,"type":"VEC3","count":3},
+              {"bufferView":2,"componentType":5126,"type":"VEC4","count":3},
+              {"bufferView":3,"componentType":5126,"type":"VEC3","count":3,"min":[0,0.25,0],"max":[0,0.25,0]}],
+             "meshes":[{"name":"Face","extras":{"targetNames":["Smile"]},"primitives":[
+              {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2},"targets":[{"POSITION":3,"NORMAL":3}]},
+              {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2},"targets":[{"POSITION":3,"TANGENT":3},{"POSITION":3}]}]}]}
+            """);
+        var bin = new byte[156];
+        void Put(int offset, float value) => BitConverter.TryWriteBytes(bin.AsSpan(offset), value);
+        Put(12, 1);
+        Put(28, 1);
+        for (int v = 0; v < 3; v++)
+        {
+            Put(36 + v * 12 + 8, 1);
+            Put(72 + v * 16, 1);
+            Put(72 + v * 16 + 12, 1);
+            Put(120 + v * 12 + 4, .25f);
+        }
+        var (result, data, _, _) = Preprocess(Path.Combine(artifacts, "mixed-morph.vrm"), root, bin);
+        var primitives = result["meshes"][0]["primitives"];
+        var first = primitives[0]["targets"][0];
+        var second = primitives[1]["targets"][0];
+        if (first["NORMAL"]?.GetValue<int>() != 3 || second["TANGENT"]?.GetValue<int>() != 3 ||
+            !data.AsSpan(0, bin.Length).SequenceEqual(bin))
+            throw new Exception("Mixed primitives lost authored morph deltas");
+        if (primitives[1]["targets"].AsArray().Count != 1)
+            throw new Exception("Primitive target counts must match the resolved names");
+        float GuardId(JsonNode primitive)
+        {
+            var guard = result["accessors"][primitive["attributes"]["TEXCOORD_0"].GetValue<int>()];
+            var guardView = result["bufferViews"][guard["bufferView"].GetValue<int>()];
+            return BitConverter.ToSingle(data, guardView["byteOffset"].GetValue<int>() + sizeof(float));
+        }
+        if (GuardId(primitives[0]) == GuardId(primitives[1]))
+            throw new Exception("Primitives with identical base geometry and different morphs must survive Assimp FindInstances");
+        int zeroIndex = first["TANGENT"].GetValue<int>();
+        var zero = result["accessors"][zeroIndex];
+        var view = result["bufferViews"][zero["bufferView"].GetValue<int>()];
+        if (second["NORMAL"].GetValue<int>() != zeroIndex || zero["type"].GetValue<string>() != "VEC3" ||
+            zero["componentType"].GetValue<int>() != 5126 || zero["count"].GetValue<int>() != 3 ||
+            view["byteLength"].GetValue<int>() != 36 || data.AsSpan(view["byteOffset"].GetValue<int>(), 36).ContainsAnyExcept((byte)0))
+            throw new Exception("Absent morph deltas must share a zero vector stream of the correct length");
+
+        root["meshes"][0]["primitives"][0]["attributes"].AsObject().Remove("TANGENT");
+        var fallback = Preprocess(Path.Combine(artifacts, "mixed-morph-no-tangents.vrm"), root, bin);
+        var targets = fallback.Root["meshes"][0]["primitives"].AsArray().Select(p => p["targets"][0]).ToArray();
+        if (targets.Any(t => t["TANGENT"] != null || t["NORMAL"] == null))
+            throw new Exception("A missing base tangent should suppress only that target's tangent deltas");
     }
 
     private static void CheckGeometryStorage(string artifacts)

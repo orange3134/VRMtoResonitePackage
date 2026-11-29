@@ -62,8 +62,7 @@ internal static class GlbPreprocessor
                 changed = true;
             }
             changed |= FixTextureTransforms(root);
-            changed |= FixTargetNames(root);
-            changed |= FixMorphTargetAttributes(root);
+            changed |= GlbMorphTargets.NormalizeLayout(root);
             // VRM0 imports facing -Z, which forces VRIK to spin CenteredRoot 180°. Baking a
             // Y180 (origin-centered) into the glTF makes the imported model face +Z with a
             // zero CenteredRoot rotation. Combined with the importer's X mirror and UniVRM's
@@ -76,11 +75,11 @@ internal static class GlbPreprocessor
             // convention the importer expects, collapsing the round trip to identity.
             mirroredX = MirrorXForProperHandedVrm1(root, data, embedded, appendedBin);
             changed |= mirroredX;
-            // Stop JoinIdenticalVertices from collapsing morph-bearing vertices. Needs a BIN
-            // chunk (GLB-embedded geometry) to append the guard channel's data to.
+            // Orientation transforms read source views. Append importer-only morph data afterwards.
+            changed |= GlbMorphTargets.AlignShadingAttributes(root, embedded, appendedBin);
             if (embedded is { } buffer)
             {
-                AddMorphVertexGuardChannel(root, buffer, appendedBin);
+                GlbMorphTargets.AddVertexGuardChannel(root, buffer, appendedBin);
                 if (appendedBin.Length > 0)
                 {
                     root["buffers"][0]["byteLength"] = buffer.AppendedOffset(appendedBin.Length);
@@ -208,221 +207,6 @@ internal static class GlbPreprocessor
         }
         result = default;
         return false;
-    }
-
-    /// <summary>
-    /// Assimp's JoinIdenticalVertices post-process step (which Resonite's importer always runs)
-    /// merges any two vertices that are byte-identical across every attribute it compares —
-    /// position, normal, tangent, all UV channels, all colour channels and bone weights — but
-    /// it ignores morph target (blendshape) deltas entirely. VRM face meshes routinely contain
-    /// vertices that are coincident in the rest pose (e.g. teeth/tongue collapsed to a point,
-    /// "deployed" only by a blendshape) yet carry different morph deltas. The merge collapses
-    /// them and keeps only one delta, so those vertices no longer move when the blendshape is
-    /// driven — the exact symptom that does not occur in UniVRM, whose importer never joins.
-    ///
-    /// We defeat the merge from the data side: every primitive of a morph-bearing mesh gets an
-    /// extra TEXCOORD channel whose value is unique per vertex. Two vertices that differ in any
-    /// UV channel are never candidates to join, so morph-distinct vertices survive intact. The
-    /// channel is unused by the imported (toon) materials, so it has no visual effect, and the
-    /// data is shared per POSITION accessor to keep the appended buffer small.
-    /// </summary>
-    private static void AddMorphVertexGuardChannel(JsonNode root, GlbEmbeddedBuffer embedded, MemoryStream appended)
-    {
-        if (root["meshes"] is not JsonArray meshes ||
-            root["accessors"] is not JsonArray accessors ||
-            root["bufferViews"] is not JsonArray bufferViews)
-        {
-            return;
-        }
-
-        // One guard accessor per POSITION accessor, reused by every primitive that shares it.
-        var guardForPosition = new Dictionary<int, int>();
-        foreach (JsonNode meshNode in meshes)
-        {
-            if (meshNode is not JsonObject mesh ||
-                mesh["primitives"] is not JsonArray primitives ||
-                primitives.Count == 0)
-            {
-                continue;
-            }
-            bool hasMorphTargets = primitives[0] is JsonObject first &&
-                first["targets"] is JsonArray firstTargets && firstTargets.Count > 0;
-            if (!hasMorphTargets)
-            {
-                continue;
-            }
-            foreach (JsonNode primitiveNode in primitives)
-            {
-                if (primitiveNode is not JsonObject primitive ||
-                    primitive["attributes"] is not JsonObject attributes ||
-                    attributes["POSITION"] is not JsonValue positionRef)
-                {
-                    continue;
-                }
-                int positionAccessor = positionRef.GetValue<int>();
-                if (!guardForPosition.TryGetValue(positionAccessor, out int guardAccessor))
-                {
-                    int count = (accessors[positionAccessor] as JsonObject)?["count"]?.GetValue<int>() ?? 0;
-                    if (count <= 0)
-                    {
-                        continue;
-                    }
-                    // VEC2 float, u = vertex index (distinct, integer-spaced — beats any join
-                    // epsilon), v = 0. byteOffset is the BIN chunk's current 4-aligned length.
-                    int byteOffset = embedded.AppendedOffset(appended.Length);
-                    var bytes = new byte[checked(count * 8)];
-                    for (int v = 0; v < count; v++)
-                    {
-                        BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(v * 8), v);
-                    }
-                    appended.Write(bytes);
-                    bufferViews.Add(new JsonObject
-                    {
-                        ["buffer"] = 0,
-                        ["byteOffset"] = byteOffset,
-                        ["byteLength"] = bytes.Length,
-                        ["target"] = 34962, // ARRAY_BUFFER
-                    });
-                    accessors.Add(new JsonObject
-                    {
-                        ["bufferView"] = bufferViews.Count - 1,
-                        ["componentType"] = 5126, // FLOAT
-                        ["count"] = count,
-                        ["type"] = "VEC2",
-                    });
-                    guardAccessor = accessors.Count - 1;
-                    guardForPosition[positionAccessor] = guardAccessor;
-                }
-                int channel = 0;
-                while (attributes[$"TEXCOORD_{channel}"] != null)
-                {
-                    channel++;
-                }
-                attributes[$"TEXCOORD_{channel}"] = guardAccessor;
-            }
-        }
-    }
-
-    /// <summary>Returns true when the JSON was modified.</summary>
-    private static bool FixTargetNames(JsonNode root)
-    {
-        if (root["meshes"] is not JsonArray meshes)
-        {
-            return false;
-        }
-        bool changed = false;
-        foreach (JsonObject mesh in meshes.OfType<JsonObject>())
-        {
-            var names = VrmParser.GetMeshTargetNames(mesh);
-            var existing = (mesh["extras"] as JsonObject)?["targetNames"] as JsonArray;
-            if (names.SequenceEqual(existing?.Select(n => n?.GetValue<string>()) ?? []))
-            {
-                continue;
-            }
-
-            if (mesh["extras"] is not JsonObject extras)
-            {
-                extras = new JsonObject();
-                mesh["extras"] = extras;
-            }
-            var array = new JsonArray();
-            foreach (string name in names)
-            {
-                array.Add(JsonValue.Create(name));
-            }
-            extras["targetNames"] = array;
-            changed = true;
-        }
-        return changed;
-    }
-
-    /// <summary>
-    /// FrooxEngine merges all primitives of a node into one mesh and assumes morph
-    /// target attributes are uniform across primitives: it takes HasNormals from the
-    /// first primitive's target and then indexes the other primitives' normal lists,
-    /// crashing when a primitive lacks NORMAL on that target. Combined/merged VRMs
-    /// (e.g. face-tracking bodies) frequently mix per-target NORMAL presence, so this
-    /// strips NORMAL/TANGENT from targets where the primitives disagree.
-    /// It also trims target counts to the minimum across primitives for the same
-    /// reason (the merge loop iterates the first primitive's count).
-    /// </summary>
-    private static bool FixMorphTargetAttributes(JsonNode root)
-    {
-        if (root["meshes"] is not JsonArray meshes)
-        {
-            return false;
-        }
-        bool changed = false;
-        foreach (JsonNode meshNode in meshes)
-        {
-            if (meshNode is not JsonObject mesh ||
-                mesh["primitives"] is not JsonArray primitives ||
-                primitives.Count < 2)
-            {
-                continue;
-            }
-            var targetArrays = new List<JsonArray>();
-            foreach (JsonNode primitive in primitives)
-            {
-                if (primitive is JsonObject primitiveObject &&
-                    primitiveObject["targets"] is JsonArray targets)
-                {
-                    targetArrays.Add(targets);
-                }
-                else
-                {
-                    targetArrays.Add(null);
-                }
-            }
-            if (targetArrays.All(t => t == null || t.Count == 0))
-            {
-                continue;
-            }
-
-            // Uniform target count across primitives (glTF requires it, tools violate it).
-            int minCount = targetArrays.Min(t => t?.Count ?? 0);
-            foreach (JsonArray targets in targetArrays)
-            {
-                if (targets == null)
-                {
-                    continue;
-                }
-                while (targets.Count > minCount)
-                {
-                    targets.RemoveAt(targets.Count - 1);
-                    changed = true;
-                }
-            }
-
-            // Per-target attribute consistency.
-            foreach (string attribute in new[] { "NORMAL", "TANGENT" })
-            {
-                for (int k = 0; k < minCount; k++)
-                {
-                    bool all = true;
-                    bool any = false;
-                    foreach (JsonArray targets in targetArrays)
-                    {
-                        bool has = targets?[k] is JsonObject target && target[attribute] != null;
-                        all &= has;
-                        any |= has;
-                    }
-                    if (!any || all)
-                    {
-                        continue;
-                    }
-                    foreach (JsonArray targets in targetArrays)
-                    {
-                        if (targets?[k] is JsonObject target && target[attribute] != null)
-                        {
-                            target.Remove(attribute);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-        return changed;
     }
 
     /// <summary>
