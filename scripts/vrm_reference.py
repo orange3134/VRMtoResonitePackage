@@ -72,6 +72,9 @@ def compare(reference, slots, input_hash, validate_unity):
     differences = []
     if len(rigs) != 1:
         differences.append({"kind": "rig-count", "actual": len(rigs)})
+    for role, ref in saved.items():
+        if ref["status"] == "unresolved":
+            differences.append(dict(kind="package-unresolved-bone", role=role, serializedId=ref["serializedId"]))
     targets = {role: slots[ref["target"]] for role, ref in saved.items() if ref["status"] == "resolved"}
     saved_paths = {role: slot["path"] for role, slot in targets.items()}
     path_counts = Counter(tuple(slot["path"]) for slot in slots.values())

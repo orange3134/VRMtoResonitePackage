@@ -711,36 +711,7 @@ internal static class GlbPreprocessor
         //    flips triangle winding; reversing the indices keeps the glTF a valid, normals-consistent
         //    CCW mesh so Resonite imports it the same way it does a UniVRM file (not inside out).
         //    (The VRM0 Y180 bake is a proper rotation and so deliberately leaves winding alone.)
-        var vertexAccessors = new HashSet<int>();
-        if (root["meshes"] is JsonArray meshes)
-        {
-            foreach (JsonNode meshNode in meshes)
-            {
-                if (meshNode is not JsonObject mesh || mesh["primitives"] is not JsonArray primitives)
-                {
-                    continue;
-                }
-                foreach (JsonNode primitiveNode in primitives)
-                {
-                    if (primitiveNode is not JsonObject primitive)
-                    {
-                        continue;
-                    }
-                    CollectXMirrorAccessors(primitive["attributes"], vertexAccessors);
-                    if (primitive["targets"] is JsonArray targets)
-                    {
-                        foreach (JsonNode target in targets)
-                        {
-                            CollectXMirrorAccessors(target, vertexAccessors);
-                        }
-                    }
-                }
-            }
-        }
-        foreach (int accessorIndex in vertexAccessors)
-        {
-            NegateAccessorComponents(root, data, binOffset, accessorIndex);
-        }
+        MirrorVertexAttributes(root, data, binOffset, binLength, appended);
         GlbTriangleWinding.Reverse(root, data.AsSpan(binOffset, binLength), appended);
 
         // 3) Conjugate every skin's inverse bind matrices: IBM' = P·IBM·P.
@@ -840,58 +811,95 @@ internal static class GlbPreprocessor
             : floatQ.Identity;
     }
 
-    private static void CollectXMirrorAccessors(JsonNode attributes, HashSet<int> accessors)
+    private static void MirrorVertexAttributes(JsonNode root, byte[] data, int binOffset, int binLength, MemoryStream appended)
     {
-        if (attributes is not JsonObject obj)
+        if (root["meshes"] is not JsonArray meshes || root["accessors"] is not JsonArray accessors) return;
+        var views = (root["bufferViews"] ??= new JsonArray()).AsArray();
+        var mirrored = new Dictionary<int, int>();
+        var streams = new Dictionary<(int Start, int Stride, int Count, int Width), int>();
+        foreach (var primitives in meshes.Select(mesh => mesh?["primitives"]).OfType<JsonArray>())
+        foreach (var primitive in primitives.OfType<JsonObject>())
         {
-            return;
+            MirrorAttributes(primitive["attributes"] as JsonObject);
+            if (primitive["targets"] is JsonArray targets)
+                foreach (var target in targets.OfType<JsonObject>()) MirrorAttributes(target);
         }
-        foreach (var (semantic, reference) in obj)
-            if (semantic is ("POSITION" or "NORMAL" or "TANGENT") && reference is JsonValue index)
-                accessors.Add(index.GetValue<int>());
-    }
 
-    /// <summary>
-    /// Negates component 0 (X) of every element of a float accessor, in place in the BIN chunk.
-    /// For TANGENT (VEC4) also negates component 3 (the w handedness sign), which a reflection flips.
-    /// </summary>
-    private static void NegateAccessorComponents(JsonNode root, byte[] data, int binOffset, int accessorIndex)
-    {
-        if (root["accessors"] is not JsonArray accessors ||
-            accessorIndex < 0 || accessorIndex >= accessors.Count ||
-            accessors[accessorIndex] is not JsonObject accessor)
+        void MirrorAttributes(JsonObject attributes)
         {
-            return;
-        }
-        if ((accessor["componentType"]?.GetValue<int>() ?? 0) != 5126) // float only
-        {
-            return;
-        }
-        int numComponents = (accessor["type"]?.GetValue<string>()) switch
-        {
-            "SCALAR" => 1,
-            "VEC2" => 2,
-            "VEC3" => 3,
-            "VEC4" => 4,
-            _ => 0,
-        };
-        if (numComponents == 0) return;
-        // Only base tangents are VEC4. Morph tangents are VEC3 like positions and normals.
-        int[] components = numComponents == 4 ? [0, 3] : [0];
-        foreach (int offset in StoredElementOffsets(root, accessor, binOffset, numComponents))
-        {
-            foreach (int component in components)
-                NegateFloatAt(data, offset + component * sizeof(float));
-        }
-        // Mirroring reverses the extrema of each affected component.
-        if (accessor["min"] is JsonArray min && accessor["max"] is JsonArray max)
-        {
-            foreach (int component in components)
+            if (attributes == null) return;
+            foreach (string semantic in new[] { "POSITION", "NORMAL", "TANGENT" })
             {
-                float previousMin = min[component].GetValue<float>();
-                min[component] = -max[component].GetValue<float>();
-                max[component] = -previousMin;
+                if (attributes[semantic] is not JsonValue reference) continue;
+                int index = reference.GetValue<int>();
+                if (!mirrored.TryGetValue(index, out int replacement))
+                {
+                    var source = accessors[index];
+                    if (source["componentType"]?.GetValue<int>() != 5126) continue;
+                    int width = source["type"]?.GetValue<string>() switch { "VEC3" => 12, "VEC4" => 16, _ => 0 };
+                    if (width == 0) continue;
+                    // A color or another unreflected attribute may use this very accessor.
+                    var accessor = source.DeepClone();
+                    CopyValues(accessor, accessor["count"].GetValue<int>(), width, sparse: false);
+                    if (accessor["sparse"] is JsonObject sparse)
+                        CopyValues(sparse["values"], sparse["count"].GetValue<int>(), width, sparse: true);
+                    if (accessor["min"] is JsonArray min && accessor["max"] is JsonArray max)
+                    {
+                        MirrorBounds(0);
+                        if (width == 16) MirrorBounds(3);
+                        void MirrorBounds(int axis)
+                        {
+                            float lower = min[axis].GetValue<float>();
+                            min[axis] = -max[axis].GetValue<float>();
+                            max[axis] = -lower;
+                        }
+                    }
+                    else
+                    {
+                        // Optional one-sided bounds cannot describe the reflected extrema.
+                        accessor.AsObject().Remove("min");
+                        accessor.AsObject().Remove("max");
+                    }
+                    replacement = accessors.Count;
+                    accessors.Add(accessor);
+                    mirrored.Add(index, replacement);
+                }
+                attributes[semantic] = replacement;
             }
+        }
+
+        void CopyValues(JsonNode storage, int count, int width, bool sparse)
+        {
+            if (storage["bufferView"] == null) return; // Implicit zero base.
+            var view = views[storage["bufferView"].GetValue<int>()];
+            if (view["buffer"].GetValue<int>() != 0)
+                throw new InvalidDataException("VRM vertex attributes must be in the embedded GLB buffer.");
+            int viewStart = view["byteOffset"]?.GetValue<int>() ?? 0;
+            int offset = storage["byteOffset"]?.GetValue<int>() ?? 0;
+            int stride = sparse ? width : view["byteStride"]?.GetValue<int>() ?? width;
+            var key = (checked(viewStart + offset), stride, count, width);
+            int length = checked(count * width);
+            var source = data.AsSpan(binOffset, binLength).Slice(viewStart, view["byteLength"].GetValue<int>())
+                .Slice(offset, checked((count - 1) * stride + width));
+            if (!streams.TryGetValue(key, out int start))
+            {
+                start = checked((int)appended.Length);
+                appended.SetLength(checked(start + length));
+                var buffer = appended.GetBuffer();
+                var destination = buffer.AsSpan(start, length);
+                if (stride == width) source.CopyTo(destination);
+                for (int i = 0; i < count; i++)
+                {
+                    if (stride != width) source.Slice(i * stride, width).CopyTo(destination[(i * width)..]);
+                    NegateFloatAt(buffer, start + i * width);
+                    if (width == 16) NegateFloatAt(buffer, start + i * width + 12);
+                }
+                appended.Position = appended.Length;
+                streams.Add(key, start);
+            }
+            storage["bufferView"] = views.Count;
+            storage.AsObject().Remove("byteOffset");
+            views.Add(new JsonObject { ["buffer"] = 0, ["byteOffset"] = checked(binLength + start), ["byteLength"] = length });
         }
     }
 

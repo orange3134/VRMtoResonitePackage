@@ -24,7 +24,8 @@ internal static class StructureSnapshotChecks
             ("Data", Dict(("Mesh", Field(Value(meshId))))));
         DataTreeDictionary Provider(string id) => Dict(("Type", Value("[FrooxEngine]FrooxEngine.StaticMesh")),
             ("Data", Dict(("ID", Value(id)), ("URL", Field(Value("packdb:///" + id))))));
-        last.AddOrUpdate("Components", Field(List(Renderer(null), Renderer(absentId), Renderer("empty"), Renderer("triangle"))));
+        var other = Dict(("Type", Value("UnrelatedComponent")), ("Data", Dict(("Mesh", Field(List(Value(lastId)))))));
+        last.AddOrUpdate("Components", Field(List(Renderer(null), Renderer(absentId), Renderer("empty"), Renderer("triangle"), other)));
         using var archive = new MemoryStream();
         using (var writer = RecordPackage.Create(archive))
         {
@@ -55,7 +56,7 @@ internal static class StructureSnapshotChecks
             .GetProperty("target").GetString() == "r/1", "forward rig reference");
         var skin = slots[1].GetProperty("components")[0];
         Check(slots[2].GetProperty("components").EnumerateArray().Select(c => c.GetProperty("hasGeometry").ValueKind)
-            .SequenceEqual(new[] { JsonValueKind.False, JsonValueKind.Null, JsonValueKind.False, JsonValueKind.True }),
+            .SequenceEqual(new[] { JsonValueKind.False, JsonValueKind.Null, JsonValueKind.False, JsonValueKind.True, JsonValueKind.Null }),
             "null, unresolved, vertices without indices, and indexed triangle meshes");
         var bones = skin.GetProperty("bones");
         Check(bones.GetArrayLength() == 5 && bones[0].GetProperty("target").GetString() == "r/1" &&

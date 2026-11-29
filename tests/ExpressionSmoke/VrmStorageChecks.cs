@@ -32,15 +32,40 @@ internal static class VrmStorageChecks
             foreach (int offset in new[] { 0, 20, 40, 60 }) Put(offset, 1);
             Put(48, 0.75f); Put(64, 2); Put(80, 3); Put(96, 0.5f); Put(112, 0.25f);
             Put(124, 1); Put(136, -1); Put(140, 1); Put(152, 1);
+            var targets = root["meshes"][0]["primitives"][0]["targets"][0];
+            // A separate accessor can share the sparse replacement bytes with another morph.
+            root["accessors"].AsArray().Add(root["accessors"][2].DeepClone());
+            targets["NORMAL"] = 4;
+            root["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = 2;
             var (result, data, baked, mirrored) = Preprocess(input, root, binary);
             if (baked == vrm1 || mirrored != vrm1 || BitConverter.ToSingle(data, 48) != -0.75f)
                 throw new Exception("Shared inverse bind matrix was not mirrored exactly once");
-            if (vrm1 && (BitConverter.ToSingle(data, 64) != -2 || BitConverter.ToSingle(data, 80) != -3 ||
-                BitConverter.ToSingle(data, 96) != -0.5f || BitConverter.ToSingle(data, 112) != -0.25f ||
-                BitConverter.ToSingle(data, 124) != -1 || BitConverter.ToSingle(data, 136) != 1 ||
-                BitConverter.ToSingle(data, 152) != -1 ||
-                result["accessors"][2]["min"][0].GetValue<float>() != -0.25f))
-                throw new Exception("Strided base or sparse replacement was not mirrored");
+            if (vrm1)
+            {
+                var primitive = result["meshes"][0]["primitives"][0];
+                JsonNode Accessor(JsonNode field) => result["accessors"][field.GetValue<int>()];
+                var position = Accessor(primitive["attributes"]["POSITION"]);
+                var tangent = Accessor(primitive["attributes"]["TANGENT"]);
+                var color = Accessor(primitive["attributes"]["COLOR_0"]);
+                foreach (var (_, field) in primitive["targets"][0].AsObject())
+                {
+                    var morph = Accessor(field);
+                    if (Read(morph["sparse"]["values"]) != -.25f || morph["min"][0].GetValue<float>() != -.25f)
+                        throw new Exception("Aliased sparse morph data or bounds were not mirrored exactly once");
+                }
+                if (Read(position) != -2 || Read(position, element: 1, width: 12) != -3 ||
+                    Read(position["sparse"]["values"]) != -.5f || Read(tangent) != -1 ||
+                    Read(tangent, component: 3) != 1 || Read(tangent, 1, 16, 3) != -1 ||
+                    Read(color["sparse"]["values"]) != .25f || color["max"][0].GetValue<float>() != .25f)
+                    throw new Exception("Unexpected mirrored vertex attributes or modified vertex colors");
+            }
+
+            float Read(JsonNode storage, int element = 0, int width = 0, int component = 0)
+            {
+                var view = result["bufferViews"][storage["bufferView"].GetValue<int>()];
+                int start = (view["byteOffset"]?.GetValue<int>() ?? 0) + (storage["byteOffset"]?.GetValue<int>() ?? 0);
+                return BitConverter.ToSingle(data, start + element * (view["byteStride"]?.GetValue<int>() ?? width) + component * 4);
+            }
 
             void Put(int offset, float value) => BitConverter.TryWriteBytes(binary.AsSpan(offset), value);
         }

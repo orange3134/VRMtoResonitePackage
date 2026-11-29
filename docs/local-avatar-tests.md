@@ -164,6 +164,7 @@ Humanoidの役割・パス・ワールド位置を含む `bonesAndVisibilityPath
 相対パスの基準は登録ファイルのあるディレクトリ。バッチは入力ハッシュを照合して本番パーサの
 ボーンパスを採取し、保存後のBipedRigの参照先・パス・アバタールート基準の位置をUnityと比較する。
 位置の許容差は0.1 mm。レポートの `projection=vrm-humanoid` はこの項目の一致を表す。
+Unityで未設定の任意ボーンでも、保存リグに参照先スロットが存在しないIDがあれば差分に記録する。
 視点や一人称の描画は別途検証する。UnityのVRM解析が未登録なら `not-captured` とし、
 変換とinspectが成功しても全体は `incomplete` になる。
 

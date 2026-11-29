@@ -169,10 +169,11 @@ internal static class StructureSnapshot
                     throw new InvalidDataException("Missing rig bones.");
                 foreach (var bone in bones.Children) rigBones.Add(bone.Key, Reference(bone.Value));
             }
-            var meshField = data.TryGetNode("Mesh");
+            bool renderer = skin || type == "[FrooxEngine]FrooxEngine.MeshRenderer";
+            var meshField = renderer ? data.TryGetNode("Mesh") : null;
             string meshId = Scalar(meshField);
             float? sphereRadius = spheres.TryGetValue(meshId ?? "", out float radius) ? radius : null;
-            var geometry = skin || type == "[FrooxEngine]FrooxEngine.MeshRenderer"
+            var geometry = renderer
                 ? ReadRendererMesh(meshField, meshId, sphereRadius.HasValue, skin, data) : default;
             return new
             {

@@ -66,3 +66,13 @@ class VrmReferenceTests(unittest.TestCase):
         result = self.compare()
         self.assertEqual("needs-review", result["status"])
         self.assertEqual("Head", result["unverified"][0]["role"])
+
+    def test_dangling_optional_bone_cannot_pass_as_absent(self):
+        rig = self.slots["r"]["components"][0]["rigBones"]
+        rig["LeftEye"] = dict(status="null", serializedId=None)
+        self.assertEqual("matched-covered-fields", self.compare()["status"])
+        rig["LeftEye"] = dict(status="unresolved", serializedId="missing-slot")
+        result = self.compare()
+        self.assertEqual("different", result["status"])
+        self.assertEqual("matched", result["parserStatus"])
+        self.assertEqual("package-unresolved-bone", result["differences"][0]["kind"])
