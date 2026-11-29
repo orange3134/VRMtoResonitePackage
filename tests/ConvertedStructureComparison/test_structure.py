@@ -298,6 +298,9 @@ class ComparisonTests(unittest.TestCase):
         def check():
             return comparison.compare(unity, unity, converted)['visemes']
         self.assertEqual('unverified', check()['status'])
+        actual.append(dict(vowel, shape='WrongShape'))
+        self.assertEqual('different', check()['status'])
+        actual.pop()
         actual.append(dict(vowel, phoneme='Silence'))
         self.assertEqual('different', check()['status'])
         self.assertTrue(check()['incompleteSampling'])

@@ -176,15 +176,13 @@ def compare_visemes(unity, converted, slots, transforms, paired, excluded):
         del expected[key]
     invalid = [d['component'] for d in drivers if not d['enabled'] or not d['analyzer']]
     missing, extra = bindings(expected - actual), bindings(actual - expected)
-    incomplete = descriptor['mode'] == 4 and {b['phoneme'] for b in source_bindings} != set(range(len(phonemes)))
+    unsampled = (set(phonemes) - {phonemes[b['phoneme']] for b in source_bindings}
+                 if descriptor['mode'] == 4 else set())
     forbidden_silence = actual.keys() & shared_silence.keys()
-    if descriptor['mode'] == 3:
-        uncertain = unavailable | {phonemes[b['phoneme']] for b in unknown}
-        unexpected = any(b['phoneme'] not in uncertain for b in extra)
-    else:
-        unexpected = extra and not unknown and not incomplete
+    uncertain = unavailable | unsampled | {phonemes[b['phoneme']] for b in unknown}
+    unexpected = any(b['phoneme'] not in uncertain for b in extra)
     status = ('different' if missing or invalid or forbidden_silence or unexpected else
-              'unverified' if unknown or incomplete or unavailable else 'matched')
+              'unverified' if uncertain else 'matched')
     return dict(status=status, mode=descriptor['mode'], expected=expected.total() + len(unknown),
                 sharedSilence=bindings(collections.Counter(shared_silence)),
                 matched=sum((expected & actual).values()), missing=missing, extra=extra, invalidDrivers=invalid,

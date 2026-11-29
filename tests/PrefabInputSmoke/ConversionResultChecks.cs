@@ -30,6 +30,49 @@ internal static class ConversionResultChecks
             startupFailure.LogPath == missing.LogPath)
             throw new Exception("Early process failures and missing outputs must have their own diagnostics");
         Console.WriteLine("PASS: Parallel and mixed GUI jobs retain their own logs and confirmed outputs");
+
+        var launchFailure = ConversionRunResult.RunChildAsync(
+            () => new System.Diagnostics.ProcessStartInfo(Path.Combine(directory, "missing-converter.exe")),
+            2, directory).GetAwaiter().GetResult();
+        var mixed = ConversionRunResult.Combine([success, launchFailure]);
+        if (mixed.Failures != 2 || mixed.LogPath != launchFailure.LogPath || !File.Exists(mixed.LogPath) ||
+            !mixed.OutputFiles.SequenceEqual([package]))
+            throw new Exception("A child that cannot launch must retain the other jobs' outputs");
+
+        CheckPackageWrites(directory).GetAwaiter().GetResult();
+    }
+
+    private static async Task CheckPackageWrites(string directory)
+    {
+        string requested = Path.Combine(directory, "Avatar.resonitepackage");
+        string reserved = Path.Combine(directory, "Avatar (2).resonitepackage");
+        File.WriteAllBytes(requested, [1]);
+        File.WriteAllBytes(reserved, [2]);
+        var batch = new PackageOutput();
+        try
+        {
+            await batch.WriteAsync(requested, stream =>
+            {
+                stream.WriteByte(0);
+                throw new IOException("simulated write failure");
+            });
+            throw new Exception("Expected write failure");
+        }
+        catch (IOException ex) when (ex.Message == "simulated write failure") { }
+        if (File.ReadAllBytes(requested).Single() != 1 || Directory.EnumerateFiles(directory, "*.tmp").Any())
+            throw new Exception("Failed export damaged the existing package or leaked a temporary file");
+
+        Task Write(Stream stream) => stream.WriteAsync(new byte[] { 3 }).AsTask();
+        string first = await batch.WriteAsync(requested, Write);
+        string second = await batch.WriteAsync(requested, Write);
+        string manifest = Path.Combine(directory, "batch.txt");
+        File.WriteAllLines(manifest, [first, second]);
+        string third = await new PackageOutput(manifest).WriteAsync(requested, Write);
+        if (first != requested || second != Path.Combine(directory, "Avatar (3).resonitepackage") ||
+            third != Path.Combine(directory, "Avatar (4).resonitepackage") || File.ReadAllBytes(reserved).Single() != 2 ||
+            !new[] { first, second, third }.All(p => File.ReadAllBytes(p).Single() == 3))
+            throw new Exception("A batch must retain each package across child processes and skip occupied suffixes");
+        Console.WriteLine("PASS: Failed writes preserve prior packages and batch filename collisions keep every output");
     }
 
     internal static void CheckConcurrentStartup(string root)

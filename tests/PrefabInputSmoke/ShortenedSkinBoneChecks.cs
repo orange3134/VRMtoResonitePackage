@@ -111,8 +111,8 @@ Objects: {
             text += $$"""
     Model: {{i + 1}}, "Model::{{names[i]}}", "LimbNode" { }
     Deformer: {{11 + i}}, "SubDeformer::{{names[i]}}", "Cluster" {
-        Indexes: *1 { a: {{i}} }
-        Weights: *1 { a: {{(i == 1 ? 0 : 1)}} }
+        Indexes: *1 { a: {{(i == 1 ? 0 : i)}} }
+        Weights: *1 { a: {{(i == 1 ? "0.0005" : "1")}} }
         Transform: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }
         TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }
     }

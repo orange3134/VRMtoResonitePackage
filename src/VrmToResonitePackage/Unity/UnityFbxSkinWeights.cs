@@ -5,6 +5,31 @@ namespace VrmToResonitePackage.Unity;
 internal sealed record UnitySkinWeights(float Minimum, int Maximum)
 {
     public static readonly UnitySkinWeights Standard = new(.001f, 4);
+
+    // Entries are positive influences in palette order. Stable ties keep the
+    // earlier bone, and a vertex always retains its strongest influence.
+    internal IReadOnlyList<T> SelectInfluences<T>(List<T> entries, Func<T, float> weight)
+    {
+        if (entries.Count <= Maximum && entries.All(e => weight(e) >= Minimum)) return entries;
+        return entries.OrderByDescending(weight).Take(Maximum)
+            .TakeWhile((entry, index) => index == 0 || weight(entry) >= Minimum).ToArray();
+    }
+
+    internal bool[] UsedBones(Assimp.Mesh mesh)
+    {
+        var used = new bool[mesh.BoneCount];
+        if (mesh.BoneCount == 0) return used;
+        var vertices = new List<(int Bone, float Weight)>[mesh.VertexCount];
+        for (int bone = 0; bone < mesh.BoneCount; bone++)
+            foreach (var influence in mesh.Bones[bone].VertexWeights)
+                if (influence.Weight > 0)
+                    (vertices[influence.VertexID] ??= new()).Add((bone, influence.Weight));
+        foreach (var entries in vertices)
+            if (entries != null)
+                foreach (var influence in SelectInfluences(entries, e => e.Weight))
+                    used[influence.Bone] = true;
+        return used;
+    }
 }
 
 internal static partial class UnityFbxMorphSeams
@@ -73,19 +98,13 @@ internal static partial class UnityFbxMorphSeams
             }
             foreach (var entries in vertices.Values)
             {
-                if (entries.Count <= settings.Maximum && entries.All(e => (float)e.Cluster.Weights[e.Index] >= settings.Minimum))
-                    continue;
-                // Stable ties follow the cluster connection order. Unity keeps the strongest
-                // influence even when every positive weight is below its minimum.
-                var ranked = entries.OrderByDescending(e => (float)e.Cluster.Weights[e.Index]).ToArray();
-                int keep = 1;
-                while (keep < ranked.Length && keep < settings.Maximum &&
-                       (float)ranked[keep].Cluster.Weights[ranked[keep].Index] >= settings.Minimum) keep++;
-                double sum = ranked.Take(keep).Sum(e => e.Cluster.Weights[e.Index]);
-                for (int i = 0; i < ranked.Length; i++)
+                var retained = settings.SelectInfluences(entries, e => (float)e.Cluster.Weights[e.Index]);
+                if (ReferenceEquals(retained, entries)) continue;
+                double sum = retained.Sum(e => e.Cluster.Weights[e.Index]);
+                foreach (var entry in entries)
                 {
-                    var (cluster, index) = ranked[i];
-                    double value = i < keep ? cluster.Weights[index] / sum : 0;
+                    var (cluster, index) = entry;
+                    double value = retained.Contains(entry) ? cluster.Weights[index] / sum : 0;
                     if (cluster.Weights[index] == value) continue;
                     cluster.Weights[index] = value;
                     changed.Add(cluster);

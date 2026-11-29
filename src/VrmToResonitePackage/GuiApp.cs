@@ -448,10 +448,20 @@ internal sealed class MainWindow : Window
             }
 
             var results = new List<ConversionRunResult>();
-            foreach (ConversionJob job in jobs)
+            string batchFile = jobs.Count > 1 ? Path.GetTempFileName() : null;
+            try
             {
-                ShowConverting(job.DisplayName);
-                results.Add(await RunConversionProcessAsync(job.Options, resonitePath));
+                foreach (ConversionJob job in jobs)
+                {
+                    ShowConverting(job.DisplayName);
+                    var result = await RunConversionProcessAsync(job.Options, resonitePath, batchFile);
+                    results.Add(result);
+                    if (batchFile != null) File.AppendAllLines(batchFile, result.OutputFiles);
+                }
+            }
+            finally
+            {
+                if (batchFile != null) File.Delete(batchFile);
             }
             ShowComplete(ConversionRunResult.Combine(results));
         }
@@ -639,18 +649,19 @@ internal sealed class MainWindow : Window
         return dialog.ShowDialog() == true ? dialog.CutoutMaterials : null;
     }
 
-    private static async Task<ConversionRunResult> RunConversionProcessAsync(
-        CliOptions options, string resonitePath)
+    private static Task<ConversionRunResult> RunConversionProcessAsync(
+        CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
 
-        var startInfo = CreateConverterProcessStartInfo();
-        startInfo.Environment["RESOPON_NOPAUSE"] = "1";
-        AddCliArguments(startInfo.ArgumentList, options, resonitePath);
-
-        var result = await Process.RunAndCaptureTextAsync(startInfo);
-        return ConversionRunResult.FromChildProcess(result.ExitStatus.ExitCode, result.StandardOutput,
-            result.StandardError, options.InputFiles.Count, logsDirectory);
+        return ConversionRunResult.RunChildAsync(() =>
+        {
+            var startInfo = CreateConverterProcessStartInfo();
+            startInfo.Environment["RESOPON_NOPAUSE"] = "1";
+            if (batchFile != null) startInfo.Environment[PackageOutput.BatchFileVariable] = batchFile;
+            AddCliArguments(startInfo.ArgumentList, options, resonitePath);
+            return startInfo;
+        }, options.InputFiles.Count, logsDirectory);
     }
 
     private static ProcessStartInfo CreateConverterProcessStartInfo()

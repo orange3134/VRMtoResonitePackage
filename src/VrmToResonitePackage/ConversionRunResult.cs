@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Diagnostics;
+
 namespace VrmToResonitePackage;
 
 internal sealed record ConversionRunResult(int ExitCode, IReadOnlyList<string> OutputFiles, string LogPath, int Failures)
@@ -7,6 +10,23 @@ internal sealed record ConversionRunResult(int ExitCode, IReadOnlyList<string> O
 
     internal static string NewLogPath(string directory, string prefix) =>
         Path.Combine(directory, $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.log");
+
+    internal static async Task<ConversionRunResult> RunChildAsync(Func<ProcessStartInfo> createStartInfo,
+        int inputCount, string logsDirectory)
+    {
+        int exitCode;
+        string stdout, stderr;
+        try
+        {
+            var result = await Process.RunAndCaptureTextAsync(createStartInfo());
+            (exitCode, stdout, stderr) = (result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError);
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return FromChildProcess(1, "", ex.ToString(), inputCount, logsDirectory);
+        }
+        return FromChildProcess(exitCode, stdout, stderr, inputCount, logsDirectory);
+    }
 
     internal static ConversionRunResult FromChildProcess(int exitCode, string stdout, string stderr,
         int inputCount, string logsDirectory)

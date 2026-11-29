@@ -68,9 +68,15 @@ internal static class SkinBoneIndexChecks
             foreach (var (custom, limit) in new[] { (false, 1), (true, 4), (true, 1), (true, 8) })
             {
                 File.WriteAllText(asset.MetaPath, $"ModelImporter:\n  meshes:\n    skinWeightsMode: {(custom ? 1 : 0)}\n    minBoneWeight: 0.1\n    maxBonesPerVertex: {limit}\n");
-                var settings = new UnityModelFileIdResolver(asset).SkinWeights;
+                var resolver = new UnityModelFileIdResolver(asset);
+                var settings = resolver.SkinWeights;
                 string prepared = UnityFbxMorphSeams.Prepare(path, skinWeights: settings, importBlendShapes: !custom);
                 var imported = context.ImportFile(prepared, PostProcessSteps.None).Meshes.Single();
+                var palette = resolver.MeshBoneNamesByPath.Single();
+                var used = resolver.MeshWeightedBonesByPath[palette.Key];
+                var importedNames = imported.Bones.Where(b => b.VertexWeights.Any(w => w.Weight > 0)).Select(b => b.Name);
+                if (!palette.Value.Where((_, index) => used[index]).ToHashSet().SetEquals(importedNames))
+                    throw new Exception($"Parser and imported FBX disagree on surviving skin weights: {format}, limit={limit}");
                 if (imported.VertexCount != weights.Length) throw new Exception("FBX weight fixture lost vertices");
                 foreach (int v in Enumerable.Range(0, imported.VertexCount))
                 {

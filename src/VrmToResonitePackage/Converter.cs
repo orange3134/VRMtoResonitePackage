@@ -89,6 +89,7 @@ internal static class Converter
 
         int failures = 0;
         var outputs = new List<string>();
+        var packages = new PackageOutput(Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable));
         try
         {
             foreach (string inputFile in options.InputFiles)
@@ -100,8 +101,8 @@ internal static class Converter
                     bool isUnityPackage = string.Equals(Path.GetExtension(inputFile), ".prefab", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(Path.GetExtension(inputFile), ".unitypackage", StringComparison.OrdinalIgnoreCase);
                     string output = isUnityPackage
-                        ? await ConvertVrchat(world, inputFile, options).ConfigureAwait(false)
-                        : await ConvertOne(world, inputFile, options).ConfigureAwait(false);
+                        ? await ConvertVrchat(world, inputFile, options, packages).ConfigureAwait(false)
+                        : await ConvertOne(world, inputFile, options, packages).ConfigureAwait(false);
                     outputs.Add(output);
                     Console.WriteLine(ConversionRunResult.OutputPrefix + output);
                     Console.WriteLine($"=== 完了: {output} ===");
@@ -192,7 +193,7 @@ internal static class Converter
         };
     }
 
-    private static async Task<string> ConvertOne(World world, string vrmPath, CliOptions options)
+    private static async Task<string> ConvertOne(World world, string vrmPath, CliOptions options, PackageOutput packages)
     {
         VrmModel vrm = VrmParser.Parse(vrmPath);
         string displayName = !string.IsNullOrWhiteSpace(vrm.Title)
@@ -322,7 +323,7 @@ internal static class Converter
 
                 root.Name = displayName;
                 Console.WriteLine("パッケージを書き出し中...");
-                await ExportPackage(world, root, assetsSlot, outputPath);
+                outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
             }).ConfigureAwait(false);
         }
         finally
@@ -357,7 +358,7 @@ internal static class Converter
     /// through Resonite's importer, then reuses the same rig/viseme/blink/spring setup as VRM via
     /// an adapter, and builds liltoon-derived XiexeToon materials.
     /// </summary>
-    private static async Task<string> ConvertVrchat(World world, string packagePath, CliOptions options)
+    private static async Task<string> ConvertVrchat(World world, string packagePath, CliOptions options, PackageOutput packages)
     {
         using var profile = ConversionProfile.Start("vrchat");
         using Unity.UnityPackage package = Unity.UnityPackage.Open(packagePath);
@@ -643,7 +644,7 @@ internal static class Converter
                 Vrchat.VrchatHierarchyCleanup.CollapseUnpackedWrappers(root, avatar, descriptorRoot,
                     importedFbxRoots.GetValueOrDefault(avatar.FbxGuid), importedMeshSources, importedNodePaths);
                 profile?.Mark("settle-updates");
-                await ExportPackage(world, root, assetsSlot, outputPath);
+                outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
                 profile?.Mark("export-package");
             }).ConfigureAwait(false);
         }
@@ -1162,7 +1163,7 @@ internal static class Converter
         }
     }
 
-    private static async Task ExportPackage(World world, Slot root, Slot assetsSlot, string outputPath)
+    private static async Task<string> ExportPackage(World world, Slot root, Slot assetsSlot, string outputPath, PackageOutput packages)
     {
         OrganizeAssets(root, assetsSlot);
         var avatarRootVariable = root.GetComponents<DynamicReferenceVariable<Slot>>()
@@ -1173,11 +1174,10 @@ internal static class Converter
         string ownerId = world.LocalUser.UserID ?? world.LocalUser.MachineID;
         SkyFrost.Base.Record record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(root.Name, ownerId, null);
         await default(ToBackground);
-        using (var stream = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
-        {
-            await PackageCreator.BuildPackage(world.Engine, record, graph, stream, includeVariants: false);
-        }
+        string savedPath = await packages.WriteAsync(outputPath, stream =>
+            PackageCreator.BuildPackage(world.Engine, record, graph, stream, includeVariants: false));
         await default(ToWorld);
+        return savedPath;
     }
 
     private static string SanitizeFileName(string name)
