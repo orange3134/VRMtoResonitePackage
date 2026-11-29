@@ -35,9 +35,8 @@ internal static class GlbPreprocessor
         byte[] data = File.ReadAllBytes(sourcePath);
         using var source = new MemoryStream(data, writable: false);
         var container = new GlbContainer(source);
-        int binOffset = checked((int)(container.Binary?.Offset ?? -1));
-        int binLength = checked((int)(container.Binary?.Length ?? 0));
         JsonNode root = JsonNode.Parse(data.AsSpan(checked((int)container.Json.Offset), checked((int)container.Json.Length)));
+        var embedded = container.GetEmbeddedBuffer(root);
         bool changed = false;
         bool baked = false;
         using var appendedBin = new MemoryStream();
@@ -68,22 +67,22 @@ internal static class GlbPreprocessor
             // Y180 (origin-centered) into the glTF makes the imported model face +Z with a
             // zero CenteredRoot rotation. Combined with the importer's X mirror and UniVRM's
             // ReverseZ export this collapses to identity, so engine space becomes Unity space.
-            baked = BakeVrm0Y180(root, data, binOffset, binLength, appendedBin);
+            baked = BakeVrm0Y180(root, data, embedded, appendedBin);
             changed |= baked;
             // A proper-handed VRM1 (Blender add-on: anatomical left at -X, no UniVRM ReverseX)
             // ends up mirror-flipped by the importer's X mirror; VRIK then spins it 180° so the
             // body/head face backwards. Pre-mirror it across X so it matches the UniVRM/VRoid
             // convention the importer expects, collapsing the round trip to identity.
-            mirroredX = MirrorXForProperHandedVrm1(root, data, binOffset, binLength, appendedBin);
+            mirroredX = MirrorXForProperHandedVrm1(root, data, embedded, appendedBin);
             changed |= mirroredX;
             // Stop JoinIdenticalVertices from collapsing morph-bearing vertices. Needs a BIN
             // chunk (GLB-embedded geometry) to append the guard channel's data to.
-            if (container.Binary.HasValue)
+            if (embedded is { } buffer)
             {
-                AddMorphVertexGuardChannel(root, binLength, appendedBin);
+                AddMorphVertexGuardChannel(root, buffer, appendedBin);
                 if (appendedBin.Length > 0)
                 {
-                    root["buffers"][0]["byteLength"] = checked(binLength + (int)appendedBin.Length);
+                    root["buffers"][0]["byteLength"] = buffer.AppendedOffset(appendedBin.Length);
                     changed = true;
                 }
             }
@@ -226,7 +225,7 @@ internal static class GlbPreprocessor
     /// channel is unused by the imported (toon) materials, so it has no visual effect, and the
     /// data is shared per POSITION accessor to keep the appended buffer small.
     /// </summary>
-    private static void AddMorphVertexGuardChannel(JsonNode root, int binLength, MemoryStream appended)
+    private static void AddMorphVertexGuardChannel(JsonNode root, GlbEmbeddedBuffer embedded, MemoryStream appended)
     {
         if (root["meshes"] is not JsonArray meshes ||
             root["accessors"] is not JsonArray accessors ||
@@ -269,8 +268,8 @@ internal static class GlbPreprocessor
                     }
                     // VEC2 float, u = vertex index (distinct, integer-spaced — beats any join
                     // epsilon), v = 0. byteOffset is the BIN chunk's current 4-aligned length.
-                    int byteOffset = checked(binLength + (int)appended.Length);
-                    var bytes = new byte[count * 8];
+                    int byteOffset = embedded.AppendedOffset(appended.Length);
+                    var bytes = new byte[checked(count * 8)];
                     for (int v = 0; v < count; v++)
                     {
                         BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(v * 8), v);
@@ -280,7 +279,7 @@ internal static class GlbPreprocessor
                     {
                         ["buffer"] = 0,
                         ["byteOffset"] = byteOffset,
-                        ["byteLength"] = count * 8,
+                        ["byteLength"] = bytes.Length,
                         ["target"] = 34962, // ARRAY_BUFFER
                     });
                     accessors.Add(new JsonObject
@@ -436,14 +435,14 @@ internal static class GlbPreprocessor
     /// vertex world coordinates exactly R·(original world coordinate). Vertex, normal and morph
     /// data need no change. Returns true when the bake was applied.
     /// </summary>
-    private static bool BakeVrm0Y180(JsonNode root, byte[] data, int binOffset, int binLength, MemoryStream appended)
+    private static bool BakeVrm0Y180(JsonNode root, byte[] data, GlbEmbeddedBuffer? embedded, MemoryStream appended)
     {
         if (root["extensions"] is not JsonObject extensions || extensions["VRM"] == null)
         {
             return false; // Not VRM0 — bake is VRM0-specific.
         }
 
-        if (!CanBakeVrm0(root, binOffset >= 0, out string reason))
+        if (!CanBakeVrm0(root, embedded.HasValue, out string reason))
         {
             UniLog.Warning($"VRM0の向き正規化をスキップしました（{reason}）。");
             return false;
@@ -465,7 +464,8 @@ internal static class GlbPreprocessor
         // 2) Left-multiply each skin's inverseBindMatrices by R. glTF mat4 is column-major,
         //    so R = diag(-1,1,-1) negates rows 0 and 2 = column-major indices 0,4,8,12 and
         //    2,6,10,14. Vertex attributes stay in their original coordinate space.
-        TransformAccessors(root, data, binOffset, binLength, appended, mirrorVertices: false);
+        if (embedded is { } buffer)
+            TransformAccessors(root, data, buffer, appended, mirrorVertices: false);
 
         UniLog.Log("VRM0の向きを+Zに正規化しました（CenteredRoot回転0）。");
         return true;
@@ -588,9 +588,9 @@ internal static class GlbPreprocessor
     ///
     /// Returns true when the mirror was applied.
     /// </summary>
-    private static bool MirrorXForProperHandedVrm1(JsonNode root, byte[] data, int binOffset, int binLength, MemoryStream appended)
+    private static bool MirrorXForProperHandedVrm1(JsonNode root, byte[] data, GlbEmbeddedBuffer? embedded, MemoryStream appended)
     {
-        if (binOffset < 0)
+        if (embedded is not { } buffer)
         {
             return false; // Need embedded geometry to flip vertex/IBM data.
         }
@@ -636,8 +636,8 @@ internal static class GlbPreprocessor
         //    CCW mesh so Resonite imports it the same way it does a UniVRM file (not inside out).
         //    (The VRM0 Y180 bake is a proper rotation and so deliberately leaves winding alone.)
         // Conjugate inverse bind matrices by the same reflection: IBM' = P·IBM·P.
-        TransformAccessors(root, data, binOffset, binLength, appended, mirrorVertices: true);
-        GlbTriangleWinding.Reverse(root, data.AsSpan(binOffset, binLength), appended);
+        TransformAccessors(root, data, buffer, appended, mirrorVertices: true);
+        GlbTriangleWinding.Reverse(root, data, buffer, appended);
 
         UniLog.Log("VRM1の手系をX鏡映でUniVRM規約に正規化しました（前後反転を解消）。");
         return true;
@@ -733,7 +733,7 @@ internal static class GlbPreprocessor
             : floatQ.Identity;
     }
 
-    private static void TransformAccessors(JsonNode root, byte[] data, int binOffset, int binLength,
+    private static void TransformAccessors(JsonNode root, byte[] data, GlbEmbeddedBuffer embedded,
         MemoryStream appended, bool mirrorVertices)
     {
         if (root["accessors"] is not JsonArray accessors) return;
@@ -811,14 +811,12 @@ internal static class GlbPreprocessor
         {
             if (storage["bufferView"] == null) return; // Implicit zero base.
             var view = views[storage["bufferView"].GetValue<int>()];
-            if (view["buffer"].GetValue<int>() != 0)
-                throw new InvalidDataException("VRM accessor data must be in the embedded GLB buffer.");
-            int viewStart = view["byteOffset"]?.GetValue<int>() ?? 0;
+            var (viewStart, viewLength) = embedded.LocateView(view);
             int offset = storage["byteOffset"]?.GetValue<int>() ?? 0;
             int stride = sparse ? width : view["byteStride"]?.GetValue<int>() ?? width;
-            var key = (checked(viewStart + offset), stride, count, width);
+            var key = (checked((int)viewStart + offset), stride, count, width);
             int length = checked(count * width);
-            var source = data.AsSpan(binOffset, binLength).Slice(viewStart, view["byteLength"].GetValue<int>())
+            var source = data.AsSpan(checked((int)viewStart), viewLength)
                 .Slice(offset, checked((count - 1) * stride + width));
             if (!streams.TryGetValue(key, out int start))
             {
@@ -838,7 +836,7 @@ internal static class GlbPreprocessor
             }
             storage["bufferView"] = views.Count;
             storage.AsObject().Remove("byteOffset");
-            views.Add(new JsonObject { ["buffer"] = 0, ["byteOffset"] = checked(binLength + start), ["byteLength"] = length });
+            views.Add(new JsonObject { ["buffer"] = 0, ["byteOffset"] = embedded.AppendedOffset(start), ["byteLength"] = length });
         }
     }
 

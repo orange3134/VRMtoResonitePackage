@@ -878,26 +878,18 @@ public static class VrmParser
     {
         using FileStream stream = File.OpenRead(vrmPath);
         var container = new GlbContainer(stream);
-        using JsonDocument doc = JsonDocument.Parse(container.ReadJson(stream));
-        JsonElement root = doc.RootElement;
-        JsonElement image = root.GetProperty("images")[imageIndex];
-        string mimeType = image.TryGetProperty("mimeType", out JsonElement mime) ? mime.GetString() : null;
-        if (!image.TryGetProperty("bufferView", out JsonElement bufferViewIndex))
+        JsonNode root = JsonNode.Parse(container.ReadJson(stream));
+        JsonNode image = root["images"][imageIndex];
+        string mimeType = image["mimeType"]?.GetValue<string>();
+        if (image["bufferView"] is not JsonValue bufferViewIndex)
         {
             throw new InvalidDataException($"画像 {imageIndex} はバイナリチャンクに格納されていません。");
         }
-        JsonElement bufferView = root.GetProperty("bufferViews")[bufferViewIndex.GetInt32()];
-        JsonElement buffer = root.GetProperty("buffers")[0];
-        if (container.Binary is not { } bin || bufferView.GetProperty("buffer").GetInt32() != 0 || buffer.TryGetProperty("uri", out _))
+        if (container.GetEmbeddedBuffer(root) is not { } buffer)
             throw new InvalidDataException($"画像 {imageIndex} は埋め込みバッファに格納されていません。");
-        long byteOffset = bufferView.TryGetProperty("byteOffset", out JsonElement off) ? off.GetInt64() : 0;
-        int byteLength = bufferView.GetProperty("byteLength").GetInt32();
-        long bufferLength = buffer.GetProperty("byteLength").GetInt64();
-        if (bufferLength < 0 || bufferLength > bin.Length || byteOffset < 0 || byteLength < 0 || byteOffset > bufferLength - byteLength)
-            throw new InvalidDataException($"画像 {imageIndex} のbufferViewが埋め込みバッファの範囲外を指しています。");
-
-        stream.Position = bin.Offset + byteOffset;
-        byte[] data = new byte[byteLength];
+        var (offset, length) = buffer.LocateView(root["bufferViews"][bufferViewIndex.GetValue<int>()]);
+        stream.Position = offset;
+        byte[] data = new byte[length];
         stream.ReadExactly(data);
         string extension = mimeType switch
         {

@@ -7,6 +7,7 @@ internal static class VrmStorageChecks
     public static void Run(string artifacts)
     {
         CheckImageStorage(artifacts);
+        CheckGeometryStorage(artifacts);
         CheckPartialMorphNames(artifacts);
         foreach (bool vrm1 in new[] { false, true })
         {
@@ -61,6 +62,12 @@ internal static class VrmStorageChecks
                 var external = Preprocess(Path.Combine(artifacts, "external-matrices.vrm"), root, binary);
                 if (external.Baked || external.Root["nodes"][0]["translation"][0].GetValue<float>() != -1)
                     throw new Exception("A VRM0 bake must leave the skeleton intact when its matrices are external");
+                root["bufferViews"][0]["buffer"] = 0;
+                root["buffers"][0]["uri"] = "external.bin";
+                var externalZero = Preprocess(Path.Combine(artifacts, "external-zero-matrices.vrm"), root, binary);
+                if (externalZero.Baked || !externalZero.Binary.SequenceEqual(binary) ||
+                    externalZero.Root["nodes"][0]["translation"][0].GetValue<float>() != -1)
+                    throw new Exception("VRM0 must skip the bake when buffer zero has a URI");
             }
             if (vrm1)
             {
@@ -113,6 +120,44 @@ internal static class VrmStorageChecks
             throw new Exception("Missing mesh morph names must retain the names authored on individual primitives");
     }
 
+    private static void CheckGeometryStorage(string artifacts)
+    {
+        var root = JsonNode.Parse("""
+            {"asset":{"version":"2.0"},"extensions":{"VRMC_vrm":{"humanoid":{"humanBones":{
+              "leftUpperLeg":{"node":0},"rightUpperLeg":{"node":1}}}}},
+             "nodes":[{"translation":[-1,0,0]},{"translation":[1,0,0]}],
+             "buffers":[{"byteLength":39}],"bufferViews":[{"buffer":0,"byteLength":36},
+              {"buffer":0,"byteOffset":36,"byteLength":3}],
+             "accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3},
+              {"bufferView":1,"componentType":5121,"type":"SCALAR","count":3}],
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":0}],"indices":1}]}]}
+            """);
+        string input = Path.Combine(artifacts, "geometry-storage.vrm");
+        byte[] bin = new byte[40];
+        bin[37] = 1;
+        bin[38] = 2;
+        var embedded = Preprocess(input, root, bin);
+        var firstNewView = embedded.Root["bufferViews"][2];
+        if (!embedded.Mirrored || firstNewView["byteOffset"].GetValue<int>() != bin.Length ||
+            !embedded.Binary.AsSpan(0, bin.Length).SequenceEqual(bin))
+            throw new Exception("Appended geometry must follow the aligned source chunk");
+
+        root["buffers"][0]["byteLength"] = 41;
+        ExpectInvalid(() => Preprocess(input, root, bin), "Declared buffer exceeded the source BIN chunk");
+        root["buffers"][0]["byteLength"] = 38;
+        ExpectInvalid(() => Preprocess(input, root, bin), "Triangle indices included BIN alignment padding");
+        root["buffers"][0]["byteLength"] = 39;
+        root["bufferViews"][0]["byteOffset"] = 4;
+        ExpectInvalid(() => Preprocess(input, root, bin), "Mirrored vertex positions included BIN alignment padding");
+        root["bufferViews"][0].AsObject().Remove("byteOffset");
+
+        root["buffers"][0]["uri"] = "external.bin";
+        var external = Preprocess(input, root, bin);
+        if (external.Mirrored || !external.Binary.SequenceEqual(bin) || external.Root["buffers"][0]["byteLength"].GetValue<int>() != 39 ||
+            external.Root["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] != null)
+            throw new Exception("Geometry rewriting used an unrelated BIN chunk for URI-backed buffer zero");
+    }
+
     private static void CheckImageStorage(string artifacts)
     {
         string path = Path.Combine(artifacts, "image-storage.vrm");
@@ -150,13 +195,13 @@ internal static class VrmStorageChecks
         using (var stream = File.OpenWrite(path)) stream.SetLength(stream.Length - 1);
         ExpectInvalid(() => VrmParser.Parse(path), "Metadata parser accepted a truncated container");
         ExpectInvalid(() => GlbPreprocessor.CreateImportableGlb(path, output, out _), "Preprocessor accepted a truncated container");
+    }
 
-        static void ExpectInvalid(Action action, string message)
-        {
-            try { action(); }
-            catch (InvalidDataException) { return; }
-            throw new Exception(message);
-        }
+    private static void ExpectInvalid(Action action, string message)
+    {
+        try { action(); }
+        catch (InvalidDataException) { return; }
+        throw new Exception(message);
     }
 
     private static void WriteGlb(string input, JsonNode root, byte[] binary)

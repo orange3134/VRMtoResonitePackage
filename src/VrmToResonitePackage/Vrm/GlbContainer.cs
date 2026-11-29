@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 
 namespace VrmToResonitePackage.Vrm;
 
@@ -11,7 +12,7 @@ internal sealed class GlbContainer
     internal readonly record struct Chunk(uint Type, long Offset, uint Length);
     private readonly List<Chunk> _chunks = new();
     public Chunk Json { get; }
-    public Chunk? Binary { get; }
+    private Chunk? Binary { get; }
 
     public GlbContainer(Stream stream)
     {
@@ -53,6 +54,17 @@ internal sealed class GlbContainer
         return bytes;
     }
 
+    public GlbEmbeddedBuffer? GetEmbeddedBuffer(JsonNode root)
+    {
+        if (Binary is not { } bin || root?["buffers"] is not JsonArray { Count: > 0 } buffers ||
+            buffers[0] is not JsonObject buffer || buffer.ContainsKey("uri"))
+            return null;
+        long length = buffer["byteLength"]?.GetValue<long>() ?? -1;
+        if (length < 0 || length > bin.Length)
+            throw new InvalidDataException("埋め込みバッファの宣言長がBINチャンクの範囲外です。");
+        return new GlbEmbeddedBuffer(bin.Offset, length, bin.Length);
+    }
+
     public void WriteUpdated(Stream output, byte[] original, byte[] json, MemoryStream appendedBinary)
     {
         int padding = (4 - (json.Length & 3)) & 3;
@@ -77,5 +89,28 @@ internal sealed class GlbContainer
                 if (chunk.Type == BinaryType) appendedBinary.WriteTo(output);
             }
         }
+    }
+}
+
+/// <summary>Views address the declared bytes of buffer zero. New data follows the entire BIN chunk, including padding.</summary>
+internal readonly record struct GlbEmbeddedBuffer(long FileOffset, long DeclaredLength, uint ChunkLength)
+{
+    public int AppendedOffset(long position) => checked((int)(ChunkLength + position));
+
+    public (long Offset, int Length) LocateView(JsonNode view)
+    {
+        if (view?["buffer"]?.GetValue<int>() != 0)
+            throw new InvalidDataException("bufferViewが埋め込みバッファを参照していません。");
+        long start = view["byteOffset"]?.GetValue<long>() ?? 0;
+        int length = view["byteLength"]?.GetValue<int>() ?? -1;
+        if (start < 0 || length < 0 || start > DeclaredLength - length)
+            throw new InvalidDataException("bufferViewが埋め込みバッファの宣言範囲外を指しています。");
+        return (FileOffset + start, length);
+    }
+
+    public ReadOnlySpan<byte> ReadView(byte[] file, JsonNode view)
+    {
+        var (offset, length) = LocateView(view);
+        return file.AsSpan(checked((int)offset), length);
     }
 }

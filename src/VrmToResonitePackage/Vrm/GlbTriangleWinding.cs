@@ -9,7 +9,7 @@ internal static class GlbTriangleWinding
 
     // A reflection reverses the front face of every triangle. Emit a separate index
     // accessor so lines, other primitive modes and aliased buffer views keep their order.
-    internal static void Reverse(JsonNode root, ReadOnlySpan<byte> bin, MemoryStream appended)
+    internal static void Reverse(JsonNode root, byte[] data, GlbEmbeddedBuffer embedded, MemoryStream appended)
     {
         if (root["meshes"] is not JsonArray meshes || root["accessors"] is not JsonArray accessors) return;
         var views = (root["bufferViews"] ??= new JsonArray()).AsArray();
@@ -31,9 +31,9 @@ internal static class GlbTriangleWinding
                 int type = accessor?["componentType"]?.GetValue<int>() ??
                     (count <= byte.MaxValue ? 5121 : count <= ushort.MaxValue ? 5123 : 5125);
                 int size = IndexSize(type);
-                ReadOnlySpan<byte> indices = Indices(accessor, count, size, views, bin);
+                ReadOnlySpan<byte> indices = Indices(accessor, count, size, views, data, embedded);
                 int triangles = mode == Triangles ? count / 3 : count - 2;
-                int offset = checked(bin.Length + (int)appended.Length);
+                int offset = embedded.AppendedOffset(appended.Length);
                 for (int face = 0; face < triangles; face++)
                 {
                     // Strip triangles alternate winding, fan triangles share vertex zero.
@@ -67,7 +67,7 @@ internal static class GlbTriangleWinding
         _ => throw new InvalidDataException($"Invalid glTF index component type {type}.")
     };
 
-    private static ReadOnlySpan<byte> Indices(JsonNode accessor, int count, int size, JsonArray views, ReadOnlySpan<byte> bin)
+    private static ReadOnlySpan<byte> Indices(JsonNode accessor, int count, int size, JsonArray views, byte[] data, GlbEmbeddedBuffer embedded)
     {
         int length = checked(count * size);
         if (accessor == null)
@@ -83,14 +83,14 @@ internal static class GlbTriangleWinding
         }
         if (accessor["type"]?.GetValue<string>() != "SCALAR")
             throw new InvalidDataException("Expected a scalar glTF index accessor.");
-        ReadOnlySpan<byte> values = accessor["bufferView"] == null ? [] : View(accessor, length, views, bin);
+        ReadOnlySpan<byte> values = accessor["bufferView"] == null ? [] : View(accessor, length);
         if (accessor["sparse"] is not JsonObject sparse) return values.IsEmpty ? new byte[length] : values;
 
         var expanded = values.IsEmpty ? new byte[length] : values.ToArray();
         int replacements = sparse["count"].GetValue<int>();
         int slotSize = IndexSize(sparse["indices"]["componentType"].GetValue<int>());
-        var slots = View(sparse["indices"], checked(replacements * slotSize), views, bin);
-        var overrides = View(sparse["values"], checked(replacements * size), views, bin);
+        var slots = View(sparse["indices"], checked(replacements * slotSize));
+        var overrides = View(sparse["values"], checked(replacements * size));
         for (int i = 0; i < replacements; i++)
         {
             var entry = slots[(i * slotSize)..];
@@ -99,14 +99,9 @@ internal static class GlbTriangleWinding
             overrides.Slice(i * size, size).CopyTo(expanded.AsSpan(checked(slot * size), size));
         }
         return expanded;
-    }
 
-    private static ReadOnlySpan<byte> View(JsonNode storage, int length, JsonArray views, ReadOnlySpan<byte> bin)
-    {
-        var view = views[storage["bufferView"].GetValue<int>()];
-        if (view["buffer"].GetValue<int>() != 0)
-            throw new InvalidDataException("VRM triangle indices must be in the embedded GLB buffer.");
-        return bin.Slice(view["byteOffset"]?.GetValue<int>() ?? 0, view["byteLength"].GetValue<int>())
-            .Slice(storage["byteOffset"]?.GetValue<int>() ?? 0, length);
+        ReadOnlySpan<byte> View(JsonNode storage, int byteLength) =>
+            embedded.ReadView(data, views[storage["bufferView"].GetValue<int>()])
+                .Slice(storage["byteOffset"]?.GetValue<int>() ?? 0, byteLength);
     }
 }
