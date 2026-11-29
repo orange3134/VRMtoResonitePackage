@@ -367,7 +367,11 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
 - 単位と上方向はAssimpで読み込んだFBXの `GlobalSettings` を参照する。
   `UnitScaleFactor` が省略された場合は1単位を1 cmとして扱う。`OriginalUnitScaleFactor` は
   作成時の単位なので、先に記録されていても換算には使わない。
-- 追加FBXを別FBX内へ配置するときは、local scaleに `追加モデルのImportScale / 親モデルのImportScale`、
+- ローカルのGameObjectを起点にアバターを選ぶ場合も、取り付け先のstripped Transformから
+  所属PrefabInstanceを経由して親へたどる。候補の抽出と変換対象の絞り込みに同じ判定を使う。
+- 主FBX・追加FBXとも、Prefabの親モデルを先に配置する。親のRootNodeと単一ペイロードの整理を
+  終えてから子を取り付けることで、子モデルを親FBXの元のペイロードに数えない。
+  別FBX内へ配置するときは、local scaleに `子モデルのImportScale / 親モデルのImportScale`、
   Unityで保存されたlocal positionに `1 / 親モデルのImportScale` を掛ける。
   親の実測global scaleでは割らない。ユーザーが設定した親の拡縮は子へ引き継ぐ。
 - 「Convert Units」がオンで `UnitScaleFactor=100` のとき、top-level wrapperのuniform 0.01は

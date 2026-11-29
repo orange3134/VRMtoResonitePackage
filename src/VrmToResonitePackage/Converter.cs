@@ -661,81 +661,54 @@ internal static class Converter
     {
         var slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
         prefabSlots = slots;
-        float ImportUnits(string guid) => guid == null ? 1f : guid == avatar.FbxGuid ? avatar.FbxImportScale :
-            avatar.AdditionalFbxs.FirstOrDefault(model => model.Guid == guid)?.ImportScale ?? 1f;
-        ApplyPrimaryFbxPlacement(importRoot, avatar, importedFbxRoots, slots);
-
-        foreach (Vrchat.VrchatFbxAsset additional in avatar.AdditionalFbxs)
+        foreach (var model in avatar.ModelsInPlacementOrder())
         {
-            if (!importedFbxRoots.TryGetValue(additional.Guid, out Slot instanceRoot))
-            {
-                continue;
-            }
-            Slot parent = ResolvePrefabParent(importRoot, additional.ParentFbxGuid,
-                additional.ParentNodeName, additional.ParentTransforms, importedFbxRoots, slots,
-                importedMeshSources, importedNodePaths, ImportUnits(additional.ParentFbxGuid));
+            if (model.Guid == null || !importedFbxRoots.TryGetValue(model.Guid, out var instanceRoot)) continue;
+            float parentUnits = avatar.ImportScaleFor(model.ParentFbxGuid);
+            Slot parent = ResolvePrefabParent(importRoot, model.ParentFbxGuid, model.ParentNodeName,
+                model.ParentTransforms, importedFbxRoots, slots, importedMeshSources, importedNodePaths, parentUnits);
             instanceRoot.Parent = parent;
-            float3 position = new(
-                additional.LocalPosition.X, additional.LocalPosition.Y, additional.LocalPosition.Z);
-            floatQ rotation = new(
-                additional.LocalRotation.X, additional.LocalRotation.Y,
-                additional.LocalRotation.Z, additional.LocalRotation.W);
-            float3 scale = new(
-                additional.LocalScale.X, additional.LocalScale.Y, additional.LocalScale.Z);
-            // Unity-authored placement is in meters, while an imported parent FBX still
-            // uses its original local units. Cross that unit boundary once, without
-            // cancelling authored scales on the parent hierarchy.
-            float parentUnits = additional.ParentFbxGuid == avatar.FbxGuid ? avatar.FbxImportScale :
-                avatar.AdditionalFbxs.FirstOrDefault(model => model.Guid == additional.ParentFbxGuid)?.ImportScale ?? 1f;
-            position /= parentUnits;
-            scale *= additional.ImportScale / parentUnits;
+            if (!string.IsNullOrEmpty(model.InstanceName)) instanceRoot.Name = model.InstanceName;
+
+            // Convert the authored translation and model units at the parent FBX boundary.
+            float3 position = new float3(model.LocalPosition.X, model.LocalPosition.Y, model.LocalPosition.Z) / parentUnits;
+            floatQ rotation = new(model.LocalRotation.X, model.LocalRotation.Y, model.LocalRotation.Z, model.LocalRotation.W);
+            float3 scale = new float3(model.LocalScale.X, model.LocalScale.Y, model.LocalScale.Z) * (model.ImportScale / parentUnits);
             instanceRoot.LocalPosition = position;
             instanceRoot.LocalRotation = rotation;
             instanceRoot.LocalScale = scale;
 
-            Slot sourceRootNode = !string.IsNullOrEmpty(additional.TransformNodeName)
-                ? SlotIndex.Build(instanceRoot).GetValueOrDefault(additional.TransformNodeName)
-                : null;
-            if (sourceRootNode != null)
-            {
-                UniLog.Log($"prefab source root candidate: {sourceRootNode.Name} local={sourceRootNode.LocalPosition}, " +
-                           $"instanceGlobal={instanceRoot.GlobalPosition}, distance=" +
-                           $"{MathX.Distance(sourceRootNode.LocalPosition, instanceRoot.GlobalPosition):G6}");
-            }
-            if (sourceRootNode != null && IsUnityRootNode(additional.TransformNodeName))
+            bool unityRoot = IsUnityRootNode(model.TransformNodeName);
+            // Search the imported model below the wrapper. The prefab can name the wrapper RootNode too.
+            Slot sourceNode = null;
+            if (unityRoot) sourceNode = instanceRoot.Children.FirstOrDefault(child => IsUnityRootNode(child.Name));
+            else if (!string.IsNullOrEmpty(model.TransformNodeName))
+                sourceNode = instanceRoot.FindChild(model.TransformNodeName, matchSubstring: false, ignoreCase: false);
+            if (sourceNode != null &&
+                (unityRoot || MathX.Distance(sourceNode.LocalPosition, instanceRoot.GlobalPosition) < 0.001f))
             {
                 instanceRoot.LocalPosition = float3.Zero;
                 instanceRoot.LocalRotation = floatQ.Identity;
                 instanceRoot.LocalScale = float3.One;
-                sourceRootNode.LocalPosition = position;
-                sourceRootNode.LocalRotation = rotation;
-                sourceRootNode.LocalScale = scale;
-                Vrchat.VrchatSceneSetup.RemapImportedRoot(instanceRoot, sourceRootNode, importedFbxRoots,
-                    importedMeshSources, importedNodePaths);
-                CollapseAdditionalFbxWrapper(instanceRoot, sourceRootNode, parent, additional.InstanceName,
-                    resetSinglePayloadTransform: true);
-                continue;
+                sourceNode.LocalPosition = position;
+                sourceNode.LocalRotation = rotation;
+                sourceNode.LocalScale = scale;
+                if (unityRoot && model != avatar.PrimaryFbx)
+                {
+                    Vrchat.VrchatSceneSetup.RemapImportedRoot(instanceRoot, sourceNode, importedFbxRoots,
+                        importedMeshSources, importedNodePaths);
+                    CollapseAdditionalFbxWrapper(instanceRoot, sourceNode, parent, model.InstanceName);
+                }
             }
-            if (sourceRootNode != null &&
-                MathX.Distance(sourceRootNode.LocalPosition, instanceRoot.GlobalPosition) < 0.001f)
-            {
-                instanceRoot.LocalPosition = float3.Zero;
-                instanceRoot.LocalRotation = floatQ.Identity;
-                instanceRoot.LocalScale = float3.One;
-                sourceRootNode.LocalPosition = position;
-                sourceRootNode.LocalRotation = rotation;
-                sourceRootNode.LocalScale = scale;
-                UniLog.Log($"prefab root transform overrideを内部ノードへ適用: {sourceRootNode.Name}");
-            }
-            UniLog.Log($"prefab階層を適用: {instanceRoot.Name} -> {parent.Name}");
+            UniLog.Log($"prefab階層を適用: {model.InstanceName ?? model.Guid} -> {parent.Name}");
         }
         var meshBuild = Vrchat.VrchatSceneSetup.InstantiateMeshCopies(avatar, importedMeshSources, copy =>
             ResolvePrefabParent(importRoot, copy.ParentFbxGuid, copy.ParentName, copy.ParentTransforms,
-                importedFbxRoots, slots, importedMeshSources, importedNodePaths, ImportUnits(copy.ParentFbxGuid)), importedNodePaths, slots, replacedTemplateSlots);
+                importedFbxRoots, slots, importedMeshSources, importedNodePaths, avatar.ImportScaleFor(copy.ParentFbxGuid)), importedNodePaths, slots, replacedTemplateSlots);
         authoredObjects = meshBuild.AuthoredObjects;
         foreach (var placement in avatar.PhysicsPlacements)
             ResolvePrefabParent(importRoot, placement.ParentFbxGuid, placement.ParentName, placement.Transforms,
-                importedFbxRoots, slots, importedMeshSources, importedNodePaths, ImportUnits(placement.ParentFbxGuid));
+                importedFbxRoots, slots, importedMeshSources, importedNodePaths, avatar.ImportScaleFor(placement.ParentFbxGuid));
         var skins = meshBuild.Bind();
         // Placement may reset an additional model's single payload. Override only
         // afterward, with Assimp helpers folded but primary placement/unit factors
@@ -811,8 +784,7 @@ internal static class Converter
         return parent;
     }
 
-    private static void CollapseAdditionalFbxWrapper(Slot wrapper, Slot rootNode, Slot parent, string instanceName,
-        bool resetSinglePayloadTransform)
+    private static void CollapseAdditionalFbxWrapper(Slot wrapper, Slot rootNode, Slot parent, string instanceName)
     {
         float3 position = rootNode.GlobalPosition;
         floatQ rotation = rootNode.GlobalRotation;
@@ -825,10 +797,7 @@ internal static class Converter
         {
             rootNode.Name = instanceName;
         }
-        if (resetSinglePayloadTransform)
-        {
-            ResetSinglePayloadTransform(rootNode);
-        }
+        ResetSinglePayloadTransform(rootNode);
         wrapper.Destroy();
         UniLog.Log($"additional FBX wrapper collapsed: {rootNode.Name}");
     }
@@ -845,59 +814,6 @@ internal static class Converter
         payload.LocalRotation = floatQ.Identity;
         payload.LocalScale = float3.One;
         UniLog.Log($"additional FBX single payload transform reset: {rootNode.Name}/{payload.Name}");
-    }
-
-    private static void ApplyPrimaryFbxPlacement(Slot importRoot, Vrchat.VrchatAvatar avatar,
-        Dictionary<string, Slot> importedFbxRoots, Dictionary<string, Slot> prefabSlots)
-    {
-        if (!importedFbxRoots.TryGetValue(avatar.FbxGuid, out Slot instanceRoot))
-        {
-            return;
-        }
-        if (!string.IsNullOrEmpty(avatar.FbxInstanceName))
-        {
-            instanceRoot.Name = avatar.FbxInstanceName;
-        }
-
-        Slot parent = ResolvePrefabParent(importRoot, avatar.FbxParentFbxGuid,
-            avatar.FbxParentNodeName, avatar.FbxParentTransforms, importedFbxRoots, prefabSlots);
-        instanceRoot.Parent = parent;
-
-        float3 position = new(avatar.FbxLocalPosition.X, avatar.FbxLocalPosition.Y, avatar.FbxLocalPosition.Z);
-        floatQ rotation = new(
-            avatar.FbxLocalRotation.X, avatar.FbxLocalRotation.Y,
-            avatar.FbxLocalRotation.Z, avatar.FbxLocalRotation.W);
-        float3 scale = new(avatar.FbxLocalScale.X, avatar.FbxLocalScale.Y, avatar.FbxLocalScale.Z);
-        scale *= avatar.FbxImportScale;
-        instanceRoot.LocalPosition = position;
-        instanceRoot.LocalRotation = rotation;
-        instanceRoot.LocalScale = scale;
-
-        Slot sourceRootNode = !string.IsNullOrEmpty(avatar.FbxTransformNodeName)
-            ? SlotIndex.Build(instanceRoot).GetValueOrDefault(avatar.FbxTransformNodeName)
-            : null;
-        if (sourceRootNode != null && IsUnityRootNode(avatar.FbxTransformNodeName))
-        {
-            instanceRoot.LocalPosition = float3.Zero;
-            instanceRoot.LocalRotation = floatQ.Identity;
-            instanceRoot.LocalScale = float3.One;
-            sourceRootNode.LocalPosition = position;
-            sourceRootNode.LocalRotation = rotation;
-            sourceRootNode.LocalScale = scale;
-            UniLog.Log($"primary FBX root transform override applied to Unity RootNode: {sourceRootNode.Name}");
-        }
-        else if (sourceRootNode != null &&
-            MathX.Distance(sourceRootNode.LocalPosition, instanceRoot.GlobalPosition) < 0.001f)
-        {
-            instanceRoot.LocalPosition = float3.Zero;
-            instanceRoot.LocalRotation = floatQ.Identity;
-            instanceRoot.LocalScale = float3.One;
-            sourceRootNode.LocalPosition = position;
-            sourceRootNode.LocalRotation = rotation;
-            sourceRootNode.LocalScale = scale;
-            UniLog.Log($"primary FBX root transform override applied to source node: {sourceRootNode.Name}");
-        }
-        UniLog.Log($"primary FBX prefab hierarchy applied: {instanceRoot.Name} -> {parent.Name}");
     }
 
     private static void CollapsePrimaryFbxWrapper(Slot importRoot, Vrchat.VrchatAvatar avatar,

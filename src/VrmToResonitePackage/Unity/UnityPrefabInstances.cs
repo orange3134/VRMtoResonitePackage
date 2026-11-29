@@ -49,12 +49,12 @@ internal static class UnityPrefabInstances
                 return mapping;
             }
 
-            UnityScene scene = source.ReadScene(asset);
-            if (scene == null) return mapping;
+            UnityScene original = source.ReadScene(asset);
+            if (original == null) return mapping;
             bool selectedSceneInstance = path == sourceGuid && sceneInstanceId != 0;
-            if (selectedSceneInstance) scene = SelectSceneInstance(source, scene, sceneInstanceId);
-            var instances = scene.Documents.Values.Where(d => d.ClassId == 1001 &&
-                scene.IncludesInstance(d, included)).ToList();
+            var roots = selectedSceneInstance ? new HashSet<long> { sceneInstanceId } : included;
+            UnityScene scene = roots == null ? original : SelectHierarchy(source, original, roots);
+            var instances = scene.Documents.Values.Where(d => d.ClassId == 1001);
             var instanceMaps = new Dictionary<long, Dictionary<string, string>>();
             foreach (var instance in instances)
             {
@@ -65,11 +65,7 @@ internal static class UnityPrefabInstances
                 // owned by an instance use its full mapping below, never a sibling's mapping.
                 foreach (var entry in child) mapping.TryAdd(entry.Key, entry.Value);
             }
-            var documents = scene.Documents.Values.Where(d => included == null ||
-                (d.ClassId == 1001 ? instanceMaps.ContainsKey(d.FileId) :
-                 included.Contains(d.ClassId == 1 ? d.FileId : d.Root?["m_GameObject"]?.FileID ?? 0) ||
-                 instanceMaps.ContainsKey(d.Root?["m_PrefabInstance"]?.FileID ?? 0))).ToList();
-            var documentIds = documents.Select(d => d.FileId).ToHashSet();
+            var documents = scene.Documents.Values;
             // Unpacked geometry has no model PrefabInstance. Claim one source model per scene,
             // shared by its local renderers, Animator and bone references.
             // Animator/bone references alone do not require another geometry occurrence.
@@ -97,7 +93,7 @@ internal static class UnityPrefabInstances
                 // are absent from this view, so local bone paths must stop here as well.
                 if (included != null && d.ClassId is 4 or 224 && root?["m_Father"]?.Guid == null &&
                     root?["m_Father"]?.FileID is long parent && parent != 0 &&
-                    scene.Doc(parent) != null && !documentIds.Contains(parent))
+                    original.Doc(parent) != null && scene.Doc(parent) == null)
                     root.Map["m_Father"] = new YamlNode { Map = new()
                         { ["fileID"] = new YamlNode { ScalarValue = "0" } } };
                 return new YamlDocument { ClassId = d.ClassId, FileId = d.FileId,
@@ -107,7 +103,7 @@ internal static class UnityPrefabInstances
         }
     }
 
-    private static UnityScene SelectSceneInstance(UnityPackage package, UnityScene scene, long instanceId)
+    internal static UnityScene SelectHierarchy(UnityPackage package, UnityScene scene, IReadOnlySet<long> roots)
     {
         // A stripped root has no local GameObject tree. Scope by its placement and
         // follow ownership/parent links so added components, objects and nested
@@ -117,7 +113,7 @@ internal static class UnityPrefabInstances
         bool Includes(long id, HashSet<long> visiting)
         {
             if (id == 0) return false;
-            if (id == instanceId) return true;
+            if (roots.Contains(id)) return true;
             if (membership.TryGetValue(id, out bool included)) return included;
             if (!visiting.Add(id)) return false;
             var document = scene.Doc(id);
@@ -134,6 +130,8 @@ internal static class UnityPrefabInstances
                 }).ToArray();
                 included = owners.Length == 1 && Includes(owners[0].FileId, visiting);
             }
+            else if (document.Root?["m_GameObject"]?.FileID is long gameObject && roots.Contains(gameObject))
+                included = true;
             else if (document.ClassId == 1001)
                 included = Includes(document.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0, visiting);
             else if ((document.Root?["m_PrefabInstance"]?.FileID ?? 0) is long owner && owner != 0)

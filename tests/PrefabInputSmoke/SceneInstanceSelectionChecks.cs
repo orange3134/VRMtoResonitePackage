@@ -78,7 +78,7 @@ SkinnedMeshRenderer:
 PrefabInstance:
   m_SourcePrefab: {fileID: 100100000, guid: {{baseGuid}}}
   m_Modification:
-    m_TransformParent: {fileID: 9001}
+    m_TransformParent: {fileID: {{(id == 1000 ? 9001 : 9101)}}}
     m_Modifications:
     - target: {fileID: 32, guid: {{baseGuid}}}
       propertyPath: m_Name
@@ -135,6 +135,13 @@ GameObject:
 Transform:
   m_GameObject: {fileID: 9000}
   m_Father: {fileID: 0}
+--- !u!1 &9100
+GameObject:
+  m_Name: OtherContainer
+--- !u!4 &9101
+Transform:
+  m_GameObject: {fileID: 9100}
+  m_Father: {fileID: 0}
 """;
             string scenePath = asset("Assets/MultipleAvatars.unity", sceneGuid, sceneText);
             using var project = UnityPackage.Open(basePath);
@@ -166,6 +173,11 @@ Transform:
                 Check(selectedScene.Doc(9000) == null && selectedScene.Doc(id + 10) != null &&
                       selectedScene.Doc(id).Root["m_Modification"]["m_TransformParent"].FileID == 0,
                     "Scene instance selection retains local helpers and detaches the selected root from scene ancestors");
+                using var containerView = UnityPrefabInstances.CreateView(package, sceneGuid, [id == 1000 ? 9000 : 9100]);
+                var containerScene = containerView.ReadScene(containerView.ByGuid(sceneGuid));
+                Check(containerScene.Doc(id + 10) != null && containerScene.Doc(id + 20) != null &&
+                      containerScene.Doc((id == 1000 ? 2000 : 1000) + 20) == null,
+                    "A local root retains nested attachments across instance-owned transforms and excludes sibling placements");
             }
             Check(File.ReadAllText(scenePath) == sceneText && File.ReadAllText(basePath) == original &&
                   package.ReadScene(package.ByGuid(sceneGuid)).Doc(1000) != null &&

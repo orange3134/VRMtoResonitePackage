@@ -9,6 +9,7 @@ internal static class MixedScaleSkinChecks
     public static async Task Run(Slot parent)
     {
         CheckModelPlacement(parent);
+        CheckNestedPrimaryPlacement(parent);
         CheckPrimaryScaleOverrides(parent);
         CheckAdditionalScaleOverride(parent);
         foreach (var (sourceScale, targetScale) in new[]
@@ -243,6 +244,35 @@ internal static class MixedScaleSkinChecks
                 $"Model placement {clothingUnits} / {bodyUnits}: scale={clothing.GlobalScale}, offset={clothing.GlobalPosition - bodyNode.GlobalPosition}, parentScale={bodyNode.GlobalScale}");
             root.Destroy();
         }
+    }
+
+    private static void CheckNestedPrimaryPlacement(Slot parent)
+    {
+        var root = parent.AddSlot("Nested primary FBX");
+        var body = root.AddSlot("Body");
+        var standWrapper = root.AddSlot("Stand wrapper");
+        var stand = standWrapper.AddSlot("RootNode");
+        var payload = stand.AddSlot("Platform");
+        payload.LocalScale = float3.One * 7;
+        var avatar = new VrchatAvatar { FbxGuid = "body", FbxImportScale = .5f,
+            FbxParentFbxGuid = "stand", FbxParentNodeName = "RootNode",
+            FbxLocalPosition = new(0, .3f, 0) };
+        avatar.FbxParentTransforms.Add(new() { Key = "mount", Name = "Mount",
+            LocalPosition = new(.1f, 0, 0), LocalScale = new(2) });
+        // The instance and its synthetic source root may have the same display name.
+        avatar.AdditionalFbxs.Add(new VrchatFbxAsset { Guid = "stand", InstanceName = "RootNode",
+            TransformNodeName = "//RootNode", ImportScale = .01f });
+        var roots = new Dictionary<string, Slot> { ["body"] = body, ["stand"] = standWrapper };
+        var sources = VrchatSceneSetup.CaptureImportedObjects(roots);
+        var paths = VrchatSceneSetup.CaptureImportedPaths(roots);
+        typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Converter")!
+            .GetMethod("ApplyVrchatPrefabHierarchy", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new object[] { root, avatar, roots, sources, paths, null, null, null });
+        Check(roots["stand"] == stand && body.Parent.Parent == stand && payload.LocalScale == float3.One &&
+            MathX.Distance(root.GlobalPointToLocal(body.GlobalPosition), new float3(.1f, .6f, 0)) < .00001f &&
+            MathX.Distance(body.GlobalScale / root.GlobalScale, float3.One) < .00001f,
+            $"Nested primary model must use its parent's FBX units after the parent is placed: position={body.GlobalPosition}, scale={body.GlobalScale}, payload={payload.LocalScale}");
+        root.Destroy();
     }
 
     private static float3[] Vertices(SkinnedMeshRenderer renderer)

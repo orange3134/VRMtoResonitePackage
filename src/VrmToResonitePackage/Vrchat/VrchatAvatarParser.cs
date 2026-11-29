@@ -210,7 +210,7 @@ public static partial class VrchatAvatarParser
             selected.FbxPlacements ??= CollectFbxPlacements(package, selected.Source.Guid, primaryFbxGuid);
             FbxPlacement primaryPlacement = null;
             selected.FbxPlacements?.TryGetValue(primaryFbxGuid, out primaryPlacement);
-            ApplyPrimaryFbxPlacement(avatar, fbx, primaryPlacement);
+            ApplyFbxPlacement(avatar.PrimaryFbx, fbx, primaryPlacement);
             foreach (string guid in selected.FbxGuidOverrides.Where(g =>
                          !string.Equals(g, primaryFbxGuid, StringComparison.OrdinalIgnoreCase)))
             {
@@ -436,7 +436,8 @@ public static partial class VrchatAvatarParser
                 string rootName = root != null ? scene.GameObjectName(root.FileId) : null;
                 if (root != null && !string.IsNullOrEmpty(rootName))
                 {
-                    var subtree = scene.SubtreeGameObjectIds(root.FileId);
+                    var selectedScene = UnityPrefabInstances.SelectHierarchy(package, scene, scene.SubtreeGameObjectIds(root.FileId));
+                    var subtree = selectedScene.GameObjects.Select(go => go.FileId).ToHashSet();
                     // A named descriptor root can wrap an intact model/prefab hierarchy.
                     // Use the composition pipeline so nested geometry, placement and overrides
                     // are imported together, even though the descriptor itself is local.
@@ -444,8 +445,7 @@ public static partial class VrchatAvatarParser
                     {
                         var models = new List<string>();
                         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var instance in scene.Documents.Values.Where(document =>
-                                     document.ClassId == ClassPrefabInstance && scene.IncludesInstance(document, subtree)))
+                        foreach (var instance in selectedScene.Documents.Values.Where(document => document.ClassId == ClassPrefabInstance))
                             CollectFbxGuidsFromSource(package, instance.Root?["m_SourcePrefab"]?.Guid, 0, models, visited);
                         if (models.Count > 0)
                         {
@@ -1573,7 +1573,7 @@ public static partial class VrchatAvatarParser
         CaptureLocalPlacementParents(package, scene, sceneGuid, rootTransform, placement);
         // This is an authored prefab Transform, not an imported model wrapper. Even
         // uniform 0.01 is meaningful here; FBX units alone cannot establish its origin.
-        ApplyPrimaryFbxPlacement(avatar, package.ByGuid(avatar.FbxGuid), placement);
+        ApplyFbxPlacement(avatar.PrimaryFbx, package.ByGuid(avatar.FbxGuid), placement);
         avatar.HasUnpackedRootPlacement = true;
         foreach (var additional in avatar.AdditionalFbxs)
         {
@@ -1709,37 +1709,27 @@ public static partial class VrchatAvatarParser
             IsMeshTemplate = fbx.IsMeshTemplate,
             Path = fbx.DiskPath,
             ImportScale = model.ImportScale,
-            InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath),
-            ParentFbxGuid = placement?.ParentFbxGuid,
-            ParentNodeName = placement?.ParentNodeName,
-            TransformNodeName = placement?.TransformNodeName,
-            LocalPosition = placement?.LocalPosition ?? default,
-            LocalRotation = placement?.LocalRotation ?? Quat.Identity,
-            LocalScale = NormalizeImportedModelRootScale(
-                fbx, model, placement?.TransformNodeName, placement?.ParentFbxGuid,
-                placement?.LocalScale ?? Vec3.One),
         };
-        if (placement != null)
-        {
-            additional.ParentTransforms.AddRange(placement.ParentTransforms);
-        }
+        ApplyFbxPlacement(additional, fbx, placement);
+        additional.LocalScale = NormalizeImportedModelRootScale(
+            fbx, model, additional.TransformNodeName, additional.ParentFbxGuid, additional.LocalScale);
         ParseFbxMaterialMappings(package, fbx, meta, additional.MaterialGuids);
         avatar.AdditionalFbxs.Add(additional);
         UniLog.Log($"追加FBXを検出しました: {Path.GetFileNameWithoutExtension(fbx.LogicalPath)}");
     }
 
-    private static void ApplyPrimaryFbxPlacement(VrchatAvatar avatar, UnityAsset fbx, FbxPlacement placement)
+    private static void ApplyFbxPlacement(VrchatFbxAsset model, UnityAsset fbx, FbxPlacement placement)
     {
-        avatar.FbxInstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath);
-        avatar.FbxParentFbxGuid = placement?.ParentFbxGuid;
-        avatar.FbxParentNodeName = placement?.ParentNodeName;
-        avatar.FbxTransformNodeName = placement?.TransformNodeName;
-        avatar.FbxLocalPosition = placement?.LocalPosition ?? default;
-        avatar.FbxLocalRotation = placement?.LocalRotation ?? Quat.Identity;
-        avatar.FbxLocalScale = placement?.LocalScale ?? Vec3.One;
+        model.InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath);
+        model.ParentFbxGuid = placement?.ParentFbxGuid;
+        model.ParentNodeName = placement?.ParentNodeName;
+        model.TransformNodeName = placement?.TransformNodeName;
+        model.LocalPosition = placement?.LocalPosition ?? default;
+        model.LocalRotation = placement?.LocalRotation ?? Quat.Identity;
+        model.LocalScale = placement?.LocalScale ?? Vec3.One;
         if (placement != null)
         {
-            avatar.FbxParentTransforms.AddRange(placement.ParentTransforms);
+            model.ParentTransforms.AddRange(placement.ParentTransforms);
         }
     }
 
