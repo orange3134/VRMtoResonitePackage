@@ -186,6 +186,7 @@ def main():
             outputs = list((directory / "output").glob("*.resonitepackage"))
             if len(outputs) != 1:
                 raise RuntimeError(f"Expected one package, found {len(outputs)}")
+            source_hash = sha256(outputs[0])
             invoke(["--inspect", str(outputs[0])], "inspect.log")
             if sha256(input_path) != item["inputSha256"]:
                 raise ValueError("Conversion input changed during validation: " + str(input_path))
@@ -194,11 +195,14 @@ def main():
                     raise ValueError("Unity comparison and conversion used different input checksums")
                 avatar_registry.verify_project_files(reference)
             target = packages / f"{case_id}__{outputs[0].name}"
-            source_hash = sha256(outputs[0])
-            shutil.copy2(outputs[0], target)
-            if sha256(target) != source_hash:
-                target.unlink()
-                raise RuntimeError("Collected package hash differs from inspected output")
+            staged = temp / "package.partial"
+            try:
+                shutil.copy2(outputs[0], staged)
+                if sha256(staged) != source_hash:
+                    raise RuntimeError("Collected package hash differs from inspected output")
+                staged.rename(target)
+            finally:
+                staged.unlink(missing_ok=True)
             item.update(status="passed", outputPackage=str(target), packageSha256=source_hash,
                         packageBytes=target.stat().st_size)
             unity = item["unityComparison"]

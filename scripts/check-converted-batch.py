@@ -34,8 +34,11 @@ def write(path, value):
 
 
 def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=None):
+    unity = case.get('unityComparison', {})
+    parser_status = (unity.get('parserStatus', 'not-run') if unity.get('projection') == 'vrm-humanoid'
+                     else unity.get('status', 'not-run'))
     result = {'caseId': case['caseId'], 'conversionStatus': case['status'],
-              'parserStatus': case.get('unityComparison', {}).get('status', 'not-run'),
+              'parserStatus': parser_status,
               'captureStatus': 'not-run', 'status': 'not-compared'}
     if case['status'] != 'passed':
         return dict(result, reason='Conversion/inspection did not pass', conversionError=case.get('error'))
@@ -67,7 +70,6 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
                 for ref in (c['bones'] or []) + list((c['rigBones'] or {}).values())]
         result.update(captureStatus='captured', snapshotPath=str(snapshot), packageSha256=case['packageSha256'],
                       convertedSlots=len(slots), boneReferenceStatuses=dict(collections.Counter(r['status'] for r in refs)))
-        unity = case.get('unityComparison', {})
         if unity.get('projection') == 'vrm-humanoid' and unity.get('parserPath'):
             report = vrm_reference.compare(unity, slots, case['inputSha256'], comparison.unity_compare.validate_snapshot)
             require(comparison.sha256(source) == case['inputSha256'] and comparison.sha256(package) == case['packageSha256'],
@@ -101,6 +103,7 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
             {'unity': expected, 'parser': actual, 'converted': snapshot}, mapping_path, initial_pose)
         verify()
         require(comparison.sha256(package) == case['packageSha256'], 'Package changed during comparison')
+        result['parserStatus'] = report['parserParity']['status']
         return record(report)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         result.update(status='failed', error=str(error))
@@ -125,7 +128,7 @@ def main():
     registry = comparison.snapshot_check.load(registry_path)
     ids = [c['id'] for c in registry['cases']]
     if (batch.get('status') in (None, 'running', 'build-failed') or
-            len(ids) != len(set(ids)) or any(not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', i) for i in ids) or
+            not ids or len(ids) != len(set(ids)) or any(not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', i) for i in ids) or
             set(ids) != {c['caseId'] for c in batch['cases']} or
             len(batch['cases']) != len(ids) or comparison.sha256(registry_path) != batch['registrySha256']):
         parser.error('A completed batch with every registered case and unchanged registry is required')

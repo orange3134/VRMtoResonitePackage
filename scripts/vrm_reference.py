@@ -65,6 +65,17 @@ def compare(reference, slots, input_hash, validate_unity):
     expected = {bone_role(b["role"], unity=True): b for b in unity["bones"]}
     if len(expected) != len(unity["bones"]) or not {"Head", "Hips"} <= expected.keys():
         raise ValueError("Incomplete or duplicate Unity humanoid roles")
+    expected_paths = {}
+    for role, bone in expected.items():
+        path = bone["path"]
+        if transforms[path] != 1:
+            raise ValueError("Missing or ambiguous Unity bone path: " + path)
+        slot = unity_slots[unity_ids[path]]
+        names = []
+        while slot["parent"]:
+            names.append(slot["name"])
+            slot = unity_slots[slot["parent"]]
+        expected_paths[role] = names[::-1]
     parser_paths = {bone_role(name, unity=False): path for name, path in parser["bones"].items()}
     rigs = [c["rigBones"] for s in slots.values() for c in s["components"]
             if c["type"] == "[FrooxEngine]FrooxEngine.BipedRig"]
@@ -81,9 +92,10 @@ def compare(reference, slots, input_hash, validate_unity):
     distances, unverified = [], []
     for source, paths in (("parser", parser_paths), ("package", saved_paths)):
         # Importers may add common ancestor slots above the Unity hierarchy.
-        hips = expected["Hips"]["path"].split("/")
+        hips = expected_paths["Hips"]
         actual_hips = paths.get("Hips", [])
-        prefix = actual_hips[:-len(hips)] if actual_hips[-len(hips):] == hips else []
+        prefix_length = len(actual_hips) - len(hips)
+        prefix = actual_hips[:prefix_length] if prefix_length >= 0 and actual_hips[prefix_length:] == hips else []
         for role in sorted(expected.keys() | paths.keys()):
             actual = paths.get(role)
             if role not in expected:
@@ -91,9 +103,7 @@ def compare(reference, slots, input_hash, validate_unity):
                 continue
             bone = expected[role]
             path = bone["path"]
-            if not path or transforms[path] != 1:
-                raise ValueError("Missing or ambiguous Unity bone path: " + path)
-            if actual != prefix + path.split("/"):
+            if actual != prefix + expected_paths[role]:
                 differences.append(dict(kind=source + "-bone-path", role=role, expected=path, actual=actual))
             if source == "package" and role in targets:
                 if path_counts[tuple(actual)] > 1:

@@ -135,7 +135,8 @@ python -B scripts/convert-all-local-avatars.py --jobs 3
 
 実行ごとに `.tmp_verify/all-avatar-conversions/<実行ID>/` を作成する。
 `packages/` には変換と `--inspect` が成功したパッケージを
-`<caseId>__<元の出力名>.resonitepackage` として集約し、コピー前後のSHA-256も照合する。
+`<caseId>__<元の出力名>.resonitepackage` として集約する。検査開始前のSHA-256と
+ケース別の一時ファイルにコピーした内容のSHA-256が一致した時点で、集約先へ移動する。
 `report.json` に全件の成否、入力・実行DLL・出力のハッシュ、Git HEAD、実行引数を記録する。
 実行引数を読み取った登録一覧をそのまま `registry.json` に保存する。
 実行中に登録を編集しても、その実行の引数と記録は一致する。個別ログは `cases/<caseId>/` に残る。
@@ -163,6 +164,8 @@ VRMには `unityVrmCollection` を登録する。`status=captured`、`inputSha25
 Humanoidの役割・パス・ワールド位置を含む `bonesAndVisibilityPath` を指定する。
 相対パスの基準は登録ファイルのあるディレクトリ。バッチは入力ハッシュを照合して本番パーサの
 ボーンパスを採取し、保存後のBipedRigの参照先・パス・アバタールート基準の位置をUnityと比較する。
+Unityの表示パスが一意に指すTransformから親をたどり、名前に含まれる `/` も含めて階層ごとに照合する。
+空の相対パスは採取ルート自身を表す。
 位置の許容差は0.1 mm。レポートの `projection=vrm-humanoid` はこの項目の一致を表す。
 Unityで未設定の任意ボーンでも、保存リグに参照先スロットが存在しないIDがあれば差分に記録する。
 視点や一人称の描画は別途検証する。UnityのVRM解析が未登録なら `not-captured` とし、

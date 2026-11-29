@@ -21,22 +21,38 @@ class VrmReferenceTests(unittest.TestCase):
         self.slots["r"]["components"] = [dict(type="[FrooxEngine]FrooxEngine.BipedRig",
                                               rigBones=dict(Hips=refs[0], Head=refs[1]))]
         self.digest = "a" * 64
-        bones = dict(version="Unity", importer="UniVRM", bones=[
+        self.bones = dict(version="Unity", importer="UniVRM", bones=[
             dict(role="Hips", path="Pelvis", world=dict(x=0, y=0, z=0)),
             dict(role="Head", path="Cranium", world=dict(x=0, y=1, z=0))])
         self.parser = dict(format="resopon.vrm-humanoid", schemaVersion=1, inputSha256=self.digest,
                            bones=dict(hips=["Pelvis"], head=["Cranium"]))
-        for name, data in (("structure", self.unity), ("bones", bones)):
-            (self.directory / name).write_text(json.dumps(data))
         self.capture = dict(status="captured", inputSha256=self.digest, unityVersion="Unity", uniVrmVersion="UniVRM",
                             structurePath="structure", bonesAndVisibilityPath="bones")
 
     def compare(self):
+        for name, data in (("structure", self.unity), ("bones", self.bones)):
+            (self.directory / name).write_text(json.dumps(data))
         reference = vrm_reference.prepare({"unityVrmCollection": self.capture}, self.directory, self.digest)
         path = self.directory / "parser.json"
         path.write_text(json.dumps(self.parser))
         reference.update(parserPath=str(path), parserSha256=comparison.sha256(path))
         return vrm_reference.compare(reference, self.slots, self.digest, comparison.unity_compare.validate_snapshot)
+
+    def test_slash_in_bone_name_is_one_path_segment(self):
+        self.bones["bones"][1]["path"] = "Arm/Head"
+        self.unity["sections"]["transforms"][2].update(path="Arm/Head", name="Arm/Head")
+        self.unity["sections"]["renderers"][0]["path"] = "Arm/Head"
+        self.parser["bones"]["head"] = ["Arm/Head"]
+        self.slots["r/1"]["path"] = ["Avatar", "Arm/Head"]
+        self.assertEqual("matched-covered-fields", self.compare()["status"])
+        self.parser["bones"]["head"] = ["Arm", "Head"]
+        self.assertEqual(["parser-bone-path"], [d["kind"] for d in self.compare()["differences"]])
+
+    def test_hips_can_be_the_captured_root(self):
+        self.bones["bones"][0]["path"] = ""
+        self.parser["bones"] = dict(hips=["ImportedRoot"], head=["ImportedRoot", "Cranium"])
+        self.slots["r"]["components"][0]["rigBones"]["Hips"].update(target="r", serializedId="saved:r")
+        self.assertEqual("matched-covered-fields", self.compare()["status"])
 
     def test_package_placement_is_independent_but_scale_is_measured_in_metres(self):
         self.assertEqual("matched-covered-fields", self.compare()["status"])

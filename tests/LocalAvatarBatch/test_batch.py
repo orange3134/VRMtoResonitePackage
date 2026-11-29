@@ -120,6 +120,29 @@ class BatchInputTests(BatchFixture, unittest.TestCase):
         self.assertIn("input changed", report["cases"][0]["error"])
         self.assertEqual([], list(Path(report["packageDirectory"]).iterdir()))
 
+    def test_package_replaced_during_inspection_is_not_collected(self):
+        def replace_package():
+            package = next(self.repo.glob(".tmp_verify/all-avatar-conversions/*/cases/case-0/output/*.resonitepackage"))
+            package.write_bytes(b"replacement package")
+
+        self.after_inspect = replace_package
+        code, report = self.run_batch([str(self.input)])
+        self.assertEqual(1, code)
+        self.assertEqual("failed", report["cases"][0]["status"])
+        self.assertIn("hash differs", report["cases"][0]["error"])
+        self.assertEqual([], list(Path(report["packageDirectory"]).iterdir()))
+
+    def test_failed_copy_does_not_publish_partial_package(self):
+        def fail_copy(source, target):
+            Path(target).write_bytes(b"partial")
+            raise OSError("copy interrupted")
+
+        with mock.patch.object(batch.shutil, "copy2", side_effect=fail_copy):
+            code, report = self.run_batch([str(self.input)])
+        self.assertEqual(1, code)
+        self.assertIn("copy interrupted", report["cases"][0]["error"])
+        self.assertEqual([], list(Path(report["packageDirectory"]).iterdir()))
+
     def test_relative_input_uses_registry_directory_for_hash_and_conversion(self):
         (self.caller / self.input.name).write_bytes(b"different avatar at the same relative path")
         code, report = self.run_batch([self.input.name])
