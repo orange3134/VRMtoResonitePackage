@@ -14,8 +14,7 @@ public static partial class VrchatAvatarParser
             var asset = package.ByGuid(guid);
             if (asset?.Extension != ".fbx") continue;
             var resolver = package.ModelFileIds(guid);
-            var hierarchy = resolver.Hierarchy;
-            if (hierarchy == null) continue;
+            var hierarchy = resolver.Hierarchy ?? [];
             var importer = asset.MetaPath == null ? null :
                 UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["ModelImporter"];
             bool sortNames = importer?["meshes"]?["sortHierarchyByName"]?.AsBool(true) ?? true;
@@ -32,11 +31,15 @@ public static partial class VrchatAvatarParser
                          m.Value["propertyPath"]?.AsString() == "m_IsActive"))
             {
                 string path = resolver.ResolveNodePath(modification.Target.FileId);
+                VrchatBoneTarget target;
                 if (resolver.IsRootFileId(modification.Target.FileId))
-                    avatar.HierarchyActiveStates[new(guid, resolver.ResolveName(modification.Target.FileId), "")] =
-                        modification.Value["value"]?.AsBool(true) ?? true;
+                    target = new(guid, resolver.ResolveName(modification.Target.FileId), "");
                 else if (path != null && unique.TryGetValue(path, out var node))
-                    avatar.HierarchyActiveStates[Target(node)] = modification.Value["value"]?.AsBool(true) ?? true;
+                    target = Target(node);
+                else if (hierarchy.Count == 0 && resolver.ResolveName(modification.Target.FileId) is string name)
+                    target = new(guid, name); // Metadata only: ResolveImportedTarget requires one matching slot.
+                else continue;
+                avatar.HierarchyActiveStates[target] = modification.Value["value"]?.AsBool(true) ?? true;
             }
         }
     }

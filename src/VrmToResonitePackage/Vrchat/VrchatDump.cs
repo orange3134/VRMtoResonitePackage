@@ -93,10 +93,10 @@ internal static class VrchatDump
             }
 
             Console.WriteLine();
-            Console.WriteLine($"非アクティブ ({avatar.InactiveGameObjects.Count}): " +
-                              string.Join(", ", avatar.InactiveGameObjects
-                                  .OrderBy(item => item.Name)
-                                  .Select(item => item.Name)));
+            var inactive = avatar.HierarchyActiveStates.Where(entry => !entry.Value)
+                .Select(entry => $"{entry.Key.PrefabGuid ?? entry.Key.FbxGuid}/{entry.Key.Path ?? entry.Key.Name}")
+                .Concat(avatar.InactiveGameObjects.Select(item => item.Name)).Order(StringComparer.Ordinal).ToList();
+            Console.WriteLine($"非アクティブ ({inactive.Count}): " + string.Join(", ", inactive));
             Console.WriteLine();
             Console.WriteLine($"マテリアル割当 ({avatar.RendererMaterials.Count} renderer):");
             foreach (VrchatRendererMaterials rm in avatar.RendererMaterials)

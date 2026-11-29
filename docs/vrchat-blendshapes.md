@@ -88,6 +88,8 @@ Resoniteは空または微小なshapeを除去するため、Unityのindex参照
   有効な場合だけモデルprefabの既定weightとして読み込む。明示的な0では取り込まず、設定省略時は従来どおり有効。
   無効でもチャンネル名・順序・aliasは保持し、Prefabの明示的なweightは通常どおり適用する。
 - モデル由来のRendererではFBXのGUIDと元の階層pathで既定ウェイトを引き、未指定の項目を補う。
+  FBXに対するPrefabの `m_BlendShapeWeights.Array.size` は、その時点で切り詰めた添字以降の
+  既定値と上書き値を破棄する。外側のPrefabで再び伸ばした部分は0で始まり、その後の個別指定を反映する。
   明示された0や、別のインスタンスの上書きは区別する。
 - 明示的なprefab `m_BlendShapeWeights` は0を含めて既定値より優先する。
   Prefab自身が定義した独立したRendererでは、空配列や配列末尾より先のチャンネルも0になる。

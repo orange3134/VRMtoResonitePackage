@@ -133,6 +133,9 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   元配列にあれば相対順を復元する。
   `HierarchyActiveStates` はFBXの明示的な `m_IsActive` 上書きと、合成済みローカルGameObjectの
   値を保持する。従来の非アクティブ指定の後に適用し、明示的なtrueも復元する。
+  FBXの上書きは配置ごとの元パスに一度だけ適用する。たとえば `Left/Shared` を無効にしても、
+  上書きのない `Right/Shared` はそのまま残る。FBXの階層を取得できずメタデータに名前だけがある場合は、
+  同じ配置のインポート済みSlotが1つに特定できた場合だけ適用する。
   値を持たないstripped参照からtrueを捏造せず、FBXの既定trueでtemplateや配置の状態を戻さない。
   配置対象のローカルGameObjectは名前だけの非アクティブ指定から除き、Prefab identityで処理する。
   Nagiya Ruriの無効な `Hair_Odango.L/R` 小物が、同名の有効な髪ボーンを無効化するため。

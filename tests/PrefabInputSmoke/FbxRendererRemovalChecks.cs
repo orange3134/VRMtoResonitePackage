@@ -45,6 +45,21 @@ internal static class FbxRendererRemovalChecks
             throw new Exception("Regrowing a variant material array must preserve the prefix and clear newly added slots.");
         Console.WriteLine("PASS: FBX material overrides preserve inherited slots through sparse clears and nested array resizing");
 
+        long skinId = Id("SkinnedMeshRenderer", ownerPath);
+        string WeightChange(string element, int value) =>
+            $"    - target: {{fileID: {skinId}, guid: {modelGuid}}}\n      propertyPath: m_BlendShapeWeights.Array.{element}\n      value: {value}\n";
+        asset("Assets/FbxRemovalWrapper.prefab", wrapperGuid,
+            Instance(100, modelGuid, "    m_Modifications:\n" + WeightChange("data[1]", 99) + WeightChange("size", 1)));
+        var weightsAvatar = Read(asset("Assets/FbxRemovalOuter.prefab", outerGuid,
+            Instance(200, wrapperGuid, "    m_Modifications:\n" + WeightChange("size", 3) + WeightChange("data[2]", 55))));
+        var weighted = weightsAvatar.RendererMaterials.Single();
+        weightsAvatar.FbxBlendShapeDefaultWeights[new(weighted.FbxGuid, ownerPath)] = new float[] { 20, 30, 40, 60 };
+        typeof(VrchatAvatarParser).GetMethod("ApplyFbxDefaultBlendShapeWeights", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new object[] { weightsAvatar });
+        if (!weighted.InitialBlendShapes.OrderBy(w => w.Index).SequenceEqual(new[] { (0, 20f), (1, 0f), (2, 55f), (3, 0f) }))
+            throw new Exception("FBX blendshape array regrowth revived truncated overrides or source default weights.");
+        Console.WriteLine("PASS: FBX weight array shrink and regrowth preserve only the inherited prefix and later overrides");
+
         foreach (var (type, classId) in new[] { ("MeshRenderer", 23), ("SkinnedMeshRenderer", 137), ("MeshFilter", 33) })
         foreach (string alias in new[] { "direct", "omitted", "explicit" })
         {

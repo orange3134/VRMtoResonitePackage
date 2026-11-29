@@ -116,8 +116,8 @@ public sealed class VrchatAvatar
     public Dictionary<string, string> FbxMaterialGuids { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// GameObjects that start inactive in the prefab. FBX GUID scopes duplicate names across
-    /// composed models, such as a base and replacement hair both containing "HairFront".
+    /// Legacy name filters for inactive prefab templates without an authored placement.
+    /// Model overrides and placed objects carry their identity in HierarchyActiveStates.
     /// </summary>
     public List<VrchatGameObjectReference> InactiveGameObjects { get; } = new();
 
@@ -397,4 +397,32 @@ public sealed class VrchatRendererMaterials
 
     /// <summary>Initial blendshape weights, including explicit zero overrides (index, Unity 0-100 weight).</summary>
     public List<(int Index, float Weight)> InitialBlendShapes { get; } = new();
+
+    // Source FBX defaults are merged after prefab overrides. A later resize can grow
+    // the array, but cannot restore source channels discarded by an earlier resize.
+    private int _inheritedWeightCount = int.MaxValue;
+
+    internal void SetBlendShapeWeight(int index, float weight)
+    {
+        int existing = InitialBlendShapes.FindIndex(entry => entry.Index == index);
+        if (existing >= 0) InitialBlendShapes[existing] = (index, weight);
+        else InitialBlendShapes.Add((index, weight));
+    }
+
+    internal void ResizeBlendShapeWeights(int count)
+    {
+        _inheritedWeightCount = Math.Min(_inheritedWeightCount, count);
+        InitialBlendShapes.RemoveAll(entry => entry.Index >= count);
+    }
+
+    internal void ApplyDefaultWeights(IReadOnlyList<float> weights)
+    {
+        var overridden = InitialBlendShapes.Select(entry => entry.Index).ToHashSet();
+        for (int index = 0; index < weights.Count; index++)
+        {
+            float weight = weights[index];
+            if (MathF.Abs(weight) <= 0.001f || overridden.Contains(index)) continue;
+            InitialBlendShapes.Add((index, HasAuthoredWeightArray || index >= _inheritedWeightCount ? 0f : weight));
+        }
+    }
 }

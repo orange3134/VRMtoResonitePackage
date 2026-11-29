@@ -33,12 +33,6 @@ public static partial class VrchatAvatarParser
     private static readonly HashSet<string> RequiredInferredHumanoidBones =
         new(HumanoidSkeletonMapper.RequiredBones, StringComparer.Ordinal);
 
-    private static readonly System.Text.RegularExpressions.Regex BlendShapeWeightPath =
-        new(@"^m_BlendShapeWeights\.Array\.data\[(\d+)\]$",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    private static readonly System.Text.RegularExpressions.Regex MaterialSlotPath =
-        new(@"^m_Materials\.Array\.data\[(\d+)\]$",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private sealed class Candidate
     {
@@ -354,17 +348,7 @@ public static partial class VrchatAvatarParser
                 avatar.RendererMaterials.Add(renderer);
                 renderers.Add(renderer);
             }
-            foreach (var renderer in renderers)
-            for (int index = 0; index < weights.Count; index++)
-            {
-                float weight = weights[index];
-                if (MathF.Abs(weight) <= 0.001f ||
-                    renderer.InitialBlendShapes.Any(entry => entry.Index == index))
-                {
-                    continue;
-                }
-                renderer.InitialBlendShapes.Add((index, renderer.HasAuthoredWeightArray ? 0f : weight));
-            }
+            foreach (var renderer in renderers) renderer.ApplyDefaultWeights(weights);
         }
     }
 
@@ -2258,18 +2242,11 @@ public static partial class VrchatAvatarParser
             ParseRenderers(view, sourceGuid, avatar);
             return;
         }
-        var modificationBlocks = new List<(string Guid, YamlNode Modifications)>();
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Fold the complete selected prefab graph, not just the PrefabInstance that owns the
-        // Avatar Descriptor. Compositions can keep body and clothing in sibling instances, each
-        // with renderer overrides. The collector emits each base before its instance overrides.
-        CollectModelOverrides(package, sourceGuid, modificationBlocks, visited);
         var renderers = new Dictionary<(string FbxGuid, string Name, string ObjectKey, string Path), VrchatRendererMaterials>();
         var modelResolvers = new Dictionary<string, UnityModelFileIdResolver>(
             StringComparer.OrdinalIgnoreCase);
         var prefabScenes = new Dictionary<string, UnityScene>(StringComparer.OrdinalIgnoreCase);
         int materialAssignments = 0;
-        int activeAssignments = 0;
 
         // FBXs have no YAML scene documents. Consume their removed component identities
         // directly, retaining the model occurrence and exact owner path through import.
@@ -2391,151 +2368,71 @@ public static partial class VrchatAvatarParser
 
         foreach (var (guid, scene) in inheritedScenes)
             ParseInactiveGameObjects(scene, scene.GameObjects.Select(go => go.FileId).ToHashSet(), avatar, guid);
-        foreach ((string modificationGuid, YamlNode modifications) in modificationBlocks)
+        // Authored prefab documents already contain their effective properties. FBX objects
+        // have no YAML documents, so fold their canonical targets in prefab graph order.
+        foreach (var entry in package.PrefabGraph.Modifications)
         {
-            foreach (YamlNode modification in modifications.Seq)
+            var target = entry.Target;
+            if (package.ByGuid(target.Occurrence)?.Extension != ".fbx") continue;
+            var modification = entry.Value;
+            string propertyPath = modification["propertyPath"]?.AsString();
+            if (!modelResolvers.TryGetValue(target.Occurrence, out var resolver))
+                modelResolvers[target.Occurrence] = resolver = package.ModelFileIds(target.Occurrence);
+            if (propertyPath is "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z")
             {
-                string propertyPath = modification?["propertyPath"]?.AsString();
-                var targetIdentity = ResolveObjectIdentity(package, modification?["target"]?.Guid,
-                    modification?["target"]?.FileID ?? 0);
-                if (removedRenderers.Contains(targetIdentity)) continue;
-                if (targetIdentity.Guid != null && avatar.EditorOnlyPrefabObjects.TryGetValue(targetIdentity.Guid, out var excluded))
+                // Model root placement already applies scale together with import units.
+                if (resolver.IsRootFileId(target.FileId)) continue;
+                string path = resolver.ResolveNodePath(target.FileId);
+                float value = modification["value"]?.AsFloat(float.NaN) ?? float.NaN;
+                if (path == null || !float.IsFinite(value)) continue;
+                var scaleTarget = new VrchatBoneTarget(target.Occurrence, resolver.ResolveName(target.FileId), path);
+                var scale = avatar.ModelObjectScales.GetValueOrDefault(scaleTarget);
+                avatar.ModelObjectScales[scaleTarget] = propertyPath[^1] switch
                 {
-                    var targetDocument = package.ReadScene(package.ByGuid(targetIdentity.Guid))?.Doc(targetIdentity.Id);
-                    if (excluded.Contains(targetDocument?.ClassId == 1 ? targetIdentity.Id :
-                            targetDocument?.Root?["m_GameObject"]?.FileID ?? 0)) continue;
-                }
-                if (propertyPath is "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z")
-                {
-                    var resolver = package.ModelFileIds(targetIdentity.Guid);
-                    // Model root placement already applies scale together with import units.
-                    // Internal bone scale is dimensionless and must be set before MA retargeting.
-                    if (resolver == null || resolver.IsRootFileId(targetIdentity.Id)) continue;
-                    string path = resolver.ResolveNodePath(targetIdentity.Id);
-                    float value = modification["value"]?.AsFloat(float.NaN) ?? float.NaN;
-                    if (path == null || !float.IsFinite(value)) continue;
-                    var scaleTarget = new VrchatBoneTarget(targetIdentity.Guid, resolver.ResolveName(targetIdentity.Id), path);
-                    var scale = avatar.ModelObjectScales.GetValueOrDefault(scaleTarget);
-                    avatar.ModelObjectScales[scaleTarget] = propertyPath[^1] switch
-                    {
-                        'x' => scale with { X = value },
-                        'y' => scale with { Y = value },
-                        _ => scale with { Z = value },
-                    };
-                    continue;
-                }
-                if (propertyPath == "m_Name")
-                {
-                    // Model objects have no YAML documents for the graph to update. Keep
-                    // their original paths so ancestor renames cannot break later lookups.
-                    var resolver = package.ModelFileIds(targetIdentity.Guid);
-                    string path = resolver?.ResolveNodePath(targetIdentity.Id);
-                    string name = modification["value"]?.AsString();
-                    if (path != null && name != null)
-                        avatar.ModelObjectNames[new(targetIdentity.Guid,
-                            resolver.ResolveName(targetIdentity.Id), path)] = name;
-                    continue;
-                }
-                if (string.Equals(propertyPath, "m_IsActive", StringComparison.Ordinal))
-                {
-                    YamlNode activeTarget = modification["target"];
-                    VariantObjectReference gameObject = ResolveVariantObjectReference(
-                        package, activeTarget?.Guid, activeTarget?.FileID ?? 0,
-                        modelResolvers, prefabScenes);
-                    // Only imported FBX objects can receive active-state overrides. Prefab-only
-                    // helper objects (for example collider anchors named Hips/Upperleg.L) are not
-                    // imported as slots. Treating their unscoped names as overrides would disable
-                    // identically named bones in the avatar's FBX hierarchy.
-                    if (package.ByGuid(targetIdentity.Guid)?.Extension == ".fbx" &&
-                        !string.IsNullOrEmpty(gameObject.Name) &&
-                        !string.IsNullOrEmpty(gameObject.FbxGuid))
-                    {
-                        var reference = new VrchatGameObjectReference(
-                            gameObject.FbxGuid, gameObject.Name);
-                        if (modification["value"]?.AsBool(true) == false)
-                        {
-                            if (!avatar.InactiveGameObjects.Contains(reference))
-                            {
-                                avatar.InactiveGameObjects.Add(reference);
-                            }
-                        }
-                        else
-                        {
-                            avatar.InactiveGameObjects.Remove(reference);
-                        }
-                        activeAssignments++;
-                    }
-                    continue;
-                }
-                var blendShapeMatch = propertyPath != null ? BlendShapeWeightPath.Match(propertyPath) : null;
-                var materialMatch = propertyPath != null ? MaterialSlotPath.Match(propertyPath) : null;
-                bool isBlendShape = blendShapeMatch?.Success == true;
-                bool isMaterial = materialMatch?.Success == true;
-                bool resizeMaterials = propertyPath == "m_Materials.Array.size";
-                if (!isBlendShape && !isMaterial && !resizeMaterials)
-                {
-                    continue;
-                }
-                System.Text.RegularExpressions.Match match = isBlendShape ? blendShapeMatch : materialMatch;
-                int index = 0;
-                if (!resizeMaterials && !int.TryParse(match.Groups[1].Value, out index))
-                {
-                    continue;
-                }
-
-                YamlNode target = modification["target"];
-                VariantObjectReference rendererReference = ResolveVariantObjectReference(
-                    package, target?.Guid, target?.FileID ?? 0, modelResolvers, prefabScenes);
-                string rendererName = rendererReference.Name;
-                if (string.IsNullOrEmpty(rendererName))
-                {
-                    continue;
-                }
-
-                var targetCopy = avatar.MeshCopies.FirstOrDefault(copy =>
-                    (copy.PrefabGuid, copy.RendererFileId) == targetIdentity);
-                string objectKey = targetCopy == null ? null : $"{targetCopy.PrefabGuid}:{targetCopy.GameObjectFileId}";
-                string sourcePath = targetCopy?.SourcePath ?? package.ModelFileIds(targetIdentity.Guid)?.ResolveNodePath(targetIdentity.Id);
-                if (targetCopy == null && avatar.RemovedModelRenderers.Contains(new(rendererReference.FbxGuid, sourcePath)))
-                    continue;
-                var rendererKey = (rendererReference.FbxGuid, rendererName, objectKey, sourcePath);
-                if (!renderers.TryGetValue(rendererKey, out VrchatRendererMaterials renderer))
-                {
-                    renderer = new VrchatRendererMaterials
-                    {
-                        FbxGuid = rendererReference.FbxGuid,
-                        RendererGameObjectName = rendererName,
-                        PrefabObjectKey = objectKey,
-                        SourcePath = sourcePath,
-                    };
-                    renderers.Add(rendererKey, renderer);
-                }
-                if (resizeMaterials)
-                {
-                    renderer.ResizeMaterialSlots(modification["value"]?.AsInt(-1) ?? -1);
-                }
-                else if (isMaterial)
-                {
-                    renderer.SetMaterialSlot(index, modification["objectReference"]);
-                    if (!string.IsNullOrEmpty(renderer.MaterialGuids[index]))
-                    {
-                        materialAssignments++;
-                    }
-                }
-                else
-                {
-                    float weight = modification["value"]?.AsFloat(0f) ?? 0f;
-                    int existing = renderer.InitialBlendShapes.FindIndex(x => x.Index == index);
-                    if (existing >= 0)
-                    {
-                        renderer.InitialBlendShapes[existing] = (index, weight);
-                    }
-                    else
-                    {
-                        renderer.InitialBlendShapes.Add((index, weight));
-                    }
-                }
+                    'x' => scale with { X = value },
+                    'y' => scale with { Y = value },
+                    _ => scale with { Z = value },
+                };
+                continue;
             }
+            if (propertyPath == "m_Name")
+            {
+                string path = resolver.ResolveNodePath(target.FileId);
+                string name = modification["value"]?.AsString();
+                if (path != null && name != null)
+                    avatar.ModelObjectNames[new(target.Occurrence, resolver.ResolveName(target.FileId), path)] = name;
+                continue;
+            }
+            if (propertyPath?.Split('.') is not [var field, "Array", var element] ||
+                field is not ("m_BlendShapeWeights" or "m_Materials")) continue;
+            string rendererName = resolver.ResolveName(target.FileId);
+            string sourcePath = resolver.ResolveNodePath(target.FileId);
+            if (string.IsNullOrEmpty(rendererName) || avatar.RemovedModelRenderers.Contains(new(target.Occurrence, sourcePath)))
+                continue;
+            var rendererKey = (target.Occurrence, rendererName, (string)null, sourcePath);
+            if (!renderers.TryGetValue(rendererKey, out var renderer))
+            {
+                renderer = new VrchatRendererMaterials
+                {
+                    FbxGuid = target.Occurrence, RendererGameObjectName = rendererName, SourcePath = sourcePath,
+                };
+                renderers.Add(rendererKey, renderer);
+            }
+            var (arrayIndex, length) = UnityPropertyOverrides.ReadArrayEdit(element, modification["value"], propertyPath);
+            if (field == "m_Materials")
+            {
+                if (arrayIndex is int slot)
+                {
+                    renderer.SetMaterialSlot(slot, modification["objectReference"]);
+                    if (!string.IsNullOrEmpty(renderer.MaterialGuids[slot])) materialAssignments++;
+                }
+                else renderer.ResizeMaterialSlots(length);
+            }
+            else if (arrayIndex is int index)
+            {
+                renderer.SetBlendShapeWeight(index, modification["value"]?.AsFloat(0f) ?? 0f);
+            }
+            else renderer.ResizeBlendShapeWeights(length);
         }
 
         // Keep dictionary keys in source names while folding material/weight overrides,
@@ -2549,8 +2446,7 @@ public static partial class VrchatAvatarParser
         {
             int blendShapeRenderers = renderers.Values.Count(r => r.InitialBlendShapes.Count > 0);
             UniLog.Log($"Prefab Variant renderer overrides: {materialAssignments} material assignment(s), " +
-                       $"{blendShapeRenderers} renderer(s) with initial blendshape weights, " +
-                       $"{activeAssignments} active-state assignment(s).");
+                       $"{blendShapeRenderers} renderer(s) with initial blendshape weights.");
         }
     }
 
@@ -2880,25 +2776,6 @@ public static partial class VrchatAvatarParser
         return resolvedGuid;
     }
 
-    private static void CollectModelOverrides(UnityPackage package, string guid,
-        List<(string Guid, YamlNode Modifications)> result, HashSet<string> visited)
-    {
-        // Authored documents already contain effective values. Only model objects without
-        // serialized documents need import-time overrides; every target is canonical here.
-        foreach (var group in package.PrefabGraph.Modifications
-                     .Where(m => package.ByGuid(m.Target.Occurrence)?.Extension == ".fbx")
-                     .GroupBy(m => m.DeclaringGuid))
-            result.Add((group.Key, new YamlNode { Seq = group.Select(m =>
-            {
-                var modification = UnityPropertyOverrides.Clone(m.Value);
-                modification.Map["target"] = new YamlNode { Map = new()
-                {
-                    ["guid"] = new() { ScalarValue = m.Target.Occurrence },
-                    ["fileID"] = new() { ScalarValue = m.Target.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-                } };
-                return modification;
-            }).ToList() }));
-    }
     // ---------------------------------------------------------------- Modular Avatar hierarchy operations
 
     private static void ParseModularAvatarComponents(UnityPackage package, string sourceGuid,

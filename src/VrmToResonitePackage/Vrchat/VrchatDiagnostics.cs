@@ -49,7 +49,8 @@ internal static class VrchatDiagnostics
                    $"scale={avatar.FbxImportScale:G6}, up={avatar.FbxUpAxis}");
         UniLog.Log($"  counts: humanBones={avatar.HumanBones.Count}, visemes={avatar.Visemes.Count}, " +
                    $"physBones={avatar.PhysBones.Count}, rendererMaterials={avatar.RendererMaterials.Count}, " +
-                   $"prefabGameObjects={avatar.PrefabGameObjectNames.Count}, inactiveGameObjects={avatar.InactiveGameObjects.Count}, " +
+                   $"prefabGameObjects={avatar.PrefabGameObjectNames.Count}, inactiveGameObjects={avatar.HierarchyActiveStates.Count(e => !e.Value)}, " +
+                   $"inactiveNameFilters={avatar.InactiveGameObjects.Count}, " +
                    $"additionalFbxs={avatar.AdditionalFbxs.Count}, fbxMaterialMappings={avatar.FbxMaterialGuids.Count}");
 
         if (avatar.AdditionalFbxs.Count > 0)

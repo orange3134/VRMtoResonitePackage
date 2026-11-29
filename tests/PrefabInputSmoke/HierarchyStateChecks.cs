@@ -74,11 +74,10 @@ Transform:
                     .Where(d => d.ClassId == 1001).Select(d => d.Root["m_SourcePrefab"].Guid).ToArray();
                 var avatar = new VrchatAvatar { FbxGuid = guids[0] };
                 avatar.AdditionalFbxs.Add(new() { Guid = guids[1] });
-                var localScene = view.PrefabGraph.Scenes.Single(e => e.Guid == prefabGuid).Scene;
-                typeof(VrchatAvatarParser).GetMethod("ParseInactiveGameObjects", BindingFlags.NonPublic | BindingFlags.Static)!
-                    .Invoke(null, new object[] { localScene, localScene.GameObjects.Select(g => g.FileId).ToHashSet(), avatar, prefabGuid });
+                typeof(VrchatAvatarParser).GetMethod("ParseRenderers", BindingFlags.NonPublic | BindingFlags.Static)!
+                    .Invoke(null, new object[] { view, prefabGuid, avatar });
                 if (avatar.InactiveGameObjects.Any())
-                    throw new Exception("A disabled local namesake must not disable imported bones by name.");
+                    throw new Exception("An inactive object on Left/Shared must not also disable Right/Shared by name.");
                 typeof(VrchatAvatarParser).GetMethod("ParsePhysics", BindingFlags.NonPublic | BindingFlags.Static)!
                     .Invoke(null, new object[] { view, prefabGuid, avatar, null });
                 if (avatar.HierarchyActiveStates.Single(p => p.Key.PrefabGuid == prefabGuid && p.Key.TransformFileId == 96).Value)
