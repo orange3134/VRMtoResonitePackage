@@ -21,10 +21,6 @@ namespace VrmToResonitePackage.Vrm;
 /// </summary>
 internal static class GlbPreprocessor
 {
-    private const uint GlbMagic = 0x46546C67;   // "glTF"
-    private const uint JsonChunkType = 0x4E4F534A; // "JSON"
-    private const uint BinChunkType = 0x004E4942; // "BIN\0"
-
     /// <summary>
     /// Copies the VRM to <paramref name="targetPath"/> as an import-ready GLB.
     /// Returns true when a Y180 orientation bake was applied (VRM0 only), which the caller
@@ -37,35 +33,11 @@ internal static class GlbPreprocessor
     {
         mirroredX = false;
         byte[] data = File.ReadAllBytes(sourcePath);
-        if (data.Length < 12 || BitConverter.ToUInt32(data, 0) != GlbMagic)
-        {
-            throw new InvalidDataException("GLBファイルではありません（マジックナンバー不一致）。");
-        }
-        uint containerVersion = BitConverter.ToUInt32(data, 4);
-
-        // Decode the chunk list.
-        var chunks = new List<(uint type, int offset, int length)>();
-        int position = 12;
-        while (position + 8 <= data.Length)
-        {
-            int length = checked((int)BitConverter.ToUInt32(data, position));
-            uint type = BitConverter.ToUInt32(data, position + 4);
-            chunks.Add((type, position + 8, length));
-            position += 8 + length;
-        }
-
-        int jsonIndex = chunks.FindIndex(c => c.type == JsonChunkType);
-        if (jsonIndex < 0)
-        {
-            throw new InvalidDataException("GLBのJSONチャンクが見つかりません。");
-        }
-        (uint _, int jsonOffset, int jsonLength) = chunks[jsonIndex];
-
-        int binIndex = chunks.FindIndex(c => c.type == BinChunkType);
-        int binOffset = binIndex >= 0 ? chunks[binIndex].offset : -1;
-        int binLength = binIndex >= 0 ? chunks[binIndex].length : 0;
-
-        JsonNode root = JsonNode.Parse(new ReadOnlySpan<byte>(data, jsonOffset, jsonLength));
+        using var source = new MemoryStream(data, writable: false);
+        var container = new GlbContainer(source);
+        int binOffset = checked((int)(container.Binary?.Offset ?? -1));
+        int binLength = checked((int)(container.Binary?.Length ?? 0));
+        JsonNode root = JsonNode.Parse(data.AsSpan(checked((int)container.Json.Offset), checked((int)container.Json.Length)));
         bool changed = false;
         bool baked = false;
         using var appendedBin = new MemoryStream();
@@ -106,7 +78,7 @@ internal static class GlbPreprocessor
             changed |= mirroredX;
             // Stop JoinIdenticalVertices from collapsing morph-bearing vertices. Needs a BIN
             // chunk (GLB-embedded geometry) to append the guard channel's data to.
-            if (binIndex >= 0)
+            if (container.Binary.HasValue)
             {
                 AddMorphVertexGuardChannel(root, binLength, appendedBin);
                 if (appendedBin.Length > 0)
@@ -118,62 +90,12 @@ internal static class GlbPreprocessor
         }
         if (!changed)
         {
-            File.Copy(sourcePath, targetPath, overwrite: true);
+            File.WriteAllBytes(targetPath, data);
             return false;
         }
 
-        // Re-encode the JSON chunk, padded with spaces to 4-byte alignment per spec.
-        byte[] jsonBytes = Encoding.UTF8.GetBytes(root.ToJsonString());
-        int paddedJsonLength = (jsonBytes.Length + 3) & ~3;
-
         using var stream = new FileStream(targetPath, FileMode.Create, FileAccess.Write);
-        using var writer = new BinaryWriter(stream);
-        long totalLength = 12 + 8 + paddedJsonLength;
-        for (int i = 0; i < chunks.Count; i++)
-        {
-            if (i != jsonIndex)
-            {
-                totalLength += 8 + chunks[i].length;
-                // New index and vertex data are aligned to the GLB chunk boundary.
-                if (i == binIndex)
-                {
-                    totalLength += appendedBin.Length;
-                }
-            }
-        }
-        writer.Write(GlbMagic);
-        writer.Write(containerVersion);
-        writer.Write(checked((uint)totalLength));
-
-        writer.Write((uint)paddedJsonLength);
-        writer.Write(JsonChunkType);
-        writer.Write(jsonBytes);
-        for (int i = jsonBytes.Length; i < paddedJsonLength; i++)
-        {
-            writer.Write((byte)0x20);
-        }
-
-        for (int i = 0; i < chunks.Count; i++)
-        {
-            (uint type, int offset, int length) = chunks[i];
-            if (type == JsonChunkType)
-            {
-                continue;
-            }
-            if (i == binIndex && appendedBin.Length > 0)
-            {
-                writer.Write((uint)(length + appendedBin.Length));
-                writer.Write(type);
-                writer.Write(data, offset, length);
-                appendedBin.WriteTo(stream);
-            }
-            else
-            {
-                writer.Write((uint)length);
-                writer.Write(type);
-                writer.Write(data, offset, length);
-            }
-        }
+        container.WriteUpdated(stream, data, Encoding.UTF8.GetBytes(root.ToJsonString()), appendedBin);
         return baked;
     }
 

@@ -42,25 +42,7 @@ public static class VrmParser
 
     internal static byte[] ReadGlbJsonChunk(Stream stream)
     {
-        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
-        uint magic = reader.ReadUInt32();
-        if (magic != 0x46546C67) // "glTF"
-        {
-            throw new InvalidDataException("GLBファイルではありません（マジックナンバー不一致）。");
-        }
-        reader.ReadUInt32(); // container version
-        reader.ReadUInt32(); // total length
-        while (stream.Position < stream.Length)
-        {
-            uint chunkLength = reader.ReadUInt32();
-            uint chunkType = reader.ReadUInt32();
-            if (chunkType == 0x4E4F534A) // "JSON"
-            {
-                return reader.ReadBytes(checked((int)chunkLength));
-            }
-            stream.Seek(chunkLength, SeekOrigin.Current);
-        }
-        throw new InvalidDataException("GLBのJSONチャンクが見つかりません。");
+        return new GlbContainer(stream).ReadJson(stream);
     }
 
     private static void ParseGltfCommon(JsonElement root, VrmModel model)
@@ -895,42 +877,8 @@ public static class VrmParser
     public static (byte[] data, string extension) ExtractImage(string vrmPath, int imageIndex)
     {
         using FileStream stream = File.OpenRead(vrmPath);
-        using var reader = new BinaryReader(stream);
-        if (reader.ReadUInt32() != 0x46546C67)
-        {
-            throw new InvalidDataException("GLBファイルではありません。");
-        }
-        reader.ReadUInt32(); // container version
-        reader.ReadUInt32(); // total length
-
-        byte[] jsonBytes = null;
-        long binOffset = -1;
-        long binLength = 0;
-        while (stream.Position + 8 <= stream.Length)
-        {
-            uint chunkLength = reader.ReadUInt32();
-            uint chunkType = reader.ReadUInt32();
-            if (chunkType == 0x4E4F534A) // "JSON"
-            {
-                jsonBytes = reader.ReadBytes(checked((int)chunkLength));
-            }
-            else if (chunkType == 0x004E4942) // "BIN\0"
-            {
-                binOffset = stream.Position;
-                binLength = chunkLength;
-                stream.Seek(chunkLength, SeekOrigin.Current);
-            }
-            else
-            {
-                stream.Seek(chunkLength, SeekOrigin.Current);
-            }
-        }
-        if (jsonBytes == null || binOffset < 0)
-        {
-            throw new InvalidDataException("GLBチャンクの解析に失敗しました。");
-        }
-
-        using JsonDocument doc = JsonDocument.Parse(jsonBytes);
+        var container = new GlbContainer(stream);
+        using JsonDocument doc = JsonDocument.Parse(container.ReadJson(stream));
         JsonElement root = doc.RootElement;
         JsonElement image = root.GetProperty("images")[imageIndex];
         string mimeType = image.TryGetProperty("mimeType", out JsonElement mime) ? mime.GetString() : null;
@@ -939,15 +887,18 @@ public static class VrmParser
             throw new InvalidDataException($"画像 {imageIndex} はバイナリチャンクに格納されていません。");
         }
         JsonElement bufferView = root.GetProperty("bufferViews")[bufferViewIndex.GetInt32()];
+        JsonElement buffer = root.GetProperty("buffers")[0];
+        if (container.Binary is not { } bin || bufferView.GetProperty("buffer").GetInt32() != 0 || buffer.TryGetProperty("uri", out _))
+            throw new InvalidDataException($"画像 {imageIndex} は埋め込みバッファに格納されていません。");
         long byteOffset = bufferView.TryGetProperty("byteOffset", out JsonElement off) ? off.GetInt64() : 0;
         int byteLength = bufferView.GetProperty("byteLength").GetInt32();
-        if (byteOffset + byteLength > binLength)
-        {
-            throw new InvalidDataException($"画像 {imageIndex} のbufferViewがバイナリチャンク外を指しています。");
-        }
+        long bufferLength = buffer.GetProperty("byteLength").GetInt64();
+        if (bufferLength < 0 || bufferLength > bin.Length || byteOffset < 0 || byteLength < 0 || byteOffset > bufferLength - byteLength)
+            throw new InvalidDataException($"画像 {imageIndex} のbufferViewが埋め込みバッファの範囲外を指しています。");
 
-        stream.Seek(binOffset + byteOffset, SeekOrigin.Begin);
-        byte[] data = reader.ReadBytes(byteLength);
+        stream.Position = bin.Offset + byteOffset;
+        byte[] data = new byte[byteLength];
+        stream.ReadExactly(data);
         string extension = mimeType switch
         {
             "image/png" => ".png",

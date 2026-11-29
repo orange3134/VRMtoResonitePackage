@@ -6,6 +6,7 @@ internal static class VrmStorageChecks
 {
     public static void Run(string artifacts)
     {
+        CheckImageStorage(artifacts);
         CheckPartialMorphNames(artifacts);
         foreach (bool vrm1 in new[] { false, true })
         {
@@ -112,7 +113,53 @@ internal static class VrmStorageChecks
             throw new Exception("Missing mesh morph names must retain the names authored on individual primitives");
     }
 
-    internal static (JsonNode Root, byte[] Binary, bool Baked, bool Mirrored) Preprocess(string input, JsonNode root, byte[] binary)
+    private static void CheckImageStorage(string artifacts)
+    {
+        string path = Path.Combine(artifacts, "image-storage.vrm");
+        var root = JsonNode.Parse("""
+            {"asset":{"version":"2.0"},"extensions":{"VRM":{}},"nodes":[{"name":"Root"}],
+             "buffers":[{"byteLength":6},{"byteLength":6,"uri":"external.bin"}],
+             "bufferViews":[{"buffer":0,"byteOffset":2,"byteLength":4},{"buffer":1,"byteOffset":2,"byteLength":4}],
+             "images":[{"bufferView":0,"mimeType":"image/jpeg"},{"bufferView":1,"mimeType":"image/png"}]}
+            """);
+        byte[] bin = [0, 1, 2, 3, 4, 5, 0, 0];
+        WriteGlb(path, root, bin);
+        var (data, extension) = VrmParser.ExtractImage(path, 0);
+        if (!data.SequenceEqual(bin[2..6]) || extension != ".jpg")
+            throw new Exception("Embedded image bytes or MIME type changed");
+        ExpectInvalid(() => VrmParser.ExtractImage(path, 1), "External buffer view used bytes from the embedded buffer");
+
+        // Keep an unknown chunk through a JSON rewrite that moves both following chunks.
+        byte[] extraChunk = [4, 0, 0, 0, 84, 69, 83, 84, 7, 8, 9, 10];
+        using (var writer = new BinaryWriter(File.OpenWrite(path)))
+        {
+            writer.BaseStream.Seek(0, SeekOrigin.End);
+            writer.Write(extraChunk);
+            writer.BaseStream.Position = 8;
+            writer.Write(checked((uint)writer.BaseStream.Length));
+        }
+        string output = Path.ChangeExtension(path, ".glb");
+        GlbPreprocessor.CreateImportableGlb(path, output, out _, new Dictionary<int, string> { [0] = "OwnerMarker" });
+        if (!File.ReadAllBytes(output).AsSpan().EndsWith(extraChunk) ||
+            !VrmParser.ExtractImage(output, 0).data.SequenceEqual(data) || !VrmParser.Parse(output).NodeNames.Contains("OwnerMarker"))
+            throw new Exception("Rewriting GLB metadata lost an image, node marker or unknown chunk");
+
+        root["bufferViews"][0]["byteLength"] = 6;
+        WriteGlb(path, root, bin);
+        ExpectInvalid(() => VrmParser.ExtractImage(path, 0), "Image included bytes from alignment padding");
+        using (var stream = File.OpenWrite(path)) stream.SetLength(stream.Length - 1);
+        ExpectInvalid(() => VrmParser.Parse(path), "Metadata parser accepted a truncated container");
+        ExpectInvalid(() => GlbPreprocessor.CreateImportableGlb(path, output, out _), "Preprocessor accepted a truncated container");
+
+        static void ExpectInvalid(Action action, string message)
+        {
+            try { action(); }
+            catch (InvalidDataException) { return; }
+            throw new Exception(message);
+        }
+    }
+
+    private static void WriteGlb(string input, JsonNode root, byte[] binary)
     {
         byte[] json = Encoding.UTF8.GetBytes(root.ToJsonString());
         int padded = (json.Length + 3) & ~3;
@@ -123,6 +170,11 @@ internal static class VrmStorageChecks
             for (int i = json.Length; i < padded; i++) writer.Write((byte)' ');
             writer.Write(binary.Length); writer.Write(0x004E4942); writer.Write(binary);
         }
+    }
+
+    internal static (JsonNode Root, byte[] Binary, bool Baked, bool Mirrored) Preprocess(string input, JsonNode root, byte[] binary)
+    {
+        WriteGlb(input, root, binary);
         string output = Path.ChangeExtension(input, ".glb");
         bool baked = GlbPreprocessor.CreateImportableGlb(input, output, out bool mirrored);
         using var stream = File.OpenRead(output);
