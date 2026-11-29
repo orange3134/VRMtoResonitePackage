@@ -40,6 +40,17 @@ internal static class FbxMorphSeamChecks
         foreach (int version in new[] { 7400, 7500 })
         {
             CheckPolygonCorners(directory, version);
+            CheckPolygonCorners(directory, version, singlePrecision: true);
+            string floatMesh = Path.Combine(directory, $"float-seam-{version}.fbx");
+            Write(floatMesh, version, false, true, false, singlePrecision: true);
+            using var context = new AssimpContext();
+            var original = context.ImportFile(floatMesh, PostProcessSteps.None).Meshes.Single();
+            Require(Errors(original, context.ImportFile(floatMesh, PostProcessSteps.JoinIdenticalVertices).Meshes.Single()) > 0,
+                "Unprotected single-precision FBX reproduces morph damage");
+            var welded = context.ImportFile(UnityFbxMorphSeams.Prepare(floatMesh), PostProcessSteps.JoinIdenticalVertices).Meshes.Single();
+            Require(Errors(original, welded) == 0, "Single-precision FBX morph deltas survive vertex welding");
+            Require(UnityFbxBlendShapeDefaults.Read(floatMesh).Single().Weight == 25,
+                "Single-precision DeformPercent uses the channel's final FullWeights");
             string binary = Path.Combine(directory, $"disable-{version}.fbx");
             Write(binary, version, false, true, false);
             Require(UnityFbxBlendShapeDefaults.Read(binary).Single().Weight == 25,
@@ -183,10 +194,10 @@ internal static class FbxMorphSeamChecks
     private sealed record Node(string Name, object[] Values, params Node[] Children);
     private static Node N(string name, object value) => new(name, new[] { value });
 
-    private static void CheckPolygonCorners(string directory, int version)
+    private static void CheckPolygonCorners(string directory, int version, bool singlePrecision = false)
     {
-        string source = Path.Combine(directory, $"polygon-{version}.fbx");
-        Write(source, version, false, false, false, polygons: true);
+        string source = Path.Combine(directory, $"polygon-{version}-{singlePrecision}.fbx");
+        Write(source, version, false, false, false, polygons: true, singlePrecision: singlePrecision);
         using var context = new AssimpContext();
         var input = context.ImportFile(source, PostProcessSteps.None).Meshes.Single();
         string prepared = UnityFbxMorphSeams.Prepare(source, importBlendShapes: false, matchUnityPolygons: true);
@@ -208,7 +219,7 @@ internal static class FbxMorphSeamChecks
     }
 
     private static void Write(string path, int version, bool color, bool seam, bool duplicateTextures, bool embedded = false,
-        bool collidingNames = false, bool polygons = false)
+        bool collidingNames = false, bool polygons = false, bool singlePrecision = false)
     {
         // Two overlapping triangles have identical base attributes. Only control point 0
         // moves; point 3 must stay still, despite occupying the same base position.
@@ -307,13 +318,19 @@ internal static class FbxMorphSeamChecks
                 {
                     case int i: writer.Write((byte)'I'); writer.Write(i); break;
                     case long l: writer.Write((byte)'L'); writer.Write(l); break;
+                    case double d when singlePrecision: writer.Write((byte)'F'); writer.Write((float)d); break;
                     case double d: writer.Write((byte)'D'); writer.Write(d); break;
                     case string s: var text = Encoding.UTF8.GetBytes(s); writer.Write((byte)'S'); writer.Write(text.Length); writer.Write(text); break;
                     case Array a:
                         using (var raw = new MemoryStream())
                         {
                             using (var data = new BinaryWriter(raw, Encoding.UTF8, true))
-                                foreach (object item in a) { if (item is int n) data.Write(n); else data.Write((double)item); }
+                                foreach (object item in a)
+                                {
+                                    if (item is int n) data.Write(n);
+                                    else if (singlePrecision) data.Write((float)(double)item);
+                                    else data.Write((double)item);
+                                }
                             byte[] bytes = raw.ToArray();
                             if (wide)
                             {
@@ -321,7 +338,7 @@ internal static class FbxMorphSeamChecks
                                 using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true)) zlib.Write(bytes);
                                 bytes = compressed.ToArray();
                             }
-                            writer.Write((byte)(a is int[] ? 'i' : 'd')); writer.Write(a.Length); writer.Write(wide ? 1 : 0);
+                            writer.Write((byte)(a is int[] ? 'i' : singlePrecision ? 'f' : 'd')); writer.Write(a.Length); writer.Write(wide ? 1 : 0);
                             writer.Write(bytes.Length); writer.Write(bytes);
                         }
                         break;

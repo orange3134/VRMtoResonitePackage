@@ -137,7 +137,7 @@ internal static class UnityFbxBlendShapeDefaults
             {
                 var channel = entry.Value;
                 double percent = channel.Children.FirstOrDefault(child => child.Name == "DeformPercent")
-                    ?.Properties.FirstOrDefault() as double? ?? 0d;
+                    ?.Properties.FirstOrDefault() switch { double d => d, float f => f, _ => 0d };
                 double endWeight = GetEndFrameWeight(channel);
                 float weight = endWeight > 0 ? (float)(percent / endWeight * 100d) : (float)percent;
                 var shapes = children[entry.Key].Select(objects.GetValueOrDefault)

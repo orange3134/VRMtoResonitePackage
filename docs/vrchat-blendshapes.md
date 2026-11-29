@@ -28,6 +28,8 @@ FBX 7400/7500、既存頂点色、圧縮配列、重複Texture IDを組み合わ
 
 `UnityFbxMorphSeams` は、主FBX・追加FBXをインポートする前にバイナリFBXの
 `Shape → BlendShapeChannel → BlendShape → Geometry` 接続と疎な頂点差分を調べる。
+座標・モーフ差分には単精度・倍精度の両方がある。どちらも同じ条件で比較し、多角形の分割にも同じ座標を使う。
+チャンネルの初期値は、どちらの精度でも `DeformPercent / 最終FullWeights × 100` で求める（最終値が正の場合）。
 同位置のcontrol point間で位置または法線の差分が異なるgeometryだけに、
 control point IDを持つ一時的な頂点カラー層を追加し、誤った統合を防ぐ。
 既存のカラー層は保持し、空きチャンネルを使う。元FBXは変更せず、作業ディレクトリ内の

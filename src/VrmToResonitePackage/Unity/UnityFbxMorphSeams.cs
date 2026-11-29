@@ -385,7 +385,7 @@ internal static partial class UnityFbxMorphSeams
             // original property bytes without inflating vertex and shape arrays.
             var values = _readMeshData || name is "Geometry" or "Deformer" or "C" ? new object[(int)count] : [];
             using (var props = new BinaryReader(new MemoryStream(raw), Encoding.UTF8))
-                for (int i = 0; i < values.Length; i++) values[i] = ReadProperty(props, raw);
+                for (int i = 0; i < values.Length; i++) values[i] = ReadProperty(props, raw, name);
             var node = new Node { Name = name, Properties = raw, PropertyCount = (int)count, Values = values };
             while (reader.BaseStream.Position < end)
             {
@@ -397,7 +397,7 @@ internal static partial class UnityFbxMorphSeams
             if (reader.BaseStream.Position != end) throw new InvalidDataException("Invalid FBX node end.");
             return node;
         }
-        private static object ReadProperty(BinaryReader r, byte[] properties)
+        private static object ReadProperty(BinaryReader r, byte[] properties, string nodeName)
         {
             char type = (char)r.ReadByte();
             switch (type)
@@ -416,6 +416,8 @@ internal static partial class UnityFbxMorphSeams
                     return type switch
                     {
                         'd' => FbxNumericArray.Decode<double>(stored, count, encoding),
+                        'f' when nodeName is "Vertices" or "Normals" =>
+                            System.Array.ConvertAll(FbxNumericArray.Decode<float>(stored, count, encoding), value => (double)value),
                         'i' => FbxNumericArray.Decode<int>(stored, count, encoding),
                         _ => null,
                     };
