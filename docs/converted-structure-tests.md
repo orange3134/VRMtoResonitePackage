@@ -70,6 +70,8 @@ python -B scripts/compare-converted-structure.py unity.json converted.json --rep
 ```
 
 単体CLI、保存済み結果の再比較、一括比較では、各JSONを読み込んだバイト列から解析値とSHA-256を取得する。
+PackageRegressionDumpも同じファイルハンドルでパッケージのSHA-256を計算してからデコードする。
+採取中に同じパスへ別のパッケージが保存されても、記録したハッシュと階層の対応を保つ。
 比較中に同じパスが再採取で置き換わっても、レポートの `inputs` は比較に使った版のハッシュを記録する。
 
 ## 保存済みパッケージから採取する
