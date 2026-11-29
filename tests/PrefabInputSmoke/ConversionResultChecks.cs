@@ -4,6 +4,7 @@ internal static class ConversionResultChecks
 {
     internal static void Run(string directory)
     {
+        CheckNumericOptions();
         string package = Path.Combine(directory, "変換済み.resonitepackage");
         string failedLog = ConversionRunResult.NewLogPath(directory, "convert");
         string successLog = ConversionRunResult.NewLogPath(directory, "convert");
@@ -40,6 +41,25 @@ internal static class ConversionResultChecks
             throw new Exception("A child that cannot launch must retain the other jobs' outputs");
 
         CheckPackageWrites(directory).GetAwaiter().GetResult();
+    }
+
+    private static void CheckNumericOptions()
+    {
+        var options = CliOptions.Parse(["--import-timeout", "0.25", "--view-forward", "-0.025", "--near-clip", "0"]);
+        if (options.ImportTimeoutSeconds != 0.25 || options.ViewForward != -0.025f || options.NearClip != 0)
+            throw new Exception("Fractional import timeouts, signed viewpoint offsets and zero near clip must survive parsing");
+        foreach (var (flag, value) in new[] { ("--view-forward", "NaN"), ("--view-up", "-Infinity"),
+                     ("--near-clip", "1e100"), ("--import-timeout", "Infinity"), ("--import-timeout", "0.0001"),
+                     ("--import-timeout", "0"), ("--import-timeout", "4294967.295") })
+        {
+            try { CliOptions.Parse([flag, value]); }
+            catch (ArgumentException) { continue; }
+            throw new Exception($"Invalid conversion option accepted: {flag} {value}");
+        }
+        if (CliOptions.Parse(["--import-timeout", "4294967.294"]).ImportTimeoutSeconds != 4294967.294 ||
+            new GuiSettings { ImportTimeoutSeconds = 17 }.ToCliOptions([]).ImportTimeoutSeconds != 17 ||
+            new GuiSettings { ImportTimeoutSeconds = int.MaxValue }.ToCliOptions([]).ImportTimeoutSeconds != 300)
+            throw new Exception("CLI timer limit or compatibility with persisted GUI timeout values changed");
     }
 
     private static async Task CheckPackageWrites(string directory)

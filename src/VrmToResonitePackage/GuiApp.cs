@@ -1018,7 +1018,6 @@ internal sealed class SettingsWindow : Window
     private readonly TextBox _viewForward = new();
     private readonly TextBox _viewUp = new();
     private readonly TextBox _nearClip = new();
-    private readonly TextBox _importTimeout = new();
     private bool _languageChanged;
 
     public SettingsWindow(GuiSettings settings)
@@ -1119,7 +1118,6 @@ internal sealed class SettingsWindow : Window
         _viewForward.Text = Settings.ViewForward?.ToString(CultureInfo.InvariantCulture) ?? AutoValueText;
         _viewUp.Text = Settings.ViewUp?.ToString(CultureInfo.InvariantCulture) ?? AutoValueText;
         _nearClip.Text = Settings.NearClip?.ToString(CultureInfo.InvariantCulture) ?? "0.075";
-        _importTimeout.Text = Settings.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
     }
 
     private void SaveAndClose()
@@ -1143,7 +1141,6 @@ internal sealed class SettingsWindow : Window
             Settings.ViewForward = ParseNullableFloat(_viewForward.Text, AppLocalization.Get("ViewForwardOffsetName"), AutoValueText);
             Settings.ViewUp = ParseNullableFloat(_viewUp.Text, AppLocalization.Get("ViewUpOffsetName"), AutoValueText);
             Settings.NearClip = ParseNullableFloat(_nearClip.Text, "NearClip");
-            Settings.ImportTimeoutSeconds = (int)(ParseNullableFloat(_importTimeout.Text, AppLocalization.Get("ImportTimeoutName")) ?? 300);
             DialogResult = true;
         }
         catch (Exception ex)
@@ -1226,7 +1223,7 @@ internal sealed class SettingsWindow : Window
         {
             return null;
         }
-        if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float result))
+        if (!CliOptions.TryParseFiniteFloat(value, out float result))
         {
             throw new FormatException(AppLocalization.Format("NumberRequired", label));
         }
@@ -1463,7 +1460,7 @@ internal sealed class GuiSettings
     public float? ViewForward { get; set; }
     public float? ViewUp { get; set; }
     public float? NearClip { get; set; }
-    public int ImportTimeoutSeconds { get; set; } = 300;
+    public int ImportTimeoutSeconds { get; set; } = CliOptions.DefaultImportTimeoutSeconds;
 
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -1544,7 +1541,8 @@ internal sealed class GuiSettings
             ViewForward = ViewForward,
             ViewUp = ViewUp,
             NearClip = NearClip,
-            ImportTimeoutSeconds = ImportTimeoutSeconds <= 0 ? 300 : ImportTimeoutSeconds
+            ImportTimeoutSeconds = CliOptions.IsSupportedImportTimeout(ImportTimeoutSeconds)
+                ? ImportTimeoutSeconds : CliOptions.DefaultImportTimeoutSeconds
         };
         foreach (string file in files)
         {

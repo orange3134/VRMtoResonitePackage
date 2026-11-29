@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace VrmToResonitePackage;
@@ -180,7 +181,8 @@ internal sealed class CliOptions
     public float? ViewForward { get; set; }
     public float? ViewUp { get; set; }
     public float? NearClip { get; set; }
-    public int ImportTimeoutSeconds { get; set; } = 300;
+    internal const int DefaultImportTimeoutSeconds = 300;
+    public double ImportTimeoutSeconds { get; set; } = DefaultImportTimeoutSeconds;
     public HashSet<string> TransparentCutoutMaterials { get; } = new(StringComparer.Ordinal);
     public bool InspectMode { get; set; }
     public bool InspectVerbose { get; set; }
@@ -245,16 +247,20 @@ internal sealed class CliOptions
                     options.KeepWorkingFiles = true;
                     break;
                 case "--view-forward":
-                    options.ViewForward = RequireFloat(args, ref i, arg, mustBePositive: false);
+                    options.ViewForward = RequireFloat(args, ref i, arg);
                     break;
                 case "--view-up":
-                    options.ViewUp = RequireFloat(args, ref i, arg, mustBePositive: false);
+                    options.ViewUp = RequireFloat(args, ref i, arg);
                     break;
                 case "--near-clip":
-                    options.NearClip = RequireFloat(args, ref i, arg, mustBePositive: false);
+                    options.NearClip = RequireFloat(args, ref i, arg);
                     break;
                 case "--import-timeout":
-                    options.ImportTimeoutSeconds = (int)RequireFloat(args, ref i, arg, mustBePositive: true);
+                    string seconds = RequireValue(args, ref i, arg);
+                    if (!double.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeout) ||
+                        !IsSupportedImportTimeout(timeout))
+                        throw new ArgumentException($"{arg} の値が不正です: {seconds}（0.001～4294967.294 秒）");
+                    options.ImportTimeoutSeconds = timeout;
                     break;
                 case "--transparent-cutout":
                 case "--mtoon-transparent-cutout":
@@ -286,12 +292,17 @@ internal sealed class CliOptions
         return args[index];
     }
 
-    private static float RequireFloat(string[] args, ref int index, string name, bool mustBePositive)
+    // The runtime timer uses whole milliseconds and reserves uint.MaxValue for an infinite wait.
+    internal static bool IsSupportedImportTimeout(double seconds) =>
+        seconds is >= 0.001 and <= ((uint.MaxValue - 1) / 1000d);
+
+    internal static bool TryParseFiniteFloat(string text, out float value) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
+
+    private static float RequireFloat(string[] args, ref int index, string name)
     {
         string text = RequireValue(args, ref index, name);
-        if (!float.TryParse(text, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out float value) ||
-            (mustBePositive && value <= 0f))
+        if (!TryParseFiniteFloat(text, out float value))
         {
             throw new ArgumentException($"{name} の値が不正です: {text}");
         }
@@ -318,7 +329,7 @@ internal sealed class CliOptions
         Console.WriteLine("  --view-forward <m>       視点の前方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
         Console.WriteLine("  --view-up <m>            視点の上方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
         Console.WriteLine("  --near-clip <m>          AvatarRenderSettingsのNearClip（既定: 0.075、0で無効）");
-        Console.WriteLine("  --import-timeout <sec>   モデルインポートのタイムアウト秒数（既定: 300）");
+        Console.WriteLine("  --import-timeout <sec>   モデルごとのインポート待機秒数（小数可、最小0.001、既定300）");
         Console.WriteLine("  --transparent-cutout <name|path|guid>  指定したAlpha材質をCutoutに変換（VRMはMToon材質名）");
         Console.WriteLine("  --mtoon-transparent-cutout <name>  --transparent-cutoutの互換エイリアス");
         Console.WriteLine("  --keep-working-files     作業用一時ファイルを残す（デバッグ用）");

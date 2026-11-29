@@ -193,6 +193,30 @@ internal static class Converter
         };
     }
 
+    private static async Task ImportModel(string path, Slot root, Slot assets, double timeoutSeconds, bool unityFbx)
+    {
+        var settings = ModelImportSettings.XiexeToon(generateColliders: false, importBones: true, importAnimations: false);
+        settings.SetupIK = false; // The converter sets up the authored humanoid rig after import.
+        settings.ForceTpose = false;
+        settings.CalculateTextureAlpha = true;
+        settings.ImportVertexColors = false;
+        settings.GenerateSkeletonBones = true;
+        // Unity unit conversion applies to the whole hierarchy. FrooxEngine's Scale changes mesh data only.
+        if (unityFbx) settings.Scale = 1f;
+
+        Task import = ModelImporter.ImportModelAsync(path, root, settings, assets);
+        try
+        {
+            // Some engine coroutine failures leave the task pending. Release the timer when the import finishes.
+            await import.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds));
+        }
+        catch (TimeoutException ex) when (!import.IsFaulted)
+        {
+            throw new TimeoutException(
+                $"{Path.GetFileName(path)} のインポートが {timeoutSeconds} 秒以内に完了しませんでした。エンジンのログを確認してください。", ex);
+        }
+    }
+
     private static async Task<string> ConvertOne(World world, string vrmPath, CliOptions options, PackageOutput packages)
     {
         VrmModel vrm = VrmParser.Parse(vrmPath);
@@ -237,30 +261,9 @@ internal static class Converter
                 // textures, and materials are packaged under the imported object.
                 Slot assetsSlot = root.AddSlot("Assets");
 
-                ModelImportSettings settings = ModelImportSettings.XiexeToon(
-                    generateColliders: false,
-                    importBones: true,
-                    importAnimations: false);
-                settings.SetupIK = false; // we build the rig from VRM's exact humanoid map instead
-                settings.ForceTpose = false; // VRM rest pose is T-pose by spec
-                settings.CalculateTextureAlpha = true;
-                settings.ImportVertexColors = false;
-                settings.GenerateSkeletonBones = true;
-
                 Console.WriteLine("モデルをインポート中...");
-                // A crashed import coroutine never completes its task (engine logs the
-                // exception and goes silent), so guard with a timeout to keep batch
-                // conversion moving.
-                Task importTask = ModelImporter.ImportModelAsync(glbPath, root, settings, assetsSlot);
-                Task winner = await Task.WhenAny(importTask, Task.Delay(TimeSpan.FromSeconds(options.ImportTimeoutSeconds)));
+                await ImportModel(glbPath, root, assetsSlot, options.ImportTimeoutSeconds, unityFbx: false);
                 await default(ToWorld);
-                if (winner != importTask)
-                {
-                    throw new TimeoutException(
-                        $"モデルのインポートが {options.ImportTimeoutSeconds} 秒以内に完了しませんでした。" +
-                        "インポート中の例外が原因の可能性があります（ログを確認してください）。");
-                }
-                await importTask;
                 var nodeSlots = new Dictionary<int, Slot>();
                 if (nodeMarkers.Count > 0)
                 {
@@ -432,19 +435,6 @@ internal static class Converter
                 Slot root = world.AddSlot(displayName);
                 Slot assetsSlot = root.AddSlot("Assets");
 
-                ModelImportSettings settings = ModelImportSettings.XiexeToon(
-                    generateColliders: false,
-                    importBones: true,
-                    importAnimations: false);
-                settings.SetupIK = false;
-                settings.ForceTpose = false;
-                settings.CalculateTextureAlpha = true;
-                settings.ImportVertexColors = false;
-                settings.GenerateSkeletonBones = true;
-                // Apply Unity's ModelImporter unit scale to the imported hierarchy instead.
-                // FrooxEngine's Scale setting scales mesh data but leaves FBX node translations
-                // (including the skeleton) in source units, which produces mismatched giant rigs.
-                settings.Scale = 1f;
 
                 Slot importRoot = root.AddSlot("FBX Import Alignment");
                 var importedFbxRoots = new Dictionary<string, Slot>(StringComparer.OrdinalIgnoreCase);
@@ -453,44 +443,19 @@ internal static class Converter
                 importedFbxRoots[avatar.FbxGuid] = primaryFbxRoot;
 
                 Console.WriteLine("FBXをインポート中...");
-                Task importTask = ModelImporter.ImportModelAsync(fbxPath, primaryFbxRoot, settings, assetsSlot);
-                Task winner = await Task.WhenAny(importTask, Task.Delay(TimeSpan.FromSeconds(options.ImportTimeoutSeconds)));
+                await ImportModel(fbxPath, primaryFbxRoot, assetsSlot, options.ImportTimeoutSeconds, unityFbx: true);
                 await default(ToWorld);
-                if (winner != importTask)
-                {
-                    throw new TimeoutException(
-                        $"FBXのインポートが {options.ImportTimeoutSeconds} 秒以内に完了しませんでした。");
-                }
-                await importTask;
                 profile?.Mark("import-primary-fbx");
 
                 for (int i = 0; i < additionalFbxPaths.Count; i++)
                 {
                     (string path, Vrchat.VrchatFbxAsset additional) = additionalFbxPaths[i];
-                    ModelImportSettings additionalSettings = ModelImportSettings.XiexeToon(
-                        generateColliders: false,
-                        importBones: true,
-                        importAnimations: false);
-                    additionalSettings.SetupIK = false;
-                    additionalSettings.ForceTpose = false;
-                    additionalSettings.CalculateTextureAlpha = true;
-                    additionalSettings.ImportVertexColors = false;
-                    additionalSettings.GenerateSkeletonBones = true;
-                    additionalSettings.Scale = 1f;
                     Slot additionalRoot = importRoot.AddSlot(additional.InstanceName ?? $"Additional FBX {i + 1}");
                     importedFbxRoots[additional.Guid] = additionalRoot;
 
                     Console.WriteLine($"追加FBXをインポート中... ({i + 1}/{additionalFbxPaths.Count})");
-                    Task additionalImport = ModelImporter.ImportModelAsync(path, additionalRoot, additionalSettings, assetsSlot);
-                    winner = await Task.WhenAny(additionalImport,
-                        Task.Delay(TimeSpan.FromSeconds(options.ImportTimeoutSeconds)));
+                    await ImportModel(path, additionalRoot, assetsSlot, options.ImportTimeoutSeconds, unityFbx: true);
                     await default(ToWorld);
-                    if (winner != additionalImport)
-                    {
-                        throw new TimeoutException(
-                            $"追加FBXのインポートが {options.ImportTimeoutSeconds} 秒以内に完了しませんでした。");
-                    }
-                    await additionalImport;
                     profile?.Mark($"import-additional-fbx-{i + 1}");
                 }
 
