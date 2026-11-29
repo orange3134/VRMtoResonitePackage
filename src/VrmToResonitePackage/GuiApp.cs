@@ -487,7 +487,7 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// Builds the conversion jobs, prompting for avatar selection on any .unitypackage that holds
-    /// more than one avatar. VRMs are grouped into one batch job; each .unitypackage becomes its own
+    /// more than one avatar. Consecutive VRMs with shared settings form a batch; each .unitypackage becomes its own
     /// job carrying the selected prefab name for the progress display. Returns null if the user
     /// cancels a selection.
     /// </summary>
@@ -499,7 +499,14 @@ internal sealed class MainWindow : Window
         EnsureAssemblyResolver(resonitePath);
 
         var batchFiles = new List<string>();
-        var avatarJobs = new List<ConversionJob>();
+        var jobs = new List<ConversionJob>();
+        void FlushBatch()
+        {
+            if (batchFiles.Count == 0) return;
+            jobs.Add(new ConversionJob(_settings.ToCliOptions(batchFiles), Path.GetFileName(batchFiles[0])));
+            batchFiles.Clear();
+        }
+
         foreach (string file in inputFiles)
         {
             string extension = Path.GetExtension(file);
@@ -521,7 +528,8 @@ internal sealed class MainWindow : Window
                     {
                         option.TransparentCutoutMaterials.Add(material);
                     }
-                    avatarJobs.Add(new ConversionJob(option, Path.GetFileName(file)));
+                    FlushBatch();
+                    jobs.Add(new ConversionJob(option, Path.GetFileName(file)));
                     continue;
                 }
             }
@@ -561,20 +569,14 @@ internal sealed class MainWindow : Window
                 string displayName = string.IsNullOrWhiteSpace(prefabName)
                     ? Path.GetFileName(file)
                     : $"{Path.GetFileName(file)}\n{prefabName}";
-                avatarJobs.Add(new ConversionJob(option, displayName));
+                FlushBatch();
+                jobs.Add(new ConversionJob(option, displayName));
                 continue;
             }
             batchFiles.Add(file);
         }
 
-        var jobs = new List<ConversionJob>();
-        if (batchFiles.Count > 0)
-        {
-            jobs.Add(new ConversionJob(
-                _settings.ToCliOptions(batchFiles.ToArray()),
-                Path.GetFileName(batchFiles[0])));
-        }
-        jobs.AddRange(avatarJobs);
+        FlushBatch();
         return jobs;
     }
 
@@ -649,12 +651,9 @@ internal sealed class MainWindow : Window
         CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
-        return ConversionRunResult.RunChildAsync(() =>
-        {
-            var startInfo = ConversionProcess.CreateStartInfo(options, resonitePath, options.InputFiles);
-            if (batchFile != null) startInfo.Environment[PackageOutput.BatchFileVariable] = batchFile;
-            return startInfo;
-        }, options.InputFiles.Count, logsDirectory);
+        return ConversionRunResult.CaptureAsync((output, error) =>
+            Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile)),
+            options.InputFiles.Count, logsDirectory);
     }
 
     private void WindowOnDragEnter(object sender, DragEventArgs e)

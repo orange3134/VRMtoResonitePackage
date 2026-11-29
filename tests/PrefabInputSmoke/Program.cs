@@ -7,6 +7,9 @@ using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
 
+// CheckWorkerRequest launches this executable as a worker that exits before initialization finishes.
+if (args is ["--batch-worker", _, _, _, _]) return 0;
+
 string resonite = Environment.GetEnvironmentVariable("RESONITE_PATH")
     ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite";
 AssemblyLoadContext.Default.Resolving += (_, name) =>
@@ -304,12 +307,9 @@ AnimatorState:
             "Name selection prefers the requested spelling and retains the case-insensitive fallback");
         foreach (var choice in choices)
         {
-            var forwarded = new System.Collections.ObjectModel.Collection<string>();
-            ConversionProcess.AddCliArguments(forwarded, new CliOptions { AvatarId = choice.Id }, "Resonite", [archive]);
-            var options = CliOptions.Parse(forwarded.ToArray());
-            var selection = VrchatAvatarParser.SelectAvatar(package, options.AvatarName, options.AvatarId);
+            var selection = VrchatAvatarParser.SelectAvatar(package, null, choice.Id);
             Check(package.ByGuid(selection.SourceGuid).LogicalPath == choice.SourcePath,
-                "GUI choice retains source identity through worker CLI arguments");
+                "GUI choice selects the displayed source");
         }
         ExpectInvalid(() => VrchatAvatarParser.SelectAvatar(package, "Selected", choices[0].Id with { DescriptorId = 999 }));
         package.SetViewAsset(new UnityAsset { Guid = otherGuid, LogicalPath = "Assets/Other.prefab",

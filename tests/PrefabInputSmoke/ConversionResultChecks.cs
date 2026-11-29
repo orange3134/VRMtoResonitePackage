@@ -5,6 +5,7 @@ internal static class ConversionResultChecks
     internal static void Run(string directory)
     {
         CheckNumericOptions();
+        CheckWorkerRequest(directory);
         string package = Path.Combine(directory, "変換済み.resonitepackage");
         string failedLog = ConversionRunResult.NewLogPath(directory, "convert");
         string successLog = ConversionRunResult.NewLogPath(directory, "convert");
@@ -32,8 +33,11 @@ internal static class ConversionResultChecks
             throw new Exception("Early process failures and missing outputs must have their own diagnostics");
         Console.WriteLine("PASS: Parallel and mixed GUI jobs retain their own logs and confirmed outputs");
 
-        var launchFailure = ConversionRunResult.RunChildAsync(
-            () => new System.Diagnostics.ProcessStartInfo(Path.Combine(directory, "missing-converter.exe")),
+        var launchFailure = ConversionRunResult.CaptureAsync((_, _) =>
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(directory, "missing-converter.exe")));
+                throw new Exception("Expected a worker launch error");
+            },
             2, directory).GetAwaiter().GetResult();
         var mixed = ConversionRunResult.Combine([success, launchFailure]);
         if (mixed.Failures != 2 || mixed.LogPath != launchFailure.LogPath || !File.Exists(mixed.LogPath) ||
@@ -41,6 +45,40 @@ internal static class ConversionResultChecks
             throw new Exception("A child that cannot launch must retain the other jobs' outputs");
 
         CheckPackageWrites(directory).GetAwaiter().GetResult();
+    }
+
+    private static void CheckWorkerRequest(string directory)
+    {
+        string request = Path.Combine(directory, "batch-request.json");
+        string checkpoint = Path.Combine(directory, "continuation.json");
+        var options = new CliOptions
+        {
+            OutputDirectory = directory, AvatarName = "Avatar", AvatarId = new(new string('a', 32), -42),
+            FaceTracking = true, NoAvatar = true, NoExpressionMenu = true, NoProtection = true,
+            DefaultUserScale = true, KeepWorkingFiles = true, NearClip = 0, ViewUp = -.01f, ImportTimeoutSeconds = .25
+        };
+        options.TransparentCutoutMaterials.UnionWith(["素材 A", "material", "Material", "line\nbreak"]);
+        options.InputFiles.AddRange(Enumerable.Range(0, 1500).Select(i => Path.Combine(directory, $"Avatar {i}.vrm")));
+        options.InputFiles.Add(options.InputFiles[0]);
+        ConversionProcess.WriteRequest(request, options);
+        var start = ConversionProcess.CreateWorkerStartInfo(request, 2, checkpoint, directory);
+        string[] arguments = start.ArgumentList.ToArray();
+        var worker = CliOptions.Parse(arguments[0].EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+            ? arguments[1..] : arguments);
+        if (arguments.Sum(a => a.Length + 1) >= 32767 || options.InputFiles.Sum(p => p.Length + 1) <= 32767 ||
+            !worker.InputFiles.SequenceEqual(options.InputFiles.Skip(2)) || worker.ResonitePath != directory ||
+            worker.BatchCheckpoint != checkpoint || worker.OutputDirectory != directory || worker.AvatarName != options.AvatarName ||
+            worker.AvatarId != options.AvatarId || !worker.FaceTracking || !worker.NoAvatar || !worker.NoExpressionMenu ||
+            !worker.NoProtection || !worker.DefaultUserScale || !worker.KeepWorkingFiles ||
+            worker.NearClip != 0 || worker.ViewForward != null || worker.ViewUp != -.01f || worker.ImportTimeoutSeconds != .25 ||
+            !worker.TransparentCutoutMaterials.SetEquals(options.TransparentCutoutMaterials))
+            throw new Exception("Worker launch must preserve the input suffix, duplicates, and all conversion options");
+        Console.WriteLine("PASS: A batch larger than the Windows command line fits in one worker request and resumes in order");
+        using var error = new StringWriter();
+        int exitCode = ConversionProcess.RunBatch(options, directory, TextWriter.Null, error).GetAwaiter().GetResult();
+        if (exitCode == 0 || error.ToString().Length == 0)
+            throw new Exception("A worker that exits with zero before reporting any outputs must fail the batch");
+        Console.WriteLine("PASS: Early worker exit cannot report a successful conversion");
     }
 
     private static void CheckNumericOptions()

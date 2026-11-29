@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Collections.ObjectModel;
 using Elements.Core;
 using FrooxEngine;
 using FrooxEngine.CommonAvatar;
@@ -121,9 +120,7 @@ internal static class ViewpointChecks
             "A wider VRM uses the same offsets in metres");
         var forwardOnly = CliOptions.Parse(new[] { "--view-forward", "0" });
         var gui = new GuiSettings { ViewUp = -.01f };
-        var arguments = new Collection<string>();
-        ConversionProcess.AddCliArguments(arguments, gui.ToCliOptions([]), "Resonite", []);
-        var upOnly = CliOptions.Parse(arguments.ToArray());
+        var upOnly = gui.ToCliOptions([]);
         Near(Compute(forwardOnly), fixture.LocalPointToGlobal(new float3(0, .0666f, .025f)),
             "A CLI forward override keeps the default eye height");
         Near(Compute(upOnly), fixture.LocalPointToGlobal(new float3(0, .05f, .055f)),

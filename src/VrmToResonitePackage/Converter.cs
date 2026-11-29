@@ -17,6 +17,7 @@ internal static class Converter
     public static async Task<int> Run(CliOptions options, string resonitePath)
     {
         ConversionRunResult result = await RunDetailed(options, resonitePath).ConfigureAwait(false);
+        ConversionProcess.SaveWorkerResult(options.BatchCheckpoint, result);
         return result.ExitCode;
     }
 
@@ -88,7 +89,6 @@ internal static class Converter
         runProfile?.Mark("world-open");
 
         int failures = 0;
-        bool restart = false;
         var outputs = new List<string>();
         var packages = new PackageOutput(Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable));
         try
@@ -114,15 +114,7 @@ internal static class Converter
                     failures++;
                     Console.Error.WriteLine($"=== 失敗: {Path.GetFileName(inputFile)} ===");
                     Console.Error.WriteLine(ex.ToString());
-                    if (ex is UnfinishedImportException)
-                    {
-                        if (i + 1 < options.InputFiles.Count && options.BatchCheckpoint != null)
-                        {
-                            ConversionProcess.SaveContinuation(options.BatchCheckpoint, i + 1, outputs);
-                            restart = true;
-                        }
-                        break;
-                    }
+                    if (ex is UnfinishedImportException) break;
                 }
             }
         }
@@ -137,7 +129,8 @@ internal static class Converter
             Console.WriteLine("変換処理を終了します。");
             LocalDbMaintenance.CurrentUser.PreserveRunIdentity(dataDirectory);
         }
-        int exitCode = restart ? ConversionProcess.RestartAfterTimeout : failures == 0 ? 0 : 1;
+        int exitCode = outputs.Count + failures < options.InputFiles.Count
+            ? ConversionProcess.RestartAfterTimeout : failures == 0 ? 0 : 1;
         return new ConversionRunResult(exitCode, outputs, logPath, failures);
         }
         catch (Exception error)

@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text;
@@ -77,11 +76,6 @@ internal static class TransparentMaterialChecks
             "--mtoon-transparent-cutout", "Inherited" });
         Check(parsed.TransparentCutoutMaterials.SetEquals(new[] { "Assets/1.mat", "Inherited" }),
             "new CLI option and legacy alias accumulate material selections");
-        var forwarded = new Collection<string>();
-        // Exercise the same child-process argument forwarding used by GUI conversions.
-        ConversionProcess.AddCliArguments(forwarded, parsed, "Resonite", parsed.InputFiles);
-        Check(CliOptions.Parse(forwarded.ToArray()).TransparentCutoutMaterials.SetEquals(parsed.TransparentCutoutMaterials),
-            "GUI child-process arguments preserve all material selections");
 
         foreach (string input in new[] { prefab, archive })
         {

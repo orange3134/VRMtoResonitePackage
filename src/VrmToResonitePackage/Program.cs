@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace VrmToResonitePackage;
 
@@ -140,7 +141,7 @@ internal static class Program
             return result;
         }
         return (options.BatchCheckpoint == null
-            ? ConversionProcess.RunBatch(options, resonitePath)
+            ? ConversionProcess.RunBatch(options, resonitePath, Console.Out, Console.Error)
             : Converter.Run(options, resonitePath)).GetAwaiter().GetResult();
     }
 
@@ -170,6 +171,7 @@ internal static class Program
     }
 }
 
+[JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 internal sealed class CliOptions
 {
     public List<string> InputFiles { get; } = new();
@@ -195,11 +197,15 @@ internal sealed class CliOptions
 
     /// <summary>Selects a specific avatar by name when a .unitypackage contains several.</summary>
     public string AvatarName { get; set; }
+    [JsonInclude]
     internal Vrchat.AvatarCandidateId AvatarId { get; set; }
     internal string BatchCheckpoint { get; set; }
 
     public static CliOptions Parse(string[] args)
     {
+        if (args is ["--batch-worker", var request, var first, var checkpoint, var installation])
+            return ConversionProcess.ReadWorkerOptions(request, first, checkpoint, installation);
+
         var options = new CliOptions();
         for (int i = 0; i < args.Length; i++)
         {
@@ -251,9 +257,6 @@ internal sealed class CliOptions
                     break;
                 case "--avatar-id":
                     options.AvatarId = Vrchat.AvatarCandidateId.Parse(RequireValue(args, ref i, arg));
-                    break;
-                case "--batch-worker":
-                    options.BatchCheckpoint = Path.GetFullPath(RequireValue(args, ref i, arg));
                     break;
                 case "--keep-working-files":
                     options.KeepWorkingFiles = true;

@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -8,59 +7,76 @@ namespace VrmToResonitePackage;
 
 internal static class ConversionProcess
 {
-    // Only a worker that stopped after an unfinished import writes a continuation.
-    private sealed record Continuation(int Processed, string[] OutputFiles);
+    private sealed record WorkerResult(int Processed, IReadOnlyList<string> OutputFiles)
+    {
+        public bool Completed(int expected) =>
+            Processed == expected && OutputFiles?.Count == expected && OutputFiles.All(File.Exists);
+
+        public bool CanResume(int remaining) =>
+            Processed > 0 && Processed < remaining && OutputFiles?.Count < Processed;
+    }
     internal const int RestartAfterTimeout = 4;
 
-    internal static void SaveContinuation(string path, int processed, List<string> outputs) =>
-        File.WriteAllText(path, JsonSerializer.Serialize(new Continuation(processed, outputs.ToArray())));
+    internal static void SaveWorkerResult(string path, ConversionRunResult result)
+    {
+        var report = new WorkerResult(result.OutputFiles.Count + result.Failures, result.OutputFiles);
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(report));
+        File.Move(path + ".tmp", path);
+    }
 
     // The controller owns the batch, not the engine. Normally one worker handles every input.
     // Wait for its process to exit before starting the suffix after a timeout.
-    internal static async Task<int> RunBatch(CliOptions options, string resonitePath)
+    internal static async Task<int> RunBatch(CliOptions options, string resonitePath, TextWriter output, TextWriter error,
+        string previousOutputs = null)
     {
         string directory = Directory.CreateTempSubdirectory("ResoPon-batch-").FullName;
         string manifest = Path.Combine(directory, "outputs.txt");
         try
         {
-            string inherited = Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable);
+            string request = Path.Combine(directory, "request.json");
+            WriteRequest(request, options);
+            string inherited = previousOutputs ?? Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable);
             if (inherited != null) File.Copy(inherited, manifest);
             else File.WriteAllText(manifest, "");
             int next = 0;
             while (next < options.InputFiles.Count)
             {
                 string workerDirectory = Directory.CreateDirectory(Path.Combine(directory, $"worker-{next}")).FullName;
-                string checkpoint = Path.Combine(workerDirectory, "continuation.json");
-                var start = CreateStartInfo(options, resonitePath, options.InputFiles.Skip(next));
-                start.ArgumentList.Add("--batch-worker");
-                start.ArgumentList.Add(checkpoint);
+                string checkpoint = Path.Combine(workerDirectory, "result.json");
+                var start = CreateWorkerStartInfo(request, next, checkpoint, resonitePath);
                 start.Environment[PackageOutput.BatchFileVariable] = manifest;
                 using var worker = Process.Start(start);
-                await Task.WhenAll(Forward(worker.StandardOutput, Console.Out), Forward(worker.StandardError, Console.Error),
+                await Task.WhenAll(Forward(worker.StandardOutput, output), Forward(worker.StandardError, error),
                     worker.WaitForExitAsync());
-                if (worker.ExitCode != RestartAfterTimeout)
+                if (worker.ExitCode is not (0 or RestartAfterTimeout))
                     return next == 0 ? worker.ExitCode : 1;
-                var resume = JsonSerializer.Deserialize<Continuation>(File.ReadAllText(checkpoint));
-                if (resume == null || resume.Processed <= 0 || resume.Processed >= options.InputFiles.Count - next)
-                    throw new InvalidDataException("Invalid conversion batch continuation.");
-                File.AppendAllLines(manifest, resume.OutputFiles);
-                DeleteWorkingDirectory(workerDirectory);
-                next += resume.Processed;
+                var result = File.Exists(checkpoint) ? JsonSerializer.Deserialize<WorkerResult>(File.ReadAllText(checkpoint)) : null;
+                int remaining = options.InputFiles.Count - next;
+                bool confirmed = worker.ExitCode == 0 ? result?.Completed(remaining) == true : result?.CanResume(remaining) == true;
+                if (!confirmed)
+                {
+                    error.WriteLine("変換ワーカーが終了しましたが、処理件数と出力パッケージを確認できませんでした。");
+                    return 1;
+                }
+                if (worker.ExitCode == 0) return next == 0 ? 0 : 1;
+                File.AppendAllLines(manifest, result.OutputFiles);
+                DeleteWorkingDirectory(workerDirectory, error);
+                next += result.Processed;
             }
             return 1;
         }
         finally
         {
-            DeleteWorkingDirectory(directory);
+            DeleteWorkingDirectory(directory, error);
         }
     }
 
-    private static void DeleteWorkingDirectory(string directory)
+    private static void DeleteWorkingDirectory(string directory, TextWriter error)
     {
         try { Directory.Delete(directory, recursive: true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine($"作業フォルダを削除できませんでした: {directory} ({ex.Message})");
+            error.WriteLine($"作業フォルダを削除できませんでした: {directory} ({ex.Message})");
         }
     }
 
@@ -69,7 +85,26 @@ internal static class ConversionProcess
         while (await reader.ReadLineAsync() is {} line) await output.WriteLineAsync(line);
     }
 
-    internal static ProcessStartInfo CreateStartInfo(CliOptions options, string resonitePath, IEnumerable<string> files)
+    internal static void WriteRequest(string path, CliOptions options)
+    {
+        using var stream = File.Create(path);
+        JsonSerializer.Serialize(stream, options);
+    }
+
+    internal static CliOptions ReadWorkerOptions(string request, string firstInput, string checkpoint, string resonitePath)
+    {
+        using var stream = File.OpenRead(request);
+        var options = JsonSerializer.Deserialize<CliOptions>(stream);
+        if (options == null || !int.TryParse(firstInput, NumberStyles.None, CultureInfo.InvariantCulture, out int first)
+            || first >= options.InputFiles.Count)
+            throw new InvalidDataException("Invalid conversion batch input index.");
+        options.InputFiles.RemoveRange(0, first);
+        options.BatchCheckpoint = checkpoint;
+        options.ResonitePath = resonitePath;
+        return options;
+    }
+
+    internal static ProcessStartInfo CreateWorkerStartInfo(string request, int first, string checkpoint, string resonitePath)
     {
         string processPath = Environment.ProcessPath;
         string commandPath = Environment.GetCommandLineArgs().FirstOrDefault();
@@ -100,7 +135,11 @@ internal static class ConversionProcess
         startInfo.CreateNoWindow = true;
         startInfo.WorkingDirectory = AppContext.BaseDirectory;
         startInfo.Environment["RESOPON_NOPAUSE"] = "1";
-        AddCliArguments(startInfo.ArgumentList, options, resonitePath, files);
+        startInfo.ArgumentList.Add("--batch-worker");
+        startInfo.ArgumentList.Add(request);
+        startInfo.ArgumentList.Add(first.ToString(CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add(checkpoint);
+        startInfo.ArgumentList.Add(resonitePath);
         return startInfo;
     }
 
@@ -112,75 +151,5 @@ internal static class ConversionProcess
         }
 
         return string.Equals(Path.GetFileNameWithoutExtension(path), "dotnet", StringComparison.OrdinalIgnoreCase);
-    }
-
-    internal static void AddCliArguments(Collection<string> arguments, CliOptions options, string resonitePath, IEnumerable<string> files)
-    {
-        arguments.Add("--resonite-path");
-        arguments.Add(resonitePath);
-        if (!string.IsNullOrWhiteSpace(options.OutputDirectory))
-        {
-            arguments.Add("--output");
-            arguments.Add(options.OutputDirectory);
-        }
-        if (options.AvatarId is {} id)
-        {
-            arguments.Add("--avatar-id");
-            arguments.Add(id.ToString());
-        }
-        else if (!string.IsNullOrWhiteSpace(options.AvatarName))
-        {
-            arguments.Add("--avatar");
-            arguments.Add(options.AvatarName);
-        }
-        if (options.NoAvatar)
-        {
-            arguments.Add("--no-avatar");
-        }
-        if (options.FaceTracking)
-        {
-            arguments.Add("--face-tracking");
-        }
-        if (options.NoProtection)
-        {
-            arguments.Add("--no-protection");
-        }
-        if (options.NoExpressionMenu)
-        {
-            arguments.Add("--no-expression-menu");
-        }
-        if (options.DefaultUserScale)
-        {
-            arguments.Add("--default-user-scale");
-        }
-        if (options.KeepWorkingFiles)
-        {
-            arguments.Add("--keep-working-files");
-        }
-        AddNullableFloat(arguments, "--view-forward", options.ViewForward);
-        AddNullableFloat(arguments, "--view-up", options.ViewUp);
-        AddNullableFloat(arguments, "--near-clip", options.NearClip);
-        arguments.Add("--import-timeout");
-        arguments.Add(options.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
-        foreach (string material in options.TransparentCutoutMaterials)
-        {
-            arguments.Add("--transparent-cutout");
-            arguments.Add(material);
-        }
-        foreach (string file in files)
-        {
-            arguments.Add(file);
-        }
-    }
-
-    private static void AddNullableFloat(Collection<string> arguments, string name, float? value)
-    {
-        if (!value.HasValue)
-        {
-            return;
-        }
-
-        arguments.Add(name);
-        arguments.Add(value.Value.ToString(CultureInfo.InvariantCulture));
     }
 }

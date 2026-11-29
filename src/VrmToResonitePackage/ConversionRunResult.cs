@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 
 namespace VrmToResonitePackage;
 
@@ -11,21 +10,22 @@ internal sealed record ConversionRunResult(int ExitCode, IReadOnlyList<string> O
     internal static string NewLogPath(string directory, string prefix) =>
         Path.Combine(directory, $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.log");
 
-    internal static async Task<ConversionRunResult> RunChildAsync(Func<ProcessStartInfo> createStartInfo,
+    internal static async Task<ConversionRunResult> CaptureAsync(Func<TextWriter, TextWriter, Task<int>> run,
         int inputCount, string logsDirectory)
     {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
         int exitCode;
-        string stdout, stderr;
         try
         {
-            var result = await Process.RunAndCaptureTextAsync(createStartInfo());
-            (exitCode, stdout, stderr) = (result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError);
+            exitCode = await run(stdout, stderr);
         }
         catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return FromChildProcess(1, "", ex.ToString(), inputCount, logsDirectory);
+            stderr.WriteLine(ex);
+            exitCode = 1;
         }
-        return FromChildProcess(exitCode, stdout, stderr, inputCount, logsDirectory);
+        return FromChildProcess(exitCode, stdout.ToString(), stderr.ToString(), inputCount, logsDirectory);
     }
 
     internal static ConversionRunResult FromChildProcess(int exitCode, string stdout, string stderr,
