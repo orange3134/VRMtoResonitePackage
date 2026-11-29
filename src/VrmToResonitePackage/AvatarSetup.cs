@@ -1487,19 +1487,17 @@ internal sealed class BlendshapeResolver
 
     public (SkinnedMeshRenderer skin, IField<float> field) ResolveWithRenderer(VrmExpressionBind bind)
     {
-        string targetName = null;
-        if (bind.MeshIndex >= 0 && bind.MeshIndex < _vrm.MeshTargetNames.Count)
+        string targetName = (bind.Target as MorphTarget.Named)?.Name;
+        int index = bind.MorphIndex;
+        if (index >= 0 && bind.MeshIndex >= 0 && bind.MeshIndex < _vrm.MeshTargetNames.Count)
         {
             List<string> names = _vrm.MeshTargetNames[bind.MeshIndex];
-            if (bind.MorphIndex >= 0 && bind.MorphIndex < names.Count && !string.IsNullOrEmpty(names[bind.MorphIndex]))
-            {
-                targetName = names[bind.MorphIndex];
-            }
+            if (index < names.Count) targetName = names[index];
         }
 
-        foreach (SkinnedMeshRenderer skin in EnumerateCandidates(bind))
+        foreach (SkinnedMeshRenderer skin in EnumerateCandidates(bind, byIndex: index >= 0 && string.IsNullOrEmpty(targetName)))
         {
-            if (targetName != null)
+            if (!string.IsNullOrEmpty(targetName))
             {
                 IField<float> byName = skin.TryGetBlendShape(targetName);
                 if (byName != null)
@@ -1507,24 +1505,16 @@ internal sealed class BlendshapeResolver
                     return (skin, byName);
                 }
             }
-        }
-        foreach (SkinnedMeshRenderer skin in EnumerateCandidates(bind))
-        {
-            // On an identified renderer the authored name is authoritative. Stripping
-            // an empty channel can leave a different shape at the same numeric index.
-            if (targetName != null && (bind.RequiredRendererName != null || _vrm.MeshBindingPaths.ContainsKey(bind.MeshIndex) ||
-                (_vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out var targetNodes) &&
-                 targetNodes.Any(_identityRenderers.ContainsKey)))) break;
-            if (bind.MorphIndex >= 0 && bind.MorphIndex < skin.MeshBlendshapeCount)
+            else if (index >= 0 && index < skin.MeshBlendshapeCount)
             {
-                return (skin, skin.BlendShapeWeights.GetElement(bind.MorphIndex));
+                return (skin, skin.BlendShapeWeights.GetElement(index));
             }
         }
         UniLog.Warning($"ブレンドシェイプが見つかりません: node={bind.NodeIndex}, mesh={bind.MeshIndex}, morph={bind.MorphIndex}, name={targetName ?? "(なし)"}");
         return (null, null);
     }
 
-    private IEnumerable<SkinnedMeshRenderer> EnumerateCandidates(VrmExpressionBind bind)
+    private IEnumerable<SkinnedMeshRenderer> EnumerateCandidates(VrmExpressionBind bind, bool byIndex = false)
     {
         if (bind.NodeIndex >= 0)
         {
@@ -1566,8 +1556,20 @@ internal sealed class BlendshapeResolver
         }
         // A VRM mesh can be uninstantiated or ambiguous. Only its identified renderers are eligible.
         if (_vrm.Source is ModelSource.Vrm0 or ModelSource.Vrm1) yield break;
-        // VRChat bindings without an exact path can use the legacy name search.
-        if (_vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out List<int> nodes))
+        _vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out List<int> nodes);
+        if (byIndex)
+        {
+            // A Unity channel number is local to its renderer. A name hint must identify exactly one.
+            if (nodes?.Count == 1)
+            {
+                string name = _vrm.GetNodeName(nodes[0]);
+                var matches = _renderers.Where(skin => skin.Slot.Name == name).ToArray();
+                if (matches.Length == 1) yield return matches[0];
+            }
+            yield break;
+        }
+        // VRChat bindings without an exact path can use the legacy shape-name search.
+        if (nodes != null)
         {
             foreach (int nodeIndex in nodes)
             {

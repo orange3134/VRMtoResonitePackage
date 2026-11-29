@@ -6,13 +6,13 @@ Exit 0: covered structure matches; 1: differences/unmapped data require review;
 """
 import argparse
 import collections
-import hashlib
 import importlib.util
 import json
 import math
 from pathlib import Path
 import re
 import sys
+from avatar_registry import Capture, sha256
 
 
 def module(name):
@@ -27,9 +27,8 @@ snapshot_check = module('check-package-snapshot')
 geometry = module('avatar_geometry')
 
 
-def sha256(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+def read_capture(path, parse=snapshot_check.parse_json, *, expected_digest=None, label=None):
+    return Capture.read(path, parse, expected_digest=expected_digest, label=label)
 
 
 def require(condition, message):
@@ -750,27 +749,28 @@ def compare(unity, parser, converted, overrides=None):
             'unmappedSlots': extras, 'unmappedSubtrees': branches, 'unresolvedOrNullBones': unresolved}
 
 
-def compare_captures(unity, parser, converted, paths, mapping_path=None, initial_pose_path=None):
-    inputs = {name: {'path': str(path.resolve()), 'sha256': sha256(path)} for name, path in paths.items()}
+def compare_captures(unity, parser, converted, mapping_path=None, initial_pose_path=None):
+    inputs = {'unity': unity.evidence(), 'converted': converted.evidence()}
+    if parser is not None:
+        inputs['parser'] = parser.evidence()
+    source = unity.data
     overrides = None
     if mapping_path is not None:
-        digest = sha256(mapping_path)
-        mapping = snapshot_check.load(mapping_path)
-        require(mapping['unitySha256'] == inputs['unity']['sha256'] and
-                mapping['packageSha256'] == converted['packageSha256'], 'stale mapping hashes')
-        overrides = mapping['transforms']
+        mapping = read_capture(mapping_path)
+        require(mapping.data['unitySha256'] == unity.digest and
+                mapping.data['packageSha256'] == converted.data['packageSha256'], 'stale mapping hashes')
+        overrides = mapping.data['transforms']
         require(isinstance(overrides, dict), 'mapping transforms must be an object')
-        require(sha256(mapping_path) == digest, 'mapping changed during comparison')
-        inputs['mapping'] = {'path': str(mapping_path.resolve()), 'sha256': digest}
+        require(sha256(mapping_path) == mapping.digest, 'mapping changed during comparison')
+        inputs['mapping'] = mapping.evidence()
     if initial_pose_path is not None:
-        digest = sha256(initial_pose_path)
-        pose = snapshot_check.load(initial_pose_path)
-        require(pose['unitySha256'] == inputs['unity']['sha256'] and sha256(initial_pose_path) == digest,
+        pose = read_capture(initial_pose_path)
+        require(pose.data['unitySha256'] == unity.digest and sha256(initial_pose_path) == pose.digest,
                 'stale initial pose evidence')
-        unity = dict(unity, initialPoseWeights=pose['initialPoseWeights'])
-        inputs['initialPose'] = {'path': str(initial_pose_path.resolve()), 'sha256': digest}
-    report = compare(unity, parser, converted, overrides)
-    report.update(inputs=inputs, packageSha256=converted['packageSha256'])
+        source = dict(source, initialPoseWeights=pose.data['initialPoseWeights'])
+        inputs['initialPose'] = pose.evidence()
+    report = compare(source, parser.data if parser is not None else None, converted.data, overrides)
+    report.update(inputs=inputs, packageSha256=converted.data['packageSha256'])
     return report
 
 
@@ -784,13 +784,10 @@ def main(argv=None):
     ap.add_argument('--initial-pose', type=Path, help='source neutral weights by renderer ID and channel, bound to unitySha256')
     args = ap.parse_args(argv)
     try:
-        unity = unity_compare.load_snapshot(args.unity)
-        parser = unity_compare.load_snapshot(args.parser) if args.parser else None
-        converted = snapshot_check.load(args.converted)
-        paths = {'unity': args.unity, 'converted': args.converted}
-        if args.parser:
-            paths['parser'] = args.parser
-        report = compare_captures(unity, parser, converted, paths, args.mapping, args.initial_pose)
+        unity = read_capture(args.unity, unity_compare.parse_snapshot)
+        parser = read_capture(args.parser, unity_compare.parse_snapshot) if args.parser else None
+        converted = read_capture(args.converted)
+        report = compare_captures(unity, parser, converted, args.mapping, args.initial_pose)
         with args.report.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
         print(json.dumps(report['summary']))

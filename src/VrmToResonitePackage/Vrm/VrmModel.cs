@@ -153,6 +153,13 @@ public sealed class VrmExpression
     public List<VrmExpressionBind> Binds { get; } = new();
 }
 
+public abstract record MorphTarget
+{
+    private MorphTarget() { }
+    public sealed record Named(string Name) : MorphTarget;
+    public sealed record Indexed(int Index) : MorphTarget;
+}
+
 public sealed class VrmExpressionBind
 {
     /// <summary>glTF renderer node for a VRM 1.0 bind. Mesh-wide binds have no node.</summary>
@@ -162,8 +169,14 @@ public sealed class VrmExpressionBind
     /// <summary>glTF mesh index the morph target lives on (resolved for both VRM versions).</summary>
     public int MeshIndex { get; set; }
 
-    /// <summary>Morph target index within the mesh.</summary>
-    public int MorphIndex { get; set; }
+    public MorphTarget Target { get; set; } = new MorphTarget.Indexed(0);
+
+    /// <summary>Authored mesh channel, or -1 for a name-only binding.</summary>
+    public int MorphIndex
+    {
+        get => Target is MorphTarget.Indexed channel ? channel.Index : -1;
+        set => Target = new MorphTarget.Indexed(value);
+    }
 
     /// <summary>Normalized weight 0..1.</summary>
     public float Weight { get; set; }

@@ -69,9 +69,8 @@ MANUKA DR_05 Variant 1では、修正前の下着2件で巨大化を検出し、
 python -B scripts/compare-converted-structure.py unity.json converted.json --report comparison.json
 ```
 
-単体CLIは比較用のJSONを解析した後、同じパスを再度開いてレポート用のSHA-256を計算する。
-その間に再採取が同じファイルを置き換えると、比較結果は旧版、記録されたハッシュは新版に対応し得る。
-この条件では `inputs` のハッシュから比較に使った内容を再現できない。
+単体CLI、保存済み結果の再比較、一括比較では、各JSONを読み込んだバイト列から解析値とSHA-256を取得する。
+比較中に同じパスが再採取で置き換わっても、レポートの `inputs` は比較に使った版のハッシュを記録する。
 
 ## 保存済みパッケージから採取する
 

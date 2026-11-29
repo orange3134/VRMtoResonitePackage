@@ -25,10 +25,10 @@ comparison = load_module('compare-converted-structure')
 replay = load_module('test-unity-resolved')
 
 
-def review_saved_run(directory, mapping, unity, expected, report, output, initial_pose=None):
+def review_saved_run(directory, mapping, unity, report, output, initial_pose=None):
     previous_path = directory / 'report.json'
-    previous_hash = comparison.sha256(previous_path)
-    previous = comparison.snapshot_check.load(previous_path)
+    previous_capture = comparison.read_capture(previous_path)
+    previous = previous_capture.data
     require = comparison.require
     require(all(previous.get(key) == report[key] for key in
                 ('format', 'schemaVersion', 'caseId', 'inputPath', 'inputSha256', 'unitySha256',
@@ -40,20 +40,20 @@ def review_saved_run(directory, mapping, unity, expected, report, output, initia
     package = Path(previous['packagePath'])
     require(comparison.sha256(package) == previous['packageSha256'], 'Saved package changed')
     evidence = comparison.snapshot_check.load(directory / 'comparison.json')
-    paths = {'unity': expected, 'parser': directory / 'parser.json', 'converted': directory / 'converted.json'}
-    require(all(comparison.sha256(path) == evidence['inputs'][key]['sha256'] for key, path in paths.items()),
+    parser = comparison.read_capture(directory / 'parser.json', comparison.unity_compare.parse_snapshot)
+    converted = comparison.read_capture(directory / 'converted.json')
+    captures = {'unity': unity, 'parser': parser, 'converted': converted}
+    require(all(capture.digest == evidence['inputs'][key]['sha256'] for key, capture in captures.items()),
             'Saved comparison input changed')
-    converted = comparison.snapshot_check.load(paths['converted'])
-    require(evidence['packageSha256'] == converted['packageSha256'] == previous['packageSha256'],
+    require(evidence['packageSha256'] == converted.data['packageSha256'] == previous['packageSha256'],
             'Saved structure belongs to a different package')
-    result = comparison.compare_captures(unity, comparison.unity_compare.load_snapshot(paths['parser']),
-                                         converted, paths, mapping, initial_pose)
-    require(all(result['inputs'][key]['sha256'] == evidence['inputs'][key]['sha256'] for key in paths) and
-            comparison.sha256(previous_path) == previous_hash and comparison.sha256(package) == previous['packageSha256'],
+    result = comparison.compare_captures(unity, parser, converted, mapping, initial_pose)
+    require(all(comparison.sha256(c.path) == c.digest for c in captures.values()) and
+            comparison.sha256(previous_path) == previous_capture.digest and comparison.sha256(package) == previous['packageSha256'],
             'Saved conversion evidence changed during review')
     replay.write_json(output / 'comparison.json', result)
-    report.update(previousRun={'path': str(previous_path), 'sha256': previous_hash},
-                  packagePath=str(package), packageSha256=converted['packageSha256'], summary=result['summary'])
+    report.update(previousRun=previous_capture.evidence(),
+                  packagePath=str(package), packageSha256=converted.data['packageSha256'], summary=result['summary'])
     report['stages'] = dict(stages, parserParity=result['parserParity']['status'], structureComparison=result['status'])
     return result['status']
 
@@ -72,7 +72,8 @@ def main(argv=None):
     output = args.output.resolve()
     try:
         require = comparison.require
-        coverage = comparison.snapshot_check.load(args.coverage)
+        coverage_capture = comparison.read_capture(args.coverage)
+        coverage = coverage_capture.data
         require(coverage.get('format') == 'resopon.unity-resolved-coverage' and
                 coverage.get('schemaVersion') == 1, 'unsupported coverage')
         cases = [c for c in coverage['cases'] if c['id'] == args.case]
@@ -92,14 +93,18 @@ def main(argv=None):
         require(not (source.suffix.lower() == '.unitypackage' and case.get('dependencyFiles')),
                 'archive requires captured external dependencies; use a complete prefab input for conversion')
 
-        def verify():
+        def verify_source():
             replay.verify_project_files(case)
             require(comparison.sha256(source) == case['inputSha256'], 'input changed; recapture Unity')
+
+        def verify():
+            verify_source()
             require(comparison.sha256(expected) == case['expectedSha256'], 'Unity reference changed')
 
-        verify()
-        unity = comparison.unity_compare.load_snapshot(expected)
-        require(unity['schemaVersion'] == 2 and unity['prefabGuid'] == case['prefabGuid'], 'Unity selection/schema mismatch')
+        verify_source()
+        unity = comparison.read_capture(expected, comparison.unity_compare.parse_snapshot,
+                                        expected_digest=case['expectedSha256'], label='Unity reference')
+        require(unity.data['schemaVersion'] == 2 and unity.data['prefabGuid'] == case['prefabGuid'], 'Unity selection/schema mismatch')
         output.mkdir(parents=True)
     except (ValueError, OSError, KeyError, TypeError) as error:
         print(str(error), file=sys.stderr)
@@ -107,14 +112,14 @@ def main(argv=None):
     report = {'format': 'resopon.converted-avatar-check', 'schemaVersion': 1, 'caseId': args.case,
               'inputPath': str(source), 'inputSha256': case['inputSha256'], 'conversionArguments': arguments,
               'unityPath': str(expected), 'unitySha256': case['expectedSha256'],
-              'coveragePath': str(args.coverage.resolve()), 'coverageSha256': comparison.sha256(args.coverage),
+              'coveragePath': str(coverage_capture.path), 'coverageSha256': coverage_capture.digest,
               'startedUtc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'status': 'failed', 'stages': {s: 'not-run' for s in
                   ('parserParity', 'conversion', 'inspect', 'capture', 'structureComparison')},
               'commands': [], 'errors': []}
     if args.review_run:
         try:
-            status = review_saved_run(args.review_run.resolve(), args.mapping, unity, expected, report, output, args.initial_pose)
+            status = review_saved_run(args.review_run.resolve(), args.mapping, unity, report, output, args.initial_pose)
             verify()
             report['status'] = status
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -148,14 +153,14 @@ def main(argv=None):
         report['binaries'] = {name: {'path': str(path), 'sha256': comparison.sha256(path)} for name, path in binaries.items()}
         report['sourceFiles'] = {str(p.relative_to(repo)): comparison.sha256(p) for p in
                                  [Path(__file__), Path(__file__).with_name('compare-converted-structure.py'),
-                                  Path(__file__).with_name('avatar_geometry.py'),
+                                  Path(__file__).with_name('avatar_geometry.py'), Path(__file__).with_name('avatar_registry.py'),
                                   *sorted((repo / 'tests/PackageRegressionDump').glob('*.cs'))]}
         actual = output / 'parser.json'
         try:
             run('parser', ['dotnet', binaries['UnityReferenceDump'], source, expected, actual,
                            '--verify-selection', arguments[1] if arguments else ''])
-            parser = comparison.unity_compare.load_snapshot(actual)
-            differences = comparison.unity_compare.compare(unity, parser)
+            parser = comparison.read_capture(actual, comparison.unity_compare.parse_snapshot)
+            differences = comparison.unity_compare.compare(unity.data, parser.data)
             replay.write_json(output / 'parser-comparison.json', {'differences': differences, 'equal': not differences})
             report['stages']['parserParity'] = 'different' if differences else 'matched'
         except (ValueError, OSError, subprocess.TimeoutExpired) as error:
@@ -183,9 +188,9 @@ def main(argv=None):
                 report['errors'].append(str(error))
             structure_path = output / 'converted.json'
             run('capture', ['dotnet', binaries['PackageRegressionDump'], '--structure', package, structure_path])
-            structure = comparison.snapshot_check.load(structure_path)
-            slots = comparison.validate_structure(structure)
-            require(structure['packageSha256'] == report['packageSha256'], 'package changed during capture')
+            structure = comparison.read_capture(structure_path)
+            slots = comparison.validate_structure(structure.data)
+            require(structure.data['packageSha256'] == report['packageSha256'], 'package changed during capture')
             report['stages']['capture'] = 'captured'
             with (output / 'converted-tree.tsv').open('x', encoding='utf-8') as stream:
                 stream.write('id\tparent\tactive\tpath_json\tcomponent_types_json\n')
@@ -195,11 +200,8 @@ def main(argv=None):
                                             json.dumps([c['type'] for c in slot['components']], ensure_ascii=False)]) + '\n')
             if report['stages']['parserParity'] == 'failed':
                 parser = None
-            paths = {'unity': expected, 'converted': structure_path}
-            if parser is not None:
-                paths['parser'] = actual
             report['stages']['structureComparison'] = 'failed'
-            result = comparison.compare_captures(unity, parser, structure, paths, args.mapping, args.initial_pose)
+            result = comparison.compare_captures(unity, parser, structure, args.mapping, args.initial_pose)
             replay.write_json(output / 'comparison.json', result)
             report['stages']['structureComparison'] = result['status']
             report['summary'] = result['summary']

@@ -48,8 +48,9 @@ def compare_unity(case, input_path, directory, build, repo, timeout):
     provenance = {}
     try:
         coverage_path = Path(coverage_name).resolve()
-        coverage = json.loads(coverage_path.read_text(encoding="utf-8-sig"))
-        provenance = {"sourceCoveragePath": str(coverage_path), "sourceCoverageSha256": sha256(coverage_path)}
+        manifest = avatar_registry.Capture.read(coverage_path)
+        coverage = manifest.data
+        provenance = {"sourceCoveragePath": str(coverage_path), "sourceCoverageSha256": manifest.digest}
         if (coverage.get("format") != "resopon.unity-resolved-coverage"
                 or coverage.get("schemaVersion") != 1):
             raise ValueError("Invalid Unity coverage manifest")

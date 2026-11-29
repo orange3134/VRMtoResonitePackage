@@ -26,11 +26,13 @@ def _unique_object(pairs):
 
 
 def load_snapshot(path):
+    return parse_snapshot(Path(path).read_bytes())
+
+
+def parse_snapshot(raw):
     def reject_constant(value):
         raise ValueError("non-finite JSON number: " + value)
-    with Path(path).open(encoding="utf-8-sig") as stream:
-        data = json.load(stream, object_pairs_hook=_unique_object,
-                         parse_constant=reject_constant)
+    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object, parse_constant=reject_constant)
     def finite_tree(value):
         if isinstance(value, float) and not math.isfinite(value):
             raise ValueError("non-finite JSON number")

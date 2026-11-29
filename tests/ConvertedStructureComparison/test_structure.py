@@ -78,6 +78,28 @@ def sphere_fixture():
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_cli_hashes_the_parser_snapshot_used_for_comparison(self):
+        unity, converted = fixtures()
+        revised, _ = fixtures(('ChangedBone', 'Mesh'))
+        with tempfile.TemporaryDirectory(dir=ROOT / '.tmp_verify') as directory:
+            expected, actual, saved, report = (Path(directory) / name for name in
+                                               ('unity.json', 'parser.json', 'converted.json', 'report.json'))
+            for path, data in ((expected, unity), (actual, unity), (saved, converted)):
+                path.write_text(json.dumps(data), encoding='utf-8-sig')
+            original_digest = comparison.sha256(actual)
+            compare_captures = comparison.compare_captures
+
+            def recapture(*args, **kwargs):
+                actual.write_text(json.dumps(revised), encoding='utf-8')
+                return compare_captures(*args, **kwargs)
+
+            with mock.patch.object(comparison, 'compare_captures', side_effect=recapture):
+                self.assertEqual(1, comparison.main([str(expected), str(actual), str(saved), '--report', str(report)]))
+            result = json.loads(report.read_bytes())
+            self.assertEqual('matched', result['parserParity']['status'])
+            self.assertEqual(original_digest, result['inputs']['parser']['sha256'])
+            self.assertNotEqual(original_digest, comparison.sha256(actual))
+
     def test_builtin_sphere_requires_the_referenced_provider_and_radius(self):
         unity, converted, component = sphere_fixture()
         def check():

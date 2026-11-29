@@ -4,6 +4,7 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Vrm;
 
 string resonite = Environment.GetEnvironmentVariable("RESONITE_PATH")
     ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite";
@@ -168,7 +169,7 @@ AnimationClip:
               model.MeshBindingPaths.Values.ToHashSet().SetEquals(Enumerable.Range(0, 15).Select(i => $"Branch{i}/Body")),
             "Same-named Animator renderers retain full distinct binding paths through adaptation");
         var blinkBind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
-        Check(model.MeshTargetNames[blinkBind.MeshIndex][blinkBind.MorphIndex] == "blink",
+        Check(blinkBind.Target is MorphTarget.Named("blink"),
             "Blink index does not alias the first synthetic viseme on Body");
         face.HumanBones["leftEye"] = "HumanoidEye";
         face.LeftEyeBoneName = "DescriptorEye.L";

@@ -6,6 +6,7 @@ using FrooxEngine.Store;
 using Renderite.Shared;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Vrm;
 
 bool nativePackage = args.Length == 3 && args[0] == "--native-package";
 bool primarySkinPackage = args.Length == 4 && args[0] == "--primary-skin-package";
@@ -1019,10 +1020,26 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         object ResolveFace() => resolverType.GetMethod("Resolve")!.Invoke(resolver, new object[] { bind })!;
         Check(ReferenceEquals(ResolveFace(), sameB.BlendShapeWeights.GetElement(0)),
             "Animator binding selects the second same-named renderer using every hierarchy segment");
-        string shapeName = faceModel.MeshTargetNames[bind.MeshIndex][bind.MorphIndex];
-        faceModel.MeshTargetNames[bind.MeshIndex][bind.MorphIndex] = "MissingShape";
+        var originalTarget = bind.Target;
+        bind.Target = new MorphTarget.Named("MissingShape");
         Check(ResolveFace() == null, "Missing Animator shape cannot use a synthetic index as an FBX shape index");
-        faceModel.MeshTargetNames[bind.MeshIndex][bind.MorphIndex] = shapeName;
+        var unnamedAvatar = new VrchatAvatar { Blink = new VrchatBlink { MeshGameObjectName = rendererName, BlendShapeIndex = 0 } };
+        unnamedAvatar.Visemes.Add(new VrchatViseme { MeshGameObjectName = rendererName, ResonitePreset = "aa", BlendShapeName = "MissingShape" });
+        var unnamedModel = VrchatModelAdapter.ToVrmModel(unnamedAvatar);
+        var unnamedResolver = new VrmToResonitePackage.BlendshapeResolver(sameB.Slot, unnamedModel);
+        Check(unnamedResolver.Resolve(unnamedModel.FindPreset("aa").Binds.Single()) == null &&
+              unnamedResolver.Resolve(unnamedModel.FindPreset("blink").Binds.Single()) == sameB.BlendShapeWeights.GetElement(0),
+            "A missing viseme name stays unbound while an authored eyelid index on the same mesh resolves");
+        var ambiguousResolver = new VrmToResonitePackage.BlendshapeResolver(root, unnamedModel);
+        Check(ambiguousResolver.Resolve(unnamedModel.FindPreset("blink").Binds.Single()) == null,
+            "An eyelid index cannot choose between same-named renderers");
+        unnamedAvatar.Blink.MeshGameObjectName = null;
+        unnamedAvatar.Visemes[0].MeshGameObjectName = null;
+        var missingModel = VrchatModelAdapter.ToVrmModel(unnamedAvatar);
+        var missingResolver = new VrmToResonitePackage.BlendshapeResolver(sameB.Slot, missingModel);
+        Check(missingModel.Expressions.All(e => missingResolver.Resolve(e.Binds.Single()) == null),
+            "An unresolved viseme name or eyelid renderer cannot bind an unrelated mesh channel");
+        bind.Target = originalTarget;
         faceModel.MeshBindingPaths[bind.MeshIndex] = "Missing/" + rendererName;
         Check(ResolveFace() == null, "Missing Animator path cannot fall back to a namesake renderer");
         faceModel.MeshBindingPaths[bind.MeshIndex] = rendererName;

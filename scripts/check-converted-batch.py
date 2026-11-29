@@ -62,9 +62,9 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
             process = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=timeout,
                                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         require(process.returncode == 0, 'Structure capture failed; see capture.log')
-        converted = comparison.snapshot_check.load(snapshot)
-        slots = comparison.validate_structure(converted)
-        require(converted['packageSha256'] == case['packageSha256'] == comparison.sha256(package),
+        converted = comparison.read_capture(snapshot)
+        slots = comparison.validate_structure(converted.data)
+        require(converted.data['packageSha256'] == case['packageSha256'] == comparison.sha256(package),
                 'Package changed during capture')
         refs = [ref for s in slots.values() for c in s['components']
                 for ref in (c['bones'] or []) + list((c['rigBones'] or {}).values())]
@@ -82,26 +82,25 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
         if unity.get('dependencyScope'):
             return dict(result, reason='Unity/parser used external archive dependencies absent from normal conversion')
         expected, actual = Path(unity['expectedPath']), Path(unity['actualPath'])
+        coverage_path = Path(unity['sourceCoveragePath'])
 
-        def verify():
-            require(comparison.sha256(expected) == unity['expectedSha256'], 'Unity baseline checksum changed')
-            require(comparison.sha256(actual) == unity['actualSha256'], 'Parser snapshot checksum changed')
-            require(unity['inputSha256'] == case['inputSha256'] == comparison.sha256(source), 'Unity/conversion input mismatch')
-            require(Path(unity['inputPath']).resolve() == source.resolve(), 'Unity/conversion input paths differ')
-            coverage_path = Path(unity['sourceCoveragePath'])
-            require(comparison.sha256(coverage_path) == unity['sourceCoverageSha256'], 'Coverage manifest checksum changed')
-            coverage = comparison.snapshot_check.load(coverage_path)
-            records = [c for c in coverage['cases'] if c['id'] == case['caseId']]
-            require(len(records) == 1, 'Expected exactly one coverage record')
-            require(records[0]['expectedSha256'] == unity['expectedSha256'] and
-                    records[0]['inputSha256'] == case['inputSha256'], 'Coverage/input/baseline identity mismatch')
-            replay.verify_project_files(records[0])
-
-        verify()
-        report = comparison.compare_captures(comparison.unity_compare.load_snapshot(expected),
-            comparison.unity_compare.load_snapshot(actual), converted,
-            {'unity': expected, 'parser': actual, 'converted': snapshot}, mapping_path, initial_pose)
-        verify()
+        require(unity['inputSha256'] == case['inputSha256'] == comparison.sha256(source), 'Unity/conversion input mismatch')
+        require(Path(unity['inputPath']).resolve() == source.resolve(), 'Unity/conversion input paths differ')
+        coverage = comparison.read_capture(coverage_path, expected_digest=unity['sourceCoverageSha256'], label='Coverage manifest')
+        records = [c for c in coverage.data['cases'] if c['id'] == case['caseId']]
+        require(len(records) == 1, 'Expected exactly one coverage record')
+        require(records[0]['expectedSha256'] == unity['expectedSha256'] and
+                records[0]['inputSha256'] == case['inputSha256'], 'Coverage/input/baseline identity mismatch')
+        replay.verify_project_files(records[0])
+        baseline = comparison.read_capture(expected, comparison.unity_compare.parse_snapshot,
+                                           expected_digest=unity['expectedSha256'], label='Unity baseline')
+        parsed = comparison.read_capture(actual, comparison.unity_compare.parse_snapshot,
+                                         expected_digest=unity['actualSha256'], label='Parser snapshot')
+        report = comparison.compare_captures(baseline, parsed, converted, mapping_path, initial_pose)
+        for capture in (coverage, baseline, parsed, converted):
+            require(comparison.sha256(capture.path) == capture.digest, 'Comparison input changed: ' + str(capture.path))
+        require(comparison.sha256(source) == case['inputSha256'], 'Unity/conversion input mismatch')
+        replay.verify_project_files(records[0])
         require(comparison.sha256(package) == case['packageSha256'], 'Package changed during comparison')
         result['parserStatus'] = report['parserParity']['status']
         return record(report)
@@ -123,14 +122,15 @@ def main():
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     output, batch_path, dump = args.output.resolve(), args.batch_report.resolve(), args.dump.resolve()
-    batch = comparison.snapshot_check.load(batch_path)
+    batch_capture = comparison.read_capture(batch_path)
+    batch = batch_capture.data
     registry_path = batch_path.with_name('registry.json')
-    registry = comparison.snapshot_check.load(registry_path)
-    ids = [c['id'] for c in registry['cases']]
+    registry = comparison.read_capture(registry_path)
+    ids = [c['id'] for c in registry.data['cases']]
     if (batch.get('status') in (None, 'running', 'build-failed') or
             not ids or len(ids) != len(set(ids)) or any(not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', i) for i in ids) or
             set(ids) != {c['caseId'] for c in batch['cases']} or
-            len(batch['cases']) != len(ids) or comparison.sha256(registry_path) != batch['registrySha256']):
+            len(batch['cases']) != len(ids) or registry.digest != batch['registrySha256']):
         parser.error('A completed batch with every registered case and unchanged registry is required')
     if repo / '.tmp_verify' not in output.parents or output.exists() or not dump.is_file() or args.timeout <= 0:
         parser.error('Specify an existing dump tool, positive timeout and new output under .tmp_verify')
@@ -142,7 +142,7 @@ def main():
     mappings, poses = case_files(args.mapping), case_files(args.initial_pose)
     output.mkdir(parents=True)
     report = {'format': 'resopon.converted-batch-review', 'schemaVersion': 1, 'status': 'running',
-              'batchPath': str(batch_path), 'batchSha256': comparison.sha256(batch_path),
+              'batchPath': str(batch_path), 'batchSha256': batch_capture.digest,
               'conversionGitHead': batch['gitHead'], 'converterSha256': batch['converterSha256'],
               'dumpSha256': comparison.sha256(dump),
               'comparisonSourceSha256': comparison.sha256(Path(comparison.__file__)),
