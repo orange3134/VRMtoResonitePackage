@@ -7,7 +7,14 @@ using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
 
-// CheckWorkerRequest launches this executable as a worker that exits before initialization finishes.
+// CheckWorkerRequest uses this executable to exercise the controller without starting an engine.
+if (args is ["--batch-worker", _, _, _, _, "--test-controller-pipe"])
+{
+    ConversionProcess.WatchController();
+    Console.WriteLine("ready");
+    Thread.Sleep(TimeSpan.FromSeconds(15));
+    return 0;
+}
 if (args is ["--batch-worker", _, _, _, _]) return 0;
 
 string resonite = Environment.GetEnvironmentVariable("RESONITE_PATH")

@@ -74,6 +74,23 @@ internal static class ConversionResultChecks
             !worker.TransparentCutoutMaterials.SetEquals(options.TransparentCutoutMaterials))
             throw new Exception("Worker launch must preserve the input suffix, duplicates, and all conversion options");
         Console.WriteLine("PASS: A batch larger than the Windows command line fits in one worker request and resumes in order");
+        start.ArgumentList.Add("--test-controller-pipe");
+        using (var process = System.Diagnostics.Process.Start(start))
+        {
+            try
+            {
+                if (process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() != "ready")
+                    throw new Exception("Worker did not start with the controller pipe open");
+                process.StandardInput.Close();
+                if (!process.WaitForExit(5000) || process.ExitCode != 1)
+                    throw new Exception("A worker continued after its controller disconnected");
+            }
+            finally
+            {
+                if (!process.HasExited) process.Kill();
+            }
+        }
+        Console.WriteLine("PASS: A disconnected controller stops the worker");
         using var error = new StringWriter();
         int exitCode = ConversionProcess.RunBatch(options, directory, TextWriter.Null, error).GetAwaiter().GetResult();
         if (exitCode == 0 || error.ToString().Length == 0)

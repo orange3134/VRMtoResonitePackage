@@ -44,6 +44,10 @@ internal static class Program
             Console.WriteLine($"バージョン: {AppVersion.Display}");
             Console.WriteLine();
         }
+        else
+        {
+            ConversionProcess.WatchController();
+        }
         if (options.ShowHelp || options.InputFiles.Count == 0)
         {
             CliOptions.PrintUsage();

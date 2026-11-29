@@ -17,6 +17,20 @@ internal static class ConversionProcess
     }
     internal const int RestartAfterTimeout = 4;
 
+    internal static void WatchController()
+    {
+        // The controller keeps its end of stdin open for the entire worker lifetime.
+        // A killed CLI or closed GUI releases it even when no cleanup handler can run.
+        var monitor = new Thread(() =>
+        {
+            using var input = Console.OpenStandardInput();
+            try { while (input.ReadByte() != -1) { } }
+            catch (IOException) { /* The controller's pipe was disconnected. */ }
+            Environment.Exit(1);
+        }) { IsBackground = true, Name = "Conversion controller monitor" };
+        monitor.Start();
+    }
+
     internal static void SaveWorkerResult(string path, ConversionRunResult result)
     {
         var report = new WorkerResult(result.OutputFiles.Count + result.Failures, result.OutputFiles);
@@ -128,6 +142,7 @@ internal static class ConversionProcess
         }
 
         startInfo.UseShellExecute = false;
+        startInfo.RedirectStandardInput = true;
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
         startInfo.StandardOutputEncoding = Encoding.UTF8;
