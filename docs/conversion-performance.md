@@ -100,40 +100,48 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 ただし候補一覧では詳細解析を遅延しているため、「全アバターを完全変換している」とは判断しない。
 `UnityPackageCache` はUnityプロジェクトの有効なPackageCache選択用で、unitypackage展開の永続キャッシュではない。
 
-GUIはunitypackageごとに変換ジョブを作るため、複数packageではエンジン起動も繰り返す。
-展開済みデータの子への引き渡しやバッチ化は候補だが、実測で展開・起動が占める割合を先に確認する。
-入力変更の検出、キャッシュの寿命、キャンセル・異常終了時の削除、LocalDBのプロセス分離が必要になる。
+複数入力では、エンジン起動とワールド作成を入力ごとに計上する。FBX importにはAssimp解析、メッシュ構築、初回の圧縮保存、読み込み待機が含まれる。
+`MeshAssetWriter` は後段の加工用で、ModelImporter内部の初回保存には適用されない。`ForceCompression` はテクスチャ用の設定。
 
-FBX importと各加工工程は基本的に直列。まず重複解析と保存を減らし、その後で独立なCPU処理の
-並列化を検討する。WorldのSlot/component操作を無制限に並列化せず、巨大メッシュの同時複製による
-ピークメモリも測る。既定の30更新待ちだけを短縮しても、圧縮や解析が分単位なら効果は小さい。
+材質の `build-materials` 区間では、画像読み込み・合成・Encode・LocalDB取り込みを分けて測る。
+`CompositeMainLayers` の画素処理には行単位の並列化がある。並行数を変えた場合は、メッシュ複製と画像処理のピークメモリも比較する。
 
-### 改善後の追加調査
+## FBX・VRMのバッファ処理とGUIの終了待ち
 
-高速保存と参照解決器の共有後は、同じ入力で工程別時間を再集計する。
-初回の `ModelImporter` は独自の `MeshX.SaveToFile` とLocalDB取り込みを行うため、
-`MeshAssetWriter` の変更だけでは高速化されない。import区間にはAssimp解析、メッシュ構築、
-設定に応じた接線計算、圧縮保存などが含まれる。全区間を圧縮時間と見なさず、内訳を測ってから対策する。
-現在の `XiexeToon` 設定は法線・接線再計算が無効で、呼び出し側でもアニメーション、コライダー、
-IK生成を無効にしているため、これらを削る効果を重ねて見積もらない。
-確認した実DLLでは初回保存の `SaveToFile` は既定の高圧縮LZ4を使い、`ModelImportSettings` に
-メッシュ圧縮方法や保存コールバックの公開設定はない。`ForceCompression` はテクスチャ用である。
-初回保存の高速化には本体側の拡張、または変換プロセス内の保存呼び出しの差し替え等が必要になる。
-後者は未検証の候補であり、DLL更新への追従・対象範囲の限定・出力一致の検証を要する。
-読み込み済みモデルの永続キャッシュは再変換向けで、未処理入力の初回時間を短縮するものではない。
+### FBXの数値配列を必要な箇所だけ展開する
 
-材質はGUIDごとに順番に生成し、`build-materials` には画像読み込み・加工・保存を含む。
-通常テクスチャ等には既にキャッシュがあり、`CompositeMainLayers` の画素処理も行単位の
-`Parallel.For` を使う。「キャッシュや並列化がない」とは判断しない。
-次の計測は画像の読み込み、合成、Encode、LocalDB取り込みを分離し、同じ加工条件の
-重複処理とピークメモリを確認する。マテリアル全体の無制限な並列化は避ける。
+既定ウェイトとインポート用FBXは `FbxBinaryDocument` で読み取る。メタデータ解析では `FullWeights` の
+`f` / `d` 配列を復元し、その末尾を最終フレームのウェイトとして使う。配列が空なら既定値は100。
+頂点・法線はノード内のプロパティ範囲だけを記録し、配列を展開しない。
 
-`AvatarSetup.ApplyFirstPersonAutoAsync` の一人称用メッシュにも高速保存を適用する。
-頭部の三角形除去、blendshape・bone・表示設定・元rendererへの追従は維持する。
-VRMとVRChatの共通経路なので、両方の保存パッケージを再読込し、一人称用メッシュを含む
-全メッシュのPlainデータが変更前と一致することを確認する。
-複数入力の一括処理ではエンジン初期化とワールド作成の繰り返しも合計する。
-起動共有の効果は入力数に依存し、単体変換のモデル読み込み短縮とは分けて評価する。
+数値配列そのものが必要な例は、モーフ補正で頂点差分やインデックスを比較するために読む
+`double[]` / `int[]`。Windows x64では、.NET 11の `ZLibDecoder.Decompress` に
+圧縮範囲と `MemoryMarshal.AsBytes(result.AsSpan())` を渡して最終配列に直接展開する。
+要素数と型幅の積を検査し、伸長の完了・消費した入力長・出力長を確認する。
+未編集のプロパティは入力バッファ上の範囲をそのまま保存し、書き換える配列だけに新しい格納領域を割り当てる。圧縮・非圧縮の両方で
+インデックスと頂点差分を照合し、空配列と切り詰めた入力も確認する。
+工程全体の効果は `fbx-fileids:<asset>` とモーフ補正を実行する入力で個別に測る。
+[FBX既定値](../src/VrmToResonitePackage/Unity/UnityFbxBlendShapeDefaults.cs)・[FBXモーフ補正](../src/VrmToResonitePackage/Unity/UnityFbxMorphSeams.cs)
+
+### VRMの頂点ループから4バイトの一時配列を除く
+
+`GlbPreprocessor` は頂点番号のUVへの書き込み、軸反転、逆バインド行列の補正で
+`BinaryPrimitives.WriteSingleLittleEndian` を使い、対象バッファへfloatを直接書き込む。
+頂点のストライド、書き換える成分、符号付きゼロを含むビット表現は維持する。
+比較する場合は同じ入力から生成したimport用GLBをバイト単位で照合できる。
+[GLB前処理](../src/VrmToResonitePackage/Vrm/GlbPreprocessor.cs)
+
+### GUIの子プロセス結果を一度に取得する
+
+`GuiApp.RunConversionProcessAsync` の起動、標準出力・標準エラーの並行読み取り、
+終了待ちには、.NET 11の `Process.RunAndCaptureTextAsync(ProcessStartInfo, ...)` を使う。
+UTF-8の開始設定を渡し、結果の両ストリームと終了コードを、出力ファイルの特定と
+失敗ログに引き継ぐ。これは保守性の改善で、APIは引き続き出力全文をメモリに保持する。
+[GUIの変換処理](../src/VrmToResonitePackage/GuiApp.cs)
+
+APIの仕様はMicrosoft Learnと.NET 11.0.0の公開APIを参照した。検証には自作の合成データを使い、
+外部の実装・素材・追加パッケージの取り込みはない。
+[Microsoft Learn の .NET 11 ライブラリ変更点](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/libraries)
 
 ## ログの読み違いを避ける
 

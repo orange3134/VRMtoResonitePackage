@@ -45,8 +45,10 @@ class BatchReviewTests(unittest.TestCase):
             return batch.check_case(self.case, self.root / 'output', self.root / 'dump.dll', 10)
 
     def test_capture_and_comparison_keep_unmapped_root_as_review(self):
+        self.case['unityComparison']['status'] = 'different'
         result = self.check()
         self.assertEqual('captured', result['captureStatus'])
+        self.assertEqual('matched', result['parserStatus'])
         self.assertEqual('needs-review', result['status'])
         self.assertEqual(1, result['summary']['unmappedSources'])
 
@@ -107,6 +109,23 @@ class BatchReviewTests(unittest.TestCase):
         result = self.check()
         self.assertEqual('failed', result['status'])
         self.assertEqual('not-run', result['captureStatus'])
+
+    def test_vrm_capture_failure_preserves_separate_parser_result(self):
+        self.case['unityComparison'] = dict(status='different', projection='vrm-humanoid', parserStatus='matched')
+        self.package.write_bytes(b'changed')
+        result = self.check()
+        self.assertEqual(('failed', 'matched'), (result['status'], result['parserStatus']))
+
+    def test_zero_registered_cases_cannot_be_reported_as_matched(self):
+        registry, report, output = (self.root / name for name in ('registry.json', 'batch.json', 'review'))
+        batch.write(registry, dict(cases=[]))
+        batch.write(report, dict(status='passed', cases=[], gitHead='test', converterSha256='test',
+                                 registrySha256=batch.comparison.sha256(registry)))
+        with mock.patch('sys.argv', ['batch', str(report), '--output', str(output), '--dump', str(self.package)]):
+            with self.assertRaises(SystemExit) as error:
+                batch.main()
+        self.assertEqual(2, error.exception.code)
+        self.assertFalse(output.exists())
 
     def test_changed_baseline_is_not_compared(self):
         self.expected.write_bytes(b'changed')

@@ -26,11 +26,13 @@ def _unique_object(pairs):
 
 
 def load_snapshot(path):
+    return parse_snapshot(Path(path).read_bytes())
+
+
+def parse_snapshot(raw):
     def reject_constant(value):
         raise ValueError("non-finite JSON number: " + value)
-    with Path(path).open(encoding="utf-8-sig") as stream:
-        data = json.load(stream, object_pairs_hook=_unique_object,
-                         parse_constant=reject_constant)
+    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object, parse_constant=reject_constant)
     def finite_tree(value):
         if isinstance(value, float) and not math.isfinite(value):
             raise ValueError("non-finite JSON number")
@@ -90,12 +92,10 @@ def validate_snapshot(data):
             for field in ("path", "type"):
                 if not isinstance(record.get(field), str):
                     raise ValueError(name + " " + identity + ": " + field + " must be a string")
-            for field in ("enabled", "activeInHierarchy"):
+            for field in ("activeSelf" if name == "renderers" else "enabled", "activeInHierarchy"):
                 if type(record.get(field)) is not bool:
                     raise ValueError(name + " " + identity + ": " + field + " must be a boolean")
             if name == "renderers":
-                if type(record.get("activeSelf")) is not bool:
-                    raise ValueError("renderer activeSelf must be a boolean")
                 materials = record.get("materials")
                 if not isinstance(materials, list):
                     raise ValueError("renderer materials must be an array")
@@ -144,7 +144,7 @@ def _validate_resolved(data):
                     raise ValueError("invalid source identity")
             if type(record.get("activeInHierarchy")) is not bool:
                 raise ValueError("invalid activeInHierarchy")
-            if name != "transforms" and type(record.get("enabled")) is not bool:
+            if name in ("physBones", "colliders") and type(record.get("enabled")) is not bool:
                 raise ValueError("invalid enabled")
     transforms = maps["transforms"]
     if "r" not in transforms or not any(maps[name] for name in SECTIONS):
@@ -236,16 +236,28 @@ def compare(expected, actual, abs_tol=1e-6, rel_tol=1e-6):
     # Unity alone can measure posed vertices. Repeated captures may compare the
     # measurement, while parser parity covers only their common projection.
     excluded = {"sections"}
+    if expected["schemaVersion"] == 2 and ("skinBindings" not in expected or "skinBindings" not in actual):
+        excluded.add("skinBindings")  # Mesh palette evidence is collected by Unity.
     if expected["schemaVersion"] == 2 and ("skinSizes" not in expected or "skinSizes" not in actual):
         excluded.add("skinSizes")
     if expected["schemaVersion"] == 2 and ("lipSync" not in expected or "lipSync" not in actual):
         excluded.add("lipSync")  # Unity FX observation is compared to the saved driver.
+    if expected["schemaVersion"] == 2 and ("initialPoseWeights" not in expected or "initialPoseWeights" not in actual):
+        excluded.add("initialPoseWeights")  # Source neutral pose is compared to the saved weights.
+    if expected["schemaVersion"] == 2 and ("editorOnlyTransforms" not in expected or "editorOnlyTransforms" not in actual):
+        excluded.add("editorOnlyTransforms")  # Optional Unity evidence for export exclusions.
+    if expected["schemaVersion"] == 2 and ("emptyMeshRenderers" not in expected or "emptyMeshRenderers" not in actual):
+        excluded.add("emptyMeshRenderers")
     walk({k: v for k, v in expected.items() if k not in excluded},
          {k: v for k, v in actual.items() if k not in excluded}, "$")
+    def indexed_records(records, section):
+        if section == "renderers":
+            # Older captures included a field controlled by ResoPon's mesh loading driver.
+            return {r["id"]: {k: v for k, v in r.items() if k != "enabled"} for r in records}
+        return {r["id"]: r for r in records}
     for section in expected["sections"]:
-        left = {r["id"]: r for r in expected["sections"][section]}
-        right = {r["id"]: r for r in actual["sections"][section]}
-        walk(left, right, "$.sections." + section)
+        walk(indexed_records(expected["sections"][section], section),
+             indexed_records(actual["sections"][section], section), "$.sections." + section)
     return differences
 
 

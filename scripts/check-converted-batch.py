@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import vrm_reference
 
 
 def module(name):
@@ -32,13 +33,23 @@ def write(path, value):
         stream.write('\n')
 
 
-def check_case(case, directory, dump, timeout, mapping_path=None):
+def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=None):
+    unity = case.get('unityComparison', {})
+    parser_status = (unity.get('parserStatus', 'not-run') if unity.get('projection') == 'vrm-humanoid'
+                     else unity.get('status', 'not-run'))
     result = {'caseId': case['caseId'], 'conversionStatus': case['status'],
-              'parserStatus': case.get('unityComparison', {}).get('status', 'not-run'),
+              'parserStatus': parser_status,
               'captureStatus': 'not-run', 'status': 'not-compared'}
     if case['status'] != 'passed':
         return dict(result, reason='Conversion/inspection did not pass', conversionError=case.get('error'))
     directory.mkdir()
+    def record(report):
+        target = directory / 'comparison.json'
+        write(target, report)
+        return dict(result, status=report['status'], comparisonPath=str(target), summary=report['summary'],
+                    differenceKinds=dict(collections.Counter(d['kind'] for d in report['differences'])),
+                    unverifiedKinds=dict(collections.Counter(d['kind'] for d in report['unverified'])))
+
     try:
         package = Path(case['outputPackage'])
         source = Path(case['inputPath'])
@@ -51,47 +62,48 @@ def check_case(case, directory, dump, timeout, mapping_path=None):
             process = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=timeout,
                                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         require(process.returncode == 0, 'Structure capture failed; see capture.log')
-        converted = comparison.snapshot_check.load(snapshot)
-        slots = comparison.validate_structure(converted)
-        require(converted['packageSha256'] == case['packageSha256'] == comparison.sha256(package),
+        converted = comparison.read_capture(snapshot)
+        slots = comparison.validate_structure(converted.data)
+        require(converted.data['packageSha256'] == case['packageSha256'] == comparison.sha256(package),
                 'Package changed during capture')
         refs = [ref for s in slots.values() for c in s['components']
                 for ref in (c['bones'] or []) + list((c['rigBones'] or {}).values())]
         result.update(captureStatus='captured', snapshotPath=str(snapshot), packageSha256=case['packageSha256'],
                       convertedSlots=len(slots), boneReferenceStatuses=dict(collections.Counter(r['status'] for r in refs)))
-        unity = case.get('unityComparison', {})
+        if unity.get('projection') == 'vrm-humanoid' and unity.get('parserPath'):
+            report = vrm_reference.compare(unity, slots, case['inputSha256'], comparison.unity_compare.validate_snapshot)
+            require(comparison.sha256(source) == case['inputSha256'] and comparison.sha256(package) == case['packageSha256'],
+                    'VRM input or package changed during comparison')
+            result.update(projection=report['projection'], parserStatus=report['parserStatus'])
+            return record(report)
         if unity.get('status') not in ('matched', 'different'):
             return dict(result, reason='No verified same-input Unity/parser pair',
                         unityReason=unity.get('error', unity.get('reason', unity.get('status'))))
         if unity.get('dependencyScope'):
             return dict(result, reason='Unity/parser used external archive dependencies absent from normal conversion')
         expected, actual = Path(unity['expectedPath']), Path(unity['actualPath'])
+        coverage_path = Path(unity['sourceCoveragePath'])
 
-        def verify():
-            require(comparison.sha256(expected) == unity['expectedSha256'], 'Unity baseline checksum changed')
-            require(comparison.sha256(actual) == unity['actualSha256'], 'Parser snapshot checksum changed')
-            require(unity['inputSha256'] == case['inputSha256'] == comparison.sha256(source), 'Unity/conversion input mismatch')
-            require(Path(unity['inputPath']).resolve() == source.resolve(), 'Unity/conversion input paths differ')
-            coverage_path = Path(unity['sourceCoveragePath'])
-            require(comparison.sha256(coverage_path) == unity['sourceCoverageSha256'], 'Coverage manifest checksum changed')
-            coverage = comparison.snapshot_check.load(coverage_path)
-            records = [c for c in coverage['cases'] if c['id'] == case['caseId']]
-            require(len(records) == 1, 'Expected exactly one coverage record')
-            require(records[0]['expectedSha256'] == unity['expectedSha256'] and
-                    records[0]['inputSha256'] == case['inputSha256'], 'Coverage/input/baseline identity mismatch')
-            replay.verify_project_files(records[0])
-
-        verify()
-        report = comparison.compare_captures(comparison.unity_compare.load_snapshot(expected),
-            comparison.unity_compare.load_snapshot(actual), converted,
-            {'unity': expected, 'parser': actual, 'converted': snapshot}, mapping_path)
-        verify()
+        require(unity['inputSha256'] == case['inputSha256'] == comparison.sha256(source), 'Unity/conversion input mismatch')
+        require(Path(unity['inputPath']).resolve() == source.resolve(), 'Unity/conversion input paths differ')
+        coverage = comparison.read_capture(coverage_path, expected_digest=unity['sourceCoverageSha256'], label='Coverage manifest')
+        records = [c for c in coverage.data['cases'] if c['id'] == case['caseId']]
+        require(len(records) == 1, 'Expected exactly one coverage record')
+        require(records[0]['expectedSha256'] == unity['expectedSha256'] and
+                records[0]['inputSha256'] == case['inputSha256'], 'Coverage/input/baseline identity mismatch')
+        replay.verify_project_files(records[0])
+        baseline = comparison.read_capture(expected, comparison.unity_compare.parse_snapshot,
+                                           expected_digest=unity['expectedSha256'], label='Unity baseline')
+        parsed = comparison.read_capture(actual, comparison.unity_compare.parse_snapshot,
+                                         expected_digest=unity['actualSha256'], label='Parser snapshot')
+        report = comparison.compare_captures(baseline, parsed, converted, mapping_path, initial_pose)
+        for capture in (coverage, baseline, parsed, converted):
+            require(comparison.sha256(capture.path) == capture.digest, 'Comparison input changed: ' + str(capture.path))
+        require(comparison.sha256(source) == case['inputSha256'], 'Unity/conversion input mismatch')
+        replay.verify_project_files(records[0])
         require(comparison.sha256(package) == case['packageSha256'], 'Package changed during comparison')
-        target = directory / 'comparison.json'
-        write(target, report)
-        result.update(status=report['status'], comparisonPath=str(target), summary=report['summary'],
-                      differenceKinds=dict(collections.Counter(d['kind'] for d in report['differences'])),
-                      unverifiedKinds=dict(collections.Counter(d['kind'] for d in report['unverified'])))
+        result['parserStatus'] = report['parserParity']['status']
+        return record(report)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         result.update(status='failed', error=str(error))
     return result
@@ -105,34 +117,42 @@ def main():
     parser.add_argument('--timeout', type=int, default=180)
     parser.add_argument('--mapping', nargs=2, action='append', default=[], metavar=('CASE', 'FILE'),
                         help='reviewed mapping for this case and package; repeat for other cases')
+    parser.add_argument('--initial-pose', nargs=2, action='append', default=[], metavar=('CASE', 'FILE'),
+                        help='source neutral weights for a case; repeat for other cases')
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     output, batch_path, dump = args.output.resolve(), args.batch_report.resolve(), args.dump.resolve()
-    batch = comparison.snapshot_check.load(batch_path)
+    batch_capture = comparison.read_capture(batch_path)
+    batch = batch_capture.data
     registry_path = batch_path.with_name('registry.json')
-    registry = comparison.snapshot_check.load(registry_path)
-    ids = [c['id'] for c in registry['cases']]
+    registry = comparison.read_capture(registry_path)
+    ids = [c['id'] for c in registry.data['cases']]
     if (batch.get('status') in (None, 'running', 'build-failed') or
-            len(ids) != len(set(ids)) or any(not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', i) for i in ids) or
+            not ids or len(ids) != len(set(ids)) or any(not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', i) for i in ids) or
             set(ids) != {c['caseId'] for c in batch['cases']} or
-            len(batch['cases']) != len(ids) or comparison.sha256(registry_path) != batch['registrySha256']):
+            len(batch['cases']) != len(ids) or registry.digest != batch['registrySha256']):
         parser.error('A completed batch with every registered case and unchanged registry is required')
     if repo / '.tmp_verify' not in output.parents or output.exists() or not dump.is_file() or args.timeout <= 0:
         parser.error('Specify an existing dump tool, positive timeout and new output under .tmp_verify')
-    mappings = {case_id: Path(path).resolve() for case_id, path in args.mapping}
-    if len(mappings) != len(args.mapping) or any(key not in ids or not path.is_file() for key, path in mappings.items()):
-        parser.error('Each mapping requires a distinct registered case ID and an existing file')
+    def case_files(entries):
+        files = {case_id: Path(path).resolve() for case_id, path in entries}
+        if len(files) != len(entries) or any(key not in ids or not path.is_file() for key, path in files.items()):
+            parser.error('Each evidence file requires a distinct registered case ID and an existing file')
+        return files
+    mappings, poses = case_files(args.mapping), case_files(args.initial_pose)
     output.mkdir(parents=True)
     report = {'format': 'resopon.converted-batch-review', 'schemaVersion': 1, 'status': 'running',
-              'batchPath': str(batch_path), 'batchSha256': comparison.sha256(batch_path),
+              'batchPath': str(batch_path), 'batchSha256': batch_capture.digest,
               'conversionGitHead': batch['gitHead'], 'converterSha256': batch['converterSha256'],
               'dumpSha256': comparison.sha256(dump),
-              'comparisonSourceSha256': comparison.sha256(Path(comparison.__file__)), 'cases': [],
+              'comparisonSourceSha256': comparison.sha256(Path(comparison.__file__)),
+              'geometrySourceSha256': comparison.sha256(comparison.geometry.__file__),
+              'vrmComparisonSourceSha256': comparison.sha256(vrm_reference.__file__), 'cases': [],
               'limitations': ['Name/path candidates are not provenance; unmapped slots can be required support.',
-                              'Saved Enabled, skin bone pruning, merged hierarchies and unsupported fields need review.',
+                              'Skin bone pruning, merged hierarchies and unsupported fields need review.',
                               'World pose, bind poses, visuals and runtime behavior need separate checks.']}
     for case in batch['cases']:
-        result = check_case(case, output / case['caseId'], dump, args.timeout, mappings.get(case['caseId']))
+        result = check_case(case, output / case['caseId'], dump, args.timeout, mappings.get(case['caseId']), poses.get(case['caseId']))
         report['cases'].append(result)
         write(output / (case['caseId'] + '.result.json'), result)
         print(case['caseId'] + ': ' + result['status'], flush=True)

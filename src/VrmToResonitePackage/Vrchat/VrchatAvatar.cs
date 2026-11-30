@@ -10,6 +10,7 @@ namespace VrmToResonitePackage.Vrchat;
 /// </summary>
 public sealed class VrchatAvatar
 {
+    internal VrchatFbxAsset PrimaryFbx { get; } = new();
     public Expressions.ExpressionModel Expressions { get; set; } = new();
     public VrchatBoneTarget ExpressionFaceTarget { get; set; }
     public VrchatBoneTarget ExpressionRootTarget { get; set; }
@@ -28,29 +29,59 @@ public sealed class VrchatAvatar
     public VrchatBoneTarget DescriptorRootTarget { get; set; }
 
     /// <summary>Disk path of the humanoid FBX to import.</summary>
-    public string FbxPath { get; set; }
+    public string FbxPath { get => PrimaryFbx.Path; set => PrimaryFbx.Path = value; }
 
-    public string FbxGuid { get; set; }
+    public string FbxGuid { get => PrimaryFbx.Guid; set => PrimaryFbx.Guid = value; }
     internal HashSet<string> ModelsWithoutBlendShapes { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string, IReadOnlyDictionary<long, string>> ShapeGeometryNamesByModel { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Scale baked during Assimp import to reproduce Unity ModelImporter file-unit conversion.</summary>
-    public float FbxImportScale { get; set; } = 1f;
+    public float FbxImportScale { get => PrimaryFbx.ImportScale; set => PrimaryFbx.ImportScale = value; }
 
     public string FbxUpAxis { get; set; } = "unknown";
 
     /// <summary>Prefab-authored placement for the primary humanoid FBX instance.</summary>
-    public string FbxInstanceName { get; set; }
-    public string FbxParentFbxGuid { get; set; }
-    public string FbxParentNodeName { get; set; }
-    public string FbxTransformNodeName { get; set; }
-    public Vec3 FbxLocalPosition { get; set; }
-    public System.Numerics.Quaternion FbxLocalRotation { get; set; } = System.Numerics.Quaternion.Identity;
-    public Vec3 FbxLocalScale { get; set; } = Vec3.One;
-    public List<VrchatPrefabTransform> FbxParentTransforms { get; } = new();
+    public string FbxInstanceName { get => PrimaryFbx.InstanceName; set => PrimaryFbx.InstanceName = value; }
+    public string FbxParentFbxGuid { get => PrimaryFbx.ParentFbxGuid; set => PrimaryFbx.ParentFbxGuid = value; }
+    public string FbxParentNodeName { get => PrimaryFbx.ParentNodeName; set => PrimaryFbx.ParentNodeName = value; }
+    public string FbxTransformNodeName { get => PrimaryFbx.TransformNodeName; set => PrimaryFbx.TransformNodeName = value; }
+    public Vec3 FbxLocalPosition { get => PrimaryFbx.LocalPosition; set => PrimaryFbx.LocalPosition = value; }
+    public System.Numerics.Quaternion FbxLocalRotation { get => PrimaryFbx.LocalRotation; set => PrimaryFbx.LocalRotation = value; }
+    public Vec3 FbxLocalScale { get => PrimaryFbx.LocalScale; set => PrimaryFbx.LocalScale = value; }
+    public List<VrchatPrefabTransform> FbxParentTransforms => PrimaryFbx.ParentTransforms;
 
     /// <summary>Additional FBXs composed into the selected prefab, such as separate hair/accessory models.</summary>
     public List<VrchatFbxAsset> AdditionalFbxs { get; } = new();
+
+    private VrchatFbxAsset FindFbx(string guid)
+    {
+        if (guid == null) return null;
+        if (string.Equals(guid, FbxGuid, StringComparison.OrdinalIgnoreCase)) return PrimaryFbx;
+        return AdditionalFbxs.FirstOrDefault(model => string.Equals(model.Guid, guid, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal float ImportScaleFor(string guid) => FindFbx(guid)?.ImportScale ?? 1f;
+
+    internal IReadOnlyList<VrchatFbxAsset> ModelsInPlacementOrder()
+    {
+        var ordered = new List<VrchatFbxAsset>();
+        var placed = new HashSet<VrchatFbxAsset>();
+        var visiting = new HashSet<VrchatFbxAsset>();
+        Visit(PrimaryFbx);
+        foreach (var model in AdditionalFbxs) Visit(model);
+        return ordered;
+
+        void Visit(VrchatFbxAsset model)
+        {
+            if (placed.Contains(model)) return;
+            if (!visiting.Add(model)) throw new InvalidDataException($"Cyclic FBX placement: {model.Guid}");
+            if (FindFbx(model.ParentFbxGuid) is { } parent) Visit(parent);
+            visiting.Remove(model);
+            placed.Add(model);
+            ordered.Add(model);
+        }
+    }
+
     public List<VrchatMeshCopy> MeshCopies { get; } = new();
 
     /// <summary>VRM-style humanoid bone name (camelCase) -> bone GameObject/transform name.</summary>
@@ -89,6 +120,7 @@ public sealed class VrchatAvatar
         new(StringComparer.Ordinal);
     public Dictionary<VrchatGameObjectReference, IReadOnlyList<string>> ModelBlendShapeNames { get; } = new();
     public Dictionary<VrchatModelRendererReference, IReadOnlyList<string>> ModelBlendShapeNamesByPath { get; } = new();
+    internal Dictionary<string, UnitySkinWeights> ModelSkinWeights { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<VrchatModelRendererReference, IReadOnlyDictionary<string, string>> ModelBlendShapeAliasesByPath { get; } = new();
 
     public IReadOnlyList<string> BlendShapeNamesFor(string fbxGuid, string rendererName, string objectKey = null,
@@ -115,8 +147,8 @@ public sealed class VrchatAvatar
     public Dictionary<string, string> FbxMaterialGuids { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// GameObjects that start inactive in the prefab. FBX GUID scopes duplicate names across
-    /// composed models, such as a base and replacement hair both containing "HairFront".
+    /// Legacy name filters for inactive prefab templates without an authored placement.
+    /// Model overrides and placed objects carry their identity in HierarchyActiveStates.
     /// </summary>
     public List<VrchatGameObjectReference> InactiveGameObjects { get; } = new();
 
@@ -237,6 +269,8 @@ public sealed record VrchatModelRendererReference
 public sealed record VrchatMeshCopy(string FbxGuid, string SourceName, string Name, bool Active, bool Enabled)
 {
     internal Unity.YamlNode GeneratedMesh { get; init; }
+    internal bool BuiltInSphere { get; init; }
+    internal bool HasGeneratedTemplate => GeneratedMesh != null || BuiltInSphere;
     public IReadOnlyList<string> BlendShapeNames { get; set; } = Array.Empty<string>();
     public bool IsSkinned { get; init; } = true;
     public string SourcePath { get; init; }
@@ -289,7 +323,25 @@ public sealed record VrchatAvatarChoice(
     int Size,
     bool HasOwnDescriptor,
     bool IsPrefabVariant,
-    bool IsComposedPrefab);
+    bool IsComposedPrefab)
+{
+    internal AvatarCandidateId Id { get; init; }
+}
+
+internal sealed record AvatarCandidateId(string SourceGuid, long DescriptorId)
+{
+    public override string ToString() => FormattableString.Invariant($"{SourceGuid}:{DescriptorId}");
+
+    public static AvatarCandidateId Parse(string text)
+    {
+        var parts = text.Split(':');
+        if (parts.Length != 2 || !Guid.TryParseExact(parts[0], "N", out var guid) ||
+            !long.TryParse(parts[1], System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out long descriptor))
+            throw new ArgumentException($"Invalid avatar candidate ID: {text}");
+        return new(guid.ToString("N"), descriptor);
+    }
+}
 
 public sealed class VrchatViseme
 {
@@ -356,7 +408,70 @@ public sealed class VrchatRendererMaterials
     public string FbxGuid { get; set; }
     public string RendererGameObjectName { get; set; }
     public List<string> MaterialGuids { get; } = new();
+    internal bool HasMaterialSlotCount { get; private set; }
+    internal HashSet<int> ClearedMaterialSlots { get; } = new();
+
+    internal void ResizeMaterialSlots(int count)
+    {
+        if (count < 0 || count > UnityPropertyOverrides.MaxArrayLength)
+            throw new InvalidDataException($"Invalid prefab material slot count: {count}");
+        if (count < MaterialGuids.Count)
+        {
+            MaterialGuids.RemoveRange(count, MaterialGuids.Count - count);
+            ClearedMaterialSlots.RemoveWhere(i => i >= count);
+        }
+        while (MaterialGuids.Count < count)
+        {
+            // If a variant already truncated the base array, regrowth must not revive those materials.
+            if (HasMaterialSlotCount) ClearedMaterialSlots.Add(MaterialGuids.Count);
+            MaterialGuids.Add(null);
+        }
+        HasMaterialSlotCount = true;
+    }
+
+    internal void SetMaterialSlot(int index, YamlNode reference)
+    {
+        if ((uint)index >= UnityPropertyOverrides.MaxArrayLength)
+            throw new InvalidDataException($"Invalid prefab material slot index: {index}");
+        if (HasMaterialSlotCount && index >= MaterialGuids.Count) ResizeMaterialSlots(index + 1);
+        while (MaterialGuids.Count <= index) MaterialGuids.Add(null);
+        bool cleared = reference?.FileID == 0 || (reference?.FileID == null && string.IsNullOrEmpty(reference?.Guid));
+        MaterialGuids[index] = cleared ? null : reference.Guid;
+        if (cleared) ClearedMaterialSlots.Add(index);
+        else ClearedMaterialSlots.Remove(index);
+    }
+
+    /// <summary>A standalone prefab renderer owns its weight array, including its implicit zero tail.</summary>
+    public bool HasAuthoredWeightArray { get; set; }
 
     /// <summary>Initial blendshape weights, including explicit zero overrides (index, Unity 0-100 weight).</summary>
     public List<(int Index, float Weight)> InitialBlendShapes { get; } = new();
+
+    // Source FBX defaults are merged after prefab overrides. A later resize can grow
+    // the array, but cannot restore source channels discarded by an earlier resize.
+    private int _inheritedWeightCount = int.MaxValue;
+
+    internal void SetBlendShapeWeight(int index, float weight)
+    {
+        int existing = InitialBlendShapes.FindIndex(entry => entry.Index == index);
+        if (existing >= 0) InitialBlendShapes[existing] = (index, weight);
+        else InitialBlendShapes.Add((index, weight));
+    }
+
+    internal void ResizeBlendShapeWeights(int count)
+    {
+        _inheritedWeightCount = Math.Min(_inheritedWeightCount, count);
+        InitialBlendShapes.RemoveAll(entry => entry.Index >= count);
+    }
+
+    internal void ApplyDefaultWeights(IReadOnlyList<float> weights)
+    {
+        var overridden = InitialBlendShapes.Select(entry => entry.Index).ToHashSet();
+        for (int index = 0; index < weights.Count; index++)
+        {
+            float weight = weights[index];
+            if (MathF.Abs(weight) <= 0.001f || overridden.Contains(index)) continue;
+            InitialBlendShapes.Add((index, HasAuthoredWeightArray || index >= _inheritedWeightCount ? 0f : weight));
+        }
+    }
 }

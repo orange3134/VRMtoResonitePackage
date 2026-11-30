@@ -16,16 +16,16 @@ internal static class AssimpDump
         Console.WriteLine($"### Assimp dump: {file}");
         string glbPath = file;
         string tempPath = null;
-        if (!file.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) &&
-            !file.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
-        {
-            tempPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".glb");
-            Vrm.GlbPreprocessor.CreateImportableGlb(file, tempPath, out _);
-            glbPath = tempPath;
-        }
         try
         {
-            var context = new AssimpContext();
+            if (!file.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) &&
+                !file.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
+            {
+                tempPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".glb");
+                Vrm.GlbPreprocessor.CreateImportableGlb(file, tempPath, out _);
+                glbPath = tempPath;
+            }
+            using var context = new AssimpContext();
             context.SetConfig(new NormalSmoothingAngleConfig(66f));
             context.SetConfig(new TangentSmoothingAngleConfig(10f));
             PostProcessSteps steps = PostProcessSteps.JoinIdenticalVertices
@@ -81,7 +81,6 @@ internal static class AssimpDump
                     Console.WriteLine($"     bs[{j:D2}] '{attachment.Name}' movedVerts={moved}");
                 }
             }
-            context.Dispose();
         }
         finally
         {

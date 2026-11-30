@@ -5,7 +5,22 @@ namespace VrmToResonitePackage.Unity;
 /// <summary>Applies Unity serialized property paths without depending on a component type.</summary>
 internal static class UnityPropertyOverrides
 {
-    private const int MaxArrayLength = 1_000_000;
+    internal const int MaxArrayLength = 1_000_000;
+
+    // A resize specifies the exact length. An element write specifies a minimum length.
+    internal static (int? Index, int Length) ReadArrayEdit(string element, YamlNode value, string path)
+    {
+        if (element == "size")
+        {
+            if (int.TryParse(value?.AsString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int length) &&
+                length is >= 0 and <= MaxArrayLength) return (null, length);
+            throw new InvalidDataException($"Invalid prefab array size: {path}");
+        }
+        if (element.StartsWith("data[", StringComparison.Ordinal) && element.EndsWith(']') &&
+            int.TryParse(element.AsSpan(5, element.Length - 6), NumberStyles.None, CultureInfo.InvariantCulture, out int index) &&
+            index < MaxArrayLength) return (index, index + 1);
+        throw new InvalidDataException($"Invalid array property: {path}");
+    }
 
     public static YamlNode Clone(YamlNode node) => node == null ? null : new YamlNode
     {
@@ -46,23 +61,13 @@ internal static class UnityPropertyOverrides
                 bool packed = current?.ScalarValue is { Length: > 0 } scalar &&
                     scalar.Length % 8 == 0 && scalar.All(Uri.IsHexDigit);
                 var items = current?.Seq ?? (packed ? Decode(current.ScalarValue) : new List<YamlNode>());
-                string element = parts[offset + 2];
-                bool resize = element == "size";
-                int size;
-                if (resize)
-                    size = int.TryParse(modification["value"]?.AsString(), NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out int length) ? length : -1;
-                else if (element.StartsWith("data[", StringComparison.Ordinal) && element.EndsWith(']') &&
-                    int.TryParse(element[5..^1], NumberStyles.None, CultureInfo.InvariantCulture, out int index) && index < MaxArrayLength)
-                    size = index + 1;
-                else throw new InvalidDataException($"Invalid array property: {path}");
-                if (size < 0 || size > MaxArrayLength) throw new InvalidDataException($"Invalid prefab array size: {path}");
+                var (index, size) = ReadArrayEdit(parts[offset + 2], modification["value"], path);
                 YamlNode template = items.FirstOrDefault();
                 // Mesh replacement and sparse prefab overrides can grow a renderer's
                 // weight array beyond the channels present on its original mesh.
                 bool zeroFill = packed || (document.ClassId == 137 && offset == 0 && key == "m_BlendShapeWeights");
                 while (items.Count < size) items.Add(Default(template, zeroFill));
-                if (resize)
+                if (index == null)
                 {
                     if (items.Count > size) items.RemoveRange(size, items.Count - size);
                 }

@@ -1,11 +1,35 @@
 """Input identity shared by the local avatar capture and conversion commands."""
 import hashlib
+import json
 from pathlib import Path
+from typing import NamedTuple
 
 
 def sha256(path):
-    with path.open("rb") as stream:
+    with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _parse_json(raw):
+    return json.loads(raw.decode("utf-8-sig"))
+
+
+class Capture(NamedTuple):
+    path: Path
+    digest: str
+    data: dict
+
+    @classmethod
+    def read(cls, path, parse=_parse_json, *, expected_digest=None, label=None):
+        path = Path(path).resolve()
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        if expected_digest is not None and digest != expected_digest:
+            raise ValueError(f"{label or path} checksum changed")
+        return cls(path, digest, parse(raw))
+
+    def evidence(self):
+        return {"path": str(self.path), "sha256": self.digest}
 
 
 class RecaptureRequired(ValueError):

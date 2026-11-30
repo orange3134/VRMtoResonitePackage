@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 import avatar_registry
-from avatar_registry import RecaptureRequired, sha256, verify_project_files
+from avatar_registry import Capture, RecaptureRequired, sha256, verify_project_files
 
 
 def write_json(path, value):
@@ -42,7 +42,8 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     coverage_path = args.coverage.resolve()
-    coverage = json.loads(coverage_path.read_text(encoding="utf-8-sig"))
+    manifest = Capture.read(coverage_path)
+    coverage = manifest.data
     if coverage.get("format") != "resopon.unity-resolved-coverage" or coverage.get("schemaVersion") != 1:
         parser.error("Unsupported coverage manifest")
     cases = coverage["cases"]
@@ -85,12 +86,11 @@ def main(argv=None):
         actual_path = directory / "actual.json"
         try:
             verify_project_files(case)
-            if sha256(expected_path) != case["expectedSha256"]:
-                raise ValueError("Unity baseline checksum mismatch")
+            expected = Capture.read(expected_path, comparator.parse_snapshot,
+                                    expected_digest=case["expectedSha256"], label="Unity baseline")
             if sha256(input_path) != case["inputSha256"]:
                 raise ValueError("Source input checksum mismatch")
-            expected = comparator.load_snapshot(expected_path)
-            if expected["schemaVersion"] != 2 or expected["prefabGuid"] != case["prefabGuid"]:
+            if expected.data["schemaVersion"] != 2 or expected.data["prefabGuid"] != case["prefabGuid"]:
                 raise ValueError("Expected schema/prefab mismatch")
             result.update(expectedPath=str(expected_path), expectedSha256=case["expectedSha256"],
                           inputPath=str(input_path), inputSha256=case["inputSha256"])
@@ -117,11 +117,11 @@ def main(argv=None):
                 result.update(status=status,
                               error=log.strip().splitlines()[-1] if log.strip() else "No producer diagnostic")
             else:
-                actual = comparator.load_snapshot(actual_path)
-                differences = comparator.compare(expected, actual)
+                actual = Capture.read(actual_path, comparator.parse_snapshot)
+                differences = comparator.compare(expected.data, actual.data)
                 write_json(directory / "comparison.json", {"equal": not differences, "differences": differences})
                 result.update(status="different" if differences else "matched", differences=len(differences),
-                              actualPath=str(actual_path), actualSha256=sha256(actual_path))
+                              actualPath=str(actual_path), actualSha256=actual.digest)
             if sha256(expected_path) != case["expectedSha256"] or sha256(input_path) != case["inputSha256"]:
                 raise ValueError("Baseline/input changed during replay")
         except RecaptureRequired as error:
@@ -135,7 +135,7 @@ def main(argv=None):
     report = {"format": "resopon.unity-resolved-parity", "schemaVersion": 1,
               "finishedUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "sourceFiles": {str(p.relative_to(repo)): sha256(p) for p in source_paths},
-              "coveragePath": str(coverage_path), "coverageSha256": sha256(coverage_path),
+              "coveragePath": str(coverage_path), "coverageSha256": manifest.digest,
               "referenceDump": str(binary), "referenceDumpSha256": binary_hash,
               "converterSha256": converter_hash,
               "summary": dict(collections.Counter(r["status"] for r in results)), "cases": results}

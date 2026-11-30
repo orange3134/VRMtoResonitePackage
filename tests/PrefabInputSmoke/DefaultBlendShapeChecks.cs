@@ -15,6 +15,8 @@ internal static class DefaultBlendShapeChecks
         {
             WriteFbx(model, reverse);
             var channels = UnityFbxBlendShapeDefaults.Read(model, out var skinPaths);
+            Require(channels.Count == 3 && skinPaths != null,
+                "FBX metadata uses object IDs and connections only from their scene sections");
             var expectedSkin = new[] { "RootNode/Left/Joint", "RootNode/Right/Joint" };
             if (reverse) Array.Reverse(expectedSkin);
             Require(skinPaths["RootNode/Left/Body"].SequenceEqual(expectedSkin) &&
@@ -73,6 +75,13 @@ internal static class DefaultBlendShapeChecks
                 avatar.RendererMaterials.Single(r => r.PrefabObjectKey == null && r.SourcePath == "RootNode/Right/Body")
                     .InitialBlendShapes.Single().Weight == 75,
                 "Renamed copies inherit only their source path, explicit zero wins, and untouched models retain defaults");
+            explicitZero.InitialBlendShapes.Clear();
+            explicitZero.HasAuthoredWeightArray = true;
+            Call("ApplyFbxDefaultBlendShapeWeights", avatar);
+            Require(explicitZero.InitialBlendShapes.Single() == (0, 0f) &&
+                avatar.RendererMaterials.Single(r => r.PrefabObjectKey == null && r.SourcePath == "RootNode/Right/Body")
+                    .InitialBlendShapes.Single().Weight == 75,
+                "An empty standalone renderer array uses zero while its source model keeps its nonzero default");
             avatar.ModelBlendShapeNames[new(modelGuid, "Body")] = new[] { "Wrong branch" };
             avatar.ModelBlendShapeNamesByPath[new(modelGuid, "Right/Body")] = new[] { "Right only" };
             Require(avatar.BlendShapeNamesFor(modelGuid, "Body", rendererPath: "Right/Body").Single() == "Right only" &&
@@ -195,6 +204,10 @@ internal static class DefaultBlendShapeChecks
         writer.Write(7400);
         WriteNode(new("Objects", Array.Empty<object>(), objects.ToArray()));
         WriteNode(new("Connections", Array.Empty<object>(), connections.ToArray()));
+        // A supplementary section has its own records. Neither the repeated ID
+        // nor the apparent second parent belongs to the scene object graph.
+        WriteNode(new("Supplementary", [], new Node("Model", [10L, "Preview", "Null"]),
+            new Node("C", ["OO", 11L, 20L])));
         writer.Write(new byte[13]);
 
         void WriteNode(Node node)

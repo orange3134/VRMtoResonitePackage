@@ -3,6 +3,9 @@ using Elements.Core;
 using FrooxEngine;
 using FrooxEngine.CommonAvatar;
 using FrooxEngine.FinalIK;
+using Renderite.Shared;
+using VrmToResonitePackage;
+using VrmToResonitePackage.Vrm;
 using VrmToResonitePackage.Vrchat;
 
 internal static class ViewpointChecks
@@ -30,6 +33,7 @@ internal static class ViewpointChecks
     public static void Run(Slot root)
     {
         CheckRigViewpoint();
+        CheckVrmViews(root);
         var assembly = typeof(VrchatAvatar).Assembly;
         var resolve = assembly.GetType("VrmToResonitePackage.Vrchat.VrchatSceneSetup")!
             .GetMethod("ResolveViewPosition", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -70,20 +74,16 @@ internal static class ViewpointChecks
 
         // The capture must survive root collapse. The full avatar setup uses this world point
         // even when both eye pivots exist far behind the visible eyes (NoraMiaree).
-        var setupType = assembly.GetType("VrmToResonitePackage.AvatarSetupOptions")!;
-        var options = Activator.CreateInstance(setupType)!;
-        setupType.GetProperty("ViewPosition")!.SetValue(options, actual);
-        var compute = assembly.GetType("VrmToResonitePackage.AvatarSetup")!
-            .GetMethod("ComputeEyePosition", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var options = new AvatarSetupOptions { ViewPosition = actual };
         var rig = parent.AttachComponent<BipedRig>();
         rig[Renderite.Shared.BodyNode.LeftEye] = parent.AddSlot("Left eye pivot");
         rig[Renderite.Shared.BodyNode.RightEye] = parent.AddSlot("Right eye pivot");
-        float3 Compute() => (float3)compute.Invoke(null, new object[] { rig, null, float3.Up, float3.Forward, options })!;
+        float3 Compute() => AvatarSetup.ComputeEyePosition(rig, null, float3.Up, float3.Forward, options);
         Near(Compute(), expected, "Authored viewpoint takes precedence over eye pivot positions without auto offsets");
-        setupType.GetProperty("ViewForward")!.SetValue(options, -.02f);
-        setupType.GetProperty("ViewUp")!.SetValue(options, .01f);
+        options.ViewForward = -.02f;
+        options.ViewUp = .01f;
         Near(Compute(), expected + new float3(0, .01f, -.02f), "Explicit viewpoint offsets adjust the authored viewpoint in meters");
-        setupType.GetProperty("ViewPosition")!.SetValue(options, null);
+        options.ViewPosition = null;
         Near(Compute(), parent.GlobalPosition + new float3(0, .01f, -.02f),
             "Absent authored viewpoint retains the eye-based path for VRM and incomplete descriptors");
         avatar.ViewPosition = null;
@@ -91,6 +91,49 @@ internal static class ViewpointChecks
         avatar.ViewPosition = new System.Numerics.Vector3(float.NaN, 1, 0);
         Check(Resolve(parent) == null, "Nonfinite authored viewpoints retain fallback");
         alignment.Destroy();
+    }
+
+    private static void CheckVrmViews(Slot root)
+    {
+        var fixture = root.AddSlot("VRM headset placement");
+        var rig = fixture.AttachComponent<BipedRig>();
+        var head = fixture.AddSlot("Head");
+        var left = fixture.AddSlot("Left eye");
+        var right = fixture.AddSlot("Right eye");
+        rig[BodyNode.Head] = head;
+        rig[BodyNode.LeftEye] = left;
+        rig[BodyNode.RightEye] = right;
+        left.LocalPosition = new float3(-.02f, .06f, .025f);
+        right.LocalPosition = new float3(.02f, .06f, .025f);
+        var vrm = new VrmModel { FirstPersonOffset = new(.04f, -.03f, -.02f) };
+        float3 Compute(CliOptions offsets = null) => AvatarSetup.ComputeEyePosition(rig, vrm, float3.Up, float3.Forward,
+            new AvatarSetupOptions { ViewForward = offsets?.ViewForward, ViewUp = offsets?.ViewUp });
+        foreach (var source in new[] { ModelSource.Vrm0, ModelSource.Vrm1 })
+        {
+            vrm.Source = source;
+            Near(Compute(), fixture.LocalPointToGlobal(new float3(0, .0666f, .055f)),
+                $"{source} places the headset relative to the eyes even with a recorded viewpoint");
+        }
+        left.LocalPosition = new float3(-.04f, .06f, .025f);
+        right.LocalPosition = new float3(.04f, .06f, .025f);
+        Near(Compute(), fixture.LocalPointToGlobal(new float3(0, .0666f, .055f)),
+            "A wider VRM uses the same offsets in metres");
+        var forwardOnly = CliOptions.Parse(new[] { "--view-forward", "0" });
+        var gui = new GuiSettings { ViewUp = -.01f };
+        var upOnly = gui.ToCliOptions([]);
+        Near(Compute(forwardOnly), fixture.LocalPointToGlobal(new float3(0, .0666f, .025f)),
+            "A CLI forward override keeps the default eye height");
+        Near(Compute(upOnly), fixture.LocalPointToGlobal(new float3(0, .05f, .055f)),
+            "A GUI height override keeps the default eye depth");
+        rig[BodyNode.RightEye] = null;
+        head.LocalScale = new float3(3f, 2f, 4f);
+        Near(Compute(), head.GlobalPosition + new float3(0, .14f, .12f),
+            "A missing eye uses the fixed defaults scaled by Head Y even with a recorded VRM offset");
+        Near(Compute(forwardOnly), head.GlobalPosition + new float3(0, .14f, 0),
+            "A forward override keeps the entire scaled head height");
+        Near(Compute(upOnly), head.GlobalPosition + new float3(0, .11f, .12f),
+            "A height override in metres starts from the scaled 6 cm head base");
+        fixture.Destroy();
     }
 
     private static void CheckRigViewpoint()

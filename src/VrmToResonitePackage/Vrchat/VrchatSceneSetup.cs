@@ -73,6 +73,7 @@ internal static class VrchatSceneSetup
         var sourceBoneIndices = new Dictionary<Slot, int[]>();
         var staticScaleCorrections = new Dictionary<Slot, float>();
         var replacedRenderers = new HashSet<MeshRenderer>();
+        var skins = new VrchatSkinRetargeter();
         foreach (VrchatMeshCopy copy in avatar.MeshCopies)
         {
             var matchesBySource = importedSources.Where(entry => !entry.Key.IsDestroyed && entry.Value == copy.FbxGuid &&
@@ -152,12 +153,13 @@ internal static class VrchatSceneSetup
             if (copy.Transform is not {} transform) continue;
             slot.Parent = resolveParent(copy);
             slot.LocalPosition = new float3(transform.LocalPosition.X, transform.LocalPosition.Y, transform.LocalPosition.Z) /
-                ImportScale(copy.ParentFbxGuid);
+                avatar.ImportScaleFor(copy.ParentFbxGuid);
             slot.LocalRotation = new floatQ(transform.LocalRotation.X, transform.LocalRotation.Y, transform.LocalRotation.Z, transform.LocalRotation.W);
             slot.LocalScale = new float3(transform.LocalScale.X, transform.LocalScale.Y, transform.LocalScale.Z);
-            if (!copy.IsSkinned && !copy.RendererRemoved && copy.GeneratedMesh == null)
+            // Static mesh vertices use their source units (meters for native meshes and primitives).
+            if (!copy.IsSkinned && !copy.RendererRemoved)
             {
-                float correction = ImportScale(copy.FbxGuid) / ImportScale(copy.ParentFbxGuid);
+                float correction = avatar.ImportScaleFor(copy.FbxGuid) / avatar.ImportScaleFor(copy.ParentFbxGuid);
                 if (!float.IsFinite(correction) || correction == 0)
                     throw new InvalidDataException($"Invalid prefab mesh import scale: {copy.Name}");
                 slot.LocalScale *= correction;
@@ -170,7 +172,6 @@ internal static class VrchatSceneSetup
 
         VrchatSkinRetargeter Bind()
         {
-            var skins = new VrchatSkinRetargeter();
             var capturedSources = importedSources.ToDictionary(entry => entry.Key, entry => entry.Value);
             foreach (var (copy, slot) in copies)
             {
@@ -196,8 +197,8 @@ internal static class VrchatSceneSetup
                             Slot ancestor = bone;
                             while (ancestor != null && !capturedSources.ContainsKey(ancestor))
                                 ancestor = ancestor.Parent;
-                            float targetUnits = ancestor == null ? 1f : ImportScale(capturedSources[ancestor]);
-                            float ratio = ImportScale(copy.FbxGuid) / targetUnits;
+                            float targetUnits = ancestor == null ? 1f : avatar.ImportScaleFor(capturedSources[ancestor]);
+                            float ratio = avatar.ImportScaleFor(copy.FbxGuid) / targetUnits;
                             if (!float.IsFinite(ratio) || ratio <= 0)
                                 throw new InvalidDataException($"Invalid prefab skin import scale: {copy.Name} / {bone.Name}");
                             if (ratio != 1f)
@@ -235,9 +236,6 @@ internal static class VrchatSceneSetup
             }
             return skins;
         }
-
-        float ImportScale(string guid) => guid == null ? 1f : guid == avatar.FbxGuid ? avatar.FbxImportScale :
-            avatar.AdditionalFbxs.FirstOrDefault(model => model.Guid == guid)?.ImportScale ?? 1f;
     }
 
     internal static int[] MapSourceBoneIndices(IReadOnlyList<string> source, IReadOnlyList<string> imported)
@@ -488,8 +486,7 @@ internal static class VrchatSceneSetup
             // FBX mesh/bind poses and node translations remain in source units. The
             // wrapper applies the meter conversion; keep that basis when replacing
             // Unity's meter-valued translation. Rotation and scale are dimensionless.
-            float units = target.FbxGuid == avatar.FbxGuid ? avatar.FbxImportScale :
-                avatar.AdditionalFbxs.FirstOrDefault(model => model.Guid == target.FbxGuid)?.ImportScale ?? 1;
+            float units = avatar.ImportScaleFor(target.FbxGuid);
             if (!float.IsFinite(units) || units <= 0) throw new InvalidDataException("Invalid skeleton import scale.");
             if (transform.Position is { } position)
                 slot.LocalPosition = new float3(position.X, position.Y, position.Z) / units;

@@ -16,10 +16,10 @@ internal sealed class AvatarSetupOptions
     public bool FaceTracking { get; set; }
     public bool Protect { get; set; } = true;
 
-    /// <summary>Forward offset in meters. Null = zero for an authored view, otherwise eye-distance scaled.</summary>
+    /// <summary>Forward offset in meters. Null uses the default for the viewpoint source.</summary>
     public float? ViewForward { get; set; }
 
-    /// <summary>Upward offset in meters. Null = zero for an authored view, otherwise eye-distance scaled.</summary>
+    /// <summary>Upward offset in meters. Null uses the default for the viewpoint source.</summary>
     public float? ViewUp { get; set; }
 
     /// <summary>Authored viewpoint in world space. Explicit offsets are added without automatic eye offsets.</summary>
@@ -108,7 +108,7 @@ internal static class AvatarSetup
         BlendshapeResolver resolver = null, IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         // Capture renderer paths before rig/eye setup changes the hierarchy.
-        resolver ??= new BlendshapeResolver(root, vrm);
+        resolver ??= new BlendshapeResolver(root, vrm, nodeSlots);
         Dictionary<string, Slot> slotsByName = SlotIndex.Build(root);
 
         BipedRig rig = SetupRig(root, vrm, slotsByName, nodeSlots);
@@ -237,7 +237,7 @@ internal static class AvatarSetup
             AvatarCreator.TrySetupFaceTracking(root);
         }
         SetupAwayIndicator(root);
-        SetupFirstPersonVisibility(root, assetsSlot, vrm);
+        SetupFirstPersonVisibility(root, assetsSlot, vrm, nodeSlots);
 
         root.GetComponentInChildren((AvatarPoseNode n) => n.Node.Value == BodyNode.Head)?.InstrumentWithViewHeadOverride();
         UniLog.Log("アバターセットアップ完了。");
@@ -320,12 +320,9 @@ internal static class AvatarSetup
     // ---------------------------------------------------------------- alignment
 
     /// <summary>
-    /// Computes the first-person view position. The raw eye-bone midpoint sits inside
-    /// the face mesh, so the view is pushed out to roughly the glabella (between the
-    /// eyebrows, on the face surface) — the common convention for Resonite avatars.
-    /// The offsets scale with the distance between the eye bones unless overridden.
+    /// Uses the VRChat descriptor when available and otherwise places the headset from the eyes or head.
     /// </summary>
-    private static float3 ComputeEyePosition(BipedRig rig, VrmModel vrm, float3 up, float3 forward,
+    internal static float3 ComputeEyePosition(BipedRig rig, VrmModel vrm, float3 up, float3 forward,
         AvatarSetupOptions options)
     {
         if ((options.RigViewpoint?.Resolve(rig) ?? options.ViewPosition) is float3 authoredPosition)
@@ -338,6 +335,10 @@ internal static class AvatarSetup
         if (leftEye != null && rightEye != null)
         {
             float3 eyeMid = (leftEye.GlobalPosition + rightEye.GlobalPosition) * 0.5f;
+            if (vrm?.Source is ModelSource.Vrm0 or ModelSource.Vrm1)
+            {
+                return eyeMid + forward * (options.ViewForward ?? .03f) + up * (options.ViewUp ?? .0066f);
+            }
             float eyeDistance = MathX.Distance(leftEye.GlobalPosition, rightEye.GlobalPosition);
             float forwardOffset = options.ViewForward ?? MathX.Clamp(eyeDistance * 0.7f, 0.03f, 0.09f);
             float upOffset = options.ViewUp ?? MathX.Clamp(eyeDistance * 0.2f, 0.005f, 0.025f);
@@ -346,18 +347,7 @@ internal static class AvatarSetup
 
         Slot head = rig[BodyNode.Head];
         float scale = MathX.Abs(head.GlobalScale.y);
-        float3 basePosition;
-        if (vrm.FirstPersonOffset.HasValue)
-        {
-            System.Numerics.Vector3 offset = vrm.FirstPersonOffset.Value;
-            basePosition = head.GlobalPosition
-                           + up * offset.Y * scale
-                           + forward * MathX.Abs(offset.Z) * scale;
-        }
-        else
-        {
-            basePosition = head.GlobalPosition + up * 0.06f * scale;
-        }
+        float3 basePosition = head.GlobalPosition + up * 0.06f * scale;
         return basePosition
                + forward * (options.ViewForward ?? 0.06f * scale)
                + up * (options.ViewUp ?? 0.01f * scale);
@@ -604,8 +594,7 @@ internal static class AvatarSetup
         BlendshapeResolver resolver, VrmModel vrm, string preset)
     {
         var result = new List<(IField<float> field, float weight)>();
-        VrmExpression expression = vrm.Expressions.FirstOrDefault(
-            e => string.Equals(e.Preset, preset, StringComparison.OrdinalIgnoreCase));
+        VrmExpression expression = vrm.FindPreset(preset);
         if (expression == null)
         {
             return result;
@@ -773,8 +762,7 @@ internal static class AvatarSetup
 
         foreach ((string preset, Viseme viseme) in VisemePresets)
         {
-            VrmExpression expression = vrm.Expressions.FirstOrDefault(
-                e => string.Equals(e.Preset, preset, StringComparison.OrdinalIgnoreCase));
+            VrmExpression expression = vrm.FindPreset(preset);
             if (expression == null)
             {
                 continue;
@@ -875,7 +863,8 @@ internal static class AvatarSetup
         RenderingContext.RenderToAsset,
     };
 
-    private static void SetupFirstPersonVisibility(Slot root, Slot assetsSlot, VrmModel vrm)
+    private static void SetupFirstPersonVisibility(Slot root, Slot assetsSlot, VrmModel vrm,
+        IReadOnlyDictionary<int, Slot> nodeSlots)
     {
         List<VrmFirstPersonMeshAnnotation> effectiveAnnotations = vrm.FirstPersonMeshAnnotations
             .Where(a => a.Flag is VrmFirstPersonFlag.ThirdPersonOnly or VrmFirstPersonFlag.FirstPersonOnly)
@@ -885,18 +874,14 @@ internal static class AvatarSetup
             return;
         }
 
-        Dictionary<string, Slot> slotsByName = SlotIndex.Build(root);
         Dictionary<MeshRenderer, VrmFirstPersonFlag> rendererFlags = new();
-        foreach (VrmFirstPersonMeshAnnotation annotation in effectiveAnnotations)
+        foreach (var (renderer, flag) in ResolveAnnotatedRenderers(root, vrm, effectiveAnnotations, nodeSlots))
         {
-            foreach (MeshRenderer renderer in ResolveAnnotatedRenderers(vrm, slotsByName, annotation))
+            if (rendererFlags.TryGetValue(renderer, out VrmFirstPersonFlag existing) && existing != flag)
             {
-                if (rendererFlags.TryGetValue(renderer, out VrmFirstPersonFlag existing) && existing != annotation.Flag)
-                {
-                    UniLog.Warning($"FirstPerson設定が競合しています: renderer={renderer.Slot.Name}, {existing} -> {annotation.Flag}");
-                }
-                rendererFlags[renderer] = annotation.Flag;
+                UniLog.Warning($"FirstPerson設定が競合しています: renderer={renderer.Slot.Name}, {existing} -> {flag}");
             }
+            rendererFlags[renderer] = flag;
         }
 
         if (rendererFlags.Count == 0)
@@ -967,7 +952,7 @@ internal static class AvatarSetup
         Slot firstPersonBone = ResolveFirstPersonBone(root, vrm, slotsByName, nodeSlots);
         if (firstPersonBone == null)
         {
-            UniLog.Warning("VRM FirstPerson Auto skipped: head bone was not found.");
+            UniLog.Warning("FirstPerson Auto skipped: the visibility bone was not found.");
             return;
         }
 
@@ -979,7 +964,7 @@ internal static class AvatarSetup
         // earlier annotation and recursively apply another material override to it.
         List<MeshRenderer> renderers = (autoVrchat
             ? root.GetComponentsInChildren<MeshRenderer>()
-            : autoAnnotations.SelectMany(annotation => ResolveAnnotatedRenderers(vrm, slotsByName, annotation)))
+            : ResolveAnnotatedRenderers(root, vrm, autoAnnotations, nodeSlots).Select(entry => entry.Renderer))
             .Distinct()
             .ToList();
         foreach (MeshRenderer renderer in renderers)
@@ -1109,7 +1094,8 @@ internal static class AvatarSetup
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         // Explicit references never fall back to a same-named bone in another model.
-        Slot slot = model.NodeTargets.ContainsKey(index) ? nodeSlots?.GetValueOrDefault(index) :
+        bool useIdentity = model.Source == ModelSource.VrchatFbx ? model.NodeTargets.ContainsKey(index) : nodeSlots != null;
+        Slot slot = useIdentity ? nodeSlots?.GetValueOrDefault(index) :
             model.GetNodeName(index) is string name ? slotsByName.GetValueOrDefault(name) : null;
         return slot is { IsDestroyed: false } ? slot : null;
     }
@@ -1125,8 +1111,10 @@ internal static class AvatarSetup
             return vrm.HumanBones.TryGetValue("head", out int node) && vrm.NodeTargets.ContainsKey(node)
                 ? ResolveModelNode(vrm, node, slotsByName, nodeSlots) : null;
         }
-        if (vrm.HumanBones.TryGetValue("head", out int headIndex) &&
-            ResolveModelNode(vrm, headIndex, slotsByName, nodeSlots) is {} head) return head;
+        if (vrm.Source == ModelSource.Vrm0 && vrm.FirstPersonBoneIndex >= 0)
+            return ResolveModelNode(vrm, vrm.FirstPersonBoneIndex, slotsByName, nodeSlots);
+        if (vrm.HumanBones.TryGetValue("head", out int headIndex))
+            return ResolveModelNode(vrm, headIndex, slotsByName, nodeSlots);
         return root.GetComponentInChildren<BipedRig>()?.TryGetBone(BodyNode.Head);
     }
 
@@ -1220,51 +1208,44 @@ internal static class AvatarSetup
         }
     }
 
-    private static IEnumerable<MeshRenderer> ResolveAnnotatedRenderers(VrmModel vrm,
-        Dictionary<string, Slot> slotsByName, VrmFirstPersonMeshAnnotation annotation)
+    internal static IEnumerable<(MeshRenderer Renderer, VrmFirstPersonFlag Flag)> ResolveAnnotatedRenderers(
+        Slot root, VrmModel vrm, IEnumerable<VrmFirstPersonMeshAnnotation> annotations,
+        IReadOnlyDictionary<int, Slot> nodeSlots)
     {
-        var seen = new HashSet<MeshRenderer>();
-        foreach (Slot slot in ResolveAnnotatedSlots(vrm, slotsByName, annotation))
+        var renderers = FindVrmMeshRenderers(vrm, root.GetComponentsInChildren<MeshRenderer>(), nodeSlots)
+            .ToDictionary(entry => entry.Node, entry => entry.Renderer);
+        foreach (var annotation in annotations)
         {
-            foreach (MeshRenderer renderer in slot.GetComponentsInChildren<MeshRenderer>())
+            // VRM 1.0 addresses one mesh instance. VRM 0.x addresses every instance of a mesh.
+            IReadOnlyList<int> nodes = annotation.NodeIndex >= 0 ? [annotation.NodeIndex]
+                : vrm.MeshToNodes.GetValueOrDefault(annotation.MeshIndex) ?? [];
+            foreach (int node in nodes)
             {
-                if (seen.Add(renderer))
-                {
-                    yield return renderer;
-                }
+                if (renderers.TryGetValue(node, out var renderer))
+                    yield return (renderer, annotation.Flag);
+                else
+                    UniLog.Warning($"VRM FirstPerson対象Rendererが見つかりません: mesh={annotation.MeshIndex}, node={node}");
             }
-        }
-
-        if (seen.Count == 0)
-        {
-            string nodeName = annotation.NodeIndex >= 0 ? vrm.GetNodeName(annotation.NodeIndex) : null;
-            UniLog.Warning($"VRM FirstPerson対象Rendererが見つかりません: mesh={annotation.MeshIndex}, node={annotation.NodeIndex}, name={nodeName ?? "(none)"}");
         }
     }
 
-    private static IEnumerable<Slot> ResolveAnnotatedSlots(VrmModel vrm,
-        Dictionary<string, Slot> slotsByName, VrmFirstPersonMeshAnnotation annotation)
+    internal static IEnumerable<(int Node, int Mesh, T Renderer)> FindVrmMeshRenderers<T>(
+        VrmModel vrm, IEnumerable<T> renderers, IReadOnlyDictionary<int, Slot> nodeSlots) where T : MeshRenderer
     {
-        if (annotation.NodeIndex >= 0)
+        var sourceNames = vrm.NodeNames.ToLookup(name => name);
+        var byName = renderers.ToLookup(renderer => renderer.Slot.Name);
+        foreach (var (mesh, nodes) in vrm.MeshToNodes)
+        foreach (int node in nodes)
         {
-            string nodeName = vrm.GetNodeName(annotation.NodeIndex);
-            if (nodeName != null && slotsByName.TryGetValue(nodeName, out Slot slot))
+            if (nodeSlots != null && nodeSlots.TryGetValue(node, out Slot slot))
             {
-                yield return slot;
-                yield break;
+                if (slot is { IsDestroyed: false } && slot.GetComponents<T>().ToArray() is [var renderer])
+                    yield return (node, mesh, renderer);
+                continue;
             }
-        }
-
-        if (annotation.MeshIndex >= 0 && vrm.MeshToNodes.TryGetValue(annotation.MeshIndex, out List<int> nodes))
-        {
-            foreach (int nodeIndex in nodes)
-            {
-                string nodeName = vrm.GetNodeName(nodeIndex);
-                if (nodeName != null && slotsByName.TryGetValue(nodeName, out Slot slot))
-                {
-                    yield return slot;
-                }
-            }
+            string name = vrm.GetNodeName(node);
+            if (!string.IsNullOrEmpty(name) && sourceNames[name].Count() == 1 && byName[name].Count() == 1)
+                yield return (node, mesh, byName[name].Single());
         }
     }
 
@@ -1421,6 +1402,14 @@ internal sealed class BlendshapeResolver
             resolvedNodes?.TryGetValue(node, out slot);
             _identityRenderers[node] = _renderers.Where(skin => skin.Slot == slot).ToArray();
         }
+        if (vrm.Source is ModelSource.Vrm0 or ModelSource.Vrm1)
+        {
+            foreach (var (node, _, skin) in AvatarSetup.FindVrmMeshRenderers(vrm, _renderers, resolvedNodes))
+                _identityRenderers.TryAdd(node, [skin]);
+            if (resolvedNodes != null)
+                foreach (int node in resolvedNodes.Keys)
+                    _identityRenderers.TryAdd(node, []);
+        }
 
         string RelativePath(Slot slot)
         {
@@ -1498,19 +1487,17 @@ internal sealed class BlendshapeResolver
 
     public (SkinnedMeshRenderer skin, IField<float> field) ResolveWithRenderer(VrmExpressionBind bind)
     {
-        string targetName = null;
-        if (bind.MeshIndex >= 0 && bind.MeshIndex < _vrm.MeshTargetNames.Count)
+        string targetName = (bind.Target as MorphTarget.Named)?.Name;
+        int index = bind.MorphIndex;
+        if (index >= 0 && bind.MeshIndex >= 0 && bind.MeshIndex < _vrm.MeshTargetNames.Count)
         {
             List<string> names = _vrm.MeshTargetNames[bind.MeshIndex];
-            if (bind.MorphIndex >= 0 && bind.MorphIndex < names.Count && !string.IsNullOrEmpty(names[bind.MorphIndex]))
-            {
-                targetName = names[bind.MorphIndex];
-            }
+            if (index < names.Count) targetName = names[index];
         }
 
-        foreach (SkinnedMeshRenderer skin in EnumerateCandidates(bind))
+        foreach (SkinnedMeshRenderer skin in EnumerateCandidates(bind, byIndex: index >= 0 && string.IsNullOrEmpty(targetName)))
         {
-            if (targetName != null)
+            if (!string.IsNullOrEmpty(targetName))
             {
                 IField<float> byName = skin.TryGetBlendShape(targetName);
                 if (byName != null)
@@ -1518,25 +1505,24 @@ internal sealed class BlendshapeResolver
                     return (skin, byName);
                 }
             }
-        }
-        foreach (SkinnedMeshRenderer skin in EnumerateCandidates(bind))
-        {
-            // Animator morph indices address the synthetic name table, not the FBX's
-            // shape order. A missing named shape cannot safely fall back to that index.
-            if (targetName != null && (bind.RequiredRendererName != null || _vrm.MeshBindingPaths.ContainsKey(bind.MeshIndex) ||
-                (_vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out var targetNodes) &&
-                 targetNodes.Any(_vrm.NodeTargets.ContainsKey)))) break;
-            if (bind.MorphIndex >= 0 && bind.MorphIndex < skin.MeshBlendshapeCount)
+            else if (index >= 0 && index < skin.MeshBlendshapeCount)
             {
-                return (skin, skin.BlendShapeWeights.GetElement(bind.MorphIndex));
+                return (skin, skin.BlendShapeWeights.GetElement(index));
             }
         }
-        UniLog.Warning($"ブレンドシェイプが見つかりません: mesh={bind.MeshIndex}, morph={bind.MorphIndex}, name={targetName ?? "(なし)"}");
+        UniLog.Warning($"ブレンドシェイプが見つかりません: node={bind.NodeIndex}, mesh={bind.MeshIndex}, morph={bind.MorphIndex}, name={targetName ?? "(なし)"}");
         return (null, null);
     }
 
-    private IEnumerable<SkinnedMeshRenderer> EnumerateCandidates(VrmExpressionBind bind)
+    private IEnumerable<SkinnedMeshRenderer> EnumerateCandidates(VrmExpressionBind bind, bool byIndex = false)
     {
+        if (bind.NodeIndex >= 0)
+        {
+            if (_identityRenderers.TryGetValue(bind.NodeIndex, out var skins))
+                foreach (var skin in skins)
+                    if (!skin.IsDestroyed) yield return skin;
+            yield break;
+        }
         if (bind.RequiredRendererName != null)
         {
             var matches = _renderers.Where(r => r.Slot.Name == bind.RequiredRendererName).ToArray();
@@ -1544,7 +1530,7 @@ internal sealed class BlendshapeResolver
             yield break;
         }
         if (_vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out var identityNodes) &&
-            identityNodes.Any(_vrm.NodeTargets.ContainsKey))
+            identityNodes.Any(_identityRenderers.ContainsKey))
         {
             foreach (int node in identityNodes)
                 if (_identityRenderers.TryGetValue(node, out var renderers))
@@ -1568,8 +1554,22 @@ internal sealed class BlendshapeResolver
             if (matches.Length == 1) yield return matches[0];
             yield break;
         }
-        // Renderers under slots named like the glTF nodes that reference the mesh come first.
-        if (_vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out List<int> nodes))
+        // A VRM mesh can be uninstantiated or ambiguous. Only its identified renderers are eligible.
+        if (_vrm.Source is ModelSource.Vrm0 or ModelSource.Vrm1) yield break;
+        _vrm.MeshToNodes.TryGetValue(bind.MeshIndex, out List<int> nodes);
+        if (byIndex)
+        {
+            // A Unity channel number is local to its renderer. A name hint must identify exactly one.
+            if (nodes?.Count == 1)
+            {
+                string name = _vrm.GetNodeName(nodes[0]);
+                var matches = _renderers.Where(skin => skin.Slot.Name == name).ToArray();
+                if (matches.Length == 1) yield return matches[0];
+            }
+            yield break;
+        }
+        // VRChat bindings without an exact path can use the legacy shape-name search.
+        if (nodes != null)
         {
             foreach (int nodeIndex in nodes)
             {

@@ -64,10 +64,9 @@ FirstPersonのセットアップを行わない。マテリアルと揺れもの
 フェイストラッキングは両経路とも `AvatarCreator.TrySetupFaceTracking` を呼び、
 VRChat側のAnimatorや独自フェイストラッキング設定をそのまま移植する機能ではない。
 
-視点オフセットは、VRChatのDescriptor視点がある場合は元の視点へ加算する。
-VRMや元の視点がない場合は、自動計算に使うオフセット値を指定値で置き換える。
-CLIヘルプの前方オフセット「既定0」は元の視点に対する加算値であり、
-自動計算時の前方オフセットは目の間隔などから求める。
+視点オフセットは、VRChatのDescriptorから得た視点に加算する。
+VRMやDescriptorを取得できないアバターでは、GUIまたはCLIで指定した軸の値が
+推定時の前方・上方オフセットを置き換える。未指定の軸には既定値を使う。
 
 診断用CLIは変換オプションと分けて扱う。
 
@@ -93,13 +92,15 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
 
 - `ModelImporter.PreprocessScene` はシーン全体へXミラーとwinding反転を適用する。
   入力側の軸・単位・姿勢の補正は各形式の座標系に従い、この変換との合成を考慮する。
-- インポートコルーチンが例外終了しても完了通知が来ない場合があるため、`--import-timeout` を維持する。
+- インポートコルーチンが完了通知を返さない場合に備え、VRM・主FBX・追加FBXはモデルごとに
+  `--import-timeout` の秒数だけ待つ。小数秒を指定でき、最小値は0.001秒。正常終了時は待機用タイマーを解放する。
+  GUIの保存設定は従来どおり整数秒を使い、タイマーに指定できない保存値には既定の300秒を使う。
 - Assimpの `JoinIdenticalVertices` は通常時の頂点属性を比較し、モーフデルタを同一点判定に含めない。
   通常時に重なる頂点でも表情で別々に動く場合、結合されると一部が動かなくなったり、
   別の頂点の変形を参照してポリゴンが引き伸ばされたりする。
   入力側で識別用の頂点属性を付与して誤結合を防ぐが、GLBとFBXでは実装と対象条件が異なる。
   [GLBの対策](vrm-conversion.md#joinidenticalvertices対策)と
-  [FBXの対策](vrchat-conversion.md#同位置の頂点で異なる変形を保持する)を参照する。
+  [FBXの対策](vrchat-blendshapes.md#同位置の頂点で異なる変形を保持する)を参照する。
 
 ## アバターセットアップ
 
@@ -126,25 +127,7 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
 - `SimpleAvatarProtection` は既定でrootと各SkinnedMeshRendererへ付与し、
   `--no-protection` で無効にする。
 
-### 元データからの視線可動範囲の取り込み（未実装）
-
-現在の `EyeSwing` 初期値はUnityPackage / Prefabが10、VRMが4で、元データの可動範囲はまだ取り込まない。
-取り込みを実装する場合の候補は次のとおり。
-
-- VRM 1.0の `lookAt.type=bone` は `rangeMapHorizontalInner/Outer`、
-  `rangeMapVerticalUp/Down` の `outputScale` が出力角度の上限。
-  `inputMaxValue` は入力角度の範囲であり、出力角度と混同しない。
-- VRM 0.xのBone方式は `firstPerson.lookAtHorizontalInner/Outer`、
-  `lookAtVerticalUp/Down` の `yRange` が候補。`xRange` とカーブは応答の再現にも関わる。
-- VRChatは `customEyeLookSettings.eyesLookingStraight` を基準に、
-  `eyesLookingUp/Down/Left/Right` の左右の目の回転差から可動角度を求められる。
-  SDKの `linked` 設定も考慮する。保存されたEuler角の単純な引き算では扱わない。
-- 単一の `MaxSwing` では方向別・左右別の範囲や応答カーブを完全には再現できない。
-  代表値の選び方は未決定。VRMのExpression方式の出力値は角度ではなく、直接流用できない。
-
-参照: [VRM 1.0 LookAt仕様](https://github.com/vrm-c/vrm-specification/blob/master/specification/VRMC_vrm-1.0/lookAt.ja.md)、
-[VRM 0.x DegreeMap](https://github.com/vrm-c/vrm-specification/blob/master/specification/0.0/schema/vrm.firstperson.degreemap.schema.json)、
-VRChat SDKの `VRCAvatarDescriptorEditor3EyeLook.cs`。
+元データの方向別・左右別の視線可動範囲と応答カーブの取り込みは未対応。
 
 ## 表情システムへの接続
 
@@ -177,8 +160,9 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 - `Both` は変更しない。
 - `ThirdPersonOnly` / `FirstPersonOnly` はrendererのEnabledではなく `RenderMaterialOverride` で切り替える。
 - Invisible Materialは `Assets/Materials/Invisible Material` の透明な `PBS_RimSpecular` とする。
-- `Auto` は頭ボーン配下の影響頂点を除いたheadless meshを生成する。
-  元rendererを三人称用、headless rendererを一人称用にし、生成meshのblendshapeは除去する。
+- `Auto` は一人称非表示の基準ボーン自身とその子孫にウェイトを持つ三角形を取り除く。
+  全面が対象なら元のrendererを三人称専用にする。一部を残す場合は、残った面から一人称用の
+  headless meshを生成し、そのblendshapeのウェイトを元rendererに追従させる。
 
 ## メッシュ読み込み中の表示
 
@@ -222,6 +206,8 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup` で
 `DynamicBoneChain` へ変換し、テンプレート設定を `modular_avatar` の動的変数として公開する。
 入力の参照解決・対応する形状・オフセット変換は各形式の資料を参照する。
+変換時は全チェーンの骨参照を確定してからコライダーと設定Slotを生成する。
+VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
 
 `generic` グループは袖などの揺れものが通常のGrabを妨げないよう `IsGrabbable=false` とする。
 他グループはtrueを維持する。テンプレートと各チェーンの `IsGrabbable` は他の設定と同様に

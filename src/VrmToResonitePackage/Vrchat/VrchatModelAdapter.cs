@@ -63,8 +63,7 @@ public static class VrchatModelAdapter
             var key = (gameObjectName ?? "", bindingPath, target);
             if (!meshIndexByGameObject.TryGetValue(key, out int meshIndex))
             {
-                meshIndex = model.MeshTargetNames.Count;
-                model.MeshTargetNames.Add(new List<string>());
+                meshIndex = meshIndexByGameObject.Count;
                 if (bindingPath != null) model.MeshBindingPaths[meshIndex] = bindingPath;
                 model.MeshToNodes[meshIndex] = string.IsNullOrEmpty(gameObjectName)
                     ? new List<int>()
@@ -83,11 +82,8 @@ public static class VrchatModelAdapter
         foreach (VrchatViseme viseme in avatar.Visemes)
         {
             int meshIndex = MeshFor(viseme.MeshGameObjectName, viseme.MeshGameObjectPath, viseme.MeshTarget);
-            List<string> targetNames = model.MeshTargetNames[meshIndex];
-            int morphIndex = targetNames.Count;
-            targetNames.Add(viseme.BlendShapeName);
             var expression = new VrmExpression { Preset = viseme.ResonitePreset, Name = viseme.ResonitePreset };
-            expression.Binds.Add(new VrmExpressionBind { MeshIndex = meshIndex, MorphIndex = morphIndex, Weight = 1f,
+            expression.Binds.Add(new VrmExpressionBind { MeshIndex = meshIndex, Target = new MorphTarget.Named(viseme.BlendShapeName), Weight = 1f,
                 RequiredRendererName = viseme.RequireNamedRenderer ? viseme.MeshGameObjectName : null });
             model.Expressions.Add(expression);
         }
@@ -100,25 +96,6 @@ public static class VrchatModelAdapter
                 avatar.FbxBlendShapeNames.TryGetValue(sourceBlink.MeshGameObjectName, out var shapes) &&
                 sourceBlink.BlendShapeIndex >= 0 && sourceBlink.BlendShapeIndex < shapes.Count)
                 shapeName = shapes[sourceBlink.BlendShapeIndex];
-            int meshIndex;
-            int morphIndex;
-            if (shapeName != null)
-            {
-                meshIndex = MeshFor(sourceBlink.MeshGameObjectName, sourceBlink.MeshGameObjectPath, sourceBlink.MeshTarget);
-                morphIndex = model.MeshTargetNames[meshIndex].Count;
-                model.MeshTargetNames[meshIndex].Add(shapeName);
-            }
-            else
-            {
-                // Raw Unity indices must not index the synthetic viseme-name table on this mesh.
-                meshIndex = model.MeshTargetNames.Count;
-                model.MeshTargetNames.Add(new List<string>());
-                if (sourceBlink.MeshGameObjectPath != null)
-                    model.MeshBindingPaths[meshIndex] = sourceBlink.MeshGameObjectPath;
-                int node = NodeFor(sourceBlink.MeshGameObjectName, sourceBlink.MeshTarget);
-                model.MeshToNodes[meshIndex] = node >= 0 ? new List<int> { node } : new List<int>();
-                morphIndex = sourceBlink.BlendShapeIndex;
-            }
             var blink = model.Expressions.FirstOrDefault(e => e.Preset == sourceBlink.Preset);
             if (blink == null)
             {
@@ -127,8 +104,8 @@ public static class VrchatModelAdapter
             }
             blink.Binds.Add(new VrmExpressionBind
             {
-                MeshIndex = meshIndex,
-                MorphIndex = morphIndex,
+                MeshIndex = MeshFor(sourceBlink.MeshGameObjectName, sourceBlink.MeshGameObjectPath, sourceBlink.MeshTarget),
+                Target = shapeName != null ? new MorphTarget.Named(shapeName) : new MorphTarget.Indexed(sourceBlink.BlendShapeIndex),
                 Weight = 1f,
             });
         }

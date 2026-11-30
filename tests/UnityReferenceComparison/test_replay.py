@@ -58,6 +58,28 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual({"matched": 1, "not-captured": 1}, report["summary"])
 
+    def test_report_identifies_the_parser_output_and_manifest_used_for_the_match(self):
+        actual = self.output / "example" / "actual.json"
+        write_json = replay.write_json
+        manifest_digest = replay.sha256(self.coverage)
+
+        def producer(command, **kwargs):
+            self.coverage.write_text("{}", encoding="utf-8")
+            write_json(Path(command[-1]), snapshot())
+            return types.SimpleNamespace(returncode=0)
+
+        def save(path, value):
+            if path.name == "comparison.json":
+                actual.write_text("{}", encoding="utf-8")
+            write_json(path, value)
+
+        with mock.patch.object(replay, "write_json", side_effect=save):
+            code, report, _ = self.run_replay(producer)
+        self.assertEqual(0, code)
+        self.assertEqual(manifest_digest, report["coverageSha256"])
+        self.assertEqual(replay.sha256(self.expected), report["cases"][0]["actualSha256"])
+        self.assertNotEqual(replay.sha256(actual), report["cases"][0]["actualSha256"])
+
     def test_unsupported_is_not_success(self):
         def producer(command, **kwargs):
             kwargs["stdout"].write(b"UNSUPPORTED_MODEL_HIERARCHY: invented.fbx\n")
@@ -152,7 +174,7 @@ class ReplayTests(unittest.TestCase):
     def test_actual_difference_fails_replay(self):
         def producer(command, **kwargs):
             actual = snapshot()
-            actual["sections"]["renderers"][0]["enabled"] = False
+            actual["sections"]["renderers"][0]["activeSelf"] = False
             replay.write_json(Path(command[-1]), actual)
             return types.SimpleNamespace(returncode=0)
         code, report, _ = self.run_replay(producer)

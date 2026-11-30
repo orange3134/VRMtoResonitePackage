@@ -1,0 +1,194 @@
+using VrmToResonitePackage;
+
+internal static class ConversionResultChecks
+{
+    internal static void Run(string directory)
+    {
+        CheckNumericOptions();
+        CheckWorkerRequest(directory);
+        string package = Path.Combine(directory, "変換済み.resonitepackage");
+        string failedLog = ConversionRunResult.NewLogPath(directory, "convert");
+        string successLog = ConversionRunResult.NewLogPath(directory, "convert");
+        File.WriteAllText(package, "existing package");
+        File.WriteAllText(failedLog, "first job failed");
+        File.WriteAllText(successLog, "another job succeeded");
+        string output = ConversionRunResult.OutputPrefix + package;
+        var failed = ConversionRunResult.FromChildProcess(1, ConversionRunResult.LogPrefix + failedLog,
+            "", 2, directory);
+        var success = ConversionRunResult.FromChildProcess(0, ConversionRunResult.LogPrefix + successLog + "\r\n" + output,
+            "", 1, directory);
+        var partial = ConversionRunResult.FromChildProcess(1, ConversionRunResult.LogPrefix + failedLog + "\n" + output,
+            "", 3, directory);
+        var batch = ConversionRunResult.Combine([failed, success]);
+        if (failed.OutputFiles.Count != 0 || failed.Failures != 2 || batch.LogPath != failedLog ||
+            batch.ExitCode != 1 || batch.Failures != 2 || !batch.OutputFiles.SequenceEqual([package]) ||
+            partial.Failures != 2 || !partial.OutputFiles.SequenceEqual([package]))
+            throw new Exception("Mixed GUI results must keep the failed child's log and only confirmed packages");
+
+        var startupFailure = ConversionRunResult.FromChildProcess(3, "", "early startup error", 1, directory);
+        var missing = ConversionRunResult.FromChildProcess(0, output + ".missing", "", 1, directory);
+        if (!File.ReadAllText(startupFailure.LogPath).Contains("early startup error") ||
+            missing.ExitCode == 0 || missing.OutputFiles.Count != 0 || !File.ReadAllText(missing.LogPath).Contains("found 0") ||
+            startupFailure.LogPath == missing.LogPath)
+            throw new Exception("Early process failures and missing outputs must have their own diagnostics");
+        Console.WriteLine("PASS: Parallel and mixed GUI jobs retain their own logs and confirmed outputs");
+
+        var launchFailure = ConversionRunResult.CaptureAsync((_, _) =>
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(directory, "missing-converter.exe")));
+                throw new Exception("Expected a worker launch error");
+            },
+            2, directory).GetAwaiter().GetResult();
+        var mixed = ConversionRunResult.Combine([success, launchFailure]);
+        if (mixed.Failures != 2 || mixed.LogPath != launchFailure.LogPath || !File.Exists(mixed.LogPath) ||
+            !mixed.OutputFiles.SequenceEqual([package]))
+            throw new Exception("A child that cannot launch must retain the other jobs' outputs");
+
+        CheckPackageWrites(directory).GetAwaiter().GetResult();
+    }
+
+    private static void CheckWorkerRequest(string directory)
+    {
+        string request = Path.Combine(directory, "batch-request.json");
+        string checkpoint = Path.Combine(directory, "continuation.json");
+        var options = new CliOptions
+        {
+            OutputDirectory = directory, AvatarName = "Avatar", AvatarId = new(new string('a', 32), -42),
+            FaceTracking = true, NoAvatar = true, NoExpressionMenu = true, NoProtection = true,
+            DefaultUserScale = true, KeepWorkingFiles = true, NearClip = 0, ViewUp = -.01f, ImportTimeoutSeconds = .25
+        };
+        options.TransparentCutoutMaterials.UnionWith(["素材 A", "material", "Material", "line\nbreak"]);
+        options.InputFiles.AddRange(Enumerable.Range(0, 1500).Select(i => Path.Combine(directory, $"Avatar {i}.vrm")));
+        options.InputFiles.Add(options.InputFiles[0]);
+        ConversionProcess.WriteRequest(request, options);
+        var start = ConversionProcess.CreateWorkerStartInfo(request, 2, checkpoint, directory);
+        string[] arguments = start.ArgumentList.ToArray();
+        var worker = CliOptions.Parse(arguments[0].EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+            ? arguments[1..] : arguments);
+        if (arguments.Sum(a => a.Length + 1) >= 32767 || options.InputFiles.Sum(p => p.Length + 1) <= 32767 ||
+            !worker.InputFiles.SequenceEqual(options.InputFiles.Skip(2)) || worker.ResonitePath != directory ||
+            worker.BatchCheckpoint != checkpoint || worker.OutputDirectory != directory || worker.AvatarName != options.AvatarName ||
+            worker.AvatarId != options.AvatarId || !worker.FaceTracking || !worker.NoAvatar || !worker.NoExpressionMenu ||
+            !worker.NoProtection || !worker.DefaultUserScale || !worker.KeepWorkingFiles ||
+            worker.NearClip != 0 || worker.ViewForward != null || worker.ViewUp != -.01f || worker.ImportTimeoutSeconds != .25 ||
+            !worker.TransparentCutoutMaterials.SetEquals(options.TransparentCutoutMaterials))
+            throw new Exception("Worker launch must preserve the input suffix, duplicates, and all conversion options");
+        Console.WriteLine("PASS: A batch larger than the Windows command line fits in one worker request and resumes in order");
+        start.ArgumentList.Add("--test-controller-pipe");
+        using (var process = System.Diagnostics.Process.Start(start))
+        {
+            try
+            {
+                if (process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() != "ready")
+                    throw new Exception("Worker did not start with the controller pipe open");
+                process.StandardInput.Close();
+                if (!process.WaitForExit(5000) || process.ExitCode != 1)
+                    throw new Exception("A worker continued after its controller disconnected");
+            }
+            finally
+            {
+                if (!process.HasExited) process.Kill();
+            }
+        }
+        Console.WriteLine("PASS: A disconnected controller stops the worker");
+        using var error = new StringWriter();
+        int exitCode = ConversionProcess.RunBatch(options, directory, TextWriter.Null, error).GetAwaiter().GetResult();
+        if (exitCode == 0 || error.ToString().Length == 0)
+            throw new Exception("A worker that exits with zero before reporting any outputs must fail the batch");
+        Console.WriteLine("PASS: Early worker exit cannot report a successful conversion");
+    }
+
+    private static void CheckNumericOptions()
+    {
+        var options = CliOptions.Parse(["--import-timeout", "0.25", "--view-forward", "-0.025", "--near-clip", "0"]);
+        if (options.ImportTimeoutSeconds != 0.25 || options.ViewForward != -0.025f || options.NearClip != 0)
+            throw new Exception("Fractional import timeouts, signed viewpoint offsets and zero near clip must survive parsing");
+        foreach (var (flag, value) in new[] { ("--view-forward", "NaN"), ("--view-up", "-Infinity"),
+                     ("--near-clip", "1e100"), ("--import-timeout", "Infinity"), ("--import-timeout", "0.0001"),
+                     ("--import-timeout", "0"), ("--import-timeout", "4294967.295") })
+        {
+            try { CliOptions.Parse([flag, value]); }
+            catch (ArgumentException) { continue; }
+            throw new Exception($"Invalid conversion option accepted: {flag} {value}");
+        }
+        if (CliOptions.Parse(["--import-timeout", "4294967.294"]).ImportTimeoutSeconds != 4294967.294 ||
+            new GuiSettings { ImportTimeoutSeconds = 17 }.ToCliOptions([]).ImportTimeoutSeconds != 17 ||
+            new GuiSettings { ImportTimeoutSeconds = int.MaxValue }.ToCliOptions([]).ImportTimeoutSeconds != 300)
+            throw new Exception("CLI timer limit or compatibility with persisted GUI timeout values changed");
+    }
+
+    private static async Task CheckPackageWrites(string directory)
+    {
+        string requested = Path.Combine(directory, "Avatar.resonitepackage");
+        string reserved = Path.Combine(directory, "Avatar (2).resonitepackage");
+        File.WriteAllBytes(requested, [1]);
+        File.WriteAllBytes(reserved, [2]);
+        var batch = new PackageOutput();
+        try
+        {
+            await batch.WriteAsync(requested, stream =>
+            {
+                stream.WriteByte(0);
+                throw new IOException("simulated write failure");
+            });
+            throw new Exception("Expected write failure");
+        }
+        catch (IOException ex) when (ex.Message == "simulated write failure") { }
+        if (File.ReadAllBytes(requested).Single() != 1 || Directory.EnumerateFiles(directory, "*.tmp").Any())
+            throw new Exception("Failed export damaged the existing package or leaked a temporary file");
+
+        Task Write(Stream stream) => stream.WriteAsync(new byte[] { 3 }).AsTask();
+        string first = await batch.WriteAsync(requested, Write);
+        string second = await batch.WriteAsync(requested, Write);
+        string manifest = Path.Combine(directory, "batch.txt");
+        File.WriteAllLines(manifest, [first, second]);
+        string third = await new PackageOutput(manifest).WriteAsync(requested, Write);
+        if (first != requested || second != Path.Combine(directory, "Avatar (3).resonitepackage") ||
+            third != Path.Combine(directory, "Avatar (4).resonitepackage") || File.ReadAllBytes(reserved).Single() != 2 ||
+            !new[] { first, second, third }.All(p => File.ReadAllBytes(p).Single() == 3))
+            throw new Exception("A batch must retain each package across child processes and skip occupied suffixes");
+        Console.WriteLine("PASS: Failed writes preserve prior packages and batch filename collisions keep every output");
+    }
+
+    internal static void CheckConcurrentStartup(string root)
+    {
+        string managed = Path.Combine(root, "ResoPon");
+        var db = new LocalDbMaintenance(managed);
+        string backupFile = Path.Combine(managed, "Data-backup", "saved.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(backupFile));
+        File.WriteAllText(backupFile, "user backup");
+        string interrupted;
+        using (db.CreateRunDataDirectory(out interrupted))
+            File.WriteAllText(Path.Combine(interrupted, "LocalKey.bin"), "test identity");
+        using (File.Open(Path.Combine(interrupted, "LocalKey.bin"), FileMode.Open, FileAccess.Read, FileShare.None))
+        using (db.CreateRunDataDirectory(out _))
+            if (!Directory.Exists(interrupted) || File.Exists(Path.Combine(managed, "LocalKey.bin")))
+                throw new Exception("A locked orphan identity must be retained for the next cleanup");
+        string oldRun = Path.Combine(managed, "Data-aef013bc");
+        Directory.CreateDirectory(oldRun);
+        using var first = db.CreateRunDataDirectory(out string starting);
+        string key = Path.Combine(starting, "LocalKey.bin");
+        if (!File.Exists(key) || File.ReadAllText(key) != "test identity" || !File.Exists(backupFile) ||
+            Directory.Exists(interrupted) || Directory.Exists(oldRun))
+            throw new Exception("Cleanup must recover the identity after interruption and preserve Data-backup");
+        string second;
+        using (db.CreateRunDataDirectory(out second))
+        {
+            if (!File.Exists(key) || !Directory.Exists(second))
+                throw new Exception("Parallel cleanup removed a starting engine's data");
+            db.PreserveRunIdentity(starting);
+        }
+        using (File.Create(Path.Combine(starting, "Instance.lock")))
+        {
+            first.Dispose();
+            using var third = db.CreateRunDataDirectory(out string current);
+            if (!File.Exists(key) || File.ReadAllText(Path.Combine(current, "LocalKey.bin")) != "test identity" ||
+                Directory.Exists(second))
+                throw new Exception("Cleanup must retain engine-locked data, sweep orphans and preserve identity");
+        }
+        using var next = db.CreateRunDataDirectory(out _);
+        if (Directory.Exists(starting) || File.Exists(starting + ".lock"))
+            throw new Exception("An ended run was not swept");
+        Console.WriteLine("PASS: Parallel LocalDB startup protects data before and after engine lock acquisition");
+    }
+}

@@ -12,6 +12,8 @@ internal static class StructureSnapshot
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
         var world = new Dictionary<string, float4x4>();
         var meshes = new Dictionary<string, string>();
+        var spheres = new Dictionary<string, float>();
+        var meshInfo = new Dictionary<string, (bool HasGeometry, string[] Shapes)>();
         Index(root, "r", null, 0, System.Array.Empty<string>(), true, float4x4.Identity);
         foreach (var asset in Array(assets).OfType<DataTreeDictionary>()) IndexMesh(asset);
         var slots = nodes.Select(n => new
@@ -95,18 +97,10 @@ internal static class StructureSnapshot
                                 let max = outputs[p.Node] where maxima.ContainsKey(max) && weights.ContainsKey(p.Target)
                                 from operand in maxima[max] where operand != null && inputFields.ContainsKey(operand)
                                 group p.Target by inputFields[operand]).ToDictionary(g => g.Key, g => g.Distinct().ToArray());
-            var channels = new Dictionary<string, string[]>();
             string[] ShapeNames(string mesh)
             {
-                if (mesh == null || package == null || !meshes.TryGetValue(mesh, out string url) ||
-                    !Uri.TryCreate(url?.TrimStart('@'), UriKind.Absolute, out var uri) || uri.Scheme != "packdb") return null;
-                if (channels.TryGetValue(url, out var names)) return names;
-                using var source = package.ReadAsset(RecordPackage.GetAssetSignature(uri));
-                using var buffer = new MemoryStream();
-                source.CopyTo(buffer); buffer.Position = 0;
-                var geometry = new MeshX();
-                geometry.Decode(buffer);
-                return channels[url] = geometry.BlendShapes.Select(s => s.Name).ToArray();
+                return mesh != null && meshes.TryGetValue(mesh, out string url) && url != null
+                    ? meshInfo.GetValueOrDefault(url).Shapes : null;
             }
             string[] phonemes = { "Silence", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "ih", "oh", "ou" };
             return drivers.Select(d =>
@@ -175,14 +169,18 @@ internal static class StructureSnapshot
                     throw new InvalidDataException("Missing rig bones.");
                 foreach (var bone in bones.Children) rigBones.Add(bone.Key, Reference(bone.Value));
             }
+            bool renderer = skin || type == "[FrooxEngine]FrooxEngine.MeshRenderer";
+            var meshField = renderer ? data.TryGetNode("Mesh") : null;
+            string meshId = Scalar(meshField);
+            float? sphereRadius = spheres.TryGetValue(meshId ?? "", out float radius) ? radius : null;
+            var geometry = renderer
+                ? ReadRendererMesh(meshField, meshId, sphereRadius.HasValue, skin, data) : default;
             return new
             {
                 id = slotId + ":" + index, type,
                 enabled = data.TryGetNode("Enabled") is {} enabled ? (bool?)Value<bool>(enabled) : null,
                 bones = skin ? Array(data.TryGetNode("Bones")).Select(Reference).ToArray() : null,
-                skinSize = skin && package != null ? SkinSize.Measure(package,
-                    meshes.GetValueOrDefault(Scalar(data.TryGetNode("Mesh")) ?? ""),
-                    Array(data.TryGetNode("Bones")).Select(Scalar).ToArray(), world) : null,
+                skinSize = geometry.Skin, blendShapeNames = geometry.Shapes, sphereRadius, hasGeometry = geometry.HasGeometry,
                 rigBones = rig ? rigBones : null,
                 blendShapeWeights = skin ? Array(data.TryGetNode("BlendShapeWeights")).Select(Value<float>).ToArray() : null,
                 slotReferences = references
@@ -210,6 +208,36 @@ internal static class StructureSnapshot
             }
         }
 
+        (bool? HasGeometry, string[] Shapes, SkinSize Skin) ReadRendererMesh(
+            DataTreeNode field, string id, bool sphere, bool skin, DataTreeDictionary data)
+        {
+            SkinSize missing = skin && package != null ? new(null, 0, "missing embedded StaticMesh") : null;
+            if (id == null) return (field == null ? null : false, null, missing);
+            if (sphere) return (true, null, missing);
+            if (package == null || !meshes.TryGetValue(id, out string url) ||
+                !Uri.TryCreate(url?.TrimStart('@'), UriKind.Absolute, out var uri) || uri.Scheme != "packdb")
+                return (null, null, missing);
+            if (!skin && meshInfo.TryGetValue(url, out var cached)) return (cached.HasGeometry, null, null);
+            try
+            {
+                using var input = package.ReadAsset(RecordPackage.GetAssetSignature(uri));
+                using var buffer = new MemoryStream();
+                input.CopyTo(buffer);
+                buffer.Position = 0;
+                var mesh = new MeshX();
+                mesh.Decode(buffer);
+                bool drawn = mesh.VertexCount > 0 && mesh.Submeshes.Any(s => s is { Count: > 0 });
+                var names = mesh.BlendShapes.Select(s => s.Name).ToArray();
+                meshInfo[url] = (drawn, names);
+                return (drawn, skin ? names : null, skin ?
+                    SkinSize.Measure(mesh, Array(data.TryGetNode("Bones")).Select(Scalar).ToArray(), world) : null);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                return (null, null, skin ? new(null, 0, "cannot decode mesh: " + error.Message) : null);
+            }
+        }
+
         string TypeName(DataTreeDictionary component)
         {
             return Value<object>(component.TryGetNode("Type")) switch
@@ -223,9 +251,12 @@ internal static class StructureSnapshot
 
         void IndexMesh(DataTreeDictionary component)
         {
-            if (TypeName(component) != "[FrooxEngine]FrooxEngine.StaticMesh") return;
-            if (component.TryGetNode("Data") is DataTreeDictionary data)
+            if (component.TryGetNode("Data") is not DataTreeDictionary data) return;
+            string type = TypeName(component);
+            if (type == "[FrooxEngine]FrooxEngine.StaticMesh")
                 meshes.Add(Scalar(data.TryGetNode("ID")), Scalar(data.TryGetNode("URL")));
+            else if (type == "[FrooxEngine]FrooxEngine.SphereMesh")
+                spheres.Add(Scalar(data.TryGetNode("ID")), Value<float>(data.TryGetNode("Radius")));
         }
     }
 

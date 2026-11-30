@@ -57,7 +57,7 @@ internal sealed class VrchatSkinRetargeter
                 if (index >= mesh.BoneCount) continue;
                 mesh.GetBone(index).BindPose = correction * mesh.GetBone(index).BindPose;
             }
-            Uri uri = await renderer.Engine.LocalDB.SaveAssetAsync(mesh).ConfigureAwait(false);
+            Uri uri = await MeshAssetWriter.SaveAsync(renderer.Engine.LocalDB, mesh).ConfigureAwait(false);
             await default(ToWorld);
             if (uri == null) throw new IOException($"Failed to save retargeted mesh: {renderer.Slot.Name}");
             // Source providers can be shared by different occurrences of the same clothing.
@@ -74,7 +74,7 @@ internal sealed class VrchatSkinRetargeter
             }
             for (int i = 0; i < Math.Min(weights.Length, renderer.BlendShapeWeights.Count); i++)
                 renderer.BlendShapeWeights[i] = weights[i];
-            UniLog.Log($"Retargeted bind poses on {renderer.Slot.Name}: {corrections.Count} bone(s).");
+            UniLog.Log($"Updated skin on {renderer.Slot.Name}: {corrections.Count} bind poses.");
         }
     }
 }

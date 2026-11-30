@@ -83,6 +83,24 @@ class ViewpointTests(unittest.TestCase):
         u, p, c = fixtures(); u['descriptors'][0]['anchors'][0]['worldPosition'][0] = math.nan
         self.assertEqual('unverified', v.compare(u, p, c)['status'])
 
+    def test_unavailable_alignment_preserves_independent_differences(self):
+        u, p, c = fixtures()
+        u['descriptors'][0]['anchors'].pop()
+        p['viewPosition'][2] += .1
+        r = v.compare(u, p, c)
+        self.assertEqual('different', r['status'])
+        self.assertFalse(r['checks']['parserViewPosition'])
+        self.assertTrue(r['checks']['headTarget'])
+        self.assertNotIn('headProxy', r['checks'])
+
+        u, p, c = fixtures()
+        c['slots'][-1]['localPosition'][1] += .1
+        c['slots'][3]['localPosition'][2] += .1
+        r = v.compare(u, p, c)
+        self.assertEqual('different', r['status'])
+        self.assertFalse(r['checks']['headTarget'])
+        self.assertNotIn('headProxy', r['checks'])
+
     def test_equal_raw_numbers_cannot_bypass_coordinate_conversion(self):
         u, p, c = fixtures(); c['slots'][-2]['localPosition'] = [-1.5, 1.45, 3.45]
         r = v.compare(u, p, c)

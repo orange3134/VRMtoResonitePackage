@@ -69,7 +69,99 @@ MANUKA DR_05 Variant 1では、修正前の下着2件で巨大化を検出し、
 python -B scripts/compare-converted-structure.py unity.json converted.json --report comparison.json
 ```
 
+単体CLI、保存済み結果の再比較、一括比較では、各JSONを読み込んだバイト列から解析値とSHA-256を取得する。
+PackageRegressionDumpも同じファイルハンドルでパッケージのSHA-256を計算してからデコードする。
+採取中に同じパスへ別のパッケージが保存されても、記録したハッシュと階層の対応を保つ。
+比較中に同じパスが再採取で置き換わっても、レポートの `inputs` は比較に使った版のハッシュを記録する。
+
 ## 保存済みパッケージから採取する
+
+登録全件の変換を `scripts/convert-all-local-avatars.py` で完了した後は、
+その実行の `report.json` と隣接する凍結済み `registry.json` を使って一括採取できる。
+
+```powershell
+dotnet build tests/PackageRegressionDump -c Release -o .tmp_verify/structure-tools
+python -B scripts/check-converted-batch.py .tmp_verify/all-avatar-conversions/<run>/report.json `
+  --dump .tmp_verify/structure-tools/PackageRegressionDump.dll `
+  --output .tmp_verify/structure-review/<new-run>
+```
+
+全登録ケースの存在、入力・パッケージ・Unity基準・解析JSON・coverageのハッシュを確認し、
+Prefab入力は採取時のプロジェクト依存ファイルも照合する。変換・inspect済みの全パッケージから
+構造を採取し、Unity基準のないケースも骨参照の `null / unresolved` を記録する。
+ケース別の `converted.json`、比較可能なら `comparison.json`、全件の `report.json` を出力する。
+VRMは変換時に保存した本番パーサのHumanoidパスとUnity採取ファイルのハッシュを検証し、
+読み直したパッケージのBipedRigを同じUnity基準で再照合する。
+既存結果や入力は更新せず、実行DLLと変換時commitの識別情報を引き継ぐ。
+
+Unity/parserが外部プロジェクト依存を補って解析したアーカイブは、通常変換のアーカイブ単独入力と
+同一とは扱えない。この場合は `not-compared` にする。古いPrefab基準に依存ハッシュがない場合は、
+`scripts/check-prefab-unity.py` で再採取し、出力されたcoverageで `check-converted-avatar.py` を再実行する。
+元のバッチ結果は上書きしない。
+終了コード0は比較対象範囲の一致、1は要調査・未比較・失敗を含む結果。
+
+全件の判定では、変換成功数・同一入力での解析一致数・保存構造の比較対象数を別々に集計する。
+`parserStatus` はUnityと変換前パーサの照合結果を示す。VRMの保存パッケージを再読込できなかった場合も、
+元のバッチで記録されたパーサ単独の判定を使う。登録ケースが0件のレポートは受け付けない。
+次の差分は修正優先度を決めるため追加確認する。
+
+- `activeSelf` は対象の完全なパスと、再読込後の値・driver有無を確認する。
+  Hinaの `FY_Tulip` / `Fyuett_afk_object` のような、Prefabで無効な小物が有効になる事例を
+  rendererの読み込み待ちEnabled差と混同しない。元FBX名だけの非アクティブ指定では、
+  改名・複数インスタンス・別FBX由来の配置を区別できるか確認が必要。
+- `sibling-order` は同じ親の対応済み子同士の順を確認する。Prefabの `m_Children` を
+  復元しても、インポートしたFBX内部の兄弟順まで一致するとは限らない。
+- `renderers[].boneTargets` は、Unityの `Mesh.GetAllBoneWeights()` と保存したMeshXの頂点から、
+  ウェイトが **0より大きい** 骨番号をそれぞれ列挙する。Unity側は同じMeshを所有する元モデルの
+  骨名、保存側はMeshXの骨名で、各表内で一意な項目を対応させる。その後、Prefabインスタンスで
+  実際に指定されたTransformと保存Rendererの参照先Slotを比較する。Prefabで骨を差し替えた場合も
+  元モデルの骨名とインスタンスの参照先を区別する。配列長・同じ添字での不一致数は診断情報に残す。
+  使用骨の対応がすべて一致すれば、並べ替え・未使用骨の増減は差分にならない。
+  Unityと保存側の両方で描画面がなく、骨参照がともに0件で使用ウェイトの記録も空または未採取の場合、
+  このRendererの使用骨照合は `excluded` にする。
+- `bone-target` は使用骨の参照先の変更、または保存側で使用する骨参照の欠落・null・未解決を表す。
+  `missing-weighted-bone` と `extra-weighted-bone` は、一方で使用される参照先が反対側の使用骨に
+  存在しないことを表す。保存側の該当indexが分かる場合は、その骨の頂点ウェイトの最大値も記録する。
+  元モデルの骨名が重複・不明、Transformが未対応、旧スナップショットに使用骨の記録がない場合など、
+  証明できない対応は `unverified` に残す。全null参照は `unresolvedOrNullBones` で調査できる。
+  ここでの一致は骨参照の一致を示す。頂点ごとのウェイト配分とbind pose、実際に動かした際の変形は別途確認する。
+- Yuzukiの `tail-dog` はPrefabの骨参照が174本、現行FBXの骨表が183本で、Unityでは使用骨の
+  `tail-dog_02` が `tail-dog_11` を指す。ResoPonの `ResolveShortenedBoneArray` は同一FBXの
+  オブジェクトID・一意なパス・省略骨が未使用であることを確認する。Prefab内にある添字では
+  Unityの参照先を保存する。174以降はUnityに比較できる参照がないため、FBX由来の復元を
+  行っても比較結果は未検証とする。
+- `Renderer.Enabled` はResoPonのメッシュ読み込み制御が駆動するため、Unity解析と差分比較の対象から除く。
+  読み込み中・完了後の表示切替はResoPonの動作試験で確認する。
+
+```powershell
+dotnet build tests/PackageRegressionDump -c Release -o .tmp_verify/structure-tools
+dotnet .tmp_verify/structure-tools/PackageRegressionDump.dll --structure `
+  avatar.resonitepackage .tmp_verify/structure-check/converted.json
+python -B scripts/compare-converted-structure.py unity.json parser.json `
+  .tmp_verify/structure-check/converted.json --report .tmp_verify/structure-check/comparison.json
+```
+
+親ディレクトリは事前に作成し、JSONには新しいファイル名を指定する。
+`--structure` なしの既存 `resopon.package-snapshot` v1形式は従来どおり。
+新形式は `resopon.converted-structure` v1。エンジンを起動せずRecordPackage/DataTreeを読む。
+単独比較は渡されたJSONを比較するだけなので、元入力と変換パッケージの同一性の確認は一括runnerを使う。
+
+採取内容:
+
+- 非アクティブを含む全スロットのID、親ID、兄弟index、名前パス配列、tag、有効状態。
+- ローカル位置・回転（xyzw）・スケール。Resoniteの保存座標系をそのまま記録する。
+- コンポーネント型とEnabledの保存値、SkinnedMeshRendererの順序付きBones・BlendShapeWeights。
+- BipedRigの部位名からスロットへの参照。
+- 各コンポーネントの保存フィールドにあるスロット参照候補（フィールドパス付き）。
+  DynamicBone等の参照元調査にも使える。シリアライズされた値がスロットIDと一致するものを列挙するため、
+  同じID文字列を持つ文字列フィールドと参照型の区別までは行わない。
+
+スロットIDは `r/兄弟index/...`。同名スロットを区別するが、階層挿入で変わる。
+`serializedId` は保存データ内の参照解決用で、別変換との照合キーにはしない。
+骨参照は `resolved / null / unresolved` を区別し、順序、重複、nullを消さない。
+骨かどうかは名前で推定せず、スキンまたはrigの参照で判断する。
+
+## 口形とブレンドシェイプの照合
 
 Unity の新しい v2 採取には `lipSync` が入る。Descriptor の方式、参照 Renderer、宣言した
 shape 配列を記録する。パラメーター方式では独立したプレビュー階層で FX に音素0〜14を入力し、
@@ -82,6 +174,9 @@ Voice=1 で1秒評価したとき、その音素だけで100になる shape を�
 上記の一括実行または `compare-converted-structure.py` が `comparison.json` の `visemes` に
 一致数・欠落・余分な割当を出す。名前が同じ表情制御用 Slot もあるため、対象 Renderer を
 一意に識別できないときや、旧データに採取項目がないときは未検証になる。
+無音と母音が同じRendererの同じshapeを使う場合、保存したドライバーは無音時にそのshapeを
+駆動しない。他の音素に未採取分があっても、この接続が残っていれば不一致として報告する。
+パラメーター方式で一部の音素しか採取できなかった場合も、接続先が確定した音素の余分な割当は不一致になる。
 
 口形を全件照合するときは、次の回帰ケースを区別する。
 
@@ -112,102 +207,14 @@ AvatarSample_C.v0ではUniVRM 0.128.3の顔が57 shape、保存メッシュが55
 FBXのshape名を検証するときは、Unityの選択Rendererと、対応する保存メッシュ（埋め込みMeshX）の
 名前を添字ごとに比較する。同名の表情制御用Slotを件数に含めない。
 
-#### Lyphos 1.10 Ex・Fa の Body
+Lyphosのように別チャンネルが同じGeometry名を持つケースでは、名前に加えて順序と頂点変位を照合する。
+前処理と別名解決の条件は[VRChatのブレンドシェイプ](vrchat-blendshapes.md)を参照する。
 
-Ex・Faは同じFBXの同じメッシュ（fileID `4300044`）を参照する。Unityで採取した111件の名前は
-すべて元FBXの `BlendShapeChannel` 名と一致した。一方、このBodyをResonite付属のAssimpで
-読み込むと、マテリアル別の3つのメッシュすべてで、111件のattachment名はチャンネルに接続された
-Shape Geometryの名前と一致する。たとえば `mouth.smile1` と `sample.smile1` のGeometry名はどちらも `smile1`。
-
-Resoniteの `ModelImporter.ImportMesh` はattachment名でMeshXにshapeを追加し、同名があれば
-空くまで末尾に `_` を付ける。従来は重複する3種類のGeometry名に対して元のチャンネルを
-選べず、次の8件に短い名前が残った。
-
-| Bodyの添字（0始まり） | Unityと修正後の保存MeshX | 修正前の保存MeshX |
-|---|---|---|
-| 14, 104 | `mouth.smile1`, `sample.smile1` | `smile1`, `smile1_` |
-| 15, 105 | `mouth.smile2`, `sample.smile2` | `smile2`, `smile2_` |
-| 57, 85, 89, 97 | `eye.hide`, `brow.hide`, `tongre.hide`, `nose.hide` | `hide`, `hide_`, `hide__`, `hide___` |
-
-現在は、同一Renderer内でGeometry名が重複する場合、FBXの接続から各チャンネルが専有する
-Shape GeometryのオブジェクトIDを取得する。全チャンネルが一意の名前と1対1の接続を持つ場合、
-解析と変換に使う一時FBXで、該当Geometryに接続先のチャンネル名を付けてからAssimpに渡す。
-共有Geometry、複数フレーム、同名チャンネルなどでこの条件を満たさない場合は従来の別名解決を使う。
-
-Ex・Faとも保存メッシュの名前と添字はUnityと111件すべて一致し、各添字のフレームの頂点変位も
-修正前の保存パッケージと一致した。Faの `vrc.Dummy3` の初期ウェイトは従来からUnityの0%に対して
-保存側が100%で、名前とは別の差として記録する。
-
-登録全件の変換を `scripts/convert-all-local-avatars.py` で完了した後は、
-その実行の `report.json` と隣接する凍結済み `registry.json` を使って一括採取できる。
-
-```powershell
-dotnet build tests/PackageRegressionDump -c Release -o .tmp_verify/structure-tools
-python -B scripts/check-converted-batch.py .tmp_verify/all-avatar-conversions/<run>/report.json `
-  --dump .tmp_verify/structure-tools/PackageRegressionDump.dll `
-  --output .tmp_verify/structure-review/<new-run>
-```
-
-全登録ケースの存在、入力・パッケージ・Unity基準・解析JSON・coverageのハッシュを確認し、
-Prefab入力は採取時のプロジェクト依存ファイルも照合する。変換・inspect済みの全パッケージから
-構造を採取し、Unity基準のないケースも骨参照の `null / unresolved` を記録する。
-ケース別の `converted.json`、比較可能なら `comparison.json`、全件の `report.json` を出力する。
-既存結果や入力は更新せず、実行DLLと変換時commitの識別情報を引き継ぐ。
-
-Unity/parserが外部プロジェクト依存を補って解析したアーカイブは、通常変換のアーカイブ単独入力と
-同一とは扱えない。この場合は `not-compared` にする。古いPrefab基準に依存ハッシュがない場合は、
-`scripts/check-prefab-unity.py` で再採取し、出力されたcoverageで `check-converted-avatar.py` を再実行する。
-元のバッチ結果は上書きしない。
-終了コード0は比較対象範囲の一致、1は要調査・未比較・失敗を含む結果。
-
-全件の判定では、変換成功数・同一入力での解析一致数・保存構造の比較対象数を別々に集計する。
-次の差分は修正優先度を決めるため追加確認する。
-
-- `activeSelf` は対象の完全なパスと、再読込後の値・driver有無を確認する。
-  Hinaの `FY_Tulip` / `Fyuett_afk_object` のような、Prefabで無効な小物が有効になる事例を
-  rendererの読み込み待ちEnabled差と混同しない。元FBX名だけの非アクティブ指定では、
-  改名・複数インスタンス・別FBX由来の配置を区別できるか確認が必要。
-- `sibling-order` は同じ親の対応済み子同士の順を確認する。Prefabの `m_Children` を
-  復元しても、インポートしたFBX内部の兄弟順まで一致するとは限らない。
-- `bone-count / bone-target` は未使用骨の除去・再index化を含む。
-  配列差だけで誤接続とせず、使用ウェイト・bind pose・骨を動かした追従を別途検証する。
-  null参照は元骨が未対応でも件数を確認する。Ricorineでは尾の5骨がなくなり、複製rendererを
-  含め同じnullが繰り返される事例がある。参照件数と欠落した骨の種類を区別し、保存メッシュの
-  正のウェイトがnullを指すか調べる。ウェイトから使われないnullだけで変形破損と断定しない。
-- 保存時のrenderer Enabled差は、読み込み後のmesh可用性とdriverの値で切り分ける。
-  再読込時はアバターの `MeshRendererLoadStatus.IsLoaded` を期限付きで待ち、
-  完了後に各rendererのパス・mesh可用性・Enabledを照合する。Bel AlbinoやOmanekoでは
-  個々のmeshが利用可能になっても、読み込み待ちのdriverがまだEnabledをfalseに保つ時間がある。
-  期限内に完了しなければ未検証とする。
-  一つのモデルで正常なdriverを確認しても、他モデル全件の差を自動的に承認しない。
-
-```powershell
-dotnet build tests/PackageRegressionDump -c Release -o .tmp_verify/structure-tools
-dotnet .tmp_verify/structure-tools/PackageRegressionDump.dll --structure `
-  avatar.resonitepackage .tmp_verify/structure-check/converted.json
-python -B scripts/compare-converted-structure.py unity.json parser.json `
-  .tmp_verify/structure-check/converted.json --report .tmp_verify/structure-check/comparison.json
-```
-
-親ディレクトリは事前に作成し、JSONには新しいファイル名を指定する。
-`--structure` なしの既存 `resopon.package-snapshot` v1形式は従来どおり。
-新形式は `resopon.converted-structure` v1。エンジンを起動せずRecordPackage/DataTreeを読む。
-単独比較は渡されたJSONを比較するだけなので、元入力と変換パッケージの同一性の確認は一括runnerを使う。
-
-採取内容:
-
-- 非アクティブを含む全スロットのID、親ID、兄弟index、名前パス配列、tag、有効状態。
-- ローカル位置・回転（xyzw）・スケール。Resoniteの保存座標系をそのまま記録する。
-- コンポーネント型とEnabledの保存値、SkinnedMeshRendererの順序付きBones・BlendShapeWeights。
-- BipedRigの部位名からスロットへの参照。
-- 各コンポーネントの保存フィールドにあるスロット参照候補（フィールドパス付き）。
-  DynamicBone等の参照元調査にも使える。シリアライズされた値がスロットIDと一致するものを列挙するため、
-  同じID文字列を持つ文字列フィールドと参照型の区別までは行わない。
-
-スロットIDは `r/兄弟index/...`。同名スロットを区別するが、階層挿入で変わる。
-`serializedId` は保存データ内の参照解決用で、別変換との照合キーにはしない。
-骨参照は `resolved / null / unresolved` を区別し、順序、重複、nullを消さない。
-骨かどうかは名前で推定せず、スキンまたはrigの参照で判断する。
+チャンネル順の回帰検査では、Unity採取結果の各Rendererの `blendShapes` と、保存パッケージの
+対応するStaticMeshを復号した名前配列およびRendererの `BlendShapeWeights` を同じ添字で照合する。
+名前・順序・要素数は完全一致とし、ウェイトは `abs(Unity値 / 100 - 保存値) > 1e-5` を差とする。
+元のチャンネルが保持されたかは、名前で対応させて全frameのウェイトと全頂点の位置変位を
+修正前後で比較できる。Rendererの対応や参照先のメッシュを確かめられない場合は未検証として残す。
 
 ## 比較結果から修正する手順
 
@@ -231,12 +238,16 @@ python -B scripts/compare-converted-structure.py unity.json parser.json `
    `--output` に新しいディレクトリを指定する。元の変換・inspect・採取の完了と入力・パッケージ・
    比較用JSONのハッシュを検査し、そのパッケージを再ビルドや再変換なしで照合する。
    全件runnerは `--mapping ケースID FILE` を必要なケースごとに指定する。
-5. 対応候補上の有効状態、対応した祖先、同型Renderer、順序付きbone接続を比較する。
+5. 対応候補上の有効状態、対応した祖先、同型Renderer、頂点が使用する骨の参照先を比較する。
    対応先ごとにMeshRendererとSkinnedMeshRendererの数を双方向に照合し、増減を
-   `renderer-count` として記録する。骨・有効状態の個別照合は同型が両側で一つずつの場合に行う。
+   `renderer-count` として記録する。骨の個別照合は同型Rendererが両側で一つずつの場合に行う。
    `siblingOrders` は元の兄弟同士の相対順序を比較する。補助階層を経由したSlotの位置も考慮し、
    未対応の親・子や親関係の不一致がある群は `unverified` にする。差は `sibling-order` として
    報告する。生成補助Slotを含む絶対indexの一致や、skinのBones配列順とは区別する。
+   UnityのRendererに対応するSlotで件数が0なら、その子のFBX階層も調べる。たとえば
+   KipfelのFishToyでは同名の子、HinaのFY_TulipではRootNode配下の同名の子にRendererがある。
+   直下または未対応のRootNode直下に同名・同型・同じ階層有効状態の候補が一つあり、
+   他の元Rendererが所有し得ないとき、そのコンポーネントを対応先として検査する。
    `differences` と `unverified` を分け、未対応骨をnull一致と見なさない。
    bone数・順序の差にはインポータの未使用骨除去やスキン再構成もあり、差分だけで不具合とは断定しない。
 6. 原因の変換工程を修正し、自作fixtureまたは明示したパッケージ期待条件を回帰検査に追加する。
@@ -252,6 +263,76 @@ Legniaの `PBcollider_chest` はこの判別が必要で、元の無効な本体
 RootBone相当、bind pose、頂点ウェイト、物理の挙動、実行時のEnabledを駆動するリンクも別検証。
 補助階層を含む実アバターでは `needs-review` が通常であり、これはダンプ実行失敗とは別。
 `matched-covered-fields` でもこれら未比較範囲が検証済みになるわけではない。
+
+### 子スロットに移ったRendererと三角形の照合
+
+UnityのRendererが対応Slotに見つからない場合は、子孫の同型Rendererを調べる。親パスとメッシュ参照を使って同名の小物を区別する。
+
+UnityではFBX・metaを読み込み、RendererのGUIDとlocal fileIDからメッシュを取得する。保存側はRendererの参照から埋め込みMeshXを引く。
+軸の順列・符号、一様スケール、平行移動を揃え、使用頂点の位置と、面を構成する3点の組を重複込みで比較する。
+四角形の対角線が異なる場合は、面積最大の三角形から残りの点までの距離を測る。非平面なら対角線の変更で表面が変わる。
+
+全Rendererを調べるときは、Unityの各Rendererを1行として、同じメッシュを参照する複数の
+インスタンスも個別に残す。Aizaraのナイフのように、同名部品の前にFBXのRootNodeと
+モデルルートが挿入されるケースでは、鞘・ナイフを区別する親パスも使って対応付ける。
+対応先がない場合はUnity側のメッシュ参照、階層上の有効状態、EditorOnlyタグを確認する。
+Unityが採取した `editorOnlyTransforms` は子孫も含めて出力対象から外れる。除去できた階層は
+未対応Transform数と兄弟順の期待値から除く。保存側に対応するSlotやRendererが残っていれば、
+非アクティブでも差分として報告する。同名の候補を区別できない場合は未検証とする。
+メッシュ参照がnullのRenderer、およびUnityが頂点または描画インデックスがないと確認した
+Rendererは、保存側に存在しない場合に除外理由を記録する。対応するRendererが残る場合は
+`hasGeometry` を照合する。埋め込みメッシュには頂点とインデックスを持つプリミティブの両方があれば
+不一致とし、両側とも空なら形状は一致とする。SphereMeshは旧ダンプでも `sphereRadius` から
+識別できる。読み取れないプロバイダーや形状の証跡がない旧ダンプは未検証として報告する。非アクティブなだけで除外すると、
+衣装を後から有効にするアバターの欠落を見落とす。
+Unity側に描画可能なメッシュがあり、保存側の対応Rendererに形状がなければ `renderer-geometry` の差分になる。
+通常の静的メッシュの有無を確定するには、Unity側の `emptyMeshRenderers` と保存側の `hasGeometry` が必要になる。
+保存側の `Mesh` は MeshRenderer と SkinnedMeshRenderer でメッシュ参照として読む。
+他のコンポーネントでは同名フィールドにリストなど独自のデータを保存できる。
+
+三角形数に差があれば、面積ゼロの退化面を除いて再集計する。
+近い頂点が複数ある場合は最近傍の衝突を記録し、許容距離内の候補から一対一対応を
+作れるかを調べる。対応が曖昧な位置をまとめても残る面の差は、その頂点の選び方だけでは説明できない。
+
+`python scripts/compare-mesh-surface.py mesh.json` は、位置を対応付けた後の基準姿勢の表面を
+比較する。JSONの `positions` は共有の3次元座標配列、`unityTriangles` と `savedTriangles`
+は各三角形の位置インデックス3個の配列。共有座標・別座標ともに、面積ゼロの面を除いた結果、
+両側の描画面がゼロなら未検証、片側だけがゼロなら不一致とする。共有座標では同じ面を重複数込みで相殺する。
+残りの連結領域は、面積が最大の三角形を基準に、各頂点の平面からの距離を測る。
+領域の最長軸寸法の `1e-5` 以内に収まれば一つの平面として扱う。折れ目がある領域は、
+各基準面に沿って隣り合う三角形を集め、面ごとに有向境界の被覆と重複度を照合する。
+共有座標で同一直線上にある辺は、途中に頂点が追加されても同じ区間として照合する。
+端点で接するだけの面は別領域として扱う。
+近接頂点の対応が一意にならない場合は、単位・座標をそろえた保存側の `savedPositions`
+も渡す。両側の退化面を先に除き、Unityの描画面が参照する頂点だけから最長軸寸法を求める。
+残った三角形の3点がその寸法の `1e-5` 以内で合うか調べる。
+頂点候補が接する面の最も少ない角から実在する面をたどり、残りの2頂点を照合する。
+同じ位置に複数の面が重なる場合も各面を一度だけ使って対応付けられれば一致とする。
+両側に描画面が残って対応を確定できない場合は未検証として未対応数を報告する。
+この方法で骨ウェイトや頂点IDの同一性は判定しない。
+UV、法線、変形後の差を調べる際は、これらの属性を別途比較する。
+
+Unity組み込みSphere（fileID 10207）の元の半径は0.5 m。センチメートル単位のFBXの下では
+Rendererに親の単位の補正を適用し、子の取付位置とスケールにその補正が伝わるのを防ぐ。
+比較結果の `renderers[].sphere` に、参照先のSphereMeshの半径、親のTRSをすべて適用した
+中心と実寸を記録する。腰・頭・左右上腕の対応でメートル単位の座標系を揃える。
+骨の対応が揃わない場合は、明示的に対応付けたアバタールートの位置と回転を基準にできる。
+中心位置の許容差は1 mm。半径はX・Y・Z・XY・XZ・YZの6方向に投影した広がりを比較し、
+絶対差1 µmまたは相対差0.01%までを許容する。基準が確定しない場合、回転に依存しない
+実寸の差があれば不一致を報告し、それ以外は未検証とする。
+
+保存した表情はMeshXのチャンネル名・順序とRendererの初期ウェイトを検査する。
+通常はUnityのPrefab値を100で割り、絶対差 `1e-5` を超えたら報告する。
+neutralで初期値を上書きする入力には、元クリップ・VRMプリセットから取得した証跡を
+`compare-converted-structure.py --initial-pose pose.json` に渡せる。
+JSONには `unitySha256` と `initialPoseWeights`（Renderer ID → チャンネル名 → 0–1単位の値）を記録する。
+単体runnerにも同じオプションを指定でき、全件runnerでは `--initial-pose ケースID FILE` を使う。
+口パクは同じRenderer・同じシェイプを母音とSilenceが共有した場合だけ、無音時の接続を除く。
+独立したSilenceの欠落や、無音で共有母音を駆動する接続は差として検出する。
+直接指定の口形では空欄と `-none-` は未設定を表す。指定したシェイプの一部がUnityで見つからない場合も、
+取得できた接続の欠落を不一致として報告し、確認できなかった音素は `unavailablePhonemes` に記録する。
+同名の兄弟Rendererでも、Transformの明示対応からコンポーネントまで一意に特定できれば、
+口形はUnityのRenderer IDと保存側のコンポーネントIDで照合する。対応が曖昧な接続は未検証として記録する。
 
 ### Omanekoでの調査上の注意
 
@@ -269,8 +350,8 @@ Omanekoの余分な骨格には二つの原因があった。ウェイトを持�
 眼球PivotやAligned Handが挿入された部分は名前pathだけの自動照合では未対応になる。
 EyeRotationDriverのRoot、VRIKのhand参照などから補助Slotの用途を確認し、元Transformへの
 対応表を作る。補助Slot自体を元の親へ多対一対応させない。元骨の一意な対応・祖先関係、
-順序付きskin bone接続、Unityにある末端の欠落と重複を確認する。保存Enabledの差は
-実行時driverの値と区別し、補助階層・外観・物理などの未検証項目は報告に残す。
+順序付きskin bone接続、Unityにある末端の欠落と重複を確認する。
+補助階層・外観・物理などの未検証項目は報告に残す。
 
 未使用のラッパーを畳んだ出力では、元Prefabルートの対応先が残る親Slotへ変わり得る。
 古い対応表を流用せず新しいパッケージに対して採取し直す。子のワールド基底、スキンの

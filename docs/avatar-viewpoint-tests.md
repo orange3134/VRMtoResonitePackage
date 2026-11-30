@@ -70,7 +70,9 @@ GUIの表示名や `Head Proxy` という名前だけで探さず、`VRIKAvatar.
 
 Hipsを原点に、Head方向と左右UpperArmから直交座標系を作り、両環境の対応する骨の距離から
 一様スケールを推定する。視点自身を位置合わせに使わないため、視点のずれを吸収しない。
-4本すべての骨で残差を確認し、既定3mmを超える姿勢差や非一様変形は `unverified` とする。
+4本すべての骨で残差を確認し、基準骨の欠落や既定3mmを超える姿勢差があればHead Proxyの判定を保留する。
+Descriptor設定値はUnityとパーサーの間で、Head Targetは保存パッケージ内でHead骨と直接照合する。
+どちらかに明確な差があれば、Head Proxyを判定できなくても総合結果は `different` になる。
 この方法は保存初期姿勢の比較用であり、Animator再生中・着用中の追跡状態の比較には使わない。
 
 | 検査 | 期待値 |
@@ -88,12 +90,10 @@ Proxyはヘッドセット位置、Targetは頭ボーンを駆動するIK接続�
 骨・Descriptor・参照の欠落や曖昧さを一致にせず理由を残す。NagiyaRuriのように設定値とTargetが
 一致してもProxyだけがずれるケースを検出できる。外観・装着後の視点は別途確認する。
 
-Rengyo v1.3は展開済みPrefabの回帰例。Descriptorの設定値は Unity と一致していても、
-これを変換後の座標として使うとHead Proxyが約70.19 mmずれた。保存姿勢から視点を写すと、
-再読込したパッケージでUnity基準との距離は0.001 mm未満になった。
+展開済みPrefabや追加FBXを含むVariantでは、Descriptorを所有する配置の基準姿勢を使う。
+設定値とTargetが一致していても、人体骨で位置合わせした後のProxyにずれが残る場合がある。
 
-Nagma（2022-05-14）の通常版とPhysBone版は、Prefab側にDescriptorと人体骨があり、
-追加FBXも持つ。ResoPon `d0d982e` ではFBX variantとしてのモデル配置が視点補正の分岐にも使われ、
-保存したHead Proxyは人体骨で位置合わせしたUnity視点より109.91 mm後方、8.14 mm上方にあった。
-Descriptorの所属先からPrefabの保存姿勢を使うようにすると、両版とも再読込後の視点誤差は0.006 mm未満になった。
-同じ構成の回帰では、元のPrefabをUnity Editorで開き、通常版・PhysBone版の両方でProxyとTargetを個別に比較する。
+VRMは保存したパッケージを再読込し、左右の目ボーンの中点からHead Proxyまでの変位を測る。
+HipsからHeadへの方向を上とし、左上腕から右上腕への方向と上方向の外積を前方とする。
+前方・上方オフセットの既定値は[VRM変換の実装資料](vrm-conversion.md#変換パイプライン)を参照する。
+Targetは保存後のHeadと照合する。AvatarSample_Cでは0.x版・1.0版の両方をこの手順で確認できる。

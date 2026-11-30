@@ -52,9 +52,27 @@ internal static class SpringBoneSetup
 
         public void Run(VrmModel vrm)
         {
-            int chains = 0;
+            var chains = new List<(DynamicBoneChain Chain, VrmSpringChain Source)>();
             foreach (VrmSpringChain chain in vrm.SpringChains)
             {
+                Predicate<Slot> include = null;
+                if (chain.JointNodes.Count > 0)
+                {
+                    var joints = chain.JointNodes.Select(index => ResolveNode(vrm, index)).ToHashSet();
+                    if (joints.Contains(null))
+                    {
+                        UniLog.Warning($"揺れもののジョイントを解決できないためスキップしました: {chain.Name}");
+                        continue;
+                    }
+                    include = joints.Contains;
+                }
+                else if (chain.ExcludedRootNodes.Count > 0)
+                {
+                    // FrooxEngine still visits children when the filter rejects their parent.
+                    var excluded = chain.ExcludedRootNodes.Select(index => ResolveNode(vrm, index))
+                        .Where(slot => slot != null).SelectMany(slot => slot.GetAllChildren().Prepend(slot)).ToHashSet();
+                    include = slot => !excluded.Contains(slot);
+                }
                 foreach (int rootNode in chain.RootNodes)
                 {
                     Slot boneRoot = ResolveNode(vrm, rootNode);
@@ -64,46 +82,35 @@ internal static class SpringBoneSetup
                         continue;
                     }
                     DynamicBoneChain dynamicChain = boneRoot.AttachComponent<DynamicBoneChain>();
-                    HashSet<Slot> excludedRootNames = chain.ExcludedRootNodes
-                        .Select(index => ResolveNode(vrm, index)).Where(slot => slot != null).ToHashSet();
-                    if (excludedRootNames.Count == 0)
-                    {
-                        dynamicChain.SetupFromChildren(boneRoot);
-                    }
-                    else
-                    {
-                        // PhysBone ignoreTransforms excludes each referenced transform and its whole
-                        // subtree. SetupFromChildren stops descending when its filter rejects a slot.
-                        dynamicChain.SetupFromChildren(boneRoot, false,
-                            slot => !excludedRootNames.Contains(slot));
-                    }
+                    dynamicChain.SetupFromChildren(boneRoot, false, include);
                     if (dynamicChain.Bones.Count == 0)
                     {
                         dynamicChain.Destroy();
                         continue;
                     }
 
-                    // Individual (non-templated) settings derived from the VRM chain itself.
                     dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, chain.HitRadius);
-
-                    foreach (int colliderIndex in chain.ColliderIndices.Distinct())
-                    {
-                        foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
-                        {
-                            dynamicChain.StaticColliders.Add().Target = collider;
-                        }
-                    }
-
-                    // Add the template / binding helper slots only AFTER SetupFromChildren so the
-                    // chain doesn't pick them up as physics bones.
-                    EnsureSettingsRoots();
-                    string templateName = GuessTemplateName(boneRoot);
-                    GenerateTemplateControls(dynamicChain, templateName);
-                    boneRoot.Tag = DynBoneControllerTag;
-                    chains++;
+                    chains.Add((dynamicChain, chain));
                 }
             }
-            UniLog.Log($"揺れものを {chains} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+
+            // A collider can live under another chain. Finish collecting every bone
+            // before creating any collider slots or template controls in those subtrees.
+            foreach (var (dynamicChain, source) in chains)
+            {
+                foreach (int colliderIndex in source.ColliderIndices.Distinct())
+                {
+                    foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
+                    {
+                        dynamicChain.StaticColliders.Add().Target = collider;
+                    }
+                }
+
+                EnsureSettingsRoots();
+                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot));
+                dynamicChain.Slot.Tag = DynBoneControllerTag;
+            }
+            UniLog.Log($"揺れものを {chains.Count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
         }
 
         /// <summary>
@@ -340,12 +347,12 @@ internal static class SpringBoneSetup
                 return result;
             }
             // Resonite's sphere collider has no offset field; the slot position is the offset.
-            float3 offset = ConvertVector(collider.Offset, vrm);
+            float3 offset = vrm.ToImportedBoneOffset(collider.Offset);
             result.Add(CreateSphere(slot, offset, collider.Radius));
             if (collider.Tail.HasValue)
             {
                 // VRM1 capsule: approximate with extra spheres along the capsule axis.
-                float3 tail = ConvertVector(collider.Tail.Value, vrm);
+                float3 tail = vrm.ToImportedBoneOffset(collider.Tail.Value);
                 float3 axis = tail - offset;
                 int segments = MathX.Clamp((int)MathX.Ceil(axis.Magnitude / MathX.Max(collider.Radius, 0.01f)), 1, 4);
                 for (int i = 1; i <= segments; i++)
@@ -365,54 +372,7 @@ internal static class SpringBoneSetup
             return sphere;
         }
 
-        private Slot ResolveNode(VrmModel vrm, int nodeIndex)
-        {
-            if (vrm.NodeTargets.ContainsKey(nodeIndex))
-                return _resolvedNodes?.GetValueOrDefault(nodeIndex) is { IsDestroyed: false } resolved ? resolved : null;
-            string name = vrm.GetNodeName(nodeIndex);
-            if (name == null)
-            {
-                return null;
-            }
-            _slotsByName.TryGetValue(name, out Slot slot);
-            return slot;
-        }
-
-        /// <summary>
-        /// Converts a VRM collider offset (stored in the VRM's native coordinates) into the
-        /// engine slot-local space, matching how the model itself ends up oriented.
-        ///
-        /// Resonite's ModelImporter mirrors the whole scene by scale(-1,1,1) (RH->LH), so the
-        /// engine's slot-local value is always the glTF-node-local value with X flipped.
-        /// - VRM1: VRMC_springBone offsets are glTF-node-local already, so apply only that X
-        ///   flip: (-x, y, z).
-        /// - VRM1 X-mirrored (proper-handed Blender export): our pre-import X mirror composed with
-        ///   the importer's X mirror collapses to identity, so each engine bone-local frame equals
-        ///   the raw glTF-node-local frame and the offset passes through unchanged: (x, y, z).
-        /// - VRM0 with the orientation baked to +Z: the bake (Y180) composed with the importer's
-        ///   X mirror and UniVRM's ReverseZ export collapses to identity, so the engine sees raw
-        ///   Unity coordinates. VRM0 offsets are Unity values, so pass them through: (x, y, z).
-        /// - VRM0 without the bake (fallback): only FlipX∘ReverseZ applies, mapping the Unity
-        ///   offset to (-x, y, -z).
-        /// </summary>
-        private static float3 ConvertVector(System.Numerics.Vector3 v, VrmModel vrm)
-        {
-            // VRChat FBX: Resonite's Assimp import mirrors the scene by scale(-1,1,1) just like
-            // glTF, and Unity FBX bone-local offsets are already +Z-forward, so the engine
-            // slot-local value is the Unity value with X flipped (same as VRM1). Validated on hardware.
-            if (vrm.Source == ModelSource.VrchatFbx)
-            {
-                return new float3(-v.X, v.Y, v.Z);
-            }
-            if (vrm.SpecVersionMajor != 0)
-            {
-                return vrm.OrientationMirroredX
-                    ? new float3(v.X, v.Y, v.Z)
-                    : new float3(-v.X, v.Y, v.Z);
-            }
-            return vrm.OrientationBaked
-                ? new float3(v.X, v.Y, v.Z)
-                : new float3(-v.X, v.Y, -v.Z);
-        }
+        private Slot ResolveNode(VrmModel vrm, int nodeIndex) =>
+            AvatarSetup.ResolveModelNode(vrm, nodeIndex, _slotsByName, _resolvedNodes);
     }
 }

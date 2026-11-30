@@ -37,6 +37,21 @@ public sealed class VrmModel
     /// </summary>
     public bool OrientationMirroredX { get; set; }
 
+    /// <summary>Maps a source bone-local offset into the local axes of the imported bone.</summary>
+    internal System.Numerics.Vector3 ToImportedBoneOffset(System.Numerics.Vector3 offset)
+    {
+        // ModelImporter flips glTF X. VRM0 stores Unity offsets (ReverseZ on export);
+        // the optional Y180 bake cancels both flips. VRM1 stores glTF offsets and its
+        // optional pre-import X mirror cancels the importer's X flip.
+        return Source switch
+        {
+            ModelSource.Vrm0 when !OrientationBaked => new(-offset.X, offset.Y, -offset.Z),
+            ModelSource.Vrm0 => offset,
+            ModelSource.Vrm1 when OrientationMirroredX => offset,
+            _ => new(-offset.X, offset.Y, offset.Z),
+        };
+    }
+
     public string Title { get; set; }
     public string Author { get; set; }
 
@@ -45,6 +60,7 @@ public sealed class VrmModel
 
     /// <summary>glTF node index -> node name.</summary>
     public List<string> NodeNames { get; } = new();
+    internal Dictionary<int, string> SkinImportAliases { get; } = new();
     public Dictionary<int, Vrchat.VrchatBoneTarget> NodeTargets { get; } = new();
     public string MeshBindingRootPath { get; set; }
     public int ExpressionFaceMeshIndex { get; set; } = -1;
@@ -71,12 +87,18 @@ public sealed class VrmModel
     /// <summary>VRM humanoid bone name (normalized VRM1 style, camelCase) -> node index.</summary>
     public Dictionary<string, int> HumanBones { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Offset of the first-person viewpoint from the head bone, in model space (meters).</summary>
+    /// <summary>VRM 0.x first-person bone. A missing or negative index selects the humanoid head.</summary>
+    public int FirstPersonBoneIndex { get; set; } = -1;
+
+    /// <summary>VRM0 first-person bone-local offset, or VRM1 look-at offset from the head.</summary>
     public System.Numerics.Vector3? FirstPersonOffset { get; set; }
 
     public List<VrmFirstPersonMeshAnnotation> FirstPersonMeshAnnotations { get; } = new();
 
     public List<VrmExpression> Expressions { get; } = new();
+
+    internal VrmExpression FindPreset(string preset) => Expressions.FirstOrDefault(
+        expression => !expression.IsCustom && string.Equals(expression.Preset, preset, StringComparison.OrdinalIgnoreCase));
 
     public List<VrmSpringChain> SpringChains { get; } = new();
 
@@ -131,15 +153,30 @@ public sealed class VrmExpression
     public List<VrmExpressionBind> Binds { get; } = new();
 }
 
+public abstract record MorphTarget
+{
+    private MorphTarget() { }
+    public sealed record Named(string Name) : MorphTarget;
+    public sealed record Indexed(int Index) : MorphTarget;
+}
+
 public sealed class VrmExpressionBind
 {
+    /// <summary>glTF renderer node for a VRM 1.0 bind. Mesh-wide binds have no node.</summary>
+    public int NodeIndex { get; set; } = -1;
     /// <summary>Exact renderer name for an explicit VRChat connection lacking a resolved transform identity.</summary>
     public string RequiredRendererName { get; set; }
     /// <summary>glTF mesh index the morph target lives on (resolved for both VRM versions).</summary>
     public int MeshIndex { get; set; }
 
-    /// <summary>Morph target index within the mesh.</summary>
-    public int MorphIndex { get; set; }
+    public MorphTarget Target { get; set; } = new MorphTarget.Indexed(0);
+
+    /// <summary>Authored mesh channel, or -1 for a name-only binding.</summary>
+    public int MorphIndex
+    {
+        get => Target is MorphTarget.Indexed channel ? channel.Index : -1;
+        set => Target = new MorphTarget.Indexed(value);
+    }
 
     /// <summary>Normalized weight 0..1.</summary>
     public float Weight { get; set; }

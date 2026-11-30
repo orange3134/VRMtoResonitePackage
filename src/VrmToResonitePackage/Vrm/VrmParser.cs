@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Vec3 = System.Numerics.Vector3;
 using Vec4 = System.Numerics.Vector4;
 
@@ -39,27 +40,9 @@ public static class VrmParser
         throw new InvalidDataException("VRM拡張が見つかりません。VRM 0.x / 1.0 のファイルか確認してください。");
     }
 
-    private static byte[] ReadGlbJsonChunk(Stream stream)
+    internal static byte[] ReadGlbJsonChunk(Stream stream)
     {
-        using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen: true);
-        uint magic = reader.ReadUInt32();
-        if (magic != 0x46546C67) // "glTF"
-        {
-            throw new InvalidDataException("GLBファイルではありません（マジックナンバー不一致）。");
-        }
-        reader.ReadUInt32(); // container version
-        reader.ReadUInt32(); // total length
-        while (stream.Position < stream.Length)
-        {
-            uint chunkLength = reader.ReadUInt32();
-            uint chunkType = reader.ReadUInt32();
-            if (chunkType == 0x4E4F534A) // "JSON"
-            {
-                return reader.ReadBytes(checked((int)chunkLength));
-            }
-            stream.Seek(chunkLength, SeekOrigin.Current);
-        }
-        throw new InvalidDataException("GLBのJSONチャンクが見つかりません。");
+        return new GlbContainer(stream).ReadJson(stream);
     }
 
     private static void ParseGltfCommon(JsonElement root, VrmModel model)
@@ -86,11 +69,30 @@ public static class VrmParser
             }
         }
 
+        if (root.TryGetProperty("skins", out JsonElement skins))
+        {
+            var joints = skins.EnumerateArray().Where(s => s.TryGetProperty("joints", out _))
+                .SelectMany(s => s.GetProperty("joints").EnumerateArray()).Select(j => j.GetInt32()).ToHashSet();
+            var names = model.NodeNames.ToHashSet(StringComparer.Ordinal);
+            // ModelImporter binds skin joints by name. Keep the first joint's name and
+            // disambiguate its namesakes for import, including unweighted decorations.
+            foreach (var group in Enumerable.Range(0, model.NodeNames.Count).GroupBy(i => model.NodeNames[i]))
+            {
+                if (!group.Any(joints.Contains)) continue;
+                foreach (int node in group.OrderByDescending(joints.Contains).Skip(1))
+                {
+                    string alias = $"{group.Key}_node_{node}";
+                    while (!names.Add(alias)) alias += "_";
+                    model.SkinImportAliases.Add(node, alias);
+                }
+            }
+        }
+
         if (root.TryGetProperty("meshes", out JsonElement meshes))
         {
             foreach (JsonElement mesh in meshes.EnumerateArray())
             {
-                model.MeshTargetNames.Add(ExtractTargetNames(mesh));
+                model.MeshTargetNames.Add(GetMeshTargetNames(JsonObject.Create(mesh)));
             }
         }
 
@@ -242,26 +244,35 @@ public static class VrmParser
         }
     }
 
-    private static List<string> ExtractTargetNames(JsonElement mesh)
+    internal static List<string> GetMeshTargetNames(JsonObject mesh)
     {
-        // UniVRM convention: mesh.extras.targetNames, or per-primitive extras.targetNames.
-        if (mesh.TryGetProperty("extras", out JsonElement extras) &&
-            extras.TryGetProperty("targetNames", out JsonElement names))
+        static JsonArray Names(JsonNode node) => (node?["extras"] as JsonObject)?["targetNames"] as JsonArray;
+        var primitives = mesh["primitives"] as JsonArray;
+        var meshNames = Names(mesh);
+        // The importer merges primitives. GLB preprocessing trims their targets to the common count.
+        int count = primitives is { Count: > 0 }
+            ? primitives.Min(p => (p?["targets"] as JsonArray)?.Count ?? 0)
+            : meshNames?.Count ?? 0;
+        var authored = new string[count];
+        void FillMissing(JsonArray table)
         {
-            return names.EnumerateArray().Select(e => e.GetString() ?? "").ToList();
+            if (table == null) return;
+            for (int i = 0; i < Math.Min(table.Count, count); i++)
+                if (string.IsNullOrEmpty(authored[i])) authored[i] = table[i]?.GetValue<string>();
         }
-        if (mesh.TryGetProperty("primitives", out JsonElement primitives))
+        FillMissing(meshNames);
+        if (primitives != null)
+            foreach (var primitive in primitives) FillMissing(Names(primitive));
+        var names = new List<string>(count);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < count; i++)
         {
-            foreach (JsonElement primitive in primitives.EnumerateArray())
-            {
-                if (primitive.TryGetProperty("extras", out JsonElement pExtras) &&
-                    pExtras.TryGetProperty("targetNames", out JsonElement pNames))
-                {
-                    return pNames.EnumerateArray().Select(e => e.GetString() ?? "").ToList();
-                }
-            }
+            string name = authored[i];
+            if (string.IsNullOrEmpty(name)) name = $"morph_{i}";
+            while (!used.Add(name)) name += "_";
+            names.Add(name);
         }
-        return new List<string>();
+        return names;
     }
 
     // ---------------------------------------------------------------- VRM 0.x
@@ -304,6 +315,8 @@ public static class VrmParser
 
         if (vrm.TryGetProperty("firstPerson", out JsonElement firstPerson))
         {
+            if (firstPerson.TryGetProperty("firstPersonBone", out var bone) && bone.TryGetInt32(out int index))
+                model.FirstPersonBoneIndex = index;
             if (firstPerson.TryGetProperty("firstPersonBoneOffset", out JsonElement fpOffset))
             {
                 model.FirstPersonOffset = ReadVec3Object(fpOffset);
@@ -745,6 +758,7 @@ public static class VrmParser
                 }
                 result.Binds.Add(new VrmExpressionBind
                 {
+                    NodeIndex = nodeIndex,
                     MeshIndex = meshIndex,
                     MorphIndex = indexEl.GetInt32(),
                     Weight = bind.TryGetProperty("weight", out JsonElement w) ? w.GetSingle() : 1f,
@@ -863,59 +877,20 @@ public static class VrmParser
     public static (byte[] data, string extension) ExtractImage(string vrmPath, int imageIndex)
     {
         using FileStream stream = File.OpenRead(vrmPath);
-        using var reader = new BinaryReader(stream);
-        if (reader.ReadUInt32() != 0x46546C67)
-        {
-            throw new InvalidDataException("GLBファイルではありません。");
-        }
-        reader.ReadUInt32(); // container version
-        reader.ReadUInt32(); // total length
-
-        byte[] jsonBytes = null;
-        long binOffset = -1;
-        long binLength = 0;
-        while (stream.Position + 8 <= stream.Length)
-        {
-            uint chunkLength = reader.ReadUInt32();
-            uint chunkType = reader.ReadUInt32();
-            if (chunkType == 0x4E4F534A) // "JSON"
-            {
-                jsonBytes = reader.ReadBytes(checked((int)chunkLength));
-            }
-            else if (chunkType == 0x004E4942) // "BIN\0"
-            {
-                binOffset = stream.Position;
-                binLength = chunkLength;
-                stream.Seek(chunkLength, SeekOrigin.Current);
-            }
-            else
-            {
-                stream.Seek(chunkLength, SeekOrigin.Current);
-            }
-        }
-        if (jsonBytes == null || binOffset < 0)
-        {
-            throw new InvalidDataException("GLBチャンクの解析に失敗しました。");
-        }
-
-        using JsonDocument doc = JsonDocument.Parse(jsonBytes);
-        JsonElement root = doc.RootElement;
-        JsonElement image = root.GetProperty("images")[imageIndex];
-        string mimeType = image.TryGetProperty("mimeType", out JsonElement mime) ? mime.GetString() : null;
-        if (!image.TryGetProperty("bufferView", out JsonElement bufferViewIndex))
+        var container = new GlbContainer(stream);
+        JsonNode root = JsonNode.Parse(container.ReadJson(stream));
+        JsonNode image = root["images"][imageIndex];
+        string mimeType = image["mimeType"]?.GetValue<string>();
+        if (image["bufferView"] is not JsonValue bufferViewIndex)
         {
             throw new InvalidDataException($"画像 {imageIndex} はバイナリチャンクに格納されていません。");
         }
-        JsonElement bufferView = root.GetProperty("bufferViews")[bufferViewIndex.GetInt32()];
-        long byteOffset = bufferView.TryGetProperty("byteOffset", out JsonElement off) ? off.GetInt64() : 0;
-        int byteLength = bufferView.GetProperty("byteLength").GetInt32();
-        if (byteOffset + byteLength > binLength)
-        {
-            throw new InvalidDataException($"画像 {imageIndex} のbufferViewがバイナリチャンク外を指しています。");
-        }
-
-        stream.Seek(binOffset + byteOffset, SeekOrigin.Begin);
-        byte[] data = reader.ReadBytes(byteLength);
+        if (container.GetEmbeddedBuffer(root) is not { } buffer)
+            throw new InvalidDataException($"画像 {imageIndex} は埋め込みバッファに格納されていません。");
+        var (offset, length) = buffer.LocateView(root["bufferViews"][bufferViewIndex.GetValue<int>()]);
+        stream.Position = offset;
+        byte[] data = new byte[length];
+        stream.ReadExactly(data);
         string extension = mimeType switch
         {
             "image/png" => ".png",

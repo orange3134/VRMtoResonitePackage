@@ -7,13 +7,28 @@ internal static class FbxMorphSeamChecks
 {
     public static void Run()
     {
+        using (var compressed = new MemoryStream())
+        {
+            using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true))
+                zlib.Write(ReadOnlySpan<byte>.Empty);
+            byte[] empty = compressed.ToArray();
+            Require(FbxNumericArray.Decode<float>(empty, 0, 1).Length == 0, "Empty compressed FBX array");
+            try
+            {
+                FbxNumericArray.Decode<float>(empty.AsSpan(0, empty.Length - 1), 0, 1);
+                throw new Exception("Truncated FBX array was accepted");
+            }
+            catch (InvalidDataException) { }
+        }
         string directory = Path.GetFullPath(Path.Combine(".tmp_verify", "morph-seams", Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(directory);
+        SkinBoneIndexChecks.CheckWeightImport(directory);
         string model = Path.Combine(directory, "import-settings.fbx");
         Write(model, 7400, false, true, false);
         var asset = new UnityAsset { DiskPath = model, LogicalPath = "Assets/import-settings.fbx", MetaPath = model + ".meta" };
         CheckEmbeddedShapes(directory, model);
         CheckChannelNames(directory);
+        CheckMixedIds(directory);
         foreach (bool enabled in new[] { true, false })
         {
             File.WriteAllText(asset.MetaPath, $"ModelImporter:\n  meshes:\n    importBlendShapes: {(enabled ? 1 : 0)}\n");
@@ -25,8 +40,22 @@ internal static class FbxMorphSeamChecks
         }
         foreach (int version in new[] { 7400, 7500 })
         {
+            CheckPolygonCorners(directory, version);
+            CheckPolygonCorners(directory, version, singlePrecision: true);
+            string floatMesh = Path.Combine(directory, $"float-seam-{version}.fbx");
+            Write(floatMesh, version, false, true, false, singlePrecision: true);
+            using var context = new AssimpContext();
+            var original = context.ImportFile(floatMesh, PostProcessSteps.None).Meshes.Single();
+            Require(Errors(original, context.ImportFile(floatMesh, PostProcessSteps.JoinIdenticalVertices).Meshes.Single()) > 0,
+                "Unprotected single-precision FBX reproduces morph damage");
+            var welded = context.ImportFile(UnityFbxMorphSeams.Prepare(floatMesh), PostProcessSteps.JoinIdenticalVertices).Meshes.Single();
+            Require(Errors(original, welded) == 0, "Single-precision FBX morph deltas survive vertex welding");
+            Require(UnityFbxBlendShapeDefaults.Read(floatMesh).Single().Weight == 25,
+                "Single-precision DeformPercent uses the channel's final FullWeights");
             string binary = Path.Combine(directory, $"disable-{version}.fbx");
             Write(binary, version, false, true, false);
+            Require(UnityFbxBlendShapeDefaults.Read(binary).Single().Weight == 25,
+                $"FBX {version} uses the final FullWeights element for the initial weight");
             CheckDisabled(binary);
         }
         string ascii = Path.Combine(directory, "disable-ascii.fbx");
@@ -90,6 +119,22 @@ internal static class FbxMorphSeamChecks
             Write(noSeam, version, existingColor, seam: false, duplicateTextures);
             Require(UnityFbxMorphSeams.Prepare(noSeam) == noSeam, "matching morph deltas need no protection");
         }
+    }
+
+    private static void CheckMixedIds(string directory)
+    {
+        string mixedIds = Path.Combine(directory, "mixed-ids.fbx");
+        Write(mixedIds, 7400, false, true, false, mixedIds: true);
+        Require(UnityFbxBlendShapeDefaults.Read(mixedIds).Single().Weight == 25,
+            "FBX scene links resolve across mixed integer ID widths");
+        byte[] originalBytes = File.ReadAllBytes(mixedIds);
+        string roundTrip = Path.Combine(directory, "mixed-ids-roundtrip.fbx");
+        new FbxBinaryDocument(originalBytes, FbxBinaryDocument.ReadMode.Metadata).Save(roundTrip);
+        Require(originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(roundTrip)),
+            "Reading metadata preserves the encoded ID widths and mesh arrays on save");
+        string preparedMixedIds = UnityFbxMorphSeams.Prepare(mixedIds);
+        Require(preparedMixedIds != mixedIds && UnityFbxBlendShapeDefaults.Read(preparedMixedIds).Single().Weight == 25,
+            "FBX morph preparation preserves mixed-width scene links");
     }
 
     private static void CheckEmbeddedShapes(string directory, string modern)
@@ -165,8 +210,33 @@ internal static class FbxMorphSeamChecks
 
     private sealed record Node(string Name, object[] Values, params Node[] Children);
     private static Node N(string name, object value) => new(name, new[] { value });
+
+    private static void CheckPolygonCorners(string directory, int version, bool singlePrecision = false)
+    {
+        string source = Path.Combine(directory, $"polygon-{version}-{singlePrecision}.fbx");
+        Write(source, version, false, false, false, polygons: true, singlePrecision: singlePrecision);
+        using var context = new AssimpContext();
+        var input = context.ImportFile(source, PostProcessSteps.None).Meshes.Single();
+        string prepared = UnityFbxMorphSeams.Prepare(source, importBlendShapes: false, matchUnityPolygons: true);
+        var output = context.ImportFile(prepared, PostProcessSteps.None).Meshes.Single();
+        Require(input.Faces.Select(f => f.IndexCount).SequenceEqual(new[] { 4, 5, 5, 5 }) &&
+            output.Faces.Select(f => f.IndexCount).SequenceEqual(new[] { 4, 3, 3, 3, 3, 3 }),
+            "FBX quad, concave pentagon, coalesced edge and intersecting contour");
+        var quad = input.Faces[0].Indices.Select(i => input.Vertices[i]).ToArray();
+        Require(output.Faces[0].Indices.Select(i => output.Vertices[i]).SequenceEqual(quad.Skip(1).Append(quad[0])),
+            "Quad rotates one corner without reversing its winding");
+        foreach (var face in output.Faces)
+        foreach (int corner in face.Indices)
+        {
+            Require(Enumerable.Range(0, input.VertexCount).Any(before => input.Vertices[before] == output.Vertices[corner] &&
+                input.Normals[before] == output.Normals[corner] &&
+                input.TextureCoordinateChannels[0][before] == output.TextureCoordinateChannels[0][corner]),
+                "Direct normals and indexed UVs remain attached to their original corners");
+        }
+    }
+
     private static void Write(string path, int version, bool color, bool seam, bool duplicateTextures, bool embedded = false,
-        bool collidingNames = false)
+        bool collidingNames = false, bool polygons = false, bool singlePrecision = false, bool mixedIds = false)
     {
         // Two overlapping triangles have identical base attributes. Only control point 0
         // moves; point 3 must stay still, despite occupying the same base position.
@@ -193,7 +263,7 @@ internal static class FbxMorphSeamChecks
             new("Model", new object[] { 20L, "Body\0\u0001Model", "Mesh" }, N("Version", 232)),
             new("Deformer", new object[] { 30L, "Face\0\u0001Deformer", "BlendShape" }, N("Version", 100)),
             new("Deformer", new object[] { 40L, "Sweat\0\u0001Deformer", "BlendShapeChannel" },
-                N("Version", 100), N("DeformPercent", 0d), N("FullWeights", new double[] { 100 })),
+                N("Version", 100), N("DeformPercent", 50d), N("FullWeights", new double[] { 80, 200 })),
             new("Geometry", new object[] { 50L, "Sweat\0\u0001Geometry", "Shape" }, N("Version", 100),
                 N("Indexes", seam ? new[] { 0 } : new[] { 0, 3 }),
                 N("Vertices", seam ? new double[] { 0, 0, .2 } : new double[] { 0, 0, .2, 0, 0, .2 }),
@@ -227,6 +297,24 @@ internal static class FbxMorphSeamChecks
             objects = new Node("Objects", [], objects.Children[0] with { Children = geometry.ToArray() }, objects.Children[1]);
             connections = connections with { Children = connections.Children.Take(2).ToArray() };
         }
+        if (polygons)
+        {
+            geometry = [
+                N("Vertices", new double[] { 0,0,0, 1,0,0, 1,1,.2, 0,1,0, 2,0,0, 4,0,0, 4,2,0, 3,1,0, 2,2,0,
+                    5,0,0, 6,0,0, 6,1,.1, 6,1,.1, 5,1,0, 7,0,0, 9,2,0, 7,2,0, 9,0,0, 8,-1,0 }),
+                N("PolygonVertexIndex", new[] { 0,1,2,~3, 4,5,6,7,~8, 9,10,11,12,~13, 14,15,16,17,~18 }),
+                N("Edges", Enumerable.Range(0, 19).ToArray()),
+                new("LayerElementNormal", [0], N("MappingInformationType", "ByPolygonVertex"), N("ReferenceInformationType", "Direct"),
+                    N("Normals", Enumerable.Range(0, 19).SelectMany(i => new double[] { i * .01, 0, 1 }).ToArray())),
+                new("LayerElementUV", [0], N("MappingInformationType", "ByPolygonVertex"), N("ReferenceInformationType", "IndexToDirect"),
+                    N("UV", Enumerable.Range(0, 19).SelectMany(i => new double[] { i * .1, .4 }).ToArray()),
+                    N("UVIndex", Enumerable.Range(0, 19).Reverse().ToArray())),
+                new("Layer", [0], N("Version", 100),
+                    new Node("LayerElement", [], N("Type", "LayerElementNormal"), N("TypedIndex", 0)),
+                    new Node("LayerElement", [], N("Type", "LayerElementUV"), N("TypedIndex", 0)))];
+            objects = new Node("Objects", [], objects.Children[0] with { Children = geometry.ToArray() }, objects.Children[1]);
+            connections = connections with { Children = connections.Children.Take(2).ToArray() };
+        }
         using var stream = File.Create(path);
         using var writer = new BinaryWriter(stream);
         bool wide = version >= 7500;
@@ -246,14 +334,22 @@ internal static class FbxMorphSeamChecks
                 switch (value)
                 {
                     case int i: writer.Write((byte)'I'); writer.Write(i); break;
+                    case long l when mixedIds && (node.Name == "C" || l == 50):
+                        writer.Write((byte)'I'); writer.Write(checked((int)l)); break;
                     case long l: writer.Write((byte)'L'); writer.Write(l); break;
+                    case double d when singlePrecision: writer.Write((byte)'F'); writer.Write((float)d); break;
                     case double d: writer.Write((byte)'D'); writer.Write(d); break;
                     case string s: var text = Encoding.UTF8.GetBytes(s); writer.Write((byte)'S'); writer.Write(text.Length); writer.Write(text); break;
                     case Array a:
                         using (var raw = new MemoryStream())
                         {
                             using (var data = new BinaryWriter(raw, Encoding.UTF8, true))
-                                foreach (object item in a) { if (item is int n) data.Write(n); else data.Write((double)item); }
+                                foreach (object item in a)
+                                {
+                                    if (item is int n) data.Write(n);
+                                    else if (singlePrecision) data.Write((float)(double)item);
+                                    else data.Write((double)item);
+                                }
                             byte[] bytes = raw.ToArray();
                             if (wide)
                             {
@@ -261,7 +357,7 @@ internal static class FbxMorphSeamChecks
                                 using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true)) zlib.Write(bytes);
                                 bytes = compressed.ToArray();
                             }
-                            writer.Write((byte)(a is int[] ? 'i' : 'd')); writer.Write(a.Length); writer.Write(wide ? 1 : 0);
+                            writer.Write((byte)(a is int[] ? 'i' : singlePrecision ? 'f' : 'd')); writer.Write(a.Length); writer.Write(wide ? 1 : 0);
                             writer.Write(bytes.Length); writer.Write(bytes);
                         }
                         break;

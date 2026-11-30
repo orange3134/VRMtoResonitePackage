@@ -30,9 +30,10 @@ static void Dump(string input, string output, bool structure)
     // This is a developer tool: decode saved data without starting FrooxEngine or
     // loading user components. Never overwrite an avatar, reference or earlier run.
     if (File.Exists(output)) throw new IOException("Snapshot output already exists.");
-    string hash;
-    using (var file = File.OpenRead(input)) hash = Convert.ToHexStringLower(SHA256.HashData(file));
-    using var package = RecordPackage.Decode(input);
+    using var file = File.OpenRead(input);
+    string hash = Convert.ToHexStringLower(SHA256.HashData(file));
+    file.Position = 0;
+    using var package = RecordPackage.Decode(file);
     var record = package.MainRecord ?? throw new InvalidDataException("Missing main record.");
     using var asset = package.ReadAsset(RecordPackage.GetAssetSignature(new Uri(record.AssetURI)));
     using var memory = new MemoryStream(); asset.CopyTo(memory); memory.Position = 0;

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -77,7 +78,10 @@ public static class ResoPonResolvedReference
         public string prefabGuid;
         public Sections sections = new Sections();
         public List<SkinSize> skinSizes = new List<SkinSize>();
+        public List<SkinBindings> skinBindings = new List<SkinBindings>();
         public List<LipSyncRecord> lipSync = new List<LipSyncRecord>();
+        public List<string> editorOnlyTransforms = new List<string>();
+        public List<string> emptyMeshRenderers = new List<string>();
     }
     [Serializable] private sealed class Sections
     {
@@ -103,7 +107,7 @@ public static class ResoPonResolvedReference
     [Serializable] private sealed class RendererRecord : Identity
     {
         public string transform, rootBone;
-        public bool enabled, activeSelf, activeInHierarchy;
+        public bool activeSelf, activeInHierarchy;
         public AssetRef mesh;
         public List<AssetRef> materials = new List<AssetRef>();
         public List<string> bones = new List<string>();
@@ -114,6 +118,49 @@ public static class ResoPonResolvedReference
         public string rendererId, reason;
         public Vector3 sizeMeters;
         public int weightedVertices;
+    }
+
+    [Serializable] internal sealed class SkinBindings
+    {
+        public string rendererId, reason;
+        public string[] names;
+        public int[] used;
+    }
+
+    internal static SkinBindings ReadSkinBindings(Mesh mesh, string rendererId)
+    {
+        var result = new SkinBindings { rendererId = rendererId };
+        try
+        {
+            if (mesh == null) throw new InvalidOperationException("missing mesh");
+            int count = mesh.bindposes.Length;
+            result.names = new string[count];
+            // Prefabs can reassign bones. Identify palette entries from the source model
+            // that owns this exact Mesh subasset, independently of the instance's targets.
+            string path = AssetDatabase.GetAssetPath(mesh);
+            if (AssetImporter.GetAtPath(path) is ModelImporter)
+            {
+                var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                var palettes = model.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                    .Where(s => s.sharedMesh == mesh)
+                    .Select(s => s.bones.Select(b => b == null ? "" : b.name).ToArray()).ToArray();
+                if (palettes.Length > 0 && palettes[0].Length == count && palettes.All(p => p.SequenceEqual(palettes[0])))
+                    result.names = palettes[0];
+            }
+            var used = new SortedSet<int>();
+            foreach (var binding in mesh.GetAllBoneWeights())
+            {
+                if (float.IsNaN(binding.weight) || float.IsInfinity(binding.weight) || binding.weight < 0)
+                    throw new InvalidOperationException("invalid bone weight");
+                if (binding.weight == 0) continue;
+                if (binding.boneIndex < 0 || binding.boneIndex >= count)
+                    throw new InvalidOperationException("weight outside mesh palette");
+                used.Add(binding.boneIndex);
+            }
+            result.used = used.ToArray();
+        }
+        catch (Exception e) { result.reason = e.Message; }
+        return result;
     }
 
     // Both projections measure the base mesh in its authored skeletal pose, before morphs.
@@ -186,7 +233,7 @@ public static class ResoPonResolvedReference
         {
             for (int i = 0; i < Math.Min(15, record.declaredShapes.Count); i++)
             {
-                if (string.IsNullOrEmpty(record.declaredShapes[i])) continue;
+                if (string.IsNullOrEmpty(record.declaredShapes[i]) || record.declaredShapes[i] == "-none-") continue;
                 if (skin != null && skin.sharedMesh != null && skin.sharedMesh.GetBlendShapeIndex(record.declaredShapes[i]) >= 0)
                     record.bindings.Add(new LipShape { phoneme = i, renderer = ids[skin], shape = record.declaredShapes[i] });
                 else record.reason = "Configured viseme renderer, mesh or shape unavailable";
@@ -338,6 +385,7 @@ public static class ResoPonResolvedReference
             };
             Identify(record, transform, root, ids);
             snapshot.sections.transforms.Add(record);
+            if (transform.CompareTag("EditorOnly")) snapshot.editorOnlyTransforms.Add(record.id);
             foreach (Component component in transform.GetComponents<Component>())
             {
                 if (component == null) throw new InvalidOperationException("Missing script at " + record.path);
@@ -350,14 +398,18 @@ public static class ResoPonResolvedReference
                     var r = new RendererRecord
                     {
                         transform = ids[transform], rootBone = skin == null ? "" : Ref(skin.rootBone, ids),
-                        enabled = renderer.enabled, activeSelf = record.activeSelf, activeInHierarchy = record.activeInHierarchy,
+                        activeSelf = record.activeSelf, activeInHierarchy = record.activeInHierarchy,
                         mesh = Asset(mesh),
                     };
                     Identify(r, component, root, ids);
+                    if (mesh != null && (mesh.vertexCount == 0 ||
+                        Enumerable.Range(0, mesh.subMeshCount).All(i => mesh.GetIndexCount(i) == 0)))
+                        snapshot.emptyMeshRenderers.Add(r.id);
                     foreach (var material in renderer.sharedMaterials) r.materials.Add(Asset(material));
                     if (skin != null)
                     {
                         snapshot.skinSizes.Add(MeasureSkin(skin, r.id));
+                        snapshot.skinBindings.Add(ReadSkinBindings(mesh, r.id));
                         foreach (var bone in skin.bones) r.bones.Add(Ref(bone, ids));
                         if (mesh != null)
                             for (int i = 0; i < mesh.blendShapeCount; ++i)

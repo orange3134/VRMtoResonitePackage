@@ -17,6 +17,7 @@ internal static class Converter
     public static async Task<int> Run(CliOptions options, string resonitePath)
     {
         ConversionRunResult result = await RunDetailed(options, resonitePath).ConfigureAwait(false);
+        ConversionProcess.SaveWorkerResult(options.BatchCheckpoint, result);
         return result.ExitCode;
     }
 
@@ -25,7 +26,7 @@ internal static class Converter
         string appData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ResoPon");
-        string logPath = Path.Combine(AppContext.BaseDirectory, "Logs", $"convert_{DateTime.Now:yyyyMMdd_HHmmss}.log");
+        string logPath = ConversionRunResult.NewLogPath(Path.Combine(AppContext.BaseDirectory, "Logs"), "convert");
         Directory.CreateDirectory(Path.GetDirectoryName(logPath));
         using var logWriter = new StreamWriter(logPath) { AutoFlush = true };
         TextWriter synchronizedLog = TextWriter.Synchronized(logWriter);
@@ -38,6 +39,7 @@ internal static class Converter
         Action unhookLogging = HookLogging(synchronizedLog);
         try
         {
+        originalOut.WriteLine(ConversionRunResult.LogPrefix + logPath);
 
         using var runProfile = ConversionProfile.Start("run");
 
@@ -52,7 +54,7 @@ internal static class Converter
         var runner = new StandaloneFrooxEngineRunner();
         // Per-run data directory: the engine's LocalDB is single-process, and parallel
         // converter instances (GUI children, CLI) sharing one directory corrupt it.
-        string dataDirectory = LocalDbMaintenance.CreateRunDataDirectory();
+        using var runLock = LocalDbMaintenance.CurrentUser.CreateRunDataDirectory(out string dataDirectory);
         var launchOptions = new LaunchOptions
         {
             DataDirectory = dataDirectory,
@@ -88,10 +90,12 @@ internal static class Converter
 
         int failures = 0;
         var outputs = new List<string>();
+        var packages = new PackageOutput(Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable));
         try
         {
-            foreach (string inputFile in options.InputFiles)
+            for (int i = 0; i < options.InputFiles.Count; i++)
             {
+                string inputFile = options.InputFiles[i];
                 Console.WriteLine();
                 Console.WriteLine($"=== 変換中: {Path.GetFileName(inputFile)} ===");
                 try
@@ -99,10 +103,10 @@ internal static class Converter
                     bool isUnityPackage = string.Equals(Path.GetExtension(inputFile), ".prefab", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(Path.GetExtension(inputFile), ".unitypackage", StringComparison.OrdinalIgnoreCase);
                     string output = isUnityPackage
-                        ? await ConvertVrchat(world, inputFile, options).ConfigureAwait(false)
-                        : await ConvertOne(world, inputFile, options).ConfigureAwait(false);
+                        ? await ConvertVrchat(world, inputFile, options, packages).ConfigureAwait(false)
+                        : await ConvertOne(world, inputFile, options, packages).ConfigureAwait(false);
                     outputs.Add(output);
-                    Console.WriteLine($"RESOPON_OUTPUT:{output}");
+                    Console.WriteLine(ConversionRunResult.OutputPrefix + output);
                     Console.WriteLine($"=== 完了: {output} ===");
                 }
                 catch (Exception ex)
@@ -110,6 +114,7 @@ internal static class Converter
                     failures++;
                     Console.Error.WriteLine($"=== 失敗: {Path.GetFileName(inputFile)} ===");
                     Console.Error.WriteLine(ex.ToString());
+                    if (ex is UnfinishedImportException) break;
                 }
             }
         }
@@ -122,9 +127,17 @@ internal static class Converter
             // above have completed; Program exits the process after flushing the result/log.
             // Keep the live DB locked and let the next run sweep it after this process exits.
             Console.WriteLine("変換処理を終了します。");
-            LocalDbMaintenance.PreserveRunIdentity(dataDirectory);
+            LocalDbMaintenance.CurrentUser.PreserveRunIdentity(dataDirectory);
         }
-        return new ConversionRunResult(failures == 0 ? 0 : 1, outputs, logPath, failures);
+        int exitCode = outputs.Count + failures < options.InputFiles.Count
+            ? ConversionProcess.RestartAfterTimeout : failures == 0 ? 0 : 1;
+        return new ConversionRunResult(exitCode, outputs, logPath, failures);
+        }
+        catch (Exception error)
+        {
+            // Main reports fatal errors to stderr after the conversion log has closed.
+            synchronizedLog.WriteLine(error);
+            throw;
         }
         finally
         {
@@ -185,7 +198,79 @@ internal static class Converter
         };
     }
 
-    private static async Task<string> ConvertOne(World world, string vrmPath, CliOptions options)
+    private sealed class UnfinishedImportException(string message, Exception cause) : TimeoutException(message, cause);
+
+    private static Task WithAvatarRoot(World world, string name, Func<Slot, Task> convert)
+        => world.Coroutines.StartTask(async () =>
+        {
+            await default(ToWorld);
+            var root = world.AddSlot(name);
+            try
+            {
+                await convert(root);
+            }
+            catch (UnfinishedImportException)
+            {
+                // The engine may still be writing here. Its worker will exit before the next input.
+                root = null;
+                throw;
+            }
+            finally
+            {
+                if (root != null)
+                {
+                    await default(ToWorld);
+                    if (!root.IsDestroyed) root.Destroy();
+                }
+            }
+        });
+
+    private static async Task ImportModel(string path, Slot root, Slot assets, double timeoutSeconds, bool unityFbx)
+    {
+        var settings = ModelImportSettings.XiexeToon(generateColliders: false, importBones: true, importAnimations: false);
+        settings.SetupIK = false; // The converter sets up the authored humanoid rig after import.
+        settings.ForceTpose = false;
+        settings.CalculateTextureAlpha = true;
+        settings.ImportVertexColors = false;
+        settings.GenerateSkeletonBones = true;
+        // Unity unit conversion applies to the whole hierarchy. FrooxEngine's Scale changes mesh data only.
+        if (unityFbx) settings.Scale = 1f;
+
+        Task import = ModelImporter.ImportModelAsync(path, root, settings, assets);
+        try
+        {
+            // Some engine coroutine failures leave the task pending. Release the timer when the import finishes.
+            await import.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds));
+        }
+        catch (TimeoutException ex) when (!import.IsFaulted)
+        {
+            throw new UnfinishedImportException(
+                $"{Path.GetFileName(path)} のインポートが {timeoutSeconds} 秒以内に完了しませんでした。エンジンのログを確認してください。", ex);
+        }
+    }
+
+    private static async Task WithWorkingDirectory(CliOptions options, Func<string, Task> convert)
+    {
+        string parent = options.BatchCheckpoint != null && !options.KeepWorkingFiles
+            ? Path.GetDirectoryName(options.BatchCheckpoint) : Path.Combine(Path.GetTempPath(), "ResoPon");
+        string directory = Directory.CreateDirectory(Path.Combine(parent, Guid.NewGuid().ToString("N"))).FullName;
+        bool pendingImport = false;
+        try { await convert(directory).ConfigureAwait(false); }
+        catch (UnfinishedImportException) { pendingImport = true; throw; }
+        finally
+        {
+            if (options.KeepWorkingFiles) Console.WriteLine($"作業ファイル: {directory}");
+            else if (!pendingImport)
+            {
+                // On timeout the controller removes the importer's files after the worker has exited.
+                try { Directory.Delete(directory, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private static async Task<string> ConvertOne(World world, string vrmPath, CliOptions options, PackageOutput packages)
     {
         VrmModel vrm = VrmParser.Parse(vrmPath);
         string displayName = !string.IsNullOrWhiteSpace(vrm.Title)
@@ -203,57 +288,55 @@ internal static class Converter
 
         // Resonite's importer keys its behavior off the file extension; a VRM is a GLB container.
         // The preprocessor also fixes morph target naming quirks of older exporters.
-        string workDirectory = Path.Combine(Path.GetTempPath(), "ResoPon", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(workDirectory);
-        string glbPath = Path.Combine(workDirectory, SanitizeFileName(Path.GetFileNameWithoutExtension(vrmPath)) + ".glb");
-        // Records whether the VRM0 orientation was baked to +Z (or a proper-handed VRM1 was
-        // X-mirrored) so collider offset conversion can pick the matching coordinate transform.
-        vrm.OrientationBaked = GlbPreprocessor.CreateImportableGlb(vrmPath, glbPath, out bool mirroredX);
-        vrm.OrientationMirroredX = mirroredX;
-
-        try
+        await WithWorkingDirectory(options, async workDirectory =>
         {
-            await world.Coroutines.StartTask(async () =>
+            string glbPath = Path.Combine(workDirectory, SanitizeFileName(Path.GetFileNameWithoutExtension(vrmPath)) + ".glb");
+            // Records whether the VRM0 orientation was baked to +Z (or a proper-handed VRM1 was
+            // X-mirrored) so collider offset conversion can pick the matching coordinate transform.
+            string markerPrefix = "ResoPon-node-" + Path.GetFileName(workDirectory) + "-";
+            var nodeMarkers = vrm.MeshToNodes.Values.SelectMany(nodes => nodes)
+                .Concat(vrm.HumanBones.Values).Append(vrm.FirstPersonBoneIndex).Concat(vrm.SkinImportAliases.Keys)
+                .Concat(vrm.SpringChains.SelectMany(chain => chain.RootNodes.Concat(chain.JointNodes)))
+                .Concat(vrm.SpringColliders.Select(collider => collider.NodeIndex))
+                .Where(node => node >= 0 && node < vrm.NodeNames.Count).Distinct()
+                .ToDictionary(node => node, node => markerPrefix + node);
+            vrm.OrientationBaked = GlbPreprocessor.CreateImportableGlb(vrmPath, glbPath, out bool mirroredX,
+                nodeMarkers, vrm.SkinImportAliases);
+            vrm.OrientationMirroredX = mirroredX;
+
+            await WithAvatarRoot(world, displayName, async root =>
             {
-                await default(ToWorld);
-                Slot root = world.AddSlot(displayName);
                 // Match Resonite's "Place Assets On Object" import option so meshes,
                 // textures, and materials are packaged under the imported object.
                 Slot assetsSlot = root.AddSlot("Assets");
 
-                ModelImportSettings settings = ModelImportSettings.XiexeToon(
-                    generateColliders: false,
-                    importBones: true,
-                    importAnimations: false);
-                settings.SetupIK = false; // we build the rig from VRM's exact humanoid map instead
-                settings.ForceTpose = false; // VRM rest pose is T-pose by spec
-                settings.CalculateTextureAlpha = true;
-                settings.ImportVertexColors = false;
-                settings.GenerateSkeletonBones = true;
-
                 Console.WriteLine("モデルをインポート中...");
-                // A crashed import coroutine never completes its task (engine logs the
-                // exception and goes silent), so guard with a timeout to keep batch
-                // conversion moving.
-                Task importTask = ModelImporter.ImportModelAsync(glbPath, root, settings, assetsSlot);
-                Task winner = await Task.WhenAny(importTask, Task.Delay(TimeSpan.FromSeconds(options.ImportTimeoutSeconds)));
+                await ImportModel(glbPath, root, assetsSlot, options.ImportTimeoutSeconds, unityFbx: false);
                 await default(ToWorld);
-                if (winner != importTask)
+                var nodeSlots = new Dictionary<int, Slot>();
+                if (nodeMarkers.Count > 0)
                 {
-                    throw new TimeoutException(
-                        $"モデルのインポートが {options.ImportTimeoutSeconds} 秒以内に完了しませんでした。" +
-                        "インポート中の例外が原因の可能性があります（ログを確認してください）。");
+                    var slots = root.GetAllChildren().ToLookup(slot => slot.Name);
+                    foreach (var (node, marker) in nodeMarkers)
+                    {
+                        var leaves = slots[marker].ToArray();
+                        nodeSlots[node] = leaves.Length == 1 ? leaves[0].Parent : null;
+                        foreach (Slot leaf in leaves) leaf.Destroy();
+                    }
+                    foreach (int node in vrm.SkinImportAliases.Keys)
+                        if (nodeSlots[node] is {} slot) slot.Name = vrm.GetNodeName(node);
                 }
-                await importTask;
 
                 Console.WriteLine("アセットの読み込みを待機中...");
                 await WaitForAssets(assetsSlot);
+
+                if (await Vrchat.VrchatBlendShapeRepair.ApplyVrm(root, vrm, nodeSlots) > 0)
+                    await WaitForAssets(assetsSlot);
 
                 if (options.NoAvatar)
                 {
                     await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
                         options.TransparentCutoutMaterials);
-                    SpringBoneSetup.Apply(root, vrm);
                 }
                 else
                 {
@@ -270,15 +353,15 @@ internal static class Converter
                     {
                         setupOptions.NearClip = options.NearClip.Value;
                     }
-                    var expressionResolver = new BlendshapeResolver(root, vrm);
-                    AvatarSetup.Build(root, assetsSlot, vrm, setupOptions, expressionResolver);
+                    var expressionResolver = new BlendshapeResolver(root, vrm, nodeSlots);
+                    AvatarSetup.Build(root, assetsSlot, vrm, setupOptions, expressionResolver, nodeSlots);
                     await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
                         options.TransparentCutoutMaterials);
-                    await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm);
+                    await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm, nodeSlots);
                     await Expressions.VrmExpressionAdapter.BuildAsync(root, vrm, expressionResolver, !options.NoExpressionMenu);
-                    SpringBoneSetup.Apply(root, vrm);
                 }
 
+                SpringBoneSetup.Apply(root, vrm, nodeSlots);
                 VrmMetadataSetup.Apply(root, vrm);
                 await SetupThumbnail(root, assetsSlot, vrm, vrmPath);
 
@@ -292,27 +375,9 @@ internal static class Converter
 
                 root.Name = displayName;
                 Console.WriteLine("パッケージを書き出し中...");
-                await ExportPackage(world, root, assetsSlot, outputPath);
+                outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
             }).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (!options.KeepWorkingFiles)
-            {
-                try
-                {
-                    Directory.Delete(workDirectory, recursive: true);
-                }
-                catch
-                {
-                    // Temp cleanup is best-effort.
-                }
-            }
-            else
-            {
-                Console.WriteLine($"作業ファイル: {workDirectory}");
-            }
-        }
+        }).ConfigureAwait(false);
 
         if (!File.Exists(outputPath))
         {
@@ -327,7 +392,7 @@ internal static class Converter
     /// through Resonite's importer, then reuses the same rig/viseme/blink/spring setup as VRM via
     /// an adapter, and builds liltoon-derived XiexeToon materials.
     /// </summary>
-    private static async Task<string> ConvertVrchat(World world, string packagePath, CliOptions options)
+    private static async Task<string> ConvertVrchat(World world, string packagePath, CliOptions options, PackageOutput packages)
     {
         using var profile = ConversionProfile.Start("vrchat");
         using Unity.UnityPackage package = Unity.UnityPackage.Open(packagePath);
@@ -336,7 +401,7 @@ internal static class Converter
         Vrchat.VrchatAvatar avatar = null;
         try
         {
-            avatar = Vrchat.VrchatAvatarParser.Parse(package, options.AvatarName);
+            avatar = Vrchat.VrchatAvatarParser.Parse(package, options.AvatarName, options.AvatarId);
             profile?.Mark("avatar-parse");
             Vrchat.VrchatDiagnostics.LogAvatarSummary(package, avatar, "parsed");
         }
@@ -367,26 +432,38 @@ internal static class Converter
 
         // The extracted FBX content file is named "asset"; Resonite's importer keys off the
         // extension, so copy it to a real .fbx path.
-        string workDirectory = Path.Combine(Path.GetTempPath(), "ResoPon", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(workDirectory);
-        string fbxPath = Path.Combine(workDirectory, SanitizeFileName(displayName) + ".fbx");
-        File.Copy(avatar.FbxPath, fbxPath, overwrite: true);
-        var additionalFbxPaths = new List<(string Path, Vrchat.VrchatFbxAsset Asset)>();
-        for (int i = 0; i < avatar.AdditionalFbxs.Count; i++)
+        try { await WithWorkingDirectory(options, ConvertModels).ConfigureAwait(false); }
+        catch (Exception ex)
         {
-            Vrchat.VrchatFbxAsset additional = avatar.AdditionalFbxs[i];
-            string path = Path.Combine(workDirectory,
-                $"{SanitizeFileName(displayName)}_additional_{i + 1}.fbx");
-            File.Copy(additional.Path, path, overwrite: true);
-            additionalFbxPaths.Add((path, additional));
+            Vrchat.VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
+            throw;
         }
 
-        try
+        if (!File.Exists(outputPath))
         {
+            throw new IOException($"パッケージが出力されませんでした: {outputPath}");
+        }
+        return outputPath;
+
+        async Task ConvertModels(string workDirectory)
+        {
+            string fbxPath = Path.Combine(workDirectory, SanitizeFileName(displayName) + ".fbx");
+            File.Copy(avatar.FbxPath, fbxPath, overwrite: true);
+            var additionalFbxPaths = new List<(string Path, Vrchat.VrchatFbxAsset Asset)>();
+            for (int i = 0; i < avatar.AdditionalFbxs.Count; i++)
+            {
+                Vrchat.VrchatFbxAsset additional = avatar.AdditionalFbxs[i];
+                string path = Path.Combine(workDirectory,
+                    $"{SanitizeFileName(displayName)}_additional_{i + 1}.fbx");
+                File.Copy(additional.Path, path, overwrite: true);
+                additionalFbxPaths.Add((path, additional));
+            }
+
             // ModelImporter always welds vertices using base attributes. Retain distinct
             // control points where morph deltas differ, before handing it the temporary FBX.
             string PrepareModel(string path, string guid) => Unity.UnityFbxMorphSeams.Prepare(path,
-                !avatar.ModelsWithoutBlendShapes.Contains(guid), shapeGeometryNames: avatar.ShapeGeometryNamesByModel.GetValueOrDefault(guid));
+                !avatar.ModelsWithoutBlendShapes.Contains(guid), shapeGeometryNames: avatar.ShapeGeometryNamesByModel.GetValueOrDefault(guid),
+                matchUnityPolygons: true, skinWeights: avatar.ModelSkinWeights.GetValueOrDefault(guid, Unity.UnitySkinWeights.Standard));
             fbxPath = PrepareModel(fbxPath, avatar.FbxGuid);
             for (int i = 0; i < additionalFbxPaths.Count; i++)
             {
@@ -394,25 +471,9 @@ internal static class Converter
                 additionalFbxPaths[i] = (PrepareModel(path, asset.Guid), asset);
             }
             profile?.Mark("prepare-fbx");
-            await world.Coroutines.StartTask(async () =>
+            await WithAvatarRoot(world, displayName, async root =>
             {
-                await default(ToWorld);
-                Slot root = world.AddSlot(displayName);
                 Slot assetsSlot = root.AddSlot("Assets");
-
-                ModelImportSettings settings = ModelImportSettings.XiexeToon(
-                    generateColliders: false,
-                    importBones: true,
-                    importAnimations: false);
-                settings.SetupIK = false;
-                settings.ForceTpose = false;
-                settings.CalculateTextureAlpha = true;
-                settings.ImportVertexColors = false;
-                settings.GenerateSkeletonBones = true;
-                // Apply Unity's ModelImporter unit scale to the imported hierarchy instead.
-                // FrooxEngine's Scale setting scales mesh data but leaves FBX node translations
-                // (including the skeleton) in source units, which produces mismatched giant rigs.
-                settings.Scale = 1f;
 
                 Slot importRoot = root.AddSlot("FBX Import Alignment");
                 var importedFbxRoots = new Dictionary<string, Slot>(StringComparer.OrdinalIgnoreCase);
@@ -421,44 +482,19 @@ internal static class Converter
                 importedFbxRoots[avatar.FbxGuid] = primaryFbxRoot;
 
                 Console.WriteLine("FBXをインポート中...");
-                Task importTask = ModelImporter.ImportModelAsync(fbxPath, primaryFbxRoot, settings, assetsSlot);
-                Task winner = await Task.WhenAny(importTask, Task.Delay(TimeSpan.FromSeconds(options.ImportTimeoutSeconds)));
+                await ImportModel(fbxPath, primaryFbxRoot, assetsSlot, options.ImportTimeoutSeconds, unityFbx: true);
                 await default(ToWorld);
-                if (winner != importTask)
-                {
-                    throw new TimeoutException(
-                        $"FBXのインポートが {options.ImportTimeoutSeconds} 秒以内に完了しませんでした。");
-                }
-                await importTask;
                 profile?.Mark("import-primary-fbx");
 
                 for (int i = 0; i < additionalFbxPaths.Count; i++)
                 {
                     (string path, Vrchat.VrchatFbxAsset additional) = additionalFbxPaths[i];
-                    ModelImportSettings additionalSettings = ModelImportSettings.XiexeToon(
-                        generateColliders: false,
-                        importBones: true,
-                        importAnimations: false);
-                    additionalSettings.SetupIK = false;
-                    additionalSettings.ForceTpose = false;
-                    additionalSettings.CalculateTextureAlpha = true;
-                    additionalSettings.ImportVertexColors = false;
-                    additionalSettings.GenerateSkeletonBones = true;
-                    additionalSettings.Scale = 1f;
                     Slot additionalRoot = importRoot.AddSlot(additional.InstanceName ?? $"Additional FBX {i + 1}");
                     importedFbxRoots[additional.Guid] = additionalRoot;
 
                     Console.WriteLine($"追加FBXをインポート中... ({i + 1}/{additionalFbxPaths.Count})");
-                    Task additionalImport = ModelImporter.ImportModelAsync(path, additionalRoot, additionalSettings, assetsSlot);
-                    winner = await Task.WhenAny(additionalImport,
-                        Task.Delay(TimeSpan.FromSeconds(options.ImportTimeoutSeconds)));
+                    await ImportModel(path, additionalRoot, assetsSlot, options.ImportTimeoutSeconds, unityFbx: true);
                     await default(ToWorld);
-                    if (winner != additionalImport)
-                    {
-                        throw new TimeoutException(
-                            $"追加FBXのインポートが {options.ImportTimeoutSeconds} 秒以内に完了しませんでした。");
-                    }
-                    await additionalImport;
                     profile?.Mark($"import-additional-fbx-{i + 1}");
                 }
 
@@ -612,39 +648,10 @@ internal static class Converter
                 Vrchat.VrchatHierarchyCleanup.CollapseUnpackedWrappers(root, avatar, descriptorRoot,
                     importedFbxRoots.GetValueOrDefault(avatar.FbxGuid), importedMeshSources, importedNodePaths);
                 profile?.Mark("settle-updates");
-                await ExportPackage(world, root, assetsSlot, outputPath);
+                outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
                 profile?.Mark("export-package");
             }).ConfigureAwait(false);
         }
-        catch (Exception ex)
-        {
-            Vrchat.VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
-            throw;
-        }
-        finally
-        {
-            if (!options.KeepWorkingFiles)
-            {
-                try
-                {
-                    Directory.Delete(workDirectory, recursive: true);
-                }
-                catch
-                {
-                    // Temp cleanup is best-effort.
-                }
-            }
-            else
-            {
-                Console.WriteLine($"作業ファイル: {workDirectory}");
-            }
-        }
-
-        if (!File.Exists(outputPath))
-        {
-            throw new IOException($"パッケージが出力されませんでした: {outputPath}");
-        }
-        return outputPath;
     }
 
     private static (Slot DescriptorRoot, Vrchat.VrchatSkinRetargeter Skins) ApplyVrchatPrefabHierarchy(Slot importRoot, Vrchat.VrchatAvatar avatar,
@@ -654,81 +661,54 @@ internal static class Converter
     {
         var slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
         prefabSlots = slots;
-        float ImportUnits(string guid) => guid == null ? 1f : guid == avatar.FbxGuid ? avatar.FbxImportScale :
-            avatar.AdditionalFbxs.FirstOrDefault(model => model.Guid == guid)?.ImportScale ?? 1f;
-        ApplyPrimaryFbxPlacement(importRoot, avatar, importedFbxRoots, slots);
-
-        foreach (Vrchat.VrchatFbxAsset additional in avatar.AdditionalFbxs)
+        foreach (var model in avatar.ModelsInPlacementOrder())
         {
-            if (!importedFbxRoots.TryGetValue(additional.Guid, out Slot instanceRoot))
-            {
-                continue;
-            }
-            Slot parent = ResolvePrefabParent(importRoot, additional.ParentFbxGuid,
-                additional.ParentNodeName, additional.ParentTransforms, importedFbxRoots, slots,
-                importedMeshSources, importedNodePaths, ImportUnits(additional.ParentFbxGuid));
+            if (model.Guid == null || !importedFbxRoots.TryGetValue(model.Guid, out var instanceRoot)) continue;
+            float parentUnits = avatar.ImportScaleFor(model.ParentFbxGuid);
+            Slot parent = ResolvePrefabParent(importRoot, model.ParentFbxGuid, model.ParentNodeName,
+                model.ParentTransforms, importedFbxRoots, slots, importedMeshSources, importedNodePaths, parentUnits);
             instanceRoot.Parent = parent;
-            float3 position = new(
-                additional.LocalPosition.X, additional.LocalPosition.Y, additional.LocalPosition.Z);
-            floatQ rotation = new(
-                additional.LocalRotation.X, additional.LocalRotation.Y,
-                additional.LocalRotation.Z, additional.LocalRotation.W);
-            float3 scale = new(
-                additional.LocalScale.X, additional.LocalScale.Y, additional.LocalScale.Z);
-            // Unity-authored placement is in meters, while an imported parent FBX still
-            // uses its original local units. Cross that unit boundary once, without
-            // cancelling authored scales on the parent hierarchy.
-            float parentUnits = additional.ParentFbxGuid == avatar.FbxGuid ? avatar.FbxImportScale :
-                avatar.AdditionalFbxs.FirstOrDefault(model => model.Guid == additional.ParentFbxGuid)?.ImportScale ?? 1f;
-            position /= parentUnits;
-            scale *= additional.ImportScale / parentUnits;
+            if (!string.IsNullOrEmpty(model.InstanceName)) instanceRoot.Name = model.InstanceName;
+
+            // Convert the authored translation and model units at the parent FBX boundary.
+            float3 position = new float3(model.LocalPosition.X, model.LocalPosition.Y, model.LocalPosition.Z) / parentUnits;
+            floatQ rotation = new(model.LocalRotation.X, model.LocalRotation.Y, model.LocalRotation.Z, model.LocalRotation.W);
+            float3 scale = new float3(model.LocalScale.X, model.LocalScale.Y, model.LocalScale.Z) * (model.ImportScale / parentUnits);
             instanceRoot.LocalPosition = position;
             instanceRoot.LocalRotation = rotation;
             instanceRoot.LocalScale = scale;
 
-            Slot sourceRootNode = !string.IsNullOrEmpty(additional.TransformNodeName)
-                ? SlotIndex.Build(instanceRoot).GetValueOrDefault(additional.TransformNodeName)
-                : null;
-            if (sourceRootNode != null)
-            {
-                UniLog.Log($"prefab source root candidate: {sourceRootNode.Name} local={sourceRootNode.LocalPosition}, " +
-                           $"instanceGlobal={instanceRoot.GlobalPosition}, distance=" +
-                           $"{MathX.Distance(sourceRootNode.LocalPosition, instanceRoot.GlobalPosition):G6}");
-            }
-            if (sourceRootNode != null && IsUnityRootNode(additional.TransformNodeName))
+            bool unityRoot = IsUnityRootNode(model.TransformNodeName);
+            // Search the imported model below the wrapper. The prefab can name the wrapper RootNode too.
+            Slot sourceNode = null;
+            if (unityRoot) sourceNode = instanceRoot.Children.FirstOrDefault(child => IsUnityRootNode(child.Name));
+            else if (!string.IsNullOrEmpty(model.TransformNodeName))
+                sourceNode = instanceRoot.FindChild(model.TransformNodeName, matchSubstring: false, ignoreCase: false);
+            if (sourceNode != null &&
+                (unityRoot || MathX.Distance(sourceNode.LocalPosition, instanceRoot.GlobalPosition) < 0.001f))
             {
                 instanceRoot.LocalPosition = float3.Zero;
                 instanceRoot.LocalRotation = floatQ.Identity;
                 instanceRoot.LocalScale = float3.One;
-                sourceRootNode.LocalPosition = position;
-                sourceRootNode.LocalRotation = rotation;
-                sourceRootNode.LocalScale = scale;
-                Vrchat.VrchatSceneSetup.RemapImportedRoot(instanceRoot, sourceRootNode, importedFbxRoots,
-                    importedMeshSources, importedNodePaths);
-                CollapseAdditionalFbxWrapper(instanceRoot, sourceRootNode, parent, additional.InstanceName,
-                    resetSinglePayloadTransform: true);
-                continue;
+                sourceNode.LocalPosition = position;
+                sourceNode.LocalRotation = rotation;
+                sourceNode.LocalScale = scale;
+                if (unityRoot && model != avatar.PrimaryFbx)
+                {
+                    Vrchat.VrchatSceneSetup.RemapImportedRoot(instanceRoot, sourceNode, importedFbxRoots,
+                        importedMeshSources, importedNodePaths);
+                    CollapseAdditionalFbxWrapper(instanceRoot, sourceNode, parent, model.InstanceName);
+                }
             }
-            if (sourceRootNode != null &&
-                MathX.Distance(sourceRootNode.LocalPosition, instanceRoot.GlobalPosition) < 0.001f)
-            {
-                instanceRoot.LocalPosition = float3.Zero;
-                instanceRoot.LocalRotation = floatQ.Identity;
-                instanceRoot.LocalScale = float3.One;
-                sourceRootNode.LocalPosition = position;
-                sourceRootNode.LocalRotation = rotation;
-                sourceRootNode.LocalScale = scale;
-                UniLog.Log($"prefab root transform overrideを内部ノードへ適用: {sourceRootNode.Name}");
-            }
-            UniLog.Log($"prefab階層を適用: {instanceRoot.Name} -> {parent.Name}");
+            UniLog.Log($"prefab階層を適用: {model.InstanceName ?? model.Guid} -> {parent.Name}");
         }
         var meshBuild = Vrchat.VrchatSceneSetup.InstantiateMeshCopies(avatar, importedMeshSources, copy =>
             ResolvePrefabParent(importRoot, copy.ParentFbxGuid, copy.ParentName, copy.ParentTransforms,
-                importedFbxRoots, slots, importedMeshSources, importedNodePaths, ImportUnits(copy.ParentFbxGuid)), importedNodePaths, slots, replacedTemplateSlots);
+                importedFbxRoots, slots, importedMeshSources, importedNodePaths, avatar.ImportScaleFor(copy.ParentFbxGuid)), importedNodePaths, slots, replacedTemplateSlots);
         authoredObjects = meshBuild.AuthoredObjects;
         foreach (var placement in avatar.PhysicsPlacements)
             ResolvePrefabParent(importRoot, placement.ParentFbxGuid, placement.ParentName, placement.Transforms,
-                importedFbxRoots, slots, importedMeshSources, importedNodePaths, ImportUnits(placement.ParentFbxGuid));
+                importedFbxRoots, slots, importedMeshSources, importedNodePaths, avatar.ImportScaleFor(placement.ParentFbxGuid));
         var skins = meshBuild.Bind();
         // Placement may reset an additional model's single payload. Override only
         // afterward, with Assimp helpers folded but primary placement/unit factors
@@ -758,7 +738,12 @@ internal static class Converter
             !string.IsNullOrEmpty(parentNodeName) &&
             importedFbxRoots.TryGetValue(parentFbxGuid, out Slot parentFbxRoot))
         {
-            parent = SlotIndex.Build(parentFbxRoot).GetValueOrDefault(parentNodeName) ?? parentFbxRoot;
+            // After collapsing an FBX wrapper its synthetic root can be renamed.
+            // A nested model may still have a slot called RootNode of its own.
+            parent = IsUnityRootNode(parentNodeName) && importedSources is { Count: > 0 } && importedPaths is { Count: > 0 }
+                ? Vrchat.VrchatSceneSetup.ResolveImportedTarget(new(parentFbxGuid, "RootNode", ""),
+                    importedSources, importedPaths) ?? parentFbxRoot
+                : SlotIndex.Build(parentFbxRoot).GetValueOrDefault(parentNodeName) ?? parentFbxRoot;
         }
 
         foreach (Vrchat.VrchatPrefabTransform transform in parentTransforms)
@@ -799,8 +784,7 @@ internal static class Converter
         return parent;
     }
 
-    private static void CollapseAdditionalFbxWrapper(Slot wrapper, Slot rootNode, Slot parent, string instanceName,
-        bool resetSinglePayloadTransform)
+    private static void CollapseAdditionalFbxWrapper(Slot wrapper, Slot rootNode, Slot parent, string instanceName)
     {
         float3 position = rootNode.GlobalPosition;
         floatQ rotation = rootNode.GlobalRotation;
@@ -813,10 +797,7 @@ internal static class Converter
         {
             rootNode.Name = instanceName;
         }
-        if (resetSinglePayloadTransform)
-        {
-            ResetSinglePayloadTransform(rootNode);
-        }
+        ResetSinglePayloadTransform(rootNode);
         wrapper.Destroy();
         UniLog.Log($"additional FBX wrapper collapsed: {rootNode.Name}");
     }
@@ -833,59 +814,6 @@ internal static class Converter
         payload.LocalRotation = floatQ.Identity;
         payload.LocalScale = float3.One;
         UniLog.Log($"additional FBX single payload transform reset: {rootNode.Name}/{payload.Name}");
-    }
-
-    private static void ApplyPrimaryFbxPlacement(Slot importRoot, Vrchat.VrchatAvatar avatar,
-        Dictionary<string, Slot> importedFbxRoots, Dictionary<string, Slot> prefabSlots)
-    {
-        if (!importedFbxRoots.TryGetValue(avatar.FbxGuid, out Slot instanceRoot))
-        {
-            return;
-        }
-        if (!string.IsNullOrEmpty(avatar.FbxInstanceName))
-        {
-            instanceRoot.Name = avatar.FbxInstanceName;
-        }
-
-        Slot parent = ResolvePrefabParent(importRoot, avatar.FbxParentFbxGuid,
-            avatar.FbxParentNodeName, avatar.FbxParentTransforms, importedFbxRoots, prefabSlots);
-        instanceRoot.Parent = parent;
-
-        float3 position = new(avatar.FbxLocalPosition.X, avatar.FbxLocalPosition.Y, avatar.FbxLocalPosition.Z);
-        floatQ rotation = new(
-            avatar.FbxLocalRotation.X, avatar.FbxLocalRotation.Y,
-            avatar.FbxLocalRotation.Z, avatar.FbxLocalRotation.W);
-        float3 scale = new(avatar.FbxLocalScale.X, avatar.FbxLocalScale.Y, avatar.FbxLocalScale.Z);
-        scale *= avatar.FbxImportScale;
-        instanceRoot.LocalPosition = position;
-        instanceRoot.LocalRotation = rotation;
-        instanceRoot.LocalScale = scale;
-
-        Slot sourceRootNode = !string.IsNullOrEmpty(avatar.FbxTransformNodeName)
-            ? SlotIndex.Build(instanceRoot).GetValueOrDefault(avatar.FbxTransformNodeName)
-            : null;
-        if (sourceRootNode != null && IsUnityRootNode(avatar.FbxTransformNodeName))
-        {
-            instanceRoot.LocalPosition = float3.Zero;
-            instanceRoot.LocalRotation = floatQ.Identity;
-            instanceRoot.LocalScale = float3.One;
-            sourceRootNode.LocalPosition = position;
-            sourceRootNode.LocalRotation = rotation;
-            sourceRootNode.LocalScale = scale;
-            UniLog.Log($"primary FBX root transform override applied to Unity RootNode: {sourceRootNode.Name}");
-        }
-        else if (sourceRootNode != null &&
-            MathX.Distance(sourceRootNode.LocalPosition, instanceRoot.GlobalPosition) < 0.001f)
-        {
-            instanceRoot.LocalPosition = float3.Zero;
-            instanceRoot.LocalRotation = floatQ.Identity;
-            instanceRoot.LocalScale = float3.One;
-            sourceRootNode.LocalPosition = position;
-            sourceRootNode.LocalRotation = rotation;
-            sourceRootNode.LocalScale = scale;
-            UniLog.Log($"primary FBX root transform override applied to source node: {sourceRootNode.Name}");
-        }
-        UniLog.Log($"primary FBX prefab hierarchy applied: {instanceRoot.Name} -> {parent.Name}");
     }
 
     private static void CollapsePrimaryFbxWrapper(Slot importRoot, Vrchat.VrchatAvatar avatar,
@@ -1126,7 +1054,7 @@ internal static class Converter
         }
     }
 
-    private static async Task ExportPackage(World world, Slot root, Slot assetsSlot, string outputPath)
+    private static async Task<string> ExportPackage(World world, Slot root, Slot assetsSlot, string outputPath, PackageOutput packages)
     {
         OrganizeAssets(root, assetsSlot);
         var avatarRootVariable = root.GetComponents<DynamicReferenceVariable<Slot>>()
@@ -1137,11 +1065,10 @@ internal static class Converter
         string ownerId = world.LocalUser.UserID ?? world.LocalUser.MachineID;
         SkyFrost.Base.Record record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(root.Name, ownerId, null);
         await default(ToBackground);
-        using (var stream = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
-        {
-            await PackageCreator.BuildPackage(world.Engine, record, graph, stream, includeVariants: false);
-        }
+        string savedPath = await packages.WriteAsync(outputPath, stream =>
+            PackageCreator.BuildPackage(world.Engine, record, graph, stream, includeVariants: false));
         await default(ToWorld);
+        return savedPath;
     }
 
     private static string SanitizeFileName(string name)
@@ -1153,8 +1080,6 @@ internal static class Converter
         return name;
     }
 }
-
-internal sealed record ConversionRunResult(int ExitCode, IReadOnlyList<string> OutputFiles, string LogPath, int Failures);
 
 internal sealed class TeeTextWriter : TextWriter
 {

@@ -1,6 +1,7 @@
 using System.Reflection;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Vrm;
 
 internal static class ReviewRegressionChecks
 {
@@ -255,7 +256,7 @@ MonoBehaviour:
                 new Dictionary<string, UnityScene>(), false);
             var model = VrchatModelAdapter.ToVrmModel(avatar);
             var bind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
-            Require(model.MeshTargetNames[bind.MeshIndex][bind.MorphIndex] == "Blink");
+            Require(bind.Target is MorphTarget.Named("Blink"));
             var copy = avatar.MeshCopies.Single();
             Require(avatar.BlendShapeNamesFor(guid, name, copy.Transform.GameObjectKey).Single() == "Shrink");
             ((Dictionary<string, IReadOnlyList<string>>)resolver.BlendShapeNames)[sourceName] = new[] { "Other branch shape" };
@@ -277,7 +278,7 @@ MonoBehaviour:
             avatar.Blink.BlendShapeName = blink;
             model = VrchatModelAdapter.ToVrmModel(avatar);
             bind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
-            Require(model.MeshTargetNames[bind.MeshIndex][bind.MorphIndex] == "Shrink");
+            Require(bind.Target is MorphTarget.Named("Shrink"));
         });
         Case("selected subtree rebases local skeleton without mutating source", () =>
         {

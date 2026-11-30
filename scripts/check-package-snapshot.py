@@ -19,6 +19,10 @@ def require(condition, message):
 
 
 def load(path):
+    return parse_json(Path(path).read_bytes())
+
+
+def parse_json(raw):
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -27,8 +31,7 @@ def load(path):
         return result
     def invalid(value):
         raise ValueError("non-finite JSON number: " + value)
-    with Path(path).open(encoding="utf-8-sig") as stream:
-        return json.load(stream, object_pairs_hook=unique, parse_constant=invalid)
+    return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique, parse_constant=invalid)
 
 
 def keys(value, allowed, required=()):

@@ -26,6 +26,12 @@ public sealed class UnityModelFileIdResolver
     public Dictionary<string, string[]> MeshBoneNames { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string[]> MeshBoneNamesByPath { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, bool[]> MeshWeightedBonesByPath { get; } = new(StringComparer.Ordinal);
+    internal UnitySkinWeights SkinWeights { get; private set; } = UnitySkinWeights.Standard;
+    internal float GlobalScale { get; private set; } = 1f;
+    internal bool UseFileScale { get; private set; } = true;
+    internal float FileScale { get; private set; } = 1f;
+    internal float ImportScale => GlobalScale * (UseFileScale ? FileScale : 1f);
+    internal string UpAxis { get; private set; } = "unknown";
     private readonly Dictionary<string, IReadOnlyList<string>> _blendShapeNames =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _blendShapeAliasesByPath = new(StringComparer.Ordinal);
@@ -145,6 +151,7 @@ public sealed class UnityModelFileIdResolver
 
     public readonly record struct ModelMaterial(string Name, string MainTexturePath);
 
+
     private void AddMetaMappings(UnityAsset model)
     {
         if (model.MetaPath == null || !File.Exists(model.MetaPath))
@@ -152,6 +159,12 @@ public sealed class UnityModelFileIdResolver
             return;
         }
         YamlNode importer = UnityYaml.ParseFlatDocument(File.ReadAllText(model.MetaPath))?["ModelImporter"];
+        var meshes = importer?["meshes"];
+        GlobalScale = meshes?["globalScale"]?.AsFloat(1f) ?? 1f;
+        UseFileScale = (meshes?["useFileScale"] ?? meshes?["useFileUnits"])?.AsBool(true) ?? true;
+        if (meshes?["skinWeightsMode"]?.AsInt() == 1)
+            SkinWeights = new(meshes["minBoneWeight"]?.AsFloat(.001f) ?? .001f,
+                Math.Clamp(meshes["maxBonesPerVertex"]?.AsInt(4) ?? 4, 1, 4));
         ImportBlendShapes = importer?["meshes"]?["importBlendShapes"]?.AsBool(true) ?? true;
         _importBlendShapeDeformPercent = importer?["importBlendShapeDeformPercent"]?.AsBool(true) ?? true;
         YamlNode table = importer?["internalIDToNameTable"];
@@ -219,6 +232,17 @@ public sealed class UnityModelFileIdResolver
             {
                 return;
             }
+            // Assimp resolves the active GlobalSettings properties for ASCII and binary FBX,
+            // including the FBX default of one centimetre per unit when UnitScaleFactor is absent.
+            float centimeters = scene.Metadata.TryGetValue("UnitScaleFactor", out var units)
+                ? Convert.ToSingle(units.Data) : 1f;
+            if (float.IsFinite(centimeters) && centimeters > 0) FileScale = centimeters / 100f;
+            int axis = scene.Metadata.TryGetValue("UpAxis", out var up) ? Convert.ToInt32(up.Data) : -1;
+            if (axis is >= 0 and <= 2)
+            {
+                bool negative = scene.Metadata.TryGetValue("UpAxisSign", out var sign) && Convert.ToInt32(sign.Data) == -1;
+                UpAxis = "XYZ"[axis] + (negative ? "-" : "+");
+            }
             foreach (Material material in scene.Materials)
             {
                 string texturePath = material.HasTextureDiffuse
@@ -250,7 +274,7 @@ public sealed class UnityModelFileIdResolver
             // Material splitting repeats (and can omit unused) clusters in each submesh.
             // Read the unsplit geometry to recover the original skin index table, including
             // distinct clusters whose bones have identical names and bind poses.
-            var unsplitBones = new Dictionary<string, Bone[]>(StringComparer.Ordinal);
+            var unsplitMeshes = new Dictionary<string, Mesh[]>(StringComparer.Ordinal);
             if (roots.Any(entry => entry.Node.MeshCount > 1 &&
                 entry.Node.MeshIndices.Any(i => scene.Meshes[i].HasBones)))
             {
@@ -260,8 +284,8 @@ public sealed class UnityModelFileIdResolver
                 var skinNodes = new List<(Node Node, List<string> Path)>();
                 CollectNodes(skinScene.RootNode, new List<string>(), skinNodes);
                 foreach (var entry in skinNodes.Where(entry => entry.Node.MeshCount > 0))
-                    unsplitBones[string.Join("/", entry.Path.Select(NormalizeName))] =
-                        entry.Node.MeshIndices.SelectMany(i => skinScene.Meshes[i].Bones).ToArray();
+                    unsplitMeshes[string.Join("/", entry.Path.Select(NormalizeName))] =
+                        entry.Node.MeshIndices.Select(i => skinScene.Meshes[i]).ToArray();
             }
             foreach ((Node node, List<string> nodePath) in roots)
             {
@@ -280,12 +304,13 @@ public sealed class UnityModelFileIdResolver
             }
             foreach ((Node node, List<string> nodePath) in roots.Where(entry => entry.Node.MeshCount > 0))
             {
+                string meshPath = string.Join("/", nodePath.Select(NormalizeName));
                 for (int depth = 1; depth <= nodePath.Count; depth++)
                 {
                     string ancestor = string.Join("/", nodePath.Take(depth).Select(NormalizeName));
                     if (!_subtreeRenderers.TryGetValue(ancestor, out var names))
                         _subtreeRenderers[ancestor] = names = new HashSet<string>(StringComparer.Ordinal);
-                    names.Add(string.Join("/", nodePath.Select(NormalizeName)));
+                    names.Add(meshPath);
                 }
             }
             foreach ((Node node, List<string> nodePath) in roots)
@@ -299,12 +324,11 @@ public sealed class UnityModelFileIdResolver
                 {
                     _rendererNames.Add(node.Name);
                     string meshPath = string.Join("/", nodePath.Select(NormalizeName));
-                    var bones = unsplitBones.GetValueOrDefault(meshPath)
-                        ?? node.MeshIndices.SelectMany(i => scene.Meshes[i].Bones).ToArray();
-                    MeshBoneNames[node.Name] = bones.Select(b => b.Name).ToArray();
+                    var meshes = unsplitMeshes.GetValueOrDefault(meshPath)
+                        ?? node.MeshIndices.Select(i => scene.Meshes[i]).ToArray();
+                    MeshBoneNames[node.Name] = meshes.SelectMany(mesh => mesh.Bones).Select(b => b.Name).ToArray();
                     MeshBoneNamesByPath[meshPath] = MeshBoneNames[node.Name];
-                    MeshWeightedBonesByPath[meshPath] = bones
-                        .Select(b => b.VertexWeights.Any(weight => weight.Weight != 0)).ToArray();
+                    MeshWeightedBonesByPath[meshPath] = meshes.SelectMany(SkinWeights.UsedBones).ToArray();
                     AddPathVariants("Mesh", nodePath, node.Name);
                     // Unity's FBX importer can classify a mesh differently from Assimp when skin
                     // data is optimized or stripped. Stable fileID resolution is exact, so include

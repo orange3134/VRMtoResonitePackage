@@ -1,8 +1,6 @@
 using System.Collections.Specialized;
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
@@ -399,14 +397,15 @@ internal sealed class MainWindow : Window
         _detail.Visibility = Visibility.Visible;
         _settingsButton.IsEnabled = true;
         _outputFiles = result.OutputFiles.Where(File.Exists).ToArray();
-        _packageIcon.Visibility = result.ExitCode == 0 && _outputFiles.Count > 0
+        _packageIcon.Visibility = _outputFiles.Count > 0
             ? Visibility.Visible
             : Visibility.Collapsed;
         _lastLogPath = result.LogPath;
         _title.Text = result.ExitCode == 0
             ? AppLocalization.Get("ConversionComplete")
-            : AppLocalization.Get("ConversionFailed");
-        _message.Text = result.ExitCode == 0
+            : _outputFiles.Count > 0 ? AppLocalization.Format("PartialConversion", _outputFiles.Count)
+                                     : AppLocalization.Get("ConversionFailed");
+        _message.Text = _outputFiles.Count > 0
             ? AppLocalization.Get("DragPackageToResonite")
             : AppLocalization.Get("CheckLog");
         _detail.Text = result.ExitCode == 0
@@ -435,6 +434,7 @@ internal sealed class MainWindow : Window
             return;
         }
 
+        _lastLogPath = null;
         try
         {
             // Input analysis can also fail; show the same recoverable error UI.
@@ -445,29 +445,23 @@ internal sealed class MainWindow : Window
                 return;
             }
 
-            var outputs = new List<string>();
-            int exitCode = 0;
-            int failures = 0;
-            string logPath = null;
-            foreach (ConversionJob job in jobs)
+            var results = new List<ConversionRunResult>();
+            string batchFile = jobs.Count > 1 ? Path.GetTempFileName() : null;
+            try
             {
-                ShowConverting(job.DisplayName);
-                ConversionRunResult result = await RunConversionProcessAsync(
-                    job.Options,
-                    resonitePath,
-                    job.ExpectedOutputName);
-                outputs.AddRange(result.OutputFiles);
-                failures += result.Failures;
-                if (!string.IsNullOrWhiteSpace(result.LogPath))
+                foreach (ConversionJob job in jobs)
                 {
-                    logPath = result.LogPath;
-                }
-                if (result.ExitCode != 0)
-                {
-                    exitCode = result.ExitCode;
+                    ShowConverting(job.DisplayName);
+                    var result = await RunConversionProcessAsync(job.Options, resonitePath, batchFile);
+                    results.Add(result);
+                    if (batchFile != null) File.AppendAllLines(batchFile, result.OutputFiles);
                 }
             }
-            ShowComplete(new ConversionRunResult(exitCode, outputs, logPath, failures));
+            finally
+            {
+                if (batchFile != null) File.Delete(batchFile);
+            }
+            ShowComplete(ConversionRunResult.Combine(results));
         }
         catch (Exception ex)
         {
@@ -493,7 +487,7 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// Builds the conversion jobs, prompting for avatar selection on any .unitypackage that holds
-    /// more than one avatar. VRMs are grouped into one batch job; each .unitypackage becomes its own
+    /// more than one avatar. Consecutive VRMs with shared settings form a batch; each .unitypackage becomes its own
     /// job carrying the selected prefab name for the progress display. Returns null if the user
     /// cancels a selection.
     /// </summary>
@@ -505,7 +499,14 @@ internal sealed class MainWindow : Window
         EnsureAssemblyResolver(resonitePath);
 
         var batchFiles = new List<string>();
-        var avatarJobs = new List<ConversionJob>();
+        var jobs = new List<ConversionJob>();
+        void FlushBatch()
+        {
+            if (batchFiles.Count == 0) return;
+            jobs.Add(new ConversionJob(_settings.ToCliOptions(batchFiles), Path.GetFileName(batchFiles[0])));
+            batchFiles.Clear();
+        }
+
         foreach (string file in inputFiles)
         {
             string extension = Path.GetExtension(file);
@@ -527,7 +528,8 @@ internal sealed class MainWindow : Window
                     {
                         option.TransparentCutoutMaterials.Add(material);
                     }
-                    avatarJobs.Add(new ConversionJob(option, Path.GetFileName(file)));
+                    FlushBatch();
+                    jobs.Add(new ConversionJob(option, Path.GetFileName(file)));
                     continue;
                 }
             }
@@ -540,21 +542,19 @@ internal sealed class MainWindow : Window
                 VrchatAvatarChoice selected = avatars.Count == 1 ? avatars[0] : null;
                 if (avatars.Count > 1)
                 {
-                    string chosen = SelectAvatar(file, avatars);
-                    if (chosen == null)
+                    selected = SelectAvatar(file, avatars);
+                    if (selected == null)
                     {
                         return null; // cancelled
                     }
-                    selected = avatars.FirstOrDefault(avatar =>
-                        string.Equals(avatar.Name, chosen, StringComparison.Ordinal));
                 }
 
                 CliOptions option = _settings.ToCliOptions(new[] { file });
-                option.AvatarName = selected?.Name;
+                option.AvatarId = selected?.Id;
                 if (_settings.PromptMtoonTransparentBlendMode)
                 {
                     IReadOnlyList<string> transparentMaterials = await Task.Run(() =>
-                        ListUnityTransparentMaterials(file, option.AvatarName));
+                        ListUnityTransparentMaterials(file, option.AvatarId));
                     if (transparentMaterials.Count > 0)
                     {
                         IReadOnlyList<string> cutoutMaterials = SelectTransparentModes(transparentMaterials);
@@ -569,30 +569,18 @@ internal sealed class MainWindow : Window
                 string displayName = string.IsNullOrWhiteSpace(prefabName)
                     ? Path.GetFileName(file)
                     : $"{Path.GetFileName(file)}\n{prefabName}";
-                avatarJobs.Add(new ConversionJob(
-                    option,
-                    displayName,
-                    Path.GetFileNameWithoutExtension(selected?.SourcePath)));
+                FlushBatch();
+                jobs.Add(new ConversionJob(option, displayName));
                 continue;
             }
             batchFiles.Add(file);
         }
 
-        var jobs = new List<ConversionJob>();
-        if (batchFiles.Count > 0)
-        {
-            jobs.Add(new ConversionJob(
-                _settings.ToCliOptions(batchFiles.ToArray()),
-                Path.GetFileName(batchFiles[0])));
-        }
-        jobs.AddRange(avatarJobs);
+        FlushBatch();
         return jobs;
     }
 
-    private sealed record ConversionJob(
-        CliOptions Options,
-        string DisplayName,
-        string ExpectedOutputName = null);
+    private sealed record ConversionJob(CliOptions Options, string DisplayName);
 
     private bool _resolverInstalled;
 
@@ -640,14 +628,14 @@ internal sealed class MainWindow : Window
             .ToArray();
     }
 
-    private static IReadOnlyList<string> ListUnityTransparentMaterials(string path, string avatarName)
+    private static IReadOnlyList<string> ListUnityTransparentMaterials(string path, AvatarCandidateId id)
     {
         using Unity.UnityPackage package = Unity.UnityPackage.Open(path);
-        Vrchat.VrchatAvatar avatar = Vrchat.VrchatAvatarParser.Parse(package, avatarName);
+        Vrchat.VrchatAvatar avatar = Vrchat.VrchatAvatarParser.Parse(package, null, id);
         return Vrchat.VrchatMaterialBuilder.ListTransparentMaterials(avatar, package);
     }
 
-    private string SelectAvatar(string packageFile, IReadOnlyList<VrchatAvatarChoice> avatars)
+    private VrchatAvatarChoice SelectAvatar(string packageFile, IReadOnlyList<VrchatAvatarChoice> avatars)
     {
         var dialog = new AvatarSelectionWindow(Path.GetFileName(packageFile), avatars) { Owner = this };
         return dialog.ShowDialog() == true ? dialog.SelectedAvatar : null;
@@ -659,199 +647,13 @@ internal sealed class MainWindow : Window
         return dialog.ShowDialog() == true ? dialog.CutoutMaterials : null;
     }
 
-    private static async Task<ConversionRunResult> RunConversionProcessAsync(
-        CliOptions options,
-        string resonitePath,
-        string expectedOutputName)
+    private static Task<ConversionRunResult> RunConversionProcessAsync(
+        CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
-        DateTime startTime = DateTime.Now;
-
-        var startInfo = CreateConverterProcessStartInfo();
-        startInfo.Environment["RESOPON_NOPAUSE"] = "1";
-        AddCliArguments(startInfo.ArgumentList, options, resonitePath);
-
-        using var process = new Process { StartInfo = startInfo };
-        process.Start();
-        Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
-        Task<string> errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        string output = await outputTask;
-        string error = await errorTask;
-
-        string logPath = FindLatestLogPath(logsDirectory, startTime);
-        string[] reportedOutputFiles = output
-            .Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries)
-            .Where(line => line.StartsWith("RESOPON_OUTPUT:", StringComparison.Ordinal))
-            .Select(line => line["RESOPON_OUTPUT:".Length..].Trim())
-            .Where(File.Exists)
-            .ToArray();
-        string[] outputFiles = reportedOutputFiles.Length > 0
-            ? reportedOutputFiles
-            : GetExpectedOutputFiles(options, expectedOutputName).Where(File.Exists).ToArray();
-        if (process.ExitCode != 0 && string.IsNullOrWhiteSpace(logPath))
-        {
-            logPath = WriteGuiProcessFailureLog(logsDirectory, output, error);
-        }
-        return new ConversionRunResult(process.ExitCode, outputFiles, logPath, process.ExitCode == 0 ? 0 : 1);
-    }
-
-    private static ProcessStartInfo CreateConverterProcessStartInfo()
-    {
-        string processPath = Environment.ProcessPath;
-        string commandPath = Environment.GetCommandLineArgs().FirstOrDefault();
-        ProcessStartInfo startInfo;
-        if (IsDotNetHost(processPath) && !string.IsNullOrWhiteSpace(commandPath) && File.Exists(commandPath))
-        {
-            startInfo = new ProcessStartInfo(processPath);
-            startInfo.ArgumentList.Add(Path.GetFullPath(commandPath));
-        }
-        else if (!string.IsNullOrWhiteSpace(processPath) && File.Exists(processPath))
-        {
-            startInfo = new ProcessStartInfo(processPath);
-        }
-        else if (!string.IsNullOrWhiteSpace(commandPath) && File.Exists(commandPath))
-        {
-            startInfo = new ProcessStartInfo(Path.GetFullPath(commandPath));
-        }
-        else
-        {
-            throw new InvalidOperationException(AppLocalization.Get("ExecutablePathUnavailable"));
-        }
-
-        startInfo.UseShellExecute = false;
-        startInfo.RedirectStandardOutput = true;
-        startInfo.RedirectStandardError = true;
-        startInfo.StandardOutputEncoding = Encoding.UTF8;
-        startInfo.StandardErrorEncoding = Encoding.UTF8;
-        startInfo.CreateNoWindow = true;
-        startInfo.WorkingDirectory = AppContext.BaseDirectory;
-        return startInfo;
-    }
-
-    private static bool IsDotNetHost(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        return string.Equals(Path.GetFileNameWithoutExtension(path), "dotnet", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void AddCliArguments(Collection<string> arguments, CliOptions options, string resonitePath)
-    {
-        arguments.Add("--resonite-path");
-        arguments.Add(resonitePath);
-        if (!string.IsNullOrWhiteSpace(options.OutputDirectory))
-        {
-            arguments.Add("--output");
-            arguments.Add(options.OutputDirectory);
-        }
-        if (!string.IsNullOrWhiteSpace(options.AvatarName))
-        {
-            arguments.Add("--avatar");
-            arguments.Add(options.AvatarName);
-        }
-        if (options.NoAvatar)
-        {
-            arguments.Add("--no-avatar");
-        }
-        if (options.FaceTracking)
-        {
-            arguments.Add("--face-tracking");
-        }
-        if (options.NoProtection)
-        {
-            arguments.Add("--no-protection");
-        }
-        if (options.NoExpressionMenu)
-        {
-            arguments.Add("--no-expression-menu");
-        }
-        if (options.DefaultUserScale)
-        {
-            arguments.Add("--default-user-scale");
-        }
-        if (options.KeepWorkingFiles)
-        {
-            arguments.Add("--keep-working-files");
-        }
-        AddNullableFloat(arguments, "--view-forward", options.ViewForward);
-        AddNullableFloat(arguments, "--view-up", options.ViewUp);
-        AddNullableFloat(arguments, "--near-clip", options.NearClip);
-        arguments.Add("--import-timeout");
-        arguments.Add(options.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
-        foreach (string material in options.TransparentCutoutMaterials)
-        {
-            arguments.Add("--transparent-cutout");
-            arguments.Add(material);
-        }
-        foreach (string file in options.InputFiles)
-        {
-            arguments.Add(file);
-        }
-    }
-
-    private static void AddNullableFloat(Collection<string> arguments, string name, float? value)
-    {
-        if (!value.HasValue)
-        {
-            return;
-        }
-
-        arguments.Add(name);
-        arguments.Add(value.Value.ToString(CultureInfo.InvariantCulture));
-    }
-
-    private static string[] GetExpectedOutputFiles(CliOptions options, string expectedOutputName)
-    {
-        return options.InputFiles
-            .Select(file =>
-            {
-                string outputDirectory = options.OutputDirectory ?? Path.GetDirectoryName(file);
-                string outputName = string.Equals(
-                        Path.GetExtension(file), ".unitypackage", StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrWhiteSpace(expectedOutputName)
-                        ? expectedOutputName
-                        : Path.GetFileNameWithoutExtension(file);
-                return Path.Combine(
-                    outputDirectory,
-                    SanitizeFileName(outputName) + ".resonitepackage");
-            })
-            .ToArray();
-    }
-
-    private static string FindLatestLogPath(string logsDirectory, DateTime startTime)
-    {
-        if (!Directory.Exists(logsDirectory))
-        {
-            return null;
-        }
-
-        return Directory.GetFiles(logsDirectory, "convert_*.log")
-            .Select(file => new FileInfo(file))
-            .Where(file => file.LastWriteTime >= startTime.AddSeconds(-2))
-            .OrderByDescending(file => file.LastWriteTime)
-            .Select(file => file.FullName)
-            .FirstOrDefault();
-    }
-
-    private static string WriteGuiProcessFailureLog(string logsDirectory, string output, string error)
-    {
-        Directory.CreateDirectory(logsDirectory);
-        string logPath = Path.Combine(logsDirectory, $"gui_process_{DateTime.Now:yyyyMMdd_HHmmss}.log");
-        File.WriteAllText(logPath, output + Environment.NewLine + error);
-        return logPath;
-    }
-
-    private static string SanitizeFileName(string name)
-    {
-        foreach (char c in Path.GetInvalidFileNameChars())
-        {
-            name = name.Replace(c, '_');
-        }
-        return name;
+        return ConversionRunResult.CaptureAsync((output, error) =>
+            Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile)),
+            options.InputFiles.Count, logsDirectory);
     }
 
     private void WindowOnDragEnter(object sender, DragEventArgs e)
@@ -1100,7 +902,6 @@ internal sealed class SettingsWindow : Window
     private readonly TextBox _viewForward = new();
     private readonly TextBox _viewUp = new();
     private readonly TextBox _nearClip = new();
-    private readonly TextBox _importTimeout = new();
     private bool _languageChanged;
 
     public SettingsWindow(GuiSettings settings)
@@ -1201,7 +1002,6 @@ internal sealed class SettingsWindow : Window
         _viewForward.Text = Settings.ViewForward?.ToString(CultureInfo.InvariantCulture) ?? AutoValueText;
         _viewUp.Text = Settings.ViewUp?.ToString(CultureInfo.InvariantCulture) ?? AutoValueText;
         _nearClip.Text = Settings.NearClip?.ToString(CultureInfo.InvariantCulture) ?? "0.075";
-        _importTimeout.Text = Settings.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
     }
 
     private void SaveAndClose()
@@ -1225,7 +1025,6 @@ internal sealed class SettingsWindow : Window
             Settings.ViewForward = ParseNullableFloat(_viewForward.Text, AppLocalization.Get("ViewForwardOffsetName"), AutoValueText);
             Settings.ViewUp = ParseNullableFloat(_viewUp.Text, AppLocalization.Get("ViewUpOffsetName"), AutoValueText);
             Settings.NearClip = ParseNullableFloat(_nearClip.Text, "NearClip");
-            Settings.ImportTimeoutSeconds = (int)(ParseNullableFloat(_importTimeout.Text, AppLocalization.Get("ImportTimeoutName")) ?? 300);
             DialogResult = true;
         }
         catch (Exception ex)
@@ -1308,7 +1107,7 @@ internal sealed class SettingsWindow : Window
         {
             return null;
         }
-        if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float result))
+        if (!CliOptions.TryParseFiniteFloat(value, out float result))
         {
             throw new FormatException(AppLocalization.Format("NumberRequired", label));
         }
@@ -1321,7 +1120,7 @@ internal sealed class AvatarSelectionWindow : Window
 {
     private readonly ListBox _list = new();
 
-    public string SelectedAvatar { get; private set; }
+    public VrchatAvatarChoice SelectedAvatar { get; private set; }
 
     public AvatarSelectionWindow(string packageName, IReadOnlyList<VrchatAvatarChoice> avatars)
     {
@@ -1391,12 +1190,13 @@ internal sealed class AvatarSelectionWindow : Window
             });
             content.Children.Add(new TextBlock
             {
-                Text = avatar.SourcePath,
+                Text = avatars.Any(other => other.Id != avatar.Id && other.Name == avatar.Name && other.SourcePath == avatar.SourcePath)
+                    ? $"{avatar.SourcePath}  ({avatar.Id.DescriptorId})" : avatar.SourcePath,
                 FontSize = 11,
                 Foreground = new SolidColorBrush(Color.FromRgb(140, 140, 140)),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
-            _list.Items.Add(new ListBoxItem { Content = content, Tag = avatar.Name });
+            _list.Items.Add(new ListBoxItem { Content = content, Tag = avatar });
         }
         _list.SelectedIndex = 0;
         _list.MouseDoubleClick += (_, _) => Confirm();
@@ -1405,9 +1205,9 @@ internal sealed class AvatarSelectionWindow : Window
 
     private void Confirm()
     {
-        if (_list.SelectedItem is ListBoxItem item && item.Tag is string name)
+        if (_list.SelectedItem is ListBoxItem item && item.Tag is VrchatAvatarChoice avatar)
         {
-            SelectedAvatar = name;
+            SelectedAvatar = avatar;
             DialogResult = true;
         }
     }
@@ -1545,7 +1345,7 @@ internal sealed class GuiSettings
     public float? ViewForward { get; set; }
     public float? ViewUp { get; set; }
     public float? NearClip { get; set; }
-    public int ImportTimeoutSeconds { get; set; } = 300;
+    public int ImportTimeoutSeconds { get; set; } = CliOptions.DefaultImportTimeoutSeconds;
 
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -1626,7 +1426,8 @@ internal sealed class GuiSettings
             ViewForward = ViewForward,
             ViewUp = ViewUp,
             NearClip = NearClip,
-            ImportTimeoutSeconds = ImportTimeoutSeconds <= 0 ? 300 : ImportTimeoutSeconds
+            ImportTimeoutSeconds = CliOptions.IsSupportedImportTimeout(ImportTimeoutSeconds)
+                ? ImportTimeoutSeconds : CliOptions.DefaultImportTimeoutSeconds
         };
         foreach (string file in files)
         {

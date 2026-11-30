@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace VrmToResonitePackage;
 
@@ -23,10 +25,6 @@ internal static class Program
             return GuiApp.Run(args.Where(File.Exists).Select(Path.GetFullPath).ToArray());
         }
 
-        Console.WriteLine("ResoPon");
-        Console.WriteLine($"バージョン: {AppVersion.Display}");
-        Console.WriteLine();
-
         CliOptions options;
         try
         {
@@ -40,6 +38,16 @@ internal static class Program
             return 2;
         }
 
+        if (options.BatchCheckpoint == null)
+        {
+            Console.WriteLine("ResoPon");
+            Console.WriteLine($"バージョン: {AppVersion.Display}");
+            Console.WriteLine();
+        }
+        else
+        {
+            ConversionProcess.WatchController();
+        }
         if (options.ShowHelp || options.InputFiles.Count == 0)
         {
             CliOptions.PrintUsage();
@@ -63,7 +71,7 @@ internal static class Program
             return 3;
         }
 
-        Console.WriteLine($"Resonite: {resonitePath}");
+        if (options.BatchCheckpoint == null) Console.WriteLine($"Resonite: {resonitePath}");
         ResoniteLocator.InstallAssemblyResolver(resonitePath);
 
         // Child processes (LocalDB probe) reuse the resolved installation.
@@ -132,11 +140,13 @@ internal static class Program
             foreach (string file in options.InputFiles)
             {
                 Console.WriteLine();
-                result |= Vrchat.VrchatDump.Dump(file, options.AvatarName);
+                result |= Vrchat.VrchatDump.Dump(file, options.AvatarName, options.AvatarId);
             }
             return result;
         }
-        return Converter.Run(options, resonitePath).GetAwaiter().GetResult();
+        return (options.BatchCheckpoint == null
+            ? ConversionProcess.RunBatch(options, resonitePath, Console.Out, Console.Error)
+            : Converter.Run(options, resonitePath)).GetAwaiter().GetResult();
     }
 
     /// <summary>
@@ -165,6 +175,7 @@ internal static class Program
     }
 }
 
+[JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 internal sealed class CliOptions
 {
     public List<string> InputFiles { get; } = new();
@@ -180,7 +191,8 @@ internal sealed class CliOptions
     public float? ViewForward { get; set; }
     public float? ViewUp { get; set; }
     public float? NearClip { get; set; }
-    public int ImportTimeoutSeconds { get; set; } = 300;
+    internal const int DefaultImportTimeoutSeconds = 300;
+    public double ImportTimeoutSeconds { get; set; } = DefaultImportTimeoutSeconds;
     public HashSet<string> TransparentCutoutMaterials { get; } = new(StringComparer.Ordinal);
     public bool InspectMode { get; set; }
     public bool InspectVerbose { get; set; }
@@ -189,9 +201,15 @@ internal sealed class CliOptions
 
     /// <summary>Selects a specific avatar by name when a .unitypackage contains several.</summary>
     public string AvatarName { get; set; }
+    [JsonInclude]
+    internal Vrchat.AvatarCandidateId AvatarId { get; set; }
+    internal string BatchCheckpoint { get; set; }
 
     public static CliOptions Parse(string[] args)
     {
+        if (args is ["--batch-worker", var request, var first, var checkpoint, var installation])
+            return ConversionProcess.ReadWorkerOptions(request, first, checkpoint, installation);
+
         var options = new CliOptions();
         for (int i = 0; i < args.Length; i++)
         {
@@ -241,20 +259,27 @@ internal sealed class CliOptions
                 case "--avatar":
                     options.AvatarName = RequireValue(args, ref i, arg);
                     break;
+                case "--avatar-id":
+                    options.AvatarId = Vrchat.AvatarCandidateId.Parse(RequireValue(args, ref i, arg));
+                    break;
                 case "--keep-working-files":
                     options.KeepWorkingFiles = true;
                     break;
                 case "--view-forward":
-                    options.ViewForward = RequireFloat(args, ref i, arg, mustBePositive: false);
+                    options.ViewForward = RequireFloat(args, ref i, arg);
                     break;
                 case "--view-up":
-                    options.ViewUp = RequireFloat(args, ref i, arg, mustBePositive: false);
+                    options.ViewUp = RequireFloat(args, ref i, arg);
                     break;
                 case "--near-clip":
-                    options.NearClip = RequireFloat(args, ref i, arg, mustBePositive: false);
+                    options.NearClip = RequireFloat(args, ref i, arg);
                     break;
                 case "--import-timeout":
-                    options.ImportTimeoutSeconds = (int)RequireFloat(args, ref i, arg, mustBePositive: true);
+                    string seconds = RequireValue(args, ref i, arg);
+                    if (!double.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeout) ||
+                        !IsSupportedImportTimeout(timeout))
+                        throw new ArgumentException($"{arg} の値が不正です: {seconds}（0.001～4294967.294 秒）");
+                    options.ImportTimeoutSeconds = timeout;
                     break;
                 case "--transparent-cutout":
                 case "--mtoon-transparent-cutout":
@@ -286,12 +311,17 @@ internal sealed class CliOptions
         return args[index];
     }
 
-    private static float RequireFloat(string[] args, ref int index, string name, bool mustBePositive)
+    // The runtime timer uses whole milliseconds and reserves uint.MaxValue for an infinite wait.
+    internal static bool IsSupportedImportTimeout(double seconds) =>
+        seconds is >= 0.001 and <= ((uint.MaxValue - 1) / 1000d);
+
+    internal static bool TryParseFiniteFloat(string text, out float value) =>
+        float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value);
+
+    private static float RequireFloat(string[] args, ref int index, string name)
     {
         string text = RequireValue(args, ref index, name);
-        if (!float.TryParse(text, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out float value) ||
-            (mustBePositive && value <= 0f))
+        if (!TryParseFiniteFloat(text, out float value))
         {
             throw new ArgumentException($"{name} の値が不正です: {text}");
         }
@@ -310,15 +340,17 @@ internal sealed class CliOptions
         Console.WriteLine("オプション:");
         Console.WriteLine("  -o, --output <dir>       出力先フォルダ");
         Console.WriteLine("  --resonite-path <dir>    Resoniteのインストールフォルダ");
+        Console.WriteLine("  --avatar <name>          パッケージ内のアバターを名前で選択");
+        Console.WriteLine("  --avatar-id <guid:fileID>  --vrchat-dump に表示された候補IDで選択");
         Console.WriteLine("  --no-avatar              アバターセットアップを行わずモデルのみ変換");
         Console.WriteLine("  --face-tracking          フェイストラッキング用AvatarExpressionDriverを生成");
         Console.WriteLine("  --no-protection          SimpleAvatarProtection（アバター保護）を付けない");
         Console.WriteLine("  --no-expression-menu     表情メニューを生成しない（ハンドサイン・キーボード・APIは有効）");
         Console.WriteLine("  --default-user-scale     DefaultUserScaleを付与し着用者を原寸サイズに縮小（低等身アバターの巨大化を防ぐ）");
-        Console.WriteLine("  --view-forward <m>       視点の前方オフセット（元の視点設定があれば加算、既定0）");
-        Console.WriteLine("  --view-up <m>            視点の上方オフセット（元の視点設定がなければ既定は自動）");
+        Console.WriteLine("  --view-forward <m>       視点の前方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
+        Console.WriteLine("  --view-up <m>            視点の上方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
         Console.WriteLine("  --near-clip <m>          AvatarRenderSettingsのNearClip（既定: 0.075、0で無効）");
-        Console.WriteLine("  --import-timeout <sec>   モデルインポートのタイムアウト秒数（既定: 300）");
+        Console.WriteLine("  --import-timeout <sec>   モデルごとのインポート待機秒数（小数可、最小0.001、既定300）");
         Console.WriteLine("  --transparent-cutout <name|path|guid>  指定したAlpha材質をCutoutに変換（VRMはMToon材質名）");
         Console.WriteLine("  --mtoon-transparent-cutout <name>  --transparent-cutoutの互換エイリアス");
         Console.WriteLine("  --keep-working-files     作業用一時ファイルを残す（デバッグ用）");

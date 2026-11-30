@@ -6,6 +6,7 @@ using FrooxEngine.Store;
 using Renderite.Shared;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Vrm;
 
 bool nativePackage = args.Length == 3 && args[0] == "--native-package";
 bool primarySkinPackage = args.Length == 4 && args[0] == "--primary-skin-package";
@@ -89,6 +90,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             await NativeMeshSceneChecks.CheckReal(root, nativePrefab, nativeOutput, avatarName, primarySkinPackage);
             return;
         }
+        SpringBoneChecks.Run(root);
         SkeletonModelRendererChecks.Run(root);
         WrapperCleanupChecks.Run(root);
         ViewpointChecks.Run(root);
@@ -252,6 +254,13 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             (Slot)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ResolveImportedTarget",
                 new VrchatBoneTarget("additional", "RootNode", ""), additionalSources, additionalPaths) == additionalNode,
             "Additional synthetic-root physics identity survives wrapper collapse");
+        var nestedRoot = additionalNode.AddSlot("Nested model").AddSlot("RootNode");
+        additionalSources[nestedRoot] = "nested";
+        additionalPaths[nestedRoot] = "RootNode";
+        Check((Slot)Call("VrmToResonitePackage.Converter", "ResolvePrefabParent", root,
+            "additional", "RootNode", new List<VrchatPrefabTransform>(), additionalRoots,
+            new Dictionary<string, Slot>(), additionalSources, additionalPaths, 1f) == additionalNode,
+            "A nested FBX root cannot claim attachments belonging to the renamed parent model");
         var localBone = additionalNode.AddSlot("Head");
         additionalSources[localBone] = "additional";
         additionalPaths[localBone] = "Head";
@@ -556,11 +565,22 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             trueHead.Destroy();
             Check(Call("VrmToResonitePackage.AvatarSetup", "ResolveFirstPersonBone", headRoot, headModel, headNames, headNodes) == null,
                 "Destroyed explicit first-person head cannot fall back to a namesake");
-            var vrmHeadModel = new VrmToResonitePackage.Vrm.VrmModel();
-            vrmHeadModel.NodeNames.Add("Head");
-            vrmHeadModel.HumanBones["head"] = 0;
-            Check(Call("VrmToResonitePackage.AvatarSetup", "ResolveFirstPersonBone", headRoot, vrmHeadModel, headNames) == wrongHead,
-                "VRM first-person resolution retains its existing node-name behavior");
+            var vrm = new VrmToResonitePackage.Vrm.VrmModel();
+            var head = bodyRoot.AddSlot("Head");
+            var mask = head.AddSlot("Mask");
+            vrm.NodeNames.AddRange(["Head", "Head", "Mask"]);
+            vrm.HumanBones["head"] = 1;
+            var vrmSlots = new Dictionary<int, Slot> { [0] = wrongHead, [1] = head, [2] = mask };
+            var vrmRig = (BipedRig)Call("VrmToResonitePackage.AvatarSetup", "SetupRig", headRoot, vrm, headNames, vrmSlots);
+            Slot VisibilityBone() => (Slot)Call("VrmToResonitePackage.AvatarSetup", "ResolveFirstPersonBone", headRoot, vrm, headNames, vrmSlots);
+            Check(vrmRig.TryGetBone(BodyNode.Head) == head && VisibilityBone() == head,
+                "VRM humanoid and default visibility use the authored head node despite an earlier namesake");
+            vrm.FirstPersonBoneIndex = 2;
+            Check(VisibilityBone() == mask, "VRM0 visibility can use an authored non-humanoid bone");
+            vrmSlots.Remove(2);
+            Check(VisibilityBone() == null, "A missing explicit VRM0 visibility bone stays unresolved");
+            vrm.Source = VrmToResonitePackage.Vrm.ModelSource.Vrm1;
+            Check(VisibilityBone() == head, "VRM1 visibility uses the humanoid head");
         }
         var eyeDecoy = eyeReviewRoot.AddSlot("Eye");
         var eyeLeft = eyeReviewRoot.AddSlot("Eye");
@@ -1000,10 +1020,26 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         object ResolveFace() => resolverType.GetMethod("Resolve")!.Invoke(resolver, new object[] { bind })!;
         Check(ReferenceEquals(ResolveFace(), sameB.BlendShapeWeights.GetElement(0)),
             "Animator binding selects the second same-named renderer using every hierarchy segment");
-        string shapeName = faceModel.MeshTargetNames[bind.MeshIndex][bind.MorphIndex];
-        faceModel.MeshTargetNames[bind.MeshIndex][bind.MorphIndex] = "MissingShape";
+        var originalTarget = bind.Target;
+        bind.Target = new MorphTarget.Named("MissingShape");
         Check(ResolveFace() == null, "Missing Animator shape cannot use a synthetic index as an FBX shape index");
-        faceModel.MeshTargetNames[bind.MeshIndex][bind.MorphIndex] = shapeName;
+        var unnamedAvatar = new VrchatAvatar { Blink = new VrchatBlink { MeshGameObjectName = rendererName, BlendShapeIndex = 0 } };
+        unnamedAvatar.Visemes.Add(new VrchatViseme { MeshGameObjectName = rendererName, ResonitePreset = "aa", BlendShapeName = "MissingShape" });
+        var unnamedModel = VrchatModelAdapter.ToVrmModel(unnamedAvatar);
+        var unnamedResolver = new VrmToResonitePackage.BlendshapeResolver(sameB.Slot, unnamedModel);
+        Check(unnamedResolver.Resolve(unnamedModel.FindPreset("aa").Binds.Single()) == null &&
+              unnamedResolver.Resolve(unnamedModel.FindPreset("blink").Binds.Single()) == sameB.BlendShapeWeights.GetElement(0),
+            "A missing viseme name stays unbound while an authored eyelid index on the same mesh resolves");
+        var ambiguousResolver = new VrmToResonitePackage.BlendshapeResolver(root, unnamedModel);
+        Check(ambiguousResolver.Resolve(unnamedModel.FindPreset("blink").Binds.Single()) == null,
+            "An eyelid index cannot choose between same-named renderers");
+        unnamedAvatar.Blink.MeshGameObjectName = null;
+        unnamedAvatar.Visemes[0].MeshGameObjectName = null;
+        var missingModel = VrchatModelAdapter.ToVrmModel(unnamedAvatar);
+        var missingResolver = new VrmToResonitePackage.BlendshapeResolver(sameB.Slot, missingModel);
+        Check(missingModel.Expressions.All(e => missingResolver.Resolve(e.Binds.Single()) == null),
+            "An unresolved viseme name or eyelid renderer cannot bind an unrelated mesh channel");
+        bind.Target = originalTarget;
         faceModel.MeshBindingPaths[bind.MeshIndex] = "Missing/" + rendererName;
         Check(ResolveFace() == null, "Missing Animator path cannot fall back to a namesake renderer");
         faceModel.MeshBindingPaths[bind.MeshIndex] = rendererName;
@@ -1229,7 +1265,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
     object options = Activator.CreateInstance(optionsType)!;
     optionsType.GetProperty("NoAvatar")!.SetValue(options, true);
     optionsType.GetProperty("OutputDirectory")!.SetValue(options, Path.Combine(temp, "Output"));
-    string output = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, variantPath, options);
+    string output = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, variantPath, options, new VrmToResonitePackage.PackageOutput());
     Check(File.Exists(output) && (int)Call("VrmToResonitePackage.PackageInspector", "Inspect", output, false) == 0,
         "A project Prefab Variant converts with the production pipeline and its saved package can be decoded");
     using var saved = Elements.Assets.RecordPackage.Decode(output);
@@ -1250,6 +1286,12 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
     Check(saved.MainRecord.Name == "ConversionVariant" && saved.AssetCount > 1 &&
           savedTree.TryGetNode("Object") is DataTreeDictionary savedRoot && ContainsSlot(savedRoot, "ResolvedConversion"),
         "Saved package retains the selected prefab name, overridden hierarchy and embedded model assets");
+    await world.Coroutines.StartTask(async () =>
+    {
+        await default(ToWorld);
+        Check(world.RootSlot.Children.All(child => child.Name != saved.MainRecord.Name),
+            "A completed conversion releases its root before the next input");
+    });
 
     // Exercise the new removal through the production parser/importer and saved output.
     string removalPath;
@@ -1261,7 +1303,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         .Invoke(null, new object[] { "SkinnedMeshRenderer", "//" + removalPath + "/SkinnedMeshRenderer", 0 })!;
     File.AppendAllText(variantPath, $"\n    m_RemovedComponents:\n    - {{guid: {modelGuid}, fileID: {removedComponent}}}\n");
     optionsType.GetProperty("OutputDirectory")!.SetValue(options, Path.Combine(temp, "RemovedOutput"));
-    string removedOutput = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, variantPath, options);
+    string removedOutput = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, variantPath, options, new VrmToResonitePackage.PackageOutput());
     using var removedPackage = Elements.Assets.RecordPackage.Decode(removedOutput);
     using var removedAsset = removedPackage.ReadAsset(Elements.Assets.RecordPackage.GetAssetSignature(new Uri(removedPackage.MainRecord.AssetURI)));
     using var removedData = new MemoryStream();
@@ -1296,7 +1338,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
 
     File.AppendAllText(modelPath + ".meta", "\nModelImporter:\n  meshes:\n    importBlendShapes: 0\n");
     optionsType.GetProperty("OutputDirectory")!.SetValue(options, Path.Combine(temp, "NoMorphOutput"));
-    string noMorphOutput = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, basePath, options);
+    string noMorphOutput = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, basePath, options, new VrmToResonitePackage.PackageOutput());
     await world.Coroutines.StartTask(async () =>
     {
         await default(ToWorld);

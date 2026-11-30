@@ -2,8 +2,20 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Formats.Tar;
 using System.IO.Compression;
+using VrmToResonitePackage;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Vrm;
+
+// CheckWorkerRequest uses this executable to exercise the controller without starting an engine.
+if (args is ["--batch-worker", _, _, _, _, "--test-controller-pipe"])
+{
+    ConversionProcess.WatchController();
+    Console.WriteLine("ready");
+    Thread.Sleep(TimeSpan.FromSeconds(15));
+    return 0;
+}
+if (args is ["--batch-worker", _, _, _, _]) return 0;
 
 string resonite = Environment.GetEnvironmentVariable("RESONITE_PATH")
     ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite";
@@ -54,6 +66,8 @@ static void Run()
     // Keep fixtures for inspection; never recursively delete a computed directory.
     string root = Path.Combine(Path.GetTempPath(), "ResoPonPrefabSmoke", Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(Path.Combine(root, "ProjectSettings"));
+    ConversionResultChecks.Run(root);
+    ConversionResultChecks.CheckConcurrentStartup(root);
     var signedIds = UnityScene.Parse("--- !u!1102 &-9223372036854775808\nAnimatorState:\n  m_Name: Negative\n--- !u!1102 &42\nAnimatorState:\n  m_Name: Positive\n");
     Check(signedIds.Doc(long.MinValue)?.Root["m_Name"]?.AsString() == "Negative" && signedIds.Doc(42) != null,
         "Signed 64-bit YAML document IDs remain distinct");
@@ -166,7 +180,7 @@ AnimationClip:
               model.MeshBindingPaths.Values.ToHashSet().SetEquals(Enumerable.Range(0, 15).Select(i => $"Branch{i}/Body")),
             "Same-named Animator renderers retain full distinct binding paths through adaptation");
         var blinkBind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
-        Check(model.MeshTargetNames[blinkBind.MeshIndex][blinkBind.MorphIndex] == "blink",
+        Check(blinkBind.Target is MorphTarget.Named("blink"),
             "Blink index does not alias the first synthetic viseme on Body");
         face.HumanBones["leftEye"] = "HumanoidEye";
         face.LeftEyeBoneName = "DescriptorEye.L";
@@ -277,6 +291,12 @@ AnimatorState:
         Entry(selectedGuid + "/pathname", "Assets/Selected.prefab");
         Entry(selectedGuid + "/asset", Avatar("Selected"));
         Entry(selectedGuid + "/asset.meta", "guid: " + selectedGuid);
+        foreach (var (guid, name) in new[] { (new string('e', 32), "selected"), (new string('f', 32), "Selected") })
+        {
+            Entry(guid + "/pathname", $"Assets/Variants/{guid}.prefab");
+            Entry(guid + "/asset", Avatar(name));
+            Entry(guid + "/asset.meta", "guid: " + guid);
+        }
         void Entry(string name, string contents)
         {
             using var data = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(contents));
@@ -287,7 +307,18 @@ AnimatorState:
     using (UnityPackage package = UnityPackage.Open(archive))
     {
         Check(package.InputPrefab == null, "Unitypackage remains unscoped");
-        Check(VrchatAvatarParser.ListAvatars(package).Single().Name == "Selected", "Unitypackage avatar selection regression");
+        var choices = VrchatAvatarParser.ListAvatars(package);
+        Check(choices.Count == 3, "Same-named and case-only avatar variants remain selectable");
+        Check(VrchatAvatarParser.SelectAvatar(package, "selected").SourceGuid == new string('e', 32)
+            && VrchatAvatarParser.SelectAvatar(package, "SELECTED").SourceGuid == selectedGuid,
+            "Name selection prefers the requested spelling and retains the case-insensitive fallback");
+        foreach (var choice in choices)
+        {
+            var selection = VrchatAvatarParser.SelectAvatar(package, null, choice.Id);
+            Check(package.ByGuid(selection.SourceGuid).LogicalPath == choice.SourcePath,
+                "GUI choice selects the displayed source");
+        }
+        ExpectInvalid(() => VrchatAvatarParser.SelectAvatar(package, "Selected", choices[0].Id with { DescriptorId = 999 }));
         package.SetViewAsset(new UnityAsset { Guid = otherGuid, LogicalPath = "Assets/Other.prefab",
             DiskPath = Path.Combine(root, "Assets", "Other.prefab"), IsReferenceOnly = true });
         Check(package.ByGuid(otherGuid)?.HasContent == true && VrchatAvatarParser.SelectAvatar(package, "Other").SourceGuid == selectedGuid,
@@ -431,6 +462,9 @@ MonoBehaviour:
         foreach (var (name, rootId) in new[] { ("Body", 10L), ("Preview", 30L) })
         {
             var selection = VrchatAvatarParser.SelectAvatar(package, name);
+            var choice = VrchatAvatarParser.ListAvatars(package).Single(c => c.Name == name);
+            Check(VrchatAvatarParser.SelectAvatar(package, null, choice.Id).PrefabChildId == rootId,
+                "Descriptor ID selects the intended child within the same prefab: " + name);
             using var view = selection.CreateView(package);
             Check(selection.PrefabChildId == rootId && view.PrefabGraph.Scene(selection.SourceGuid).GameObjects.Single().FileId == rootId,
                 "Unity capture and parser view select the same child: " + name);

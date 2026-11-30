@@ -1,4 +1,5 @@
 using Elements.Core;
+using Elements.Assets;
 using System.Text.Json;
 
 internal static class StructureSnapshotChecks
@@ -19,8 +20,33 @@ internal static class StructureSnapshotChecks
             ("Enabled", Field(Value(true))), ("BlendShapeWeights", Field(List(Value(0.25f)))),
             ("Bones", Field(List(Field(Value(lastId)), Field(Value(lastId)), Field(Value(rootId)),
                                  Field(Value(null)), Field(Value(absentId)))))))))));
+        DataTreeDictionary Renderer(string meshId) => Dict(("Type", Value("[FrooxEngine]FrooxEngine.MeshRenderer")),
+            ("Data", Dict(("Mesh", Field(Value(meshId))))));
+        DataTreeDictionary Provider(string id) => Dict(("Type", Value("[FrooxEngine]FrooxEngine.StaticMesh")),
+            ("Data", Dict(("ID", Value(id)), ("URL", Field(Value("packdb:///" + id))))));
+        var other = Dict(("Type", Value("UnrelatedComponent")), ("Data", Dict(("Mesh", Field(List(Value(lastId)))))));
+        last.AddOrUpdate("Components", Field(List(Renderer(null), Renderer(absentId), Renderer("empty"), Renderer("triangle"), other)));
+        using var archive = new MemoryStream();
+        using (var writer = RecordPackage.Create(archive))
+        {
+            var mesh = new MeshX();
+            mesh.AddVertex(float3.Zero);
+            mesh.AddVertex(new float3(1, 0, 0));
+            mesh.AddVertex(new float3(0, 1, 0));
+            var triangles = mesh.AddSubmesh<TriangleSubmesh>();
+            foreach (string id in new[] { "empty", "triangle" })
+            {
+                if (id == "triangle") triangles.AddTriangle(0, 1, 2);
+                using var asset = new MemoryStream();
+                mesh.Encode(asset, MeshX.Encoding.Plain);
+                asset.Position = 0;
+                writer.WriteAsset(id, asset);
+            }
+        }
+        using var package = RecordPackage.Decode(new MemoryStream(archive.ToArray()));
         StructureSnapshot.Write(root, new[] { "[FrooxEngine]FrooxEngine.BipedRig",
-            "[FrooxEngine]FrooxEngine.SkinnedMeshRenderer" }, new string('a', 64), output);
+            "[FrooxEngine]FrooxEngine.SkinnedMeshRenderer" }, new string('a', 64), output, package,
+            List(Provider("empty"), Provider("triangle")));
         using var json = JsonDocument.Parse(File.ReadAllBytes(output));
         var slots = json.RootElement.GetProperty("slots");
         Check(slots.GetArrayLength() == 3, "slot count");
@@ -29,6 +55,9 @@ internal static class StructureSnapshotChecks
         Check(slots[0].GetProperty("components")[0].GetProperty("rigBones").GetProperty("Hips")
             .GetProperty("target").GetString() == "r/1", "forward rig reference");
         var skin = slots[1].GetProperty("components")[0];
+        Check(slots[2].GetProperty("components").EnumerateArray().Select(c => c.GetProperty("hasGeometry").ValueKind)
+            .SequenceEqual(new[] { JsonValueKind.False, JsonValueKind.Null, JsonValueKind.False, JsonValueKind.True, JsonValueKind.Null }),
+            "null, unresolved, vertices without indices, and indexed triangle meshes");
         var bones = skin.GetProperty("bones");
         Check(bones.GetArrayLength() == 5 && bones[0].GetProperty("target").GetString() == "r/1" &&
             bones[1].GetProperty("target").GetString() == "r/1", "ordered repeated forward references");

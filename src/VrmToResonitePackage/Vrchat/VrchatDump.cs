@@ -10,7 +10,7 @@ namespace VrmToResonitePackage.Vrchat;
 /// </summary>
 internal static class VrchatDump
 {
-    public static int Dump(string packagePath, string avatarOverride)
+    public static int Dump(string packagePath, string avatarOverride, AvatarCandidateId id = null)
     {
         Console.WriteLine($"### VRChat dump: {packagePath}");
         void Log(object m) => Console.WriteLine(m);
@@ -33,12 +33,12 @@ internal static class VrchatDump
                 string kind = choice.IsComposedPrefab ? "composition" :
                     choice.IsPrefabVariant ? "variant" : "scene";
                 string descriptor = choice.HasOwnDescriptor ? "direct" : "inherited";
-                Console.WriteLine($"  {choice.Name} [{kind}, descriptor={descriptor}] {choice.SourcePath}");
+                Console.WriteLine($"  {choice.Name} [{kind}, descriptor={descriptor}, id={choice.Id}] {choice.SourcePath}");
             }
             Console.WriteLine();
             VrchatAvatarParser.DiagnoseCandidates(package);
 
-            VrchatAvatar avatar = VrchatAvatarParser.Parse(package, avatarOverride);
+            VrchatAvatar avatar = VrchatAvatarParser.Parse(package, avatarOverride, id);
             foreach (var merge in avatar.ModularMergeArmatures)
                 Console.WriteLine($"Merge Armature: {merge.SourceBoneTarget} -> {merge.TargetBoneTarget}, path={merge.TargetPath}");
 
@@ -93,10 +93,10 @@ internal static class VrchatDump
             }
 
             Console.WriteLine();
-            Console.WriteLine($"非アクティブ ({avatar.InactiveGameObjects.Count}): " +
-                              string.Join(", ", avatar.InactiveGameObjects
-                                  .OrderBy(item => item.Name)
-                                  .Select(item => item.Name)));
+            var inactive = avatar.HierarchyActiveStates.Where(entry => !entry.Value)
+                .Select(entry => $"{entry.Key.PrefabGuid ?? entry.Key.FbxGuid}/{entry.Key.Path ?? entry.Key.Name}")
+                .Concat(avatar.InactiveGameObjects.Select(item => item.Name)).Order(StringComparer.Ordinal).ToList();
+            Console.WriteLine($"非アクティブ ({inactive.Count}): " + string.Join(", ", inactive));
             Console.WriteLine();
             Console.WriteLine($"マテリアル割当 ({avatar.RendererMaterials.Count} renderer):");
             foreach (VrchatRendererMaterials rm in avatar.RendererMaterials)

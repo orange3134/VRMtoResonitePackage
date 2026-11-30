@@ -33,12 +33,6 @@ public static partial class VrchatAvatarParser
     private static readonly HashSet<string> RequiredInferredHumanoidBones =
         new(HumanoidSkeletonMapper.RequiredBones, StringComparer.Ordinal);
 
-    private static readonly System.Text.RegularExpressions.Regex BlendShapeWeightPath =
-        new(@"^m_BlendShapeWeights\.Array\.data\[(\d+)\]$",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    private static readonly System.Text.RegularExpressions.Regex MaterialSlotPath =
-        new(@"^m_Materials\.Array\.data\[(\d+)\]$",
-            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private sealed class Candidate
     {
@@ -60,6 +54,9 @@ public static partial class VrchatAvatarParser
         /// <summary>A prefab variant whose hierarchy lives in an FBX (descriptor added on a stripped root).</summary>
         public bool IsVariantOfFbx => FbxGuidOverrides?.Count > 0;
         public int Size => IsVariantOfFbx ? FbxGuidOverrides.Count : Subtree?.Count ?? 0;
+        public AvatarCandidateId Id => new(Source.Guid.ToLowerInvariant(), Descriptor.FileId);
+        public VrchatAvatarChoice Choice() => new(Name, Source.LogicalPath, Size, HasOwnDescriptor,
+            IsVariantOfFbx, IsComposedPrefab) { Id = Id };
 
         public AvatarSelection Selection()
         {
@@ -83,24 +80,14 @@ public static partial class VrchatAvatarParser
     }
 
     /// <summary>
-    /// Lists the distinct avatars (by root GameObject name) a package contains, ordered with the
-    /// recommended primary first. Engine-independent, so the GUI can prompt for a choice without
+    /// Lists the distinct source descriptors a package contains. Engine-independent, so the GUI can prompt without
     /// booting the engine. Empty when the package has no VRChat avatar.
     /// </summary>
     public static IReadOnlyList<VrchatAvatarChoice> ListAvatars(UnityPackage package)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = new List<VrchatAvatarChoice>();
-        foreach (Candidate c in OrderByPrimary(FindCandidates(package)))
-        {
-            if (!string.IsNullOrEmpty(c.Name) && seen.Add(c.Name))
-            {
-                result.Add(new VrchatAvatarChoice(
-                    c.Name, c.Source.LogicalPath, c.Size, c.HasOwnDescriptor,
-                    c.IsVariantOfFbx, c.IsComposedPrefab));
-            }
-        }
-        AddComposedPrefabChoices(package, result, seen);
+        var result = OrderByPrimary(FindCandidates(package)).Where(c => !string.IsNullOrEmpty(c.Name))
+            .DistinctBy(c => c.Id).Select(c => c.Choice()).ToList();
+        AddComposedPrefabChoices(package, result);
         return result
             .OrderBy(choice => choice.SourcePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(choice => choice.Name, StringComparer.OrdinalIgnoreCase)
@@ -112,7 +99,7 @@ public static partial class VrchatAvatarParser
     /// root/file name (exact match preferred, otherwise substring) when the package holds more than one.
     /// </summary>
     public static VrchatAvatar Parse(UnityPackage package, string avatarOverride = null)
-        => Parse(package, avatarOverride, false);
+        => Parse(package, avatarOverride, null);
 
     internal sealed record AvatarSelection(string SourceGuid, HashSet<long> Subtree, long SceneInstanceId, long? PrefabChildId)
     {
@@ -121,12 +108,29 @@ public static partial class VrchatAvatarParser
             : UnityPrefabInstances.CreateView(package, SourceGuid, Subtree);
     }
 
-    internal static AvatarSelection SelectAvatar(UnityPackage package, string avatarOverride)
-        => SelectCandidate(package, avatarOverride).Selected.Selection();
+    internal static AvatarSelection SelectAvatar(UnityPackage package, string avatarOverride, AvatarCandidateId id = null)
+        => SelectCandidate(package, avatarOverride, id).Selected.Selection();
 
-    private static (List<Candidate> Candidates, Candidate Selected) SelectCandidate(UnityPackage package, string avatarOverride)
+    private static (List<Candidate> Candidates, Candidate Selected) SelectCandidate(UnityPackage package, string avatarOverride,
+        AvatarCandidateId id)
     {
         List<Candidate> candidates = FindCandidates(package);
+        if (id != null)
+        {
+            var selected = candidates.FirstOrDefault(c => c.Id == id);
+            if (selected == null && package.AvatarSources.FirstOrDefault(a => a.Extension == ".prefab" &&
+                string.Equals(a.Guid, id.SourceGuid, StringComparison.OrdinalIgnoreCase)) is {} source &&
+                !candidates.Any(c => string.Equals(c.Source.Guid, source.Guid, StringComparison.OrdinalIgnoreCase)))
+            {
+                var composed = TryCreateComposedCandidate(package, source);
+                if (composed?.Id == id)
+                {
+                    candidates.Add(composed);
+                    selected = composed;
+                }
+            }
+            return (candidates, selected ?? throw new InvalidDataException($"選択したアバターが見つかりません: {id}"));
+        }
         if (package.InputPrefab != null && candidates.Count == 0)
         {
             Candidate composed = TryCreateComposedCandidate(package, package.InputPrefab);
@@ -143,19 +147,20 @@ public static partial class VrchatAvatarParser
         return (candidates, SelectPrimary(candidates, avatarOverride));
     }
 
-    private static VrchatAvatar Parse(UnityPackage package, string avatarOverride, bool instanceView)
+    internal static VrchatAvatar Parse(UnityPackage package, string avatarOverride, AvatarCandidateId id)
     {
-        using var profile = ConversionProfile.Start(instanceView ? "parse-view" : "parse-input");
-        var (candidates, selected) = SelectCandidate(package, avatarOverride);
+        using var profile = ConversionProfile.Start("parse-input");
+        var (_, selected) = SelectCandidate(package, avatarOverride, id);
         profile?.Mark("find-candidates");
-        if (!instanceView)
-        {
-            // All collectors must see the same selected hierarchy and instance identities.
-            // Re-discover the descriptor in the view so inherited references use its scenes too.
-            using var view = selected.Selection().CreateView(package);
-            profile?.Mark("create-view");
-            return Parse(view, selected.Name, true);
-        }
+        using var view = selected.Selection().CreateView(package);
+        profile?.Mark("create-view");
+        return ParseSelectedView(view, selected.Id);
+    }
+
+    private static VrchatAvatar ParseSelectedView(UnityPackage package, AvatarCandidateId id)
+    {
+        using var profile = ConversionProfile.Start("parse-view");
+        var (candidates, selected) = SelectCandidate(package, null, id);
         foreach (Candidate c in OrderByPrimary(candidates))
         {
             string mark = c == selected ? "=> 選択" : "   スキップ";
@@ -205,7 +210,7 @@ public static partial class VrchatAvatarParser
             selected.FbxPlacements ??= CollectFbxPlacements(package, selected.Source.Guid, primaryFbxGuid);
             FbxPlacement primaryPlacement = null;
             selected.FbxPlacements?.TryGetValue(primaryFbxGuid, out primaryPlacement);
-            ApplyPrimaryFbxPlacement(avatar, fbx, primaryPlacement);
+            ApplyFbxPlacement(avatar.PrimaryFbx, fbx, primaryPlacement);
             foreach (string guid in selected.FbxGuidOverrides.Where(g =>
                          !string.Equals(g, primaryFbxGuid, StringComparison.OrdinalIgnoreCase)))
             {
@@ -274,9 +279,9 @@ public static partial class VrchatAvatarParser
         profile?.Mark("physics");
         // An accessory FBX changes model placement, but the descriptor and skeleton
         // can still be authored on the selected prefab. Use their owning occurrence.
-        avatar.RigViewpoint = descriptorRoot.Guid == selected.Source.Guid
-            ? VrchatViewpoint.CaptureUnpacked(avatar, package.PrefabGraph.Scene(descriptorRoot.Guid), descriptorRoot.Guid, descriptorRoot.Id)
-            : VrchatViewpoint.Capture(package, avatar, descriptorRoot.Guid, descriptorRoot.Id);
+        avatar.RigViewpoint = package.ByGuid(descriptorRoot.Guid)?.Extension == ".fbx"
+            ? VrchatViewpoint.Capture(package, avatar, descriptorRoot.Guid, descriptorRoot.Id)
+            : VrchatViewpoint.CaptureUnpacked(avatar, package.PrefabGraph.Scene(descriptorRoot.Guid), descriptorRoot.Guid, descriptorRoot.Id);
         profile?.Mark("viewpoint");
         ParseModularAvatarComponents(package, selected.Source.Guid, avatar);
         profile?.Mark("modular-avatar");
@@ -296,6 +301,7 @@ public static partial class VrchatAvatarParser
             }
             var resolver = package.ModelFileIds(guid);
             if (!resolver.ImportBlendShapes) avatar.ModelsWithoutBlendShapes.Add(guid);
+            avatar.ModelSkinWeights[guid] = resolver.SkinWeights;
             if (resolver.ShapeGeometryNames is { Count: > 0 } geometryNames)
                 avatar.ShapeGeometryNamesByModel.Add(guid, geometryNames);
             foreach ((string rendererName, IReadOnlyList<string> names) in resolver.BlendShapeNames)
@@ -353,17 +359,7 @@ public static partial class VrchatAvatarParser
                 avatar.RendererMaterials.Add(renderer);
                 renderers.Add(renderer);
             }
-            foreach (var renderer in renderers)
-            for (int index = 0; index < weights.Count; index++)
-            {
-                float weight = weights[index];
-                if (MathF.Abs(weight) <= 0.001f ||
-                    renderer.InitialBlendShapes.Any(entry => entry.Index == index))
-                {
-                    continue;
-                }
-                renderer.InitialBlendShapes.Add((index, weight));
-            }
+            foreach (var renderer in renderers) renderer.ApplyDefaultWeights(weights);
         }
     }
 
@@ -440,7 +436,8 @@ public static partial class VrchatAvatarParser
                 string rootName = root != null ? scene.GameObjectName(root.FileId) : null;
                 if (root != null && !string.IsNullOrEmpty(rootName))
                 {
-                    var subtree = scene.SubtreeGameObjectIds(root.FileId);
+                    var selectedScene = UnityPrefabInstances.SelectHierarchy(package, scene, scene.SubtreeGameObjectIds(root.FileId));
+                    var subtree = selectedScene.GameObjects.Select(go => go.FileId).ToHashSet();
                     // A named descriptor root can wrap an intact model/prefab hierarchy.
                     // Use the composition pipeline so nested geometry, placement and overrides
                     // are imported together, even though the descriptor itself is local.
@@ -448,8 +445,7 @@ public static partial class VrchatAvatarParser
                     {
                         var models = new List<string>();
                         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var instance in scene.Documents.Values.Where(document =>
-                                     document.ClassId == ClassPrefabInstance && scene.IncludesInstance(document, subtree)))
+                        foreach (var instance in selectedScene.Documents.Values.Where(document => document.ClassId == ClassPrefabInstance))
                             CollectFbxGuidsFromSource(package, instance.Root?["m_SourcePrefab"]?.Guid, 0, models, visited);
                         if (models.Count > 0)
                         {
@@ -581,25 +577,22 @@ public static partial class VrchatAvatarParser
     /// placements, renderer overrides or model metadata. Those details are deferred until selection.
     /// </summary>
     private static void AddComposedPrefabChoices(
-        UnityPackage package, List<VrchatAvatarChoice> result, HashSet<string> seenNames)
+        UnityPackage package, List<VrchatAvatarChoice> result)
     {
         var existingSources = new HashSet<string>(
-            result.Select(choice => choice.SourcePath), StringComparer.OrdinalIgnoreCase);
+            result.Select(choice => choice.Id.SourceGuid), StringComparer.OrdinalIgnoreCase);
         foreach (UnityAsset source in package.AvatarSources.Where(asset => asset.Extension == ".prefab"))
         {
-            string name = Path.GetFileNameWithoutExtension(source.LogicalPath);
-            if (existingSources.Contains(source.LogicalPath) || seenNames.Contains(name))
+            if (existingSources.Contains(source.Guid))
             {
                 continue;
             }
             Candidate candidate = TryCreateComposedCandidate(package, source);
-            if (candidate == null || !seenNames.Add(name))
+            if (candidate == null)
             {
                 continue;
             }
-            result.Add(new VrchatAvatarChoice(
-                name, source.LogicalPath, candidate.Size, HasOwnDescriptor: false,
-                IsPrefabVariant: true, IsComposedPrefab: true));
+            result.Add(candidate.Choice());
         }
     }
 
@@ -610,16 +603,17 @@ public static partial class VrchatAvatarParser
     private static void AddRequestedComposedCandidate(
         UnityPackage package, List<Candidate> candidates, string avatarOverride)
     {
-        if (string.IsNullOrWhiteSpace(avatarOverride) ||
-            candidates.Any(candidate =>
-                string.Equals(candidate.Name, avatarOverride, StringComparison.OrdinalIgnoreCase)))
+        if (string.IsNullOrWhiteSpace(avatarOverride) || candidates.Any(c => c.Name == avatarOverride))
         {
             return;
         }
+        bool hasNameMatch = candidates.Any(c => string.Equals(c.Name, avatarOverride, StringComparison.OrdinalIgnoreCase));
         IEnumerable<UnityAsset> sources = package.AvatarSources.Where(asset => asset.Extension == ".prefab")
+            .Where(source => !hasNameMatch || Path.GetFileNameWithoutExtension(source.LogicalPath) == avatarOverride)
             .Where(source => candidates.All(candidate =>
                 !string.Equals(candidate.Source.Guid, source.Guid, StringComparison.OrdinalIgnoreCase)))
-            .OrderByDescending(source => string.Equals(
+            .OrderByDescending(source => Path.GetFileNameWithoutExtension(source.LogicalPath) == avatarOverride)
+            .ThenByDescending(source => string.Equals(
                 Path.GetFileNameWithoutExtension(source.LogicalPath), avatarOverride,
                 StringComparison.OrdinalIgnoreCase))
             .ThenBy(source => source.LogicalPath.Length);
@@ -1450,13 +1444,14 @@ public static partial class VrchatAvatarParser
         {
             // Exact root-name match first (so "Tolass4.5" never resolves to "Tolass4.5_BodyModel"),
             // then fall back to a substring match on the name or file.
-            Candidate exact = OrderByPrimary(candidates).FirstOrDefault(c =>
-                string.Equals(c.Name, avatarOverride, StringComparison.OrdinalIgnoreCase));
+            var ordered = OrderByPrimary(candidates).ToList();
+            Candidate exact = ordered.FirstOrDefault(c => c.Name == avatarOverride)
+                ?? ordered.FirstOrDefault(c => string.Equals(c.Name, avatarOverride, StringComparison.OrdinalIgnoreCase));
             if (exact != null)
             {
                 return exact;
             }
-            Candidate match = OrderByPrimary(candidates).FirstOrDefault(c =>
+            Candidate match = ordered.FirstOrDefault(c =>
                 (c.Name ?? "").Contains(avatarOverride, StringComparison.OrdinalIgnoreCase) ||
                 Path.GetFileNameWithoutExtension(c.Source.LogicalPath).Contains(avatarOverride, StringComparison.OrdinalIgnoreCase));
             if (match != null)
@@ -1578,7 +1573,7 @@ public static partial class VrchatAvatarParser
         CaptureLocalPlacementParents(package, scene, sceneGuid, rootTransform, placement);
         // This is an authored prefab Transform, not an imported model wrapper. Even
         // uniform 0.01 is meaningful here; FBX units alone cannot establish its origin.
-        ApplyPrimaryFbxPlacement(avatar, package.ByGuid(avatar.FbxGuid), placement);
+        ApplyFbxPlacement(avatar.PrimaryFbx, package.ByGuid(avatar.FbxGuid), placement);
         avatar.HasUnpackedRootPlacement = true;
         foreach (var additional in avatar.AdditionalFbxs)
         {
@@ -1591,13 +1586,14 @@ public static partial class VrchatAvatarParser
     private static void ParseHumanoid(UnityPackage package, VrchatAvatar avatar)
     {
         UnityAsset fbx = package.ByGuid(avatar.FbxGuid);
+        var humanoidModel = package.ModelFileIds(avatar.FbxGuid);
+        if (fbx != null) ParseFbxImportScale(fbx, humanoidModel, avatar);
         if (fbx?.MetaPath == null || !File.Exists(fbx.MetaPath))
         {
             UniLog.Warning("FBXの.metaが見つからないため、ヒューマノイドボーンを取得できません。");
             return;
         }
         YamlNode meta = UnityYaml.ParseFlatDocument(File.ReadAllText(fbx.MetaPath));
-        ParseFbxImportScale(fbx, meta, avatar);
         ParseFbxMaterialMappings(package, fbx, meta, avatar.FbxMaterialGuids);
         YamlNode human = meta["ModelImporter"]?["humanDescription"]?["human"];
         if (human?.Seq != null)
@@ -1617,7 +1613,6 @@ public static partial class VrchatAvatarParser
         {
             ParseHumanoidFromSkeleton(meta, avatar);
         }
-        var humanoidModel = package.ModelFileIds(avatar.FbxGuid);
         foreach (var (bone, name) in avatar.HumanBones)
         {
             var paths = humanoidModel.NodePathsUnder(0).Where(path => path.Split('/')[^1] == name).ToArray();
@@ -1707,73 +1702,49 @@ public static partial class VrchatAvatarParser
         YamlNode meta = fbx.MetaPath != null && File.Exists(fbx.MetaPath)
             ? UnityYaml.ParseFlatDocument(File.ReadAllText(fbx.MetaPath))
             : null;
+        var model = package.ModelFileIds(guid);
         var additional = new VrchatFbxAsset
         {
             Guid = guid,
             IsMeshTemplate = fbx.IsMeshTemplate,
             Path = fbx.DiskPath,
-            ImportScale = GetFbxImportScale(fbx, meta),
-            InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath),
-            ParentFbxGuid = placement?.ParentFbxGuid,
-            ParentNodeName = placement?.ParentNodeName,
-            TransformNodeName = placement?.TransformNodeName,
-            LocalPosition = placement?.LocalPosition ?? default,
-            LocalRotation = placement?.LocalRotation ?? Quat.Identity,
-            LocalScale = NormalizeImportedModelRootScale(
-                fbx, meta, placement?.TransformNodeName, placement?.ParentFbxGuid,
-                placement?.LocalScale ?? Vec3.One),
+            ImportScale = model.ImportScale,
         };
-        if (placement != null)
-        {
-            additional.ParentTransforms.AddRange(placement.ParentTransforms);
-        }
+        ApplyFbxPlacement(additional, fbx, placement);
+        additional.LocalScale = NormalizeImportedModelRootScale(
+            fbx, model, additional.TransformNodeName, additional.ParentFbxGuid, additional.LocalScale);
         ParseFbxMaterialMappings(package, fbx, meta, additional.MaterialGuids);
         avatar.AdditionalFbxs.Add(additional);
         UniLog.Log($"追加FBXを検出しました: {Path.GetFileNameWithoutExtension(fbx.LogicalPath)}");
     }
 
-    private static void ApplyPrimaryFbxPlacement(VrchatAvatar avatar, UnityAsset fbx, FbxPlacement placement)
+    private static void ApplyFbxPlacement(VrchatFbxAsset model, UnityAsset fbx, FbxPlacement placement)
     {
-        avatar.FbxInstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath);
-        avatar.FbxParentFbxGuid = placement?.ParentFbxGuid;
-        avatar.FbxParentNodeName = placement?.ParentNodeName;
-        avatar.FbxTransformNodeName = placement?.TransformNodeName;
-        avatar.FbxLocalPosition = placement?.LocalPosition ?? default;
-        avatar.FbxLocalRotation = placement?.LocalRotation ?? Quat.Identity;
-        avatar.FbxLocalScale = placement?.LocalScale ?? Vec3.One;
+        model.InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath);
+        model.ParentFbxGuid = placement?.ParentFbxGuid;
+        model.ParentNodeName = placement?.ParentNodeName;
+        model.TransformNodeName = placement?.TransformNodeName;
+        model.LocalPosition = placement?.LocalPosition ?? default;
+        model.LocalRotation = placement?.LocalRotation ?? Quat.Identity;
+        model.LocalScale = placement?.LocalScale ?? Vec3.One;
         if (placement != null)
         {
-            avatar.FbxParentTransforms.AddRange(placement.ParentTransforms);
+            model.ParentTransforms.AddRange(placement.ParentTransforms);
         }
     }
 
-    private static void ParseFbxImportScale(UnityAsset fbx, YamlNode meta, VrchatAvatar avatar)
+    private static void ParseFbxImportScale(UnityAsset fbx, UnityModelFileIdResolver model, VrchatAvatar avatar)
     {
-        avatar.FbxImportScale = GetFbxImportScale(fbx, meta);
-        YamlNode meshes = meta?["ModelImporter"]?["meshes"];
-        float globalScale = meshes?["globalScale"]?.AsFloat(1f) ?? 1f;
-        bool useFileUnits = meshes?["useFileUnits"]?.AsBool(
-            meshes?["useFileScale"]?.AsBool(true) ?? true) ?? true;
-        float fileScale = useFileUnits ? FbxUnits.MetersPerUnit(fbx.DiskPath) : 1f;
+        avatar.FbxImportScale = model.ImportScale;
         avatar.FbxLocalScale = NormalizeImportedModelRootScale(
-            fbx, meta, avatar.FbxTransformNodeName, avatar.FbxParentFbxGuid, avatar.FbxLocalScale);
-        avatar.FbxUpAxis = FbxUnits.UpAxisDescription(fbx.DiskPath);
+            fbx, model, avatar.FbxTransformNodeName, avatar.FbxParentFbxGuid, avatar.FbxLocalScale);
+        avatar.FbxUpAxis = model.UpAxis;
         UniLog.Log($"FBX import scale: {avatar.FbxImportScale:G6} " +
-                   $"(globalScale={globalScale:G6}, fileUnits={(useFileUnits ? fileScale.ToString("G6") : "off")})");
+                   $"(globalScale={model.GlobalScale:G6}, fileUnits={(model.UseFileScale ? model.FileScale.ToString("G6") : "off")})");
         UniLog.Log($"FBX up axis: {avatar.FbxUpAxis}");
     }
 
-    private static float GetFbxImportScale(UnityAsset fbx, YamlNode meta)
-    {
-        YamlNode meshes = meta?["ModelImporter"]?["meshes"];
-        float globalScale = meshes?["globalScale"]?.AsFloat(1f) ?? 1f;
-        bool useFileUnits = meshes?["useFileUnits"]?.AsBool(
-            meshes?["useFileScale"]?.AsBool(true) ?? true) ?? true;
-        float fileScale = useFileUnits ? FbxUnits.MetersPerUnit(fbx.DiskPath) : 1f;
-        return globalScale * fileScale;
-    }
-
-    private static Vec3 NormalizeImportedModelRootScale(UnityAsset fbx, YamlNode meta,
+    private static Vec3 NormalizeImportedModelRootScale(UnityAsset fbx, UnityModelFileIdResolver model,
         string transformNodeName, string parentFbxGuid, Vec3 scale)
     {
         // Some meter-unit FBXs (Kipfel is the reference case) serialize Unity's generated model
@@ -1789,11 +1760,7 @@ public static partial class VrchatAvatarParser
             return scale;
         }
 
-        YamlNode meshes = meta?["ModelImporter"]?["meshes"];
-        bool useFileUnits = meshes?["useFileUnits"]?.AsBool(
-            meshes?["useFileScale"]?.AsBool(true) ?? true) ?? true;
-        float metersPerUnit = useFileUnits ? FbxUnits.MetersPerUnit(fbx.DiskPath) : 1f;
-        if (MathF.Abs(metersPerUnit - 1f) > 1e-4f)
+        if (!model.UseFileScale || MathF.Abs(model.FileScale - 1f) > 1e-4f)
         {
             return scale;
         }
@@ -2091,13 +2058,16 @@ public static partial class VrchatAvatarParser
         if ((meshReference?.FileID ?? 0) == 0) return;
         var generated = package.ByGuid(fbxGuid)?.Extension == ".asset"
             ? package.ReadAssetDocument(fbxGuid, meshReference.FileID ?? 0) : null;
+        bool builtInSphere = smr.ClassId == 23 && meshReference.FileID == 10207 &&
+            string.Equals(fbxGuid, "0000000000000000e000000000000000", StringComparison.OrdinalIgnoreCase);
+        bool generatedTemplate = generated != null || builtInSphere;
         if (package.ByGuid(fbxGuid)?.Extension == ".asset" && generated == null)
             throw new InvalidDataException($"Generated Unity Mesh subasset missing: {rendererName} ({fbxGuid}, {meshReference.FileID})");
         if (generated != null && generated.ClassId != 43)
             throw new InvalidDataException($"Renderer does not reference a Mesh: {rendererName}");
-        if (!string.IsNullOrEmpty(rendererName) && (generated != null || package.ByGuid(fbxGuid)?.Extension == ".fbx"))
+        if (!string.IsNullOrEmpty(rendererName) && (generatedTemplate || package.ByGuid(fbxGuid)?.Extension == ".fbx"))
         {
-            string sourceName = generated?.Root["m_Name"]?.AsString() ??
+            string sourceName = builtInSphere ? "Sphere" : generated?.Root["m_Name"]?.AsString() ??
                 ResolveReferenceGameObjectName(package, scene, meshReference, modelResolvers);
             if (!string.IsNullOrEmpty(sourceName) && (smr.Root["m_CorrespondingSourceObject"]?.FileID ?? 0) == 0 &&
                 avatar.ShouldKeepRenderer(fbxGuid, rendererName))
@@ -2108,11 +2078,11 @@ public static partial class VrchatAvatarParser
                     smr.Root["m_Enabled"]?.AsBool(true) ?? true)
                 {
                     PrefabGuid = sceneGuid, RendererFileId = smr.FileId,
-                    GeneratedMesh = generated?.Root,
+                    GeneratedMesh = generated?.Root, BuiltInSphere = builtInSphere,
                     IsSkinned = smr.ClassId == 137,
                     GameObjectFileId = smr.Root["m_GameObject"]?.FileID ?? 0,
                     ReplaceSourceRenderer = replaceSourceRenderer,
-                    SourcePath = generated != null ? generated.FileId.ToString() :
+                    SourcePath = generatedTemplate ? meshReference.FileID.Value.ToString() :
                         modelResolvers[fbxGuid].ResolveNodePath(meshReference.FileID ?? 0),
                 };
                 var transform = scene.TransformOfGameObject(smr.Root["m_GameObject"]?.FileID ?? 0)?.Root;
@@ -2137,8 +2107,8 @@ public static partial class VrchatAvatarParser
                 var bones = smr.Root["m_Bones"]?.Seq;
                 if (generated != null && copy.IsSkinned && bones == null && (generated.Root["m_BindPose"]?.Items.Count ?? 0) > 0)
                     throw new InvalidDataException($"Generated skinned renderer has no bone references: {rendererName}");
-                var resolver = generated == null ? modelResolvers[fbxGuid] : null;
-                string[] originalBones = generated != null
+                var resolver = generatedTemplate ? null : modelResolvers[fbxGuid];
+                string[] originalBones = builtInSphere ? null : generated != null
                     ? Enumerable.Range(0, generated.Root["m_BindPose"]?.Items.Count ?? 0).Select(i => $"Bone{i}").ToArray()
                     : copy.SourcePath != null
                     ? resolver.MeshBoneNamesByPath.GetValueOrDefault(copy.SourcePath)
@@ -2156,11 +2126,15 @@ public static partial class VrchatAvatarParser
                             bones[i].FileID ?? 0, avatar.FbxGuid, modelResolvers, new());
                         if ((bones[i].FileID ?? 0) != 0 && bone?.Name == null)
                             throw new InvalidDataException($"複製メッシュのボーン参照を解決できません: {rendererName} / {i}");
-                        copy.BoneTargets[sourceIndices?[i] ?? i] = bone;
+                        // Mesh weights address m_Bones by index even when the prefab predates
+                        // the FBX. Only recover targets beyond the end of the authored array.
+                        copy.BoneTargets[i] = bone;
+                        if (sourceIndices != null && sourceIndices[i] >= bones.Count)
+                            copy.BoneTargets[sourceIndices[i]] = bone;
                     }
                 }
                 avatar.MeshCopies.Add(copy);
-                var shapeNames = generated != null
+                var shapeNames = builtInSphere ? null : generated != null
                     ? generated.Root["m_Shapes"]?["channels"]?.Items.Select(c => c["name"].AsString()).ToArray()
                     : copy.SourcePath != null
                     ? resolver.BlendShapeNamesByPath.GetValueOrDefault(copy.SourcePath)
@@ -2201,8 +2175,8 @@ public static partial class VrchatAvatarParser
             indices[i] = index;
         }
         if (weighted.Where((used, index) => used && !included.Contains(index)).Any()) throw Mismatch();
-        UniLog.Warning($"Prefab skin bone table restored: {copy.Name}, {bones.Count} -> {original.Count}; " +
-                       $"{original.Count - bones.Count} omitted bone(s) have no vertex weights.");
+        UniLog.Warning($"Short prefab skin bone table: {copy.Name}, {bones.Count} references for {original.Count} mesh bones; " +
+                       "using authored indices and recovering out-of-range bindings by FBX identity.");
         return indices;
 
         InvalidDataException Mismatch() => new(
@@ -2268,18 +2242,11 @@ public static partial class VrchatAvatarParser
             ParseRenderers(view, sourceGuid, avatar);
             return;
         }
-        var modificationBlocks = new List<(string Guid, YamlNode Modifications)>();
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Fold the complete selected prefab graph, not just the PrefabInstance that owns the
-        // Avatar Descriptor. Compositions can keep body and clothing in sibling instances, each
-        // with renderer overrides. The collector emits each base before its instance overrides.
-        CollectModelOverrides(package, sourceGuid, modificationBlocks, visited);
         var renderers = new Dictionary<(string FbxGuid, string Name, string ObjectKey, string Path), VrchatRendererMaterials>();
         var modelResolvers = new Dictionary<string, UnityModelFileIdResolver>(
             StringComparer.OrdinalIgnoreCase);
         var prefabScenes = new Dictionary<string, UnityScene>(StringComparer.OrdinalIgnoreCase);
         int materialAssignments = 0;
-        int activeAssignments = 0;
 
         // FBXs have no YAML scene documents. Consume their removed component identities
         // directly, retaining the model occurrence and exact owner path through import.
@@ -2352,12 +2319,12 @@ public static partial class VrchatAvatarParser
                 }
                 if (materials?.Seq != null)
                 {
-                    renderer.MaterialGuids.Clear();
-                    foreach (YamlNode material in materials.Seq)
+                    if (!smr.Stripped && (smr.Root["m_CorrespondingSourceObject"]?.FileID ?? 0) == 0)
+                        renderer.ResizeMaterialSlots(materials.Seq.Count);
+                    for (int index = 0; index < materials.Seq.Count; index++)
                     {
-                        string guid = material?.Guid;
-                        renderer.MaterialGuids.Add(guid);
-                        if (!string.IsNullOrEmpty(guid))
+                        renderer.SetMaterialSlot(index, materials.Seq[index]);
+                        if (!string.IsNullOrEmpty(renderer.MaterialGuids[index]))
                         {
                             materialAssignments++;
                         }
@@ -2365,6 +2332,7 @@ public static partial class VrchatAvatarParser
                 }
                 if (weights?.Seq != null)
                 {
+                    renderer.HasAuthoredWeightArray = (smr.Root["m_CorrespondingSourceObject"]?.FileID ?? 0) == 0;
                     renderer.InitialBlendShapes.Clear();
                     for (int index = 0; index < weights.Seq.Count; index++)
                     {
@@ -2400,149 +2368,71 @@ public static partial class VrchatAvatarParser
 
         foreach (var (guid, scene) in inheritedScenes)
             ParseInactiveGameObjects(scene, scene.GameObjects.Select(go => go.FileId).ToHashSet(), avatar, guid);
-        foreach ((string modificationGuid, YamlNode modifications) in modificationBlocks)
+        // Authored prefab documents already contain their effective properties. FBX objects
+        // have no YAML documents, so fold their canonical targets in prefab graph order.
+        foreach (var entry in package.PrefabGraph.Modifications)
         {
-            foreach (YamlNode modification in modifications.Seq)
+            var target = entry.Target;
+            if (package.ByGuid(target.Occurrence)?.Extension != ".fbx") continue;
+            var modification = entry.Value;
+            string propertyPath = modification["propertyPath"]?.AsString();
+            if (!modelResolvers.TryGetValue(target.Occurrence, out var resolver))
+                modelResolvers[target.Occurrence] = resolver = package.ModelFileIds(target.Occurrence);
+            if (propertyPath is "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z")
             {
-                string propertyPath = modification?["propertyPath"]?.AsString();
-                var targetIdentity = ResolveObjectIdentity(package, modification?["target"]?.Guid,
-                    modification?["target"]?.FileID ?? 0);
-                if (removedRenderers.Contains(targetIdentity)) continue;
-                if (targetIdentity.Guid != null && avatar.EditorOnlyPrefabObjects.TryGetValue(targetIdentity.Guid, out var excluded))
+                // Model root placement already applies scale together with import units.
+                if (resolver.IsRootFileId(target.FileId)) continue;
+                string path = resolver.ResolveNodePath(target.FileId);
+                float value = modification["value"]?.AsFloat(float.NaN) ?? float.NaN;
+                if (path == null || !float.IsFinite(value)) continue;
+                var scaleTarget = new VrchatBoneTarget(target.Occurrence, resolver.ResolveName(target.FileId), path);
+                var scale = avatar.ModelObjectScales.GetValueOrDefault(scaleTarget);
+                avatar.ModelObjectScales[scaleTarget] = propertyPath[^1] switch
                 {
-                    var targetDocument = package.ReadScene(package.ByGuid(targetIdentity.Guid))?.Doc(targetIdentity.Id);
-                    if (excluded.Contains(targetDocument?.ClassId == 1 ? targetIdentity.Id :
-                            targetDocument?.Root?["m_GameObject"]?.FileID ?? 0)) continue;
-                }
-                if (propertyPath is "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z")
-                {
-                    var resolver = package.ModelFileIds(targetIdentity.Guid);
-                    // Model root placement already applies scale together with import units.
-                    // Internal bone scale is dimensionless and must be set before MA retargeting.
-                    if (resolver == null || resolver.IsRootFileId(targetIdentity.Id)) continue;
-                    string path = resolver.ResolveNodePath(targetIdentity.Id);
-                    float value = modification["value"]?.AsFloat(float.NaN) ?? float.NaN;
-                    if (path == null || !float.IsFinite(value)) continue;
-                    var scaleTarget = new VrchatBoneTarget(targetIdentity.Guid, resolver.ResolveName(targetIdentity.Id), path);
-                    var scale = avatar.ModelObjectScales.GetValueOrDefault(scaleTarget);
-                    avatar.ModelObjectScales[scaleTarget] = propertyPath[^1] switch
-                    {
-                        'x' => scale with { X = value },
-                        'y' => scale with { Y = value },
-                        _ => scale with { Z = value },
-                    };
-                    continue;
-                }
-                if (propertyPath == "m_Name")
-                {
-                    // Model objects have no YAML documents for the graph to update. Keep
-                    // their original paths so ancestor renames cannot break later lookups.
-                    var resolver = package.ModelFileIds(targetIdentity.Guid);
-                    string path = resolver?.ResolveNodePath(targetIdentity.Id);
-                    string name = modification["value"]?.AsString();
-                    if (path != null && name != null)
-                        avatar.ModelObjectNames[new(targetIdentity.Guid,
-                            resolver.ResolveName(targetIdentity.Id), path)] = name;
-                    continue;
-                }
-                if (string.Equals(propertyPath, "m_IsActive", StringComparison.Ordinal))
-                {
-                    YamlNode activeTarget = modification["target"];
-                    VariantObjectReference gameObject = ResolveVariantObjectReference(
-                        package, activeTarget?.Guid, activeTarget?.FileID ?? 0,
-                        modelResolvers, prefabScenes);
-                    // Only imported FBX objects can receive active-state overrides. Prefab-only
-                    // helper objects (for example collider anchors named Hips/Upperleg.L) are not
-                    // imported as slots. Treating their unscoped names as overrides would disable
-                    // identically named bones in the avatar's FBX hierarchy.
-                    if (package.ByGuid(targetIdentity.Guid)?.Extension == ".fbx" &&
-                        !string.IsNullOrEmpty(gameObject.Name) &&
-                        !string.IsNullOrEmpty(gameObject.FbxGuid))
-                    {
-                        var reference = new VrchatGameObjectReference(
-                            gameObject.FbxGuid, gameObject.Name);
-                        if (modification["value"]?.AsBool(true) == false)
-                        {
-                            if (!avatar.InactiveGameObjects.Contains(reference))
-                            {
-                                avatar.InactiveGameObjects.Add(reference);
-                            }
-                        }
-                        else
-                        {
-                            avatar.InactiveGameObjects.Remove(reference);
-                        }
-                        activeAssignments++;
-                    }
-                    continue;
-                }
-                var blendShapeMatch = propertyPath != null ? BlendShapeWeightPath.Match(propertyPath) : null;
-                var materialMatch = propertyPath != null ? MaterialSlotPath.Match(propertyPath) : null;
-                bool isBlendShape = blendShapeMatch?.Success == true;
-                bool isMaterial = materialMatch?.Success == true;
-                if (!isBlendShape && !isMaterial)
-                {
-                    continue;
-                }
-                System.Text.RegularExpressions.Match match = isBlendShape ? blendShapeMatch : materialMatch;
-                if (!int.TryParse(match.Groups[1].Value, out int index))
-                {
-                    continue;
-                }
-
-                YamlNode target = modification["target"];
-                VariantObjectReference rendererReference = ResolveVariantObjectReference(
-                    package, target?.Guid, target?.FileID ?? 0, modelResolvers, prefabScenes);
-                string rendererName = rendererReference.Name;
-                if (string.IsNullOrEmpty(rendererName))
-                {
-                    continue;
-                }
-
-                var targetCopy = avatar.MeshCopies.FirstOrDefault(copy =>
-                    (copy.PrefabGuid, copy.RendererFileId) == targetIdentity);
-                string objectKey = targetCopy == null ? null : $"{targetCopy.PrefabGuid}:{targetCopy.GameObjectFileId}";
-                string sourcePath = targetCopy?.SourcePath ?? package.ModelFileIds(targetIdentity.Guid)?.ResolveNodePath(targetIdentity.Id);
-                if (targetCopy == null && avatar.RemovedModelRenderers.Contains(new(rendererReference.FbxGuid, sourcePath)))
-                    continue;
-                var rendererKey = (rendererReference.FbxGuid, rendererName, objectKey, sourcePath);
-                if (!renderers.TryGetValue(rendererKey, out VrchatRendererMaterials renderer))
-                {
-                    renderer = new VrchatRendererMaterials
-                    {
-                        FbxGuid = rendererReference.FbxGuid,
-                        RendererGameObjectName = rendererName,
-                        PrefabObjectKey = objectKey,
-                        SourcePath = sourcePath,
-                    };
-                    renderers.Add(rendererKey, renderer);
-                }
-                if (isMaterial)
-                {
-                    while (renderer.MaterialGuids.Count <= index)
-                    {
-                        renderer.MaterialGuids.Add(null);
-                    }
-                    renderer.MaterialGuids[index] = modification["objectReference"]?.Guid;
-                    if (!string.IsNullOrEmpty(renderer.MaterialGuids[index]))
-                    {
-                        materialAssignments++;
-                    }
-                }
-                else
-                {
-                    float weight = modification["value"]?.AsFloat(0f) ?? 0f;
-                    int existing = renderer.InitialBlendShapes.FindIndex(x => x.Index == index);
-                    if (existing >= 0)
-                    {
-                        renderer.InitialBlendShapes[existing] = (index, weight);
-                    }
-                    else
-                    {
-                        renderer.InitialBlendShapes.Add((index, weight));
-                    }
-                }
+                    'x' => scale with { X = value },
+                    'y' => scale with { Y = value },
+                    _ => scale with { Z = value },
+                };
+                continue;
             }
+            if (propertyPath == "m_Name")
+            {
+                string path = resolver.ResolveNodePath(target.FileId);
+                string name = modification["value"]?.AsString();
+                if (path != null && name != null)
+                    avatar.ModelObjectNames[new(target.Occurrence, resolver.ResolveName(target.FileId), path)] = name;
+                continue;
+            }
+            if (propertyPath?.Split('.') is not [var field, "Array", var element] ||
+                field is not ("m_BlendShapeWeights" or "m_Materials")) continue;
+            string rendererName = resolver.ResolveName(target.FileId);
+            string sourcePath = resolver.ResolveNodePath(target.FileId);
+            if (string.IsNullOrEmpty(rendererName) || avatar.RemovedModelRenderers.Contains(new(target.Occurrence, sourcePath)))
+                continue;
+            var rendererKey = (target.Occurrence, rendererName, (string)null, sourcePath);
+            if (!renderers.TryGetValue(rendererKey, out var renderer))
+            {
+                renderer = new VrchatRendererMaterials
+                {
+                    FbxGuid = target.Occurrence, RendererGameObjectName = rendererName, SourcePath = sourcePath,
+                };
+                renderers.Add(rendererKey, renderer);
+            }
+            var (arrayIndex, length) = UnityPropertyOverrides.ReadArrayEdit(element, modification["value"], propertyPath);
+            if (field == "m_Materials")
+            {
+                if (arrayIndex is int slot)
+                {
+                    renderer.SetMaterialSlot(slot, modification["objectReference"]);
+                    if (!string.IsNullOrEmpty(renderer.MaterialGuids[slot])) materialAssignments++;
+                }
+                else renderer.ResizeMaterialSlots(length);
+            }
+            else if (arrayIndex is int index)
+            {
+                renderer.SetBlendShapeWeight(index, modification["value"]?.AsFloat(0f) ?? 0f);
+            }
+            else renderer.ResizeBlendShapeWeights(length);
         }
 
         // Keep dictionary keys in source names while folding material/weight overrides,
@@ -2556,8 +2446,7 @@ public static partial class VrchatAvatarParser
         {
             int blendShapeRenderers = renderers.Values.Count(r => r.InitialBlendShapes.Count > 0);
             UniLog.Log($"Prefab Variant renderer overrides: {materialAssignments} material assignment(s), " +
-                       $"{blendShapeRenderers} renderer(s) with initial blendshape weights, " +
-                       $"{activeAssignments} active-state assignment(s).");
+                       $"{blendShapeRenderers} renderer(s) with initial blendshape weights.");
         }
     }
 
@@ -2887,25 +2776,6 @@ public static partial class VrchatAvatarParser
         return resolvedGuid;
     }
 
-    private static void CollectModelOverrides(UnityPackage package, string guid,
-        List<(string Guid, YamlNode Modifications)> result, HashSet<string> visited)
-    {
-        // Authored documents already contain effective values. Only model objects without
-        // serialized documents need import-time overrides; every target is canonical here.
-        foreach (var group in package.PrefabGraph.Modifications
-                     .Where(m => package.ByGuid(m.Target.Occurrence)?.Extension == ".fbx")
-                     .GroupBy(m => m.DeclaringGuid))
-            result.Add((group.Key, new YamlNode { Seq = group.Select(m =>
-            {
-                var modification = UnityPropertyOverrides.Clone(m.Value);
-                modification.Map["target"] = new YamlNode { Map = new()
-                {
-                    ["guid"] = new() { ScalarValue = m.Target.Occurrence },
-                    ["fileID"] = new() { ScalarValue = m.Target.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-                } };
-                return modification;
-            }).ToList() }));
-    }
     // ---------------------------------------------------------------- Modular Avatar hierarchy operations
 
     private static void ParseModularAvatarComponents(UnityPackage package, string sourceGuid,

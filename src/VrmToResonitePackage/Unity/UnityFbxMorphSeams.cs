@@ -1,33 +1,44 @@
 using System.Globalization;
-using System.IO.Compression;
 using System.Text;
 using Elements.Core;
+using Node = VrmToResonitePackage.Unity.FbxBinaryDocument.Node;
 
 namespace VrmToResonitePackage.Unity;
 
 /// <summary>Applies the model's morph import policy before Assimp welds vertices and chooses renderer types.</summary>
-internal static class UnityFbxMorphSeams
+internal static partial class UnityFbxMorphSeams
 {
     public static string Prepare(string path, bool importBlendShapes = true, string outputPath = null,
-        IReadOnlyDictionary<long, string> shapeGeometryNames = null)
+        IReadOnlyDictionary<long, string> shapeGeometryNames = null, bool matchUnityPolygons = false,
+        UnitySkinWeights skinWeights = null)
     {
         byte[] bytes = File.ReadAllBytes(path);
-        if (bytes.Length < 27 || !bytes.AsSpan().StartsWith("Kaydara FBX Binary"u8))
-            return importBlendShapes ? path : DisconnectAsciiBlendShapes(path, bytes);
-        var document = new Document(bytes, importBlendShapes);
-        var objects = document.Roots.FirstOrDefault(n => n.Name == "Objects")?.Children;
-        var connections = document.Roots.FirstOrDefault(n => n.Name == "Connections")?.Children;
+        if (!FbxBinaryDocument.IsBinary(bytes))
+            return importBlendShapes && skinWeights == null ? path : PrepareAscii(path, bytes, importBlendShapes, outputPath, skinWeights);
+        var mode = importBlendShapes || matchUnityPolygons || skinWeights != null
+            ? FbxBinaryDocument.ReadMode.Mesh : FbxBinaryDocument.ReadMode.MorphRemoval;
+        var document = new FbxBinaryDocument(bytes, mode);
+        var objects = document.Objects;
+        var connections = document.Connections;
         if (objects == null || connections == null) return path;
+        bool weightsChanged = skinWeights != null && FilterBinaryWeights(document, skinWeights);
+        bool topologyChanged = false;
+        if (matchUnityPolygons)
+            foreach (var mesh in objects.Where(n => IsGeometry(n, "Mesh")))
+            {
+                topologyChanged |= TriangulateNgons(mesh);
+                topologyChanged |= RotateQuadCorners(mesh);
+            }
         if (!importBlendShapes)
         {
-            var deformers = objects.Where(n => n.Name == "Deformer" && n.Values is [int or long, _, "BlendShape", ..])
-                .Select(n => Convert.ToInt64(n.Values[0])).ToHashSet();
-            int removed = connections.RemoveAll(n => n.Name == "C" && n.Values is ["OO", int or long, ..] &&
-                    deformers.Contains(Convert.ToInt64(n.Values[1])));
+            var deformers = objects.Where(n => n.Name == "Deformer" && n.Values is [long, _, "BlendShape", ..])
+                .Select(n => (long)n.Values[0]).ToHashSet();
+            int removed = connections.RemoveAll(n => n.Name == "C" && n.Values is ["OO", long child, ..] &&
+                    deformers.Contains(child));
             foreach (var mesh in objects.Where(n => IsGeometry(n, "Mesh")))
                 removed += mesh.Children.RemoveAll(n => n.Name == "Shape");
-            if (removed == 0) return path;
-            string filtered = Path.ChangeExtension(path, ".no-morphs.fbx");
+            if (removed == 0 && !topologyChanged && !weightsChanged) return path;
+            string filtered = outputPath ?? Path.ChangeExtension(path, ".no-morphs.fbx");
             document.Save(filtered);
             return filtered;
         }
@@ -37,8 +48,8 @@ internal static class UnityFbxMorphSeams
         // (e.g. Nagma); leave those records intact without indexing them here.
         var byId = objects.Where(n => (n.Name is "Geometry" or "Deformer") && n.Values.FirstOrDefault() is long)
             .ToDictionary(n => (long)n.Values[0]);
-        var parents = connections.Where(n => n.Name == "C" && n.Values.Length >= 3 && n.Values[0] as string == "OO")
-            .GroupBy(n => (long)n.Values[1]).ToDictionary(g => g.Key, g => g.Select(n => (long)n.Values[2]).ToArray());
+        var parents = document.ObjectLinks.GroupBy(link => link.Child)
+            .ToDictionary(g => g.Key, g => g.Select(link => link.Parent).ToArray());
         var shapes = new Dictionary<long, List<Node>>();
         foreach (var shape in objects.Where(n => IsGeometry(n, "Shape")))
         {
@@ -95,7 +106,7 @@ internal static class UnityFbxMorphSeams
             layer.Children.Add(Node.New("LayerElement", null, Node.New("Type", "LayerElementColor"), Node.New("TypedIndex", channel)));
             protectedMeshes++;
         }
-        if (protectedMeshes == 0 && embeddedShapes == 0 && shapeGeometryNames is not { Count: > 0 }) return path;
+        if (!weightsChanged && !topologyChanged && protectedMeshes == 0 && embeddedShapes == 0 && shapeGeometryNames is not { Count: > 0 }) return path;
         string output = outputPath ?? Path.ChangeExtension(path, ".morph-seams.fbx");
         document.Save(output);
         if (protectedMeshes > 0) UniLog.Log($"Protected morph seams in {protectedMeshes} FBX mesh(es): {Path.GetFileName(path)}.");
@@ -156,24 +167,43 @@ internal static class UnityFbxMorphSeams
         return count;
     }
 
-    private static string DisconnectAsciiBlendShapes(string path, byte[] bytes)
+    private static string PrepareAscii(string path, byte[] bytes, bool importBlendShapes, string outputPath, UnitySkinWeights settings)
     {
         // Latin-1 keeps character offsets identical to byte offsets, including in UTF-8
-        // names. Edit only the BlendShape -> mesh connections in the temporary file.
+        // names. Preserve all text outside the weight arrays and removed morph connections.
         string text = Encoding.Latin1.GetString(bytes);
         var deformers = new HashSet<long>();
-        var connections = new List<(long Source, int Start, int End)>();
+        var skins = new HashSet<long>();
+        var clusters = new Dictionary<long, SkinCluster>();
+        var connections = new List<(long Source, long Target, int Start, int End)>();
+        var edits = new List<(int Start, int End, string Value)>();
+        SkinCluster cluster = null;
         int depth = 0, cursor = 0;
         bool objects = false, links = false;
         while (cursor < text.Length)
         {
             var token = Next(ref cursor);
             if (token.SequenceEqual("{")) { depth++; continue; }
-            if (token.SequenceEqual("}")) { depth--; continue; }
+            if (token.SequenceEqual("}"))
+            {
+                if (--depth < 2) cluster = null;
+                continue;
+            }
             if (depth == 0 && !token.SequenceEqual(":"))
             {
                 objects = token.SequenceEqual("Objects");
                 links = token.SequenceEqual("Connections");
+            }
+            if (depth == 2 && cluster != null)
+            {
+                if (token.SequenceEqual("Indexes"))
+                    cluster.Indices = ReadArray<int>(ref cursor, out _, out _);
+                else if (token.SequenceEqual("Weights"))
+                {
+                    cluster.Weights = ReadArray<double>(ref cursor, out int first, out int last);
+                    cluster.Write = values => edits.Add((first, last,
+                        string.Join(",", values.Select(w => w.ToString("R", CultureInfo.InvariantCulture)))));
+                }
             }
             if (depth != 1) continue;
             int start = cursor - token.Length, end = cursor;
@@ -182,31 +212,66 @@ internal static class UnityFbxMorphSeams
                 var id = Next(ref end);
                 if (!Next(ref end).SequenceEqual(",")) continue;
                 Next(ref end); // Object name.
-                if (Next(ref end).SequenceEqual(",") && Next(ref end).SequenceEqual("\"BlendShape\"") &&
-                    long.TryParse(id, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long deformerId))
-                    deformers.Add(deformerId);
+                if (!Next(ref end).SequenceEqual(",") ||
+                    !long.TryParse(id, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long deformerId)) continue;
+                var kind = Next(ref end);
+                if (!importBlendShapes && kind.SequenceEqual("\"BlendShape\"")) deformers.Add(deformerId);
+                if (settings != null && kind.SequenceEqual("\"Skin\"")) skins.Add(deformerId);
+                if (settings != null && kind.SequenceEqual("\"Cluster\"")) clusters.Add(deformerId, cluster = new());
             }
             if (links && token.SequenceEqual("C") && Next(ref end).SequenceEqual(":") &&
                 Next(ref end).SequenceEqual("\"OO\"") && Next(ref end).SequenceEqual(","))
             {
                 var source = Next(ref end);
                 if (!Next(ref end).SequenceEqual(",")) continue;
-                Next(ref end); // Destination object ID.
-                if (long.TryParse(source, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long sourceId))
-                    connections.Add((sourceId, start, end));
+                var target = Next(ref end);
+                if (long.TryParse(source, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long sourceId) &&
+                    long.TryParse(target, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long targetId))
+                    connections.Add((sourceId, targetId, start, end));
             }
         }
-        bool changed = false;
+        if (settings != null) FilterSkinWeights(settings, clusters, skins, connections.Select(c => (c.Source, c.Target)));
         foreach (var connection in connections)
             if (deformers.Contains(connection.Source))
-            {
-                bytes.AsSpan(connection.Start, connection.End - connection.Start).Fill((byte)' ');
-                changed = true;
-            }
-        if (!changed) return path;
-        string output = Path.ChangeExtension(path, ".no-morphs.fbx");
-        File.WriteAllBytes(output, bytes);
+                edits.Add((connection.Start, connection.End, ""));
+        if (edits.Count == 0) return path;
+        string output = outputPath ?? Path.ChangeExtension(path, importBlendShapes ? ".skin-weights.fbx" : ".no-morphs.fbx");
+        using var writer = new StreamWriter(output, false, Encoding.Latin1);
+        int copied = 0;
+        foreach (var edit in edits.OrderBy(e => e.Start))
+        {
+            writer.Write(text.AsSpan(copied, edit.Start - copied));
+            writer.Write(edit.Value);
+            copied = edit.End;
+        }
+        writer.Write(text.AsSpan(copied));
         return output;
+
+        T[] ReadArray<T>(ref int pos, out int first, out int last) where T : ISpanParsable<T>
+        {
+            if (!Next(ref pos).SequenceEqual(":")) throw new InvalidDataException("Expected FBX skin array.");
+            var token = Next(ref pos);
+            bool bracketed = token.StartsWith("*");
+            if (bracketed)
+            {
+                if (!Next(ref pos).SequenceEqual("{") || !Next(ref pos).SequenceEqual("a") || !Next(ref pos).SequenceEqual(":"))
+                    throw new InvalidDataException("Expected FBX skin array data.");
+                token = Next(ref pos);
+            }
+            first = last = pos - token.Length;
+            var values = new List<T>();
+            while (T.TryParse(token, CultureInfo.InvariantCulture, out var value))
+            {
+                values.Add(value);
+                last = pos;
+                token = Next(ref pos);
+                if (!token.SequenceEqual(",")) break;
+                token = Next(ref pos);
+            }
+            if (bracketed && !token.SequenceEqual("}")) throw new InvalidDataException("Invalid FBX skin array.");
+            if (!bracketed) pos = last;
+            return values.ToArray();
+        }
 
         ReadOnlySpan<char> Next(ref int i)
         {
@@ -250,132 +315,4 @@ internal static class UnityFbxMorphSeams
 
     // Keep original property bytes (including compressed/unknown arrays) verbatim.
     // Only node offsets and the new color layer are serialized again.
-    private sealed class Node
-    {
-        public string Name;
-        public byte[] Properties;
-        public int PropertyCount;
-        public object[] Values;
-        public bool Terminator;
-        public List<Node> Children = new();
-        public static Node New(string name, object value, params Node[] children)
-        {
-            var node = WithProperties(name, value == null ? [] : [value]);
-            node.Children.AddRange(children);
-            return node;
-        }
-
-        public static Node WithProperties(string name, params object[] values)
-        {
-            using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            foreach (object value in values)
-            {
-                switch (value)
-                {
-                    case int i: writer.Write((byte)'I'); writer.Write(i); break;
-                    case long l: writer.Write((byte)'L'); writer.Write(l); break;
-                    case double number: writer.Write((byte)'D'); writer.Write(number); break;
-                    case string s: writer.Write((byte)'S'); byte[] utf8 = Encoding.UTF8.GetBytes(s); writer.Write(utf8.Length); writer.Write(utf8); break;
-                    case double[] a:
-                        writer.Write((byte)'d'); writer.Write(a.Length); writer.Write(0); writer.Write(a.Length * 8);
-                        foreach (double d in a) writer.Write(d); break;
-                    default: throw new InvalidDataException("Unsupported generated FBX property.");
-                }
-            }
-            return new() { Name = name, Properties = stream.ToArray(), PropertyCount = values.Length, Values = values };
-        }
-    }
-
-    private sealed class Document
-    {
-        private readonly byte[] _bytes;
-        private readonly bool _wide;
-        private readonly bool _readMeshData;
-        private readonly long _footer;
-        public List<Node> Roots = new();
-        private int HeaderSize => _wide ? 25 : 13;
-        public Document(byte[] bytes, bool readMeshData)
-        {
-            _readMeshData = readMeshData;
-            _bytes = bytes; _wide = BitConverter.ToInt32(bytes, 23) >= 7500;
-            using var reader = new BinaryReader(new MemoryStream(bytes), Encoding.UTF8);
-            reader.BaseStream.Position = 27;
-            while (true)
-            {
-                long start = reader.BaseStream.Position;
-                var node = ReadNode(reader);
-                if (node == null) { _footer = start; break; }
-                Roots.Add(node);
-            }
-        }
-        private Node ReadNode(BinaryReader reader)
-        {
-            long end = _wide ? checked((long)reader.ReadUInt64()) : reader.ReadUInt32();
-            long count = _wide ? checked((long)reader.ReadUInt64()) : reader.ReadUInt32();
-            long length = _wide ? checked((long)reader.ReadUInt64()) : reader.ReadUInt32();
-            byte nameLength = reader.ReadByte();
-            if (end == 0) return null;
-            if (end > _bytes.Length || end <= reader.BaseStream.Position || count > int.MaxValue || length > int.MaxValue)
-                throw new InvalidDataException("Invalid FBX node bounds.");
-            string name = Encoding.UTF8.GetString(reader.ReadBytes(nameLength));
-            byte[] raw = reader.ReadBytes((int)length);
-            // Disconnecting morphs needs only object IDs and links. Preserve the
-            // original property bytes without inflating vertex and shape arrays.
-            var values = _readMeshData || name is "Geometry" or "Deformer" or "C" ? new object[(int)count] : [];
-            using (var props = new BinaryReader(new MemoryStream(raw), Encoding.UTF8))
-                for (int i = 0; i < values.Length; i++) values[i] = ReadProperty(props);
-            var node = new Node { Name = name, Properties = raw, PropertyCount = (int)count, Values = values };
-            while (reader.BaseStream.Position < end)
-            {
-                if (end - reader.BaseStream.Position < HeaderSize) throw new InvalidDataException("Truncated FBX child node.");
-                var child = ReadNode(reader);
-                if (child == null) { node.Terminator = true; break; }
-                node.Children.Add(child);
-            }
-            if (reader.BaseStream.Position != end) throw new InvalidDataException("Invalid FBX node end.");
-            return node;
-        }
-        private static object ReadProperty(BinaryReader r)
-        {
-            char type = (char)r.ReadByte();
-            switch (type)
-            {
-                case 'Y': return r.ReadInt16(); case 'C': return r.ReadBoolean(); case 'I': return r.ReadInt32();
-                case 'F': return r.ReadSingle(); case 'D': return r.ReadDouble(); case 'L': return r.ReadInt64();
-                case 'S': return Encoding.UTF8.GetString(r.ReadBytes(r.ReadInt32()));
-                case 'R': return r.ReadBytes(r.ReadInt32());
-                case 'd': case 'i': case 'f': case 'l': case 'b': case 'c':
-                    int count = r.ReadInt32(), encoding = r.ReadInt32(), length = r.ReadInt32();
-                    byte[] bytes = r.ReadBytes(length);
-                    if (type is not ('d' or 'i')) return null;
-                    using (var stream = new MemoryStream(bytes))
-                    using (Stream data = encoding == 0 ? stream : encoding == 1 ? new ZLibStream(stream, CompressionMode.Decompress) : throw new InvalidDataException("Invalid FBX array encoding."))
-                    using (var reader = new BinaryReader(data))
-                    {
-                        if (type == 'd') { var array = new double[count]; for (int i = 0; i < count; i++) array[i] = reader.ReadDouble(); return array; }
-                        else { var array = new int[count]; for (int i = 0; i < count; i++) array[i] = reader.ReadInt32(); return array; }
-                    }
-                default: throw new InvalidDataException($"Unknown FBX property {type}.");
-            }
-        }
-        public void Save(string path)
-        {
-            using var stream = File.Create(path); using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            writer.Write(_bytes, 0, 27);
-            foreach (var node in Roots) WriteNode(writer, node);
-            writer.Write(_bytes, (int)_footer, _bytes.Length - (int)_footer);
-        }
-        private void WriteNode(BinaryWriter writer, Node node)
-        {
-            long start = writer.BaseStream.Position;
-            writer.Write(new byte[HeaderSize]); byte[] name = Encoding.UTF8.GetBytes(node.Name);
-            writer.Write(name); writer.Write(node.Properties);
-            foreach (var child in node.Children) WriteNode(writer, child);
-            if (node.Terminator || node.Children.Count > 0) writer.Write(new byte[HeaderSize]);
-            long end = writer.BaseStream.Position; writer.BaseStream.Position = start;
-            if (_wide) { writer.Write((ulong)end); writer.Write((ulong)node.PropertyCount); writer.Write((ulong)node.Properties.Length); }
-            else { writer.Write(checked((uint)end)); writer.Write((uint)node.PropertyCount); writer.Write((uint)node.Properties.Length); }
-            writer.Write(checked((byte)name.Length)); writer.BaseStream.Position = end;
-        }
-    }
 }

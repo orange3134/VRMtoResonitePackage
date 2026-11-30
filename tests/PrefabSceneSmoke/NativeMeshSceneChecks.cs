@@ -109,8 +109,57 @@ internal static class NativeMeshSceneChecks
         Console.WriteLine($"PASS: {expected.Count(c => c.GeneratedMesh != null)} generated meshes and {expected.Length} skin poses reloaded and compared with source assets");
     }
 
+    private static async Task CheckStaticMeshUnits(Slot parent, float parentUnit)
+    {
+        var root = parent.AddSlot("Static mesh unit regression");
+        var model = root.AddSlot("Model");
+        model.LocalScale = float3.One * parentUnit;
+        var avatar = new VrchatAvatar { FbxGuid = "model", FbxImportScale = parentUnit };
+        var sphereCopy = new VrchatMeshCopy("0000000000000000e000000000000000", "Sphere", "Effect", true, true)
+        {
+            IsSkinned = false, BuiltInSphere = true, ReplaceSourceRenderer = true,
+            SourcePath = "10207", ParentFbxGuid = avatar.FbxGuid,
+            Transform = new() { Key = "prefab:4", GameObjectKey = "prefab:1", LocalPosition = new(0, 1, 0) }
+        };
+        avatar.MeshCopies.Add(sphereCopy);
+        var nativeCopy = new VrchatMeshCopy("native", "Native", "Accessory", true, true)
+        {
+            IsSkinned = false, GeneratedMesh = NativeAssetChecks.MeshFixture(false, false), ReplaceSourceRenderer = true,
+            SourcePath = "43", ParentFbxGuid = avatar.FbxGuid,
+            Transform = new() { Key = "prefab:5", GameObjectKey = "prefab:2", LocalScale = new(2, 1, 1) }
+        };
+        avatar.MeshCopies.Add(nativeCopy);
+        var sources = new Dictionary<Slot, string>();
+        var paths = new Dictionary<Slot, string>();
+        await VrchatGeneratedMeshes.AddTemplates(root, root.AddSlot("Assets"), avatar, sources, paths);
+        var copies = VrchatSceneSetup.InstantiateMeshCopies(avatar, sources, _ => model, paths);
+        var sphere = copies.AuthoredObjects[sphereCopy.Transform.GameObjectKey];
+        var child = sphere.AddSlot("Attachment");
+        child.LocalPosition = new float3(0, 0, 1 / parentUnit);
+        var native = copies.AuthoredObjects[nativeCopy.Transform.GameObjectKey];
+        var nativeChild = native.AddSlot("Attachment");
+        nativeChild.LocalPosition = new float3(1 / parentUnit, 0, 0);
+        copies.Bind();
+        var mesh = native.GetComponent<MeshRenderer>().Mesh.Asset.Data;
+        var edge = native.LocalPointToGlobal(mesh.GetPosition(1)) - native.LocalPointToGlobal(mesh.GetPosition(0));
+        if ((edge - new float3(2, 1, 1)).Magnitude > 1e-5f ||
+            (nativeChild.GlobalPosition - new float3(2, 0, 0)).Magnitude > 1e-5f ||
+            (nativeChild.GlobalScale - new float3(2, 1, 1) * parentUnit).Magnitude > 1e-5f)
+            throw new Exception($"Static native mesh under FBX unit {parentUnit}: edge={edge}, attachment={nativeChild.GlobalPosition}");
+        var provider = (SphereMesh)sphere.GetComponent<MeshRenderer>().Mesh.Target;
+        var radii = sphere.GlobalScale * provider.Radius.Value;
+        if ((sphere.GlobalPosition - new float3(0, 1, 0)).Magnitude > 1e-5f ||
+            (radii - float3.One * .5f).Magnitude > 1e-5f ||
+            (child.GlobalPosition - new float3(0, 1, 1)).Magnitude > 1e-5f)
+            throw new Exception($"Sphere under FBX unit {parentUnit}: center={sphere.GlobalPosition}, radii={radii}, attachment={child.GlobalPosition}");
+        Console.WriteLine($"PASS: built-in sphere under FBX unit {parentUnit}, center={sphere.GlobalPosition}, radii={radii}");
+        root.Destroy();
+    }
+
     public static async Task Run(Slot parent, string temp)
     {
+        foreach (float parentUnit in new[] { 1f, .01f })
+            await CheckStaticMeshUnits(parent, parentUnit);
         var root = parent.AddSlot("Generated mesh regression");
         var assets = root.AddSlot("Assets");
         Slot boneA = root.AddSlot("SameName"), boneB = root.AddSlot("SameName");

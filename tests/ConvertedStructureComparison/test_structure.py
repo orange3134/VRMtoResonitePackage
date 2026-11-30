@@ -3,6 +3,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import math
 import sys
 from pathlib import Path
 import tempfile
@@ -37,7 +38,7 @@ def fixtures(names=('Bone', 'Mesh')):
                           localRotation=[0, 0, 0, 1], localScale=[1, 1, 1], components=[]))
     renderer = dict(id='r/1/c:UnityEngine.SkinnedMeshRenderer:0', transform='r/1', path=names[1],
                     type='UnityEngine.SkinnedMeshRenderer', source=reference.copy(), originalSource=reference.copy(),
-                    enabled=True, activeSelf=True, activeInHierarchy=True, mesh=reference.copy(), materials=[],
+                    activeSelf=True, activeInHierarchy=True, mesh=reference.copy(), materials=[],
                     rootBone='r/0', bones=['r/0', 'r/1'], blendShapes=[])
     refs = [dict(target=sid, status='resolved', serializedId='saved:' + sid) for sid in ['r/0', 'r/1']]
     slots[-1]['components'] = [dict(id='r/1:0', type='[FrooxEngine]FrooxEngine.SkinnedMeshRenderer',
@@ -47,7 +48,9 @@ def fixtures(names=('Bone', 'Mesh')):
                  prefabGuid='b' * 32, sections=dict(transforms=transforms, renderers=[renderer], physBones=[], colliders=[]))
     converted = dict(format='resopon.converted-structure', schemaVersion=1, packageSha256='a' * 64, slots=slots)
     unity['skinSizes'] = [dict(rendererId=renderer['id'], weightedVertices=3, sizeMeters=dict(x=.3, y=.1, z=.2))]
-    slots[-1]['components'][0]['skinSize'] = dict(weightedVertices=4, sizeMeters=[.1, .2, .3])
+    palette = dict(names=['First', 'Second'], used=[0, 1])
+    unity['skinBindings'] = [dict(rendererId=renderer['id'], **copy.deepcopy(palette))]
+    slots[-1]['components'][0]['skinSize'] = dict(weightedVertices=4, sizeMeters=[.1, .2, .3], bindings=palette)
     return unity, converted
 
 
@@ -63,7 +66,288 @@ def remap_slots(converted, changes):
     converted['slots'].sort(key=lambda slot: tuple(int(i) for i in slot['id'].split('/')[1:]))
 
 
+def sphere_fixture():
+    unity, converted = fixtures()
+    renderer, = unity['sections']['renderers']
+    renderer.update(type='UnityEngine.MeshRenderer', id='r/1/c:UnityEngine.MeshRenderer:0',
+                    mesh={'guid': '0000000000000000e000000000000000', 'fileId': '10207'}, bones=[], rootBone='')
+    del unity['skinSizes'], unity['skinBindings']
+    component, = converted['slots'][-1]['components']
+    component.update(type='[FrooxEngine]FrooxEngine.MeshRenderer', bones=None, blendShapeWeights=None, slotReferences=[])
+    return unity, converted, component
+
+
 class ComparisonTests(unittest.TestCase):
+    def test_cli_hashes_the_parser_snapshot_used_for_comparison(self):
+        unity, converted = fixtures()
+        revised, _ = fixtures(('ChangedBone', 'Mesh'))
+        with tempfile.TemporaryDirectory(dir=ROOT / '.tmp_verify') as directory:
+            expected, actual, saved, report = (Path(directory) / name for name in
+                                               ('unity.json', 'parser.json', 'converted.json', 'report.json'))
+            for path, data in ((expected, unity), (actual, unity), (saved, converted)):
+                path.write_text(json.dumps(data), encoding='utf-8-sig')
+            original_digest = comparison.sha256(actual)
+            compare_captures = comparison.compare_captures
+
+            def recapture(*args, **kwargs):
+                actual.write_text(json.dumps(revised), encoding='utf-8')
+                return compare_captures(*args, **kwargs)
+
+            with mock.patch.object(comparison, 'compare_captures', side_effect=recapture):
+                self.assertEqual(1, comparison.main([str(expected), str(actual), str(saved), '--report', str(report)]))
+            result = json.loads(report.read_bytes())
+            self.assertEqual('matched', result['parserParity']['status'])
+            self.assertEqual(original_digest, result['inputs']['parser']['sha256'])
+            self.assertNotEqual(original_digest, comparison.sha256(actual))
+
+    def test_builtin_sphere_requires_the_referenced_provider_and_radius(self):
+        unity, converted, component = sphere_fixture()
+        def check():
+            return comparison.compare(unity, unity, converted, {'r': 'r'})
+        self.assertIn('builtin-sphere', [item['kind'] for item in check()['unverified']])
+        with mock.patch.dict(component, sphereRadius=.5):
+            self.assertEqual('matched-covered-fields', check()['status'])
+            row, = comparison.compare(unity, unity, converted)['renderers']
+            self.assertEqual('unverified', row['sphere']['status'])
+        with mock.patch.dict(component, sphereRadius=None):
+            self.assertEqual('builtin-sphere', check()['differences'][0]['kind'])
+
+    def test_sphere_center_and_dimensions_include_wrappers_and_parent_units(self):
+        unity, converted, component = sphere_fixture()
+        component['sphereRadius'] = .5
+        root, bone, mesh = converted['slots']
+        # Same avatar pose after a whole-package rotation/translation. The FBX
+        # wrapper uses centimeters and the authored sphere has unequal axis scales.
+        root.update(localPosition=[5, -2, 8], localRotation=[0, 1, 0, 0])
+        wrapper = dict(bone, id='r/1', siblingIndex=1, serializedId='wrapper', path=['Avatar', 'FBX'],
+                       localScale=[.01] * 3, localRotation=[0, 0, 1, 0])
+        mesh.update(id='r/1/0', siblingIndex=0, parent='r/1', path=['Avatar', 'FBX', 'Mesh'],
+                    localPosition=[-100, 200, 300], localScale=[200, 300, 400])
+        converted['slots'].insert(2, wrapper)
+        component['id'] = 'r/1/0:0'
+        source = unity['sections']['transforms'][-1]
+        source.update(localPosition=dict(x=1, y=-2, z=3), localScale=dict(x=2, y=3, z=4))
+        def check():
+            return comparison.compare(unity, unity, converted, {'r': 'r'})['renderers'][0]['sphere']
+        self.assertEqual('matched', check()['status'])
+        with mock.patch.dict(mesh, localScale=[2, 3, 4]):
+            self.assertEqual('different', check()['status'])
+            self.assertLess(check()['centerDistanceMeters'], .001)
+            without_anchors = comparison.compare(unity, unity, converted)['renderers'][0]['sphere']
+            self.assertEqual('different', without_anchors['status'])
+            self.assertAlmostEqual(.01, without_anchors['savedRmsRadiusMeters'] / without_anchors['unityRmsRadiusMeters'])
+        with mock.patch.dict(mesh, localPosition=[100, 200, 300]):
+            self.assertEqual('different', check()['status'])
+            self.assertAlmostEqual(2, check()['centerDistanceMeters'])
+
+    def test_sphere_diagonal_radii_distinguish_tilted_ellipsoids(self):
+        unity, converted, component = sphere_fixture()
+        component['sphereRadius'] = .5
+        source = unity['sections']['transforms'][-1]
+        mesh = converted['slots'][-1]
+        sine, cosine = math.sin(math.pi / 8), math.cos(math.pi / 8)
+        source.update(localScale=dict(x=2, y=1, z=1), localRotation=dict(x=0, y=0, z=sine, w=cosine))
+        mesh.update(localScale=[2, 1, 1], localRotation=[0, 0, -sine, cosine])
+        sphere = comparison.compare(unity, unity, converted, {'r': 'r'})['renderers'][0]['sphere']
+        self.assertEqual(sphere['unity']['radiiMeters'][:3], sphere['saved']['radiiMeters'][:3])
+        self.assertEqual('different', sphere['status'])
+
+    def test_merged_collider_at_origin_does_not_inherit_other_colliders_activation(self):
+        unity, converted = fixtures()
+        transforms = unity['sections']['transforms']
+        def add(parent, name, also_saved):
+            index = sum(t['parent'] == parent for t in transforms)
+            sid = parent + '/' + str(index)
+            path = next(t['path'] for t in transforms if t['id'] == parent)
+            t = dict(copy.deepcopy(transforms[1]), id=sid, parent=parent, siblingIndex=index, name=name,
+                     path=(path + '/' + name).lstrip('/'))
+            transforms.append(t)
+            if also_saved:
+                owner = next(s for s in converted['slots'] if s['id'] == parent)
+                converted['slots'].append(dict(copy.deepcopy(converted['slots'][1]), id=sid, parent=parent,
+                    siblingIndex=index, path=owner['path'] + [name], serializedId='saved:' + sid, components=[]))
+            return t
+        body = add('r/0', 'Collider', True)
+        other = add(add('r/1', 'Bone', False)['id'], 'Collider', False)
+        for t in (body, other):
+            unity['sections']['colliders'].append(dict(t, id=t['id']+'/c:Collider:0', transform=t['id'],
+                root=t['id'], type='Collider', enabled=True, colliders=[], parameters=[]))
+        body.update(activeSelf=False, activeInHierarchy=False)
+        body['localPosition']['x'] = .05
+        def check(overrides=None):
+            return comparison.compare(unity, unity, converted, overrides)
+        result = check()
+        self.assertEqual('ambiguous', next(r for r in result['transforms'] if r['sourceId']==body['id'])['status'])
+        self.assertEqual([], result['differences'])
+        self.assertIn('activeSelf',[i['kind'] for i in check({body['id']: body['id']})['differences']])
+
+    def test_only_proven_export_exclusions_allow_a_missing_renderer(self):
+        unity, converted = fixtures()
+        converted['slots'][-1]['components'] = []
+        renderer, = unity['sections']['renderers']
+        def check():
+            return comparison.compare(unity, unity, converted, {'r/1': 'r/1'})
+        self.assertEqual('renderer-count', check()['differences'][0]['kind'])
+        with mock.patch.dict(renderer, mesh={'guid': '', 'fileId': '0'}):
+            self.assertEqual('excluded', check()['renderers'][0]['status'])
+        with mock.patch.dict(unity, emptyMeshRenderers=[renderer['id']]):
+            self.assertEqual('excluded', check()['renderers'][0]['status'])
+        renderer['activeInHierarchy'] = False
+        self.assertEqual('renderer-count', check()['differences'][0]['kind'])
+
+    def test_retained_empty_renderer_requires_saved_geometry_evidence(self):
+        for skinned in (False, True):
+            if skinned:
+                unity, converted = fixtures()
+                component, = converted['slots'][-1]['components']
+            else:
+                unity, converted, component = sphere_fixture()
+            renderer, = unity['sections']['renderers']
+            for null_mesh in (False, True):
+                renderer['mesh'] = {'guid': '', 'fileId': '0'} if null_mesh else {'guid': 'a' * 32, 'fileId': '43'}
+                unity['emptyMeshRenderers'] = [] if null_mesh else [renderer['id']]
+                for evidence, expected in (({}, 'unverified'), ({'sphereRadius': .5}, 'different'),
+                                           ({'hasGeometry': True}, 'different'), ({'hasGeometry': False}, 'matched')):
+                    with self.subTest(skinned=skinned, null_mesh=null_mesh, evidence=evidence), mock.patch.dict(component, evidence):
+                        report = comparison.compare(unity, unity, converted, {'r': 'r'})
+                        self.assertEqual(expected, report['renderers'][0]['geometryStatus'])
+                        self.assertEqual(expected == 'matched', report['status'] == 'matched-covered-fields')
+                        for items, status in [('differences', 'different'), ('unverified', 'unverified')]:
+                            self.assertEqual(expected == status, any(i['kind'] == 'empty-renderer-geometry' for i in report[items]))
+
+    def test_empty_skinned_renderer_without_bones_needs_no_palette(self):
+        unity, converted = fixtures()
+        renderer, = unity['sections']['renderers']
+        renderer.update(mesh={'guid': '', 'fileId': '0'}, bones=[], rootBone='')
+        unity['emptyMeshRenderers'] = []
+        unity['skinBindings'] = [dict(rendererId=renderer['id'], reason='missing mesh')]
+        component, = converted['slots'][-1]['components']
+        component.update(hasGeometry=False, bones=[], slotReferences=[], skinSize=dict(reason='missing embedded StaticMesh'))
+
+        def report():
+            return comparison.compare(unity, unity, converted, {'r': 'r'})
+
+        self.assertEqual('matched-covered-fields', report()['status'])
+        self.assertEqual({'excluded': 1}, report()['summary']['boneTargets'])
+        with mock.patch.dict(renderer, bones=['r/0']):
+            self.assertEqual('unverified', report()['renderers'][0]['boneTargets']['status'])
+        with mock.patch.dict(component, hasGeometry=None):
+            self.assertEqual('unverified', report()['renderers'][0]['boneTargets']['status'])
+        with mock.patch.dict(component['skinSize'], bindings=dict(names=['Bone'], used=[0])):
+            self.assertEqual('different', report()['renderers'][0]['boneTargets']['status'])
+
+    def test_populated_static_renderer_requires_saved_geometry(self):
+        unity, converted, component = sphere_fixture()
+        unity['sections']['renderers'][0]['mesh'] = {'guid': 'b' * 32, 'fileId': '4300000'}
+        unity['emptyMeshRenderers'] = []
+        for evidence, expected in ((True, 'matched'), (False, 'different'), (None, 'unverified')):
+            with self.subTest(evidence=evidence), mock.patch.dict(component, hasGeometry=evidence):
+                report = comparison.compare(unity, unity, converted, {'r': 'r'})
+                self.assertEqual(expected, report['renderers'][0]['geometryStatus'])
+                self.assertEqual(expected == 'matched', report['status'] == 'matched-covered-fields')
+                self.assertEqual(expected == 'different', any(i['kind'] == 'renderer-geometry' for i in report['differences']))
+        # The older Unity exporter did not distinguish populated and empty mesh assets.
+        del unity['emptyMeshRenderers']
+        component['hasGeometry'] = False
+        report = comparison.compare(unity, unity, converted, {'r': 'r'})
+        self.assertEqual('unverified', report['renderers'][0]['geometryStatus'])
+
+    def test_editor_only_subtree_is_required_to_be_absent(self):
+        unity, converted = fixtures()
+        unity['editorOnlyTransforms'] = ['r/1']
+        transforms = unity['sections']['transforms']
+        transforms.append(dict(transforms[1], id='r/1/0', parent='r/1', path='Mesh/Child', name='Child'))
+        transforms.append(dict(transforms[1], id='r/2', siblingIndex=2, path='Live', name='Live'))
+        def check():
+            return comparison.compare(unity, unity, converted, {'r': 'r'})
+        result = check()
+        self.assertEqual({'editor-only-transform', 'editor-only-renderer'}, {d['kind'] for d in result['differences']})
+        self.assertEqual('unexpected', result['renderers'][0]['status'])
+        converted['slots'][-1].update(activeSelf=False, activeInHierarchy=False)
+        self.assertIn('editor-only-renderer', [d['kind'] for d in check()['differences']])
+        converted['slots'][-1] = dict(converted['slots'][1], id='r/1', siblingIndex=1,
+                                      serializedId='live', path=['Avatar', 'Live'])
+        result = check()
+        self.assertEqual('matched-covered-fields', result['status'])
+        self.assertEqual('excluded', result['renderers'][0]['status'])
+        self.assertEqual(['r/0', 'r/2'], result['siblingOrders'][0]['expected'])
+        self.assertEqual(0, result['summary']['unmappedSources'])
+
+    def test_editor_only_namesake_cannot_claim_an_explicitly_mapped_live_object(self):
+        unity, converted = fixtures(('Mesh', 'Mesh'))
+        unity['editorOnlyTransforms'] = ['r/0']
+        converted['slots'].pop(1)
+        converted['slots'][-1]['components'][0]['bones'][0].update(target=None, status='null', serializedId=None)
+        converted['slots'][-1]['components'][0]['slotReferences'].pop(0)
+        report = comparison.compare(unity, unity, converted, {'r': 'r', 'r/1': 'r/1'})
+        self.assertFalse(any(d['kind'].startswith('editor-only') for d in report['differences'] + report['unverified']))
+
+    def test_neutral_only_replaces_the_named_renderer_channel(self):
+        unity, converted = fixtures()
+        skin, = unity['sections']['renderers']
+        component, = converted['slots'][-1]['components']
+        skin['blendShapes'] = [dict(index=i, name=n, weight=0.) for i, n in enumerate(('Smile', 'Blink'))]
+        component.update(blendShapeNames=['Smile', 'Blink'], blendShapeWeights=[1., .5])
+        unity['initialPoseWeights'] = {skin['id']: {'Smile': 1.}}
+        report = comparison.compare(unity, unity, converted)
+        self.assertEqual(['Blink'], [d['shape'] for d in report['differences']])
+        component['blendShapeWeights'][0] = .4
+        self.assertEqual(2, len(comparison.compare(unity, unity, converted)['differences']))
+
+    def test_silence_may_share_a_vowel_only_while_undriven(self):
+        unity, converted = fixtures()
+        renderer = unity['sections']['renderers'][0]['id']
+        bindings = [dict(phoneme=p, renderer=renderer, shape='Open') for p in (0, 10)]
+        unity['lipSync'] = [dict(mode=3, bindings=bindings)]
+        actual = [dict(phoneme='aa', renderer='r/1:0', index=0, shape='Open')]
+        converted['visemeDrivers'] = [dict(component='r/1:1', enabled=True, analyzer='r/0:2', bindings=actual)]
+        def result():
+            return comparison.compare(unity, unity, converted)['visemes']['status']
+        self.assertEqual('matched', result())
+        actual.append(dict(actual[0], phoneme='Silence'))
+        self.assertEqual('different', result())
+        actual.pop()
+        bindings[0]['shape'] = 'Closed'
+        self.assertEqual('different', result())
+
+    def test_partial_viseme_sampling_still_rejects_a_known_silence_to_vowel_drive(self):
+        unity, converted = fixtures()
+        renderer = unity['sections']['renderers'][0]['id']
+        unity['lipSync'] = [dict(mode=4, bindings=[dict(phoneme=p, renderer=renderer, shape='Open') for p in (0, 10)])]
+        vowel = dict(phoneme='aa', renderer='r/1:0', index=0, shape='Open')
+        actual = [vowel, dict(vowel, phoneme='PP', shape='Unknown')]
+        converted['visemeDrivers'] = [dict(component='r/1:1', enabled=True, analyzer='r/0:2', bindings=actual)]
+        def check():
+            return comparison.compare(unity, unity, converted)['visemes']
+        self.assertEqual('unverified', check()['status'])
+        actual.append(dict(vowel, shape='WrongShape'))
+        self.assertEqual('different', check()['status'])
+        actual.pop()
+        actual.append(dict(vowel, phoneme='Silence'))
+        self.assertEqual('different', check()['status'])
+        self.assertTrue(check()['incompleteSampling'])
+
+    def test_unique_imported_child_renderer_checks_activation_and_identity(self):
+        unity, converted = fixtures()
+        owner = converted['slots'][-1]
+        child = dict(copy.deepcopy(owner), parent='r/1', id='r/1/0', siblingIndex=0,
+                     serializedId='saved:child', path=owner['path'] + ['Mesh'])
+        child['components'][0]['id'] = 'r/1/0:0'
+        owner['components'] = []
+        converted['slots'].append(child)
+        def report():
+            return comparison.compare(unity, unity, converted, {'r/1': 'r/1'})
+        self.assertEqual('r/1/0:0', report()['renderers'][0]['targetComponent'])
+        child.update(activeSelf=False, activeInHierarchy=False)
+        self.assertEqual('renderer-count', report()['differences'][0]['kind'])
+
+    def test_renderer_enabled_is_ignored_with_old_and_new_unity_captures(self):
+        unity, converted = fixtures()
+        converted['slots'][-1]['components'][0]['enabled'] = False
+        self.assertEqual([], comparison.compare(unity, unity, converted)['differences'])
+        unity['sections']['renderers'][0]['enabled'] = True
+        self.assertEqual([], comparison.compare(unity, unity, converted)['differences'])
+
     def test_viseme_compares_the_field_owner_and_saved_mesh_channel(self):
         unity, converted = fixtures()
         renderer = unity['sections']['renderers'][0]['id']
@@ -83,6 +367,49 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual('different', check()['status'])
         del converted['visemeDrivers']
         self.assertEqual('unverified', check()['status'])
+
+    def test_direct_visemes_retain_evidence_when_one_name_is_unavailable(self):
+        unity, converted = fixtures()
+        renderer = unity['sections']['renderers'][0]['id']
+        names = ['-none-'] + [''] * 9 + ['Open']
+        unity['lipSync'] = [dict(mode=3, renderer=renderer, declaredShapes=names,
+                                 bindings=[dict(phoneme=10, renderer=renderer, shape='Open')],
+                                 reason='Configured viseme renderer, mesh or shape unavailable')]
+        converted['visemeDrivers'] = []
+        def check():
+            return comparison.compare(unity, unity, converted)['visemes']
+        self.assertEqual('different', check()['status'])
+        self.assertEqual(['aa'], [entry['phoneme'] for entry in check()['missing']])
+        saved = [dict(phoneme='aa', renderer='r/1:0', index=0, shape='Open')]
+        converted['visemeDrivers'] = [dict(component='r/1:1', enabled=True, analyzer='r/0:2', bindings=saved)]
+        self.assertEqual('matched', check()['status'])  # legacy capture with just the unset sentinel
+        names[1] = 'MissingShape'
+        self.assertEqual('unverified', check()['status'])
+        saved.append(dict(saved[0], phoneme='Silence'))
+        self.assertEqual('different', check()['status'])  # Silence was explicitly unset
+        saved.clear()
+        self.assertEqual('different', check()['status'])
+
+    def test_viseme_uses_mapped_renderer_identity_for_same_named_siblings(self):
+        unity, converted = fixtures(('Face', 'Face'))
+        face, = unity['sections']['renderers']
+        face['blendShapes'] = [dict(index=0, name='Open', weight=0.)]
+        twin = dict(face, id=face['id'].replace('r/1', 'r/0'), transform='r/0')
+        unity['sections']['renderers'].append(twin)
+        skin, = converted['slots'][2]['components']
+        skin.update(blendShapeNames=['Open'], blendShapeWeights=[0.])
+        converted['slots'][1]['components'].append(dict(copy.deepcopy(skin), id='r/0:0'))
+        unity['lipSync'] = [dict(mode=3, renderer=face['id'],
+                                 bindings=[dict(phoneme=10, renderer=face['id'], shape='Open')])]
+        binding = dict(phoneme='aa', renderer='r/1:0', index=0, shape='Open')
+        converted['visemeDrivers'] = [dict(component='r:0', enabled=True, analyzer='r:1', bindings=[binding])]
+        def check(mapping=None):
+            return comparison.compare(unity, unity, converted, mapping)['visemes']['status']
+        self.assertEqual('unverified', check())
+        mapping = {'r/0': 'r/0', 'r/1': 'r/1'}
+        self.assertEqual('matched', check(mapping))
+        binding['renderer'] = 'r/0:0'
+        self.assertEqual('different', check(mapping))
 
     def test_parameter_only_fills_unsampled_slots_from_the_declared_mesh(self):
         unity, converted = fixtures()
@@ -199,6 +526,49 @@ class ComparisonTests(unittest.TestCase):
         converted['slots'][-1]['components'][0]['bones'].reverse()
         report = comparison.compare(unity, unity, converted, {'r': 'r'})
         self.assertEqual(2, sum(d['kind'] == 'bone-target' for d in report['differences']))
+
+    def test_weighted_targets_survive_reindex_and_unused_tail_removal(self):
+        unity, converted = fixtures()
+        renderer, = unity['sections']['renderers']
+        renderer['bones'].append('r')
+        unity['skinBindings'][0]['names'].append('Unused')
+        component = converted['slots'][-1]['components'][0]
+        component['bones'].reverse()
+        component['skinSize']['bindings']['names'].reverse()
+        report = comparison.compare(unity, unity, converted, {'r': 'r'})
+        self.assertEqual('matched-covered-fields', report['status'])
+        self.assertEqual(2, report['renderers'][0]['boneTargets']['sameIndexDifferences'])
+        unity['skinBindings'][0]['used'].append(2)
+        issue, = comparison.compare(unity, unity, converted, {'r': 'r'})['differences']
+        self.assertEqual(('missing-weighted-bone', 2), (issue['kind'], issue['sourceIndex']))
+
+    def test_positive_extra_target_and_ambiguous_bindings(self):
+        unity, converted = fixtures()
+        source = unity['skinBindings'][0]
+        source['used'] = [0]
+        report = comparison.compare(unity, unity, converted)
+        self.assertEqual(['extra-weighted-bone'], [d['kind'] for d in report['differences']])
+        source.update(names=['Twin', 'Twin'], used=[0, 1])
+        converted['slots'][-1]['components'][0]['bones'].reverse()
+        report = comparison.compare(unity, unity, converted)
+        self.assertEqual([], report['differences'])
+        self.assertEqual('unverified', report['renderers'][0]['boneTargets']['status'])
+        del unity['skinBindings']
+        report = comparison.compare(unity, unity, converted)
+        self.assertTrue(report['unverified'][-1]['entries'][0]['missingUnity'])
+
+    def test_null_reference_only_fails_when_weighted(self):
+        unity, converted = fixtures()
+        saved = converted['slots'][-1]['components'][0]
+        saved['bones'][1] = dict(target=None, status='null', serializedId=None)
+        for palette in (unity['skinBindings'][0], saved['skinSize']['bindings']):
+            palette['used'] = [0]
+        report = comparison.compare(unity, unity, converted, {'r': 'r'})
+        self.assertEqual('matched-covered-fields', report['status'])
+        self.assertFalse(report['unresolvedOrNullBones'][0]['weighted'])
+        saved['skinSize']['bindings']['used'].append(1)
+        issue, = comparison.compare(unity, unity, converted)['differences']
+        self.assertEqual(('bone-target', 1), (issue['kind'], issue['savedIndex']))
 
     def test_sibling_order_is_separate_from_skin_indices(self):
         unity, converted = fixtures()
