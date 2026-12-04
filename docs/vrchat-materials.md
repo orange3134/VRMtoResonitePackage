@@ -189,3 +189,23 @@ FirstPersonメッシュ生成前に実行し、追加submeshもFirstPersonの材
 回帰事例: NoraMiaree 1.0.0の `EyesBackSideSurface_off` が動かす目の裏側の66三角形は
 すべてマスク0だった。修正前の保存パッケージでは輪郭線付き材質で描画されていた。
 検証では保存後の材質割り当てだけでなく、全頂点と表情差分、面の集合が維持されることも確認する。
+
+### 制服の金属マスクとMatCapを照合する例
+
+Plum (Sailor) Variant の `JK_Uniform` と `JK_Skirt` では、Unity、MA、ResoPon の
+metallic はいずれも 0.8。lilToon は `_MetallicGlossMap` の R をこの係数に掛ける。
+元 PNG の R はスカートで全画素が 0、上着で約 89.4% が 0 だった。ワールドの
+Renderer が参照する XiexeToon を ResoLoop で調べると、MA には合成済みの
+`MetallicGlossMap` があり、ResoPon では未割当だった。布の反射を調べる際は
+係数に加えてマスクの割当とチャンネルを確認する。画像全体の画素比率はメッシュの表面積とは異なる。
+
+この上下には乗算の MatCap（blend 0.659、色の alpha 0.5）と加算の第2 MatCap
+（blend 1、色の alpha 0.3）がある。ワールドの MA 版は第1テクスチャを参照し、
+ResoPon 版の Matcap は空だった。XiexeToon の単一スロットではこの2層の合成を直接指定できない。
+法線強度は Unity と ResoPon が 1.8、MA が 1 だった。比較では各 Renderer の
+`Materials` がその時点で指すコンポーネントを採取する。MA の共通設定用マテリアルも
+同じ型なので、型だけで選ぶと描画に使う値を取り違える。
+
+参照範囲はユーザーの prefab・材質・マスクのローカル照合、lilToon 2.4.1 の
+金属度・MatCap の計算、Resonite.UnityShaders（aa22eff）の XSToon のチャンネル定義。
+この調査から配布物に加えた外部コードや素材はない。
