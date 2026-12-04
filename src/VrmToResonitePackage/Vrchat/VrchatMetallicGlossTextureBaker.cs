@@ -116,8 +116,10 @@ internal static partial class VrchatMaterialBuilder
             int glossSize, float glossScale, float glossOffset, int wrap)
         {
             // A single texel is constant on this axis, whatever its tiling.
-            double size = Math.Max(1, Math.Max(metalSize > 1 ? metalSize * Math.Abs((double)metalScale) : 0,
-                glossSize > 1 ? glossSize * Math.Abs((double)glossScale) : 0));
+            double metalDensity = metalSize > 1 ? metalSize * Math.Abs((double)metalScale) : 0;
+            double glossDensity = glossSize > 1 ? glossSize * Math.Abs((double)glossScale) : 0;
+            double size = Math.Max(metalDensity, glossDensity);
+            if (size == 0) return (1, 0);
             if (!double.IsFinite(size))
                 throw new InvalidDataException("Non-finite metallic/gloss texture scale.");
             if (size > 8192)
@@ -141,26 +143,31 @@ internal static partial class VrchatMaterialBuilder
                     Math.Abs(phase - Math.Round(phase)) < 0.001;
             }
             // Moving the origin of a periodic output preserves its seam. Clamp and mirror must keep their origin.
-            bool movable = !sampler.Point && wrap <= 0 &&
+            bool movable = wrap <= 0 &&
                 (!Varies(metalSize, metalScale) || metalScale == MathF.Truncate(metalScale)) &&
                 (!Varies(glossSize, glossScale) || glossScale == MathF.Truncate(glossScale));
+            double Shift(int n)
+            {
+                if (!movable) return 0;
+                double phase = metalDensity >= glossDensity ? Phase(n, metalSize, metalScale, metalOffset)
+                    : Phase(n, glossSize, glossScale, glossOffset);
+                return Math.Round(phase) - phase;
+            }
             // A tiny phase difference can require thousands of output texels for a two-texel
             // source. Bound the extra resolution spent on alignment independently of source density.
             int alignmentLimit = Math.Min(8192, Math.Max(64, minimum * 4));
             for (int n = minimum; n <= alignmentLimit; n++)
             {
-                double shift = 0;
-                if (movable)
-                {
-                    double phase = Varies(metalSize, metalScale) ? Phase(n, metalSize, metalScale, metalOffset)
-                        : Varies(glossSize, glossScale) ? Phase(n, glossSize, glossScale, glossOffset) : 0;
-                    shift = Math.Round(phase) - phase;
-                }
+                double shift = Shift(n);
                 if (Aligned(n, metalSize, metalScale, metalOffset, shift) && Aligned(n, glossSize, glossScale, glossOffset, shift))
                     return (n, (float)(shift / n));
             }
             UniLog.Warning($"Metallic/gloss mask samples do not align within {alignmentLimit} texels; approximating this axis.");
-            return (Math.Min(8192, minimum * 4), 0);
+            int width = Math.Min(8192, minimum * 4);
+            // With whole Repeat cycles, minimum is the denser input's integer texel count.
+            // Keep its edges/centers aligned even when the other input needs approximation.
+            if (movable) width -= width % minimum;
+            return (width, (float)(Shift(width) / width));
         }
         var (width, uShift) = Grid(metallic?.Width ?? 0, metalScale.X, metalOffset.X, gloss?.Width ?? 0,
             glossScale.X, glossOffset.X, sampler.WrapU);

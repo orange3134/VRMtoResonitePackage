@@ -224,6 +224,16 @@ internal static class MaterialLayerChecks
         string nativeCameraMaterial = Guid.NewGuid().ToString("N");
         SaveMaterial(nativeCameraMaterial, 2, true, mainGuid: nativeCamera, mainFileId: 8400000);
         string tinyPhase = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalOffset: 1f / 1024);
+        string sharedPhase = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalOffset: 1f / 1024, glossOffset: 0.25f + 1f / 1024);
+        string MixedResolution(int width, bool detailedGloss)
+        {
+            string detail = Guid.NewGuid().ToString("N");
+            Save(detail, detail, Enumerable.Range(0, width).Select(x => x % 2 == 0 ? color.Black : color.White).ToArray());
+            return detailedGloss
+                ? MaskMaterial(bilinearGuid, stripeGuid, detail, metalOffset: 0.25f / width, glossOffset: 0.5f / width)
+                : MaskMaterial(bilinearGuid, detail, stripeGuid, metalOffset: 0.5f / width, glossOffset: 0.25f / width);
+        }
+        string detailedGloss = MixedResolution(8192, true), detailedMetal = MixedResolution(6144, false);
         string fineStripe = Guid.NewGuid().ToString("N");
         Save("FineStripe", fineStripe, Enumerable.Range(0, 512).Select(x => x % 2 == 0 ? color.Black : color.White).ToArray());
         string shiftedFine = MaskMaterial(bilinearGuid, stripeGuid, stripeGuid, mainOffset: 1f / 1024, strength: fineStripe);
@@ -413,7 +423,7 @@ internal static class MaterialLayerChecks
         Check(outlinePixels.Size == new int2(4, 1) && Enumerable.Range(0, 4).All(x =>
               Near(outlinePixels.GetPixel(x, 0).r, x % 2 == 0 ? 1f : 0.216f)),
             "Outline width uses transformed main UV and decodes sRGB red once, including in a material variant");
-        async Task CheckPointMasks(string guid, Func<float, float> metal, Func<float, float> gloss)
+        async Task CheckPointMasks(string guid, Func<float, float> metal, Func<float, float> gloss, float sampleOffset = 0.25f / 16)
         {
             var material = await Build(guid);
             var bitmap = await ReadPacked(material);
@@ -421,7 +431,7 @@ internal static class MaterialLayerChecks
             bool clamp = texture.WrapModeU.Value == TextureWrapMode.Clamp;
             Check(texture.FilterMode.Value == TextureFilterMode.Point && Enumerable.Range(-64, 160).All(i =>
             {
-                float u = (i + 0.25f) / 16;
+                float u = i / 16f + sampleOffset;
                 float sampleU = u * material.MetallicGlossMapScale.Value.x + material.MetallicGlossMapOffset.Value.x;
                 float wrapped = clamp ? Math.Clamp(sampleU, 0f, 1f) : sampleU - MathF.Floor(sampleU);
                 int x = Math.Min((int)(wrapped * bitmap.Size.x), bitmap.Size.x - 1);
@@ -490,18 +500,35 @@ internal static class MaterialLayerChecks
             "Cached reflection masks keep the sampling grid and apply each material's main offset");
         var linearPixels = await ReadPacked(linearMaterial);
         static float Stripe(float u) => Math.Abs(2 * (u + 0.25f - MathF.Floor(u + 0.25f)) - 1);
+        static (float Metal, float Gloss) SampleLinear(XiexeToonMaterial material, Bitmap2D pixels, float u)
+        {
+            int width = pixels.Size.x;
+            float x = (u * material.MetallicGlossMapScale.Value.x + material.MetallicGlossMapOffset.Value.x) * width - 0.5f;
+            int left = (int)MathF.Floor(x);
+            int wrapped = (left % width + width) % width;
+            color a = pixels.GetPixel(wrapped, 0), b = pixels.GetPixel((wrapped + 1) % width, 0);
+            return (a.r + (b.r - a.r) * (x - left), a.a + (b.a - a.a) * (x - left));
+        }
         Check(Enumerable.Range(-32, 97).All(i =>
         {
             float u = i / 64f;
-            float x = (u * linearMaterial.MetallicGlossMapScale.Value.x + linearMaterial.MetallicGlossMapOffset.Value.x)
-                * linearPixels.Size.x - 0.5f;
-            int left = (int)MathF.Floor(x);
-            int width = linearPixels.Size.x;
-            int wrapped = (left % width + width) % width;
-            color a = linearPixels.GetPixel(wrapped, 0), b = linearPixels.GetPixel((wrapped + 1) % width, 0);
-            return Near(a.r + (b.r - a.r) * (x - left), Stripe(u + 0.375f)) &&
-                Near(a.a + (b.a - a.a) * (x - left), Stripe(u + 0.125f));
+            var sample = SampleLinear(linearMaterial, linearPixels, u);
+            return Near(sample.Metal, Stripe(u + 0.375f)) && Near(sample.Gloss, Stripe(u + 0.125f));
         }), "Bilinear packed channels preserve both shifted gradients and their repeat seams");
+        foreach (var (guid, width, fineGloss) in new[] { (detailedGloss, 8192, true), (detailedMetal, 6144, false) })
+        {
+            var material = await Build(guid);
+            var pixels = await ReadPacked(material);
+            Check(pixels.Size.x == width && Enumerable.Range(-1, width + 2).All(i =>
+            {
+                float u = i / (float)width;
+                var sample = SampleLinear(material, pixels, u);
+                return Near(fineGloss ? sample.Gloss : sample.Metal, i & 1) &&
+                    Near(fineGloss ? sample.Metal : sample.Gloss, Stripe(u + 0.25f / width));
+            }), $"Packing a 2-texel mask preserves all {width} alternating texels of the other channel");
+        }
+        await CheckPointMasks(sharedPhase, u => PointStripe(u + 1f / 1024), u => PointStripe(u + 0.25f + 1f / 1024),
+            sampleOffset: -0.5f / 1024);
         var packed = await ReadPacked(reflection);
         var dangling = await Build(brokenReference);
         var tiny = await ReadPacked(await Build(tinyPhase));
