@@ -124,6 +124,12 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   ベイク失敗時は元のtexture・Color・STへ戻し、白への変更だけが残らないようにする。
 - legacy `VRChat/Mobile/Toon Lit` はvertex colorを使わないため、XiexeToonでも無効にする。
 - ShadowRampMaskがない場合は白を使い、生成rampは縦方向に白から本来のrampへ変化させる。
+- lilToon の `_Shadow2ndColor.a` が正なら、第1影と第2影の色を線形色空間で合成する。
+  第2影の境界とぼかしには `_Shadow2ndBorder` と `_Shadow2ndBlur` を使い、
+  境界色・境界幅と全体の影強度も適用する。MA と同じ横128画素の中心でサンプリングし、
+  XiexeToon の sRGB ランプへ保存する。材質バリアントの省略値は親から継承する。
+  第2影の色が未指定または alpha が 0 の場合は従来の単色ランプを使う。
+  この変換の対象は照明に応じた影色で、UV位置で変わる `_Shadow2ndColorTex` の模様は含まない。
 - MatCapはAdd modeかつblend maskなしの場合だけ変換し、color alphaとtexture alphaをRGBへ焼き込む。
 - lilToon emissionは `_EmissionBlendMask` がある、または `_EmissionMainStrength>0` で
   main画像がある場合に `VrchatEmissionTextureBaker` でCPU合成する。
@@ -228,13 +234,15 @@ ResoPon 版の Matcap は空だった。XiexeToon の単一スロットではこ
 `Hair` の第1材質と `Hair_Base` は同じ `Plum_Hair` を参照する。
 lilToon 2.4.1 の第1影は境界 0.60・ぼかし 0.08、第2影は境界 0.35・ぼかし 0.40。
 影の強さは 0.5、第3影の色の alpha は 0。MA 0.0.49 は `lilToon2Ramp.Convert` を使い、
-両方の影色を含むランプを生成する。ResoPon の `GenerateShadowRamp` は第1影を使い、
-境界の前後半幅で白へ補間する。この設定ではランプの横座標 0.56 まで同じ影色になる。
+両方の影色を含むランプを生成する。修正前の ResoPon では第1影だけを使っていたため、
+この設定ではランプの横座標 0.56 まで同じ影色だった。
 
 ワールドの Renderer から `ShadowRamp` を特定し、対応する両パッケージから画素を読み出した。
 暗端・中央・明端の RGB（8ビット）は MA が `E4D2E9 / F0C3D5 / FFFFFF`、
-ResoPon が `F1A3C8 / F1A3C8 / FFFFFF`。ここでは MA の強度マスクは未割当で
+修正前の ResoPon が `F1A3C8 / F1A3C8 / FFFFFF`。ここでは MA の強度マスクは未割当で
 上下端のランプは同色。ResoPon は白の強度マスクで選ぶ行を比較する。
+第2影対応後の Plum を再変換すると暗端・中央・明端は MA と一致した。
+横128画素のうち118画素で RGB が完全一致し、残りのチャンネル差は最大 1/255。
 この RGB は髪のベース色やワールド照明を合成する前の色である。
 毛先を比較するときは描画モード（MA は Opaque、ResoPon は Alpha）と
 `OutlineAlbedoTint`（MA は false、ResoPon は true）も別々に確認する。

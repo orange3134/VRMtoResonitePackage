@@ -622,27 +622,16 @@ internal static partial class VrchatMaterialBuilder
     {
         Engine engine = assetsSlot.Engine;
         await default(ToBackground);
-        const int width = 256;
+        bool useSecondShadow = info.IsLilToon && info.Shadow2ndColor.W > 0f;
+        int width = useSecondShadow ? 128 : 256;
         const int height = 256;
         var bitmap = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
 
-        // The fully-shadowed multiplier: liltoon's _ShadowColor is the in-shadow tint, scaled by strength.
-        var shadowTint = new color(
-            MathX.Lerp(1f, info.ShadowColor.X, info.ShadowStrength),
-            MathX.Lerp(1f, info.ShadowColor.Y, info.ShadowStrength),
-            MathX.Lerp(1f, info.ShadowColor.Z, info.ShadowStrength),
-            1f);
-        float lo = info.ShadowBorder - info.ShadowBlur * 0.5f;
-        float hi = info.ShadowBorder + info.ShadowBlur * 0.5f;
         for (int x = 0; x < width; x++)
         {
-            float light = x / (width - 1f); // ~ saturate(N·L*0.5 + 0.5)
-            float lit = MathX.Clamp01(SmoothStep(lo, hi, light));
-            var pixel = new color(
-                MathX.Lerp(shadowTint.r, 1f, lit),
-                MathX.Lerp(shadowTint.g, 1f, lit),
-                MathX.Lerp(shadowTint.b, 1f, lit),
-                1f);
+            color pixel = useSecondShadow
+                ? SampleLilToonShadow(info, (x + 0.5f) / width)
+                : SampleSingleShadow(info, x / (width - 1f));
             for (int y = 0; y < height; y++)
             {
                 float mask = y / (height - 1f);
@@ -665,14 +654,35 @@ internal static partial class VrchatMaterialBuilder
         return texture;
     }
 
-    private static float SmoothStep(float lo, float hi, float x)
+    // Two-shadow ramp adapted from lilToon 2.4.1, ltspass_bakeramp.shader.
+    // Copyright (c) 2020-present lilxyzw, MIT. See THIRD-PARTY-NOTICES.md.
+    internal static color SampleLilToonShadow(LilToonInfo info, float light)
     {
-        if (hi - lo < 1e-5f)
+        float Transition(float border, float blur, float extraRange = 0f)
         {
-            return x >= hi ? 1f : 0f;
+            float start = Math.Clamp(border - blur * 0.5f - extraRange, 0f, 1f);
+            float end = Math.Clamp(border + blur * 0.5f, 0f, 1f);
+            return end > start ? Math.Clamp((light - start) / (end - start), 0f, 1f)
+                : light >= end ? 1f : 0f;
         }
-        float t = MathX.Clamp01((x - lo) / (hi - lo));
-        return t * t * (3f - 2f * t);
+        float secondWeight = (1f - Transition(info.Shadow2ndBorder, info.Shadow2ndBlur)) * info.Shadow2ndColor.W;
+        Vec4 shade = Vec4.Lerp(LinearColor(info.ShadowColor), LinearColor(info.Shadow2ndColor), secondWeight);
+        float edge = Transition(info.ShadowBorder, info.ShadowBlur, info.ShadowBorderRange);
+        shade += (Vec4.One - shade) * LinearColor(info.ShadowBorderColor) * edge;
+        float strength = (1f - Transition(info.ShadowBorder, info.ShadowBlur)) * info.ShadowStrength;
+        Vec4 result = Vec4.Lerp(Vec4.One, shade, strength);
+        return new color(ToSrgb(result.X), ToSrgb(result.Y), ToSrgb(result.Z), 1f);
+    }
+
+    private static color SampleSingleShadow(LilToonInfo info, float light)
+    {
+        float lo = info.ShadowBorder - info.ShadowBlur * 0.5f;
+        float hi = info.ShadowBorder + info.ShadowBlur * 0.5f;
+        float t = hi - lo < 1e-5f ? (light >= hi ? 1f : 0f) : MathX.Clamp01((light - lo) / (hi - lo));
+        float lit = t * t * (3f - 2f * t);
+        Vec4 tint = LerpColor(Vec4.One, info.ShadowColor, info.ShadowStrength);
+        Vec4 result = LerpColor(tint, Vec4.One, lit);
+        return new color(result.X, result.Y, result.Z, 1f);
     }
 
     // ---------------------------------------------------------------- texture import

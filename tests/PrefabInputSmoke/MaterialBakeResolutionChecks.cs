@@ -51,6 +51,51 @@ internal static class MaterialBakeResolutionChecks
             Console.WriteLine((passed ? "PASS: " : "FAIL: ") + message);
             if (!passed) failures.Add(message);
         }
+        // Distinct primaries make the alpha mix and the sRGB transfer independently observable.
+        var shadow = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_Floats:
+                - _UseShadow: 1
+                - _ShadowBorder: 0.75
+                - _ShadowBlur: 0
+                - _Shadow2ndBorder: 0.25
+                - _Shadow2ndBlur: 0.5
+                - _ShadowStrength: 1
+                m_Colors:
+                - _ShadowColor: {r: 1, g: 0, b: 0, a: 1}
+                - _Shadow2ndColor: {r: 0, g: 0, b: 1, a: 0.5}
+                - _ShadowBorderColor: {r: 0, g: 0, b: 0, a: 1}
+            """).Single());
+        color dark = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0f);
+        color middle = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.25f);
+        color first = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.5f);
+        color light = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.75f);
+        Check(Math.Abs(dark.r - 0.73536f) < 0.0001f && Math.Abs(dark.b - dark.r) < 0.0001f &&
+            Math.Abs(middle.r - 0.88083f) < 0.0001f && Math.Abs(middle.b - 0.53710f) < 0.0001f &&
+            first.r > 0.999f && first.b == 0f && light.g > 0.999f,
+            "Second shadow uses its own opacity and blur in linear light; zero first blur makes a hard edge");
+        var shadowVariant = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_Floats:
+                - _Shadow2ndBlur: 0
+                - _ShadowStrength: 0
+            """).Single(), shadow);
+        Check(shadowVariant.Shadow2ndColor == shadow.Shadow2ndColor && shadowVariant.Shadow2ndBorder == 0.25f &&
+            shadowVariant.Shadow2ndBlur == 0f && VrchatMaterialBuilder.SampleLilToonShadow(shadowVariant, 0f).g > 0.999f,
+            "Material variants inherit the second shadow and honor explicit zero blur and shadow strength");
+        var clearShadow = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_Colors:
+                - _Shadow2ndColor: {r: 0, g: 1, b: 0, a: 0}
+            """).Single(), shadow);
+        Check(clearShadow.Shadow2ndColor.W == 0f && shadow.Shadow2ndColor.W == 0.5f,
+            "A variant can disable its inherited second shadow without changing the parent");
         var tiled = new LilToonInfo { MainTexGuid = stripeGuid, MainTexScale = new Vector2(2, 1),
             Main2nd = new() { Enabled = true, Color = Vector4.Zero } };
         var baked = Bake(tiled);

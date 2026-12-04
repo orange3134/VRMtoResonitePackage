@@ -54,6 +54,11 @@ public sealed class LilToonInfo
     public Vec4 ShadowColor { get; set; } = new(1f, 1f, 1f, 1f);
     public float ShadowBorder { get; set; } = 0.5f;
     public float ShadowBlur { get; set; } = 0.1f;
+    public Vec4 Shadow2ndColor { get; set; }
+    public float Shadow2ndBorder { get; set; } = 0.15f;
+    public float Shadow2ndBlur { get; set; } = 0.1f;
+    public Vec4 ShadowBorderColor { get; set; } = new(1f, 0.1f, 0f, 1f);
+    public float ShadowBorderRange { get; set; } = 0.08f;
     public float ShadowStrength { get; set; } = 1f;
     public string ShadowColorTexGuid { get; set; }
     public string ShadowStrengthMaskGuid { get; set; }
@@ -271,6 +276,11 @@ public static class LilToonConverter
             ShadowColor = C("_ShadowColor", parent?.ShadowColor ?? new Vec4(1f, 1f, 1f, 1f)),
             ShadowBorder = F("_ShadowBorder", parent?.ShadowBorder ?? 0.5f),
             ShadowBlur = F("_ShadowBlur", parent?.ShadowBlur ?? 0.1f),
+            Shadow2ndColor = C("_Shadow2ndColor", parent?.Shadow2ndColor ?? Vec4.Zero),
+            Shadow2ndBorder = F("_Shadow2ndBorder", parent?.Shadow2ndBorder ?? 0.15f),
+            Shadow2ndBlur = F("_Shadow2ndBlur", parent?.Shadow2ndBlur ?? 0.1f),
+            ShadowBorderColor = C("_ShadowBorderColor", parent?.ShadowBorderColor ?? new Vec4(1f, 0.1f, 0f, 1f)),
+            ShadowBorderRange = F("_ShadowBorderRange", parent?.ShadowBorderRange ?? 0.08f),
             ShadowStrength = F("_ShadowStrength", parent?.ShadowStrength ?? 1f),
             ShadowColorTexGuid = TexOrParent("_ShadowColorTex", parent?.ShadowColorTexGuid),
             ShadowStrengthMaskGuid = TexOrParent("_ShadowStrengthMask", parent?.ShadowStrengthMaskGuid),
