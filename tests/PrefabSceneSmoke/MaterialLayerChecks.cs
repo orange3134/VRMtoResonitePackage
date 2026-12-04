@@ -118,6 +118,55 @@ internal static class MaterialLayerChecks
                     m_Texture: {fileID: 2800000, guid: {{bandsGuid}}}
                     m_Scale: {x: 2, y: 3}
             """);
+        string stripeGuid = Guid.NewGuid().ToString("N");
+        Save("ClampedStripe", stripeGuid, color.Black, color.White);
+        File.AppendAllText(Path.Combine(folder, "Assets/ClampedStripe.png.meta"), "    wrapU: 1\n    wrapV: 1\n");
+        string InvalidMask(string name, string content)
+        {
+            string guid = Guid.NewGuid().ToString("N");
+            string path = Path.Combine(folder, "Assets", name);
+            File.WriteAllText(path, content);
+            File.WriteAllText(path + ".meta", $"guid: {guid}\n");
+            return guid;
+        }
+        string compressed = InvalidMask("DXT5.asset", "--- !u!28 &2800000\nTexture2D:\n" +
+            "  m_Width: 4\n  m_Height: 4\n  m_TextureFormat: 12\n  _typelessdata: 00000000000000000000000000000000\n");
+        string corrupt = InvalidMask("Corrupt.png", "invalid image");
+        string MaskMaterial(string main, string metal, string gloss, float mainOffset = 0, float metalOffset = 0)
+        {
+            string guid = Guid.NewGuid().ToString("N");
+            WriteReflectionMaterial(guid, FormattableString.Invariant($$"""
+                  m_Name: Mask sampling
+                  m_Parent: {fileID: 2100000, guid: {{reflectionGuid}}, type: 2}
+                  m_SavedProperties:
+                    m_Floats:
+                    - _UseShadow: 1
+                    m_TexEnvs:
+                    - _MainTex:
+                        m_Texture: {fileID: 2800000, guid: {{main}}}
+                        m_Scale: {x: 1, y: 1}
+                        m_Offset: {x: {{mainOffset}}, y: 0}
+                    - _MetallicGlossMap:
+                        m_Texture: {fileID: 2800000, guid: {{metal}}}
+                        m_Scale: {x: 1, y: 1}
+                        m_Offset: {x: {{metalOffset}}, y: 0}
+                    - _SmoothnessTex:
+                        m_Texture: {fileID: 2800000, guid: {{gloss}}}
+                        m_Scale: {x: 1, y: 1}
+                        m_Offset: {x: 0, y: 0}
+                    - _ShadowStrengthMask:
+                        m_Texture: {fileID: 2800000, guid: {{stripeGuid}}}
+                        m_Scale: {x: 2, y: 1}
+                        m_Offset: {x: 0.25, y: 0}
+                """));
+            return guid;
+        }
+        string shiftedShadow = MaskMaterial(stripeGuid, stripeGuid, stripeGuid, mainOffset: 0.5f);
+        string bakedMainGuid = Guid.NewGuid().ToString("N");
+        SaveMaterial(bakedMainGuid, 2, true, mainGuid: stripeGuid);
+        string shiftedMetal = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalOffset: 0.25f);
+        string invalidMetal = MaskMaterial(baseGuid, compressed, stripeGuid);
+        string invalidGloss = MaskMaterial(baseGuid, stripeGuid, corrupt);
         using var package = UnityPackage.Open(prefab);
         var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
         Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
@@ -233,9 +282,8 @@ internal static class MaterialLayerChecks
               reflection.MetallicGlossMapScale.Value == float2.One &&
               reflection.MetallicGlossMapOffset.Value == new float2(0.25f, 0),
             "lilToon keeps the scalar multipliers and composes main UV and mask transforms");
-        async Task<Bitmap2D> ReadPacked(XiexeToonMaterial material)
+        async Task<Bitmap2D> ReadLinearTexture(StaticTexture2D texture)
         {
-            var texture = (StaticTexture2D)material.MetallicGlossMap.Target;
             Check(texture.PreferredProfile.Value == ColorProfile.Linear, "Packed masks use linear data");
             using var stream = await root.Engine.LocalDB.TryOpenAsset(texture.URL.Value);
             using var memory = new MemoryStream();
@@ -243,6 +291,30 @@ internal static class MaterialLayerChecks
             memory.Position = 0;
             return Bitmap2D.Load(memory, ".webp", false);
         }
+        Task<Bitmap2D> ReadPacked(XiexeToonMaterial material) =>
+            ReadLinearTexture((StaticTexture2D)material.MetallicGlossMap.Target);
+        var shifted = await Build(shiftedShadow);
+        var mainSampler = (StaticTexture2D)shifted.MainTexture.Target;
+        Check(mainSampler.FilterMode.Value == TextureFilterMode.Point && mainSampler.WrapModeU.Value == TextureWrapMode.Clamp &&
+            mainSampler.WrapModeV.Value == TextureWrapMode.Clamp, "Xiexe shared sampler reads Clamp/Point from MainTexture");
+        var bakedMain = (StaticTexture2D)(await Build(bakedMainGuid)).MainTexture.Target;
+        Check(bakedMain.FilterMode.Value == TextureFilterMode.Point && bakedMain.WrapModeU.Value == TextureWrapMode.Clamp &&
+            bakedMain.WrapModeV.Value == TextureWrapMode.Clamp && bakedMain.URL.Value != mainSampler.URL.Value,
+            "A composited main texture retains the source Clamp/Point sampler");
+        var shiftedPixels = await ReadLinearTexture((StaticTexture2D)shifted.ShadowRampMask.Target);
+        Check(Near(shiftedPixels.GetPixel(shiftedPixels.Size.x / 4, 0).r, 1) &&
+            Near(shiftedPixels.GetPixel(3 * shiftedPixels.Size.x / 4, 0).r, 0) &&
+            shifted.ShadowRampMaskScale.Value == float2.One && shifted.ShadowRampMaskOffset.Value == float2.Zero,
+            "Raw UV0 samples shadow strength with the main texture transform even when the mask has its own transform");
+        var phase = await ReadPacked(await Build(shiftedMetal));
+        Check(phase.Size.x == 4 && Enumerable.Range(0, 4).All(x =>
+            Near(phase.GetPixel(x, 0).r, x == 1 || x == 2 ? 1 : 0) && Near(phase.GetPixel(x, 0).a, x >= 2 ? 1 : 0)),
+            "Point masks retain independent quarter-tile boundaries");
+        var glossFallback = await ReadPacked(await Build(invalidMetal));
+        var metalFallback = await ReadPacked(await Build(invalidGloss));
+        Check(Enumerable.Range(0, 2).All(x => Near(glossFallback.GetPixel(x, 0).r, 1) &&
+            Near(glossFallback.GetPixel(x, 0).a, x) && Near(metalFallback.GetPixel(x, 0).r, x) &&
+            Near(metalFallback.GetPixel(x, 0).a, 1)), "A failed subasset or image decode drops only its own mask channel");
         var packed = await ReadPacked(reflection);
         Check(Near(packed.GetPixel(0, 0).r, 0.215f) && Near(packed.GetPixel(0, 0).a, 1) &&
               Near(packed.GetPixel(1, 0).r, 1) && Near(packed.GetPixel(1, 0).a, 0),

@@ -31,7 +31,7 @@ internal static partial class VrchatMaterialBuilder
             {
                 // lilGetOutlineWidth uses main UV and a fixed linear-repeat sampler at LOD 0.
                 masks[material] = ReadBakeTexture(package, info.OutlineMaskGuid,
-                    sampler: new BakeSampler(0, 0, false));
+                    sampler: new BakeSampler(0, 0));
             }
             catch (Exception error)
             {

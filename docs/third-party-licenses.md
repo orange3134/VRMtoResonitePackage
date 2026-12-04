@@ -56,7 +56,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | FaceEmo | VRChat表情の検出と選択処理の移植。[取り込み資料](vrchat-expression-import.md)参照 |
 | Resonite.UnitySDK | MaterialTuner、LilToonConverter、VrchatMaterialBuilder、ShaderPropertyFallbackConverter、ベイク計画。MToon・lilToon変換を照合 |
 | Resonite.UnitySDK（fa7ff92d4）、Resonite.UnityShaders（aa22eff）、lilToon 2.4.1 | lilToon 変換のマスク既定値、Xiexe のランプ座標、lilToon の強度・境界・ぼかしマスクを仕様参照。保存画像の行順はローカルで測定し独立して修正した。追加の外部コード・素材の同梱はない |
-| lilToon 2.4.1 / Resonite.UnityShaders（aa22eff） | 金属度・滑らかさのチャンネルと UV の計算を参照し、マスクの合成を既存の画像サンプラーで独立実装。回帰テストは自作画像。Plum の制服とマスクはローカル照合のみで、追加のコード・素材・許諾文の同梱はない |
+| lilToon 2.4.1 / Resonite.UnityShaders（aa22eff） | 金属度・滑らかさ・影強度のチャンネル、UV とサンプラーの選択を仕様参照。マスク合成・UV の焼き込み・画素境界の計算は独立実装。回帰テストの画像と破損データは自作。Plum の制服とマスクはローカル照合のみで、追加のコード・素材・許諾文の同梱はない |
 | lilToon | VrchatMainTextureBaker とレイヤー処理。lil_common_functions.hlsl 等の色補正・グラデーション・アルファマスク・合成 |
 | lilToon 2.4.1（MIT, lilxyzw） | `Shader/ltspass_bakeramp.shader` の第1・第2影と境界色の補間を `VrchatMaterialBuilder.SampleLilToonShadow` に移植。`lts.shader` の既定色と Lite のプロパティ宣言を仕様参照。ソースに出典、配布通知に対象ファイルを記録。回帰画像は自作で、シェーダーとアバター素材は同梱しない |
 | Unity-Chan Toon Shader 2.0.9 | Unity Technologies Japan、Unity-Chan License 2.0。シェーダー宣言、メインテクスチャの参照先、NoOutline 透明シェーダーの GUID と色描画パスの状態を確認し、変換を独立実装。シェーダーのソースは同梱しない |

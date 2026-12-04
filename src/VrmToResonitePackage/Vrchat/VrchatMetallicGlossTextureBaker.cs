@@ -5,22 +5,43 @@ using FrooxEngine;
 using VrmToResonitePackage.Unity;
 using ColorProfile = Renderite.Shared.ColorProfile;
 using TextureFormat = Renderite.Shared.TextureFormat;
-using TextureWrapMode = Renderite.Shared.TextureWrapMode;
 
 namespace VrmToResonitePackage.Vrchat;
 
 internal static partial class VrchatMaterialBuilder
 {
     private static async Task<MetallicGlossResult> GetLilToonMetallicGlossTexture(Slot assets,
-        UnityPackage package, LilToonInfo info, Dictionary<string, MetallicGlossResult> cache)
+        UnityPackage package, LilToonInfo info, BakeSampler sampler, Dictionary<string, MetallicGlossResult> cache)
     {
-        string StaticMap(string guid) => package.ByGuid(guid) is { HasContent: true, IsRenderTexture: false }
-            ? guid : null;
-        string metallic = StaticMap(info.MetallicMapGuid);
-        string gloss = StaticMap(info.GlossMapGuid);
-        if (metallic == null && gloss == null) return default;
+        string metalGuid = info.MetallicMapGuid, glossGuid = info.GlossMapGuid;
+        if (metalGuid == null && glossGuid == null) return default;
+        string key = $"lil-metallic-gloss|{metalGuid}|{glossGuid}|{info.MetallicMapScale}|{info.MetallicMapOffset}" +
+            $"|{info.GlossMapScale}|{info.GlossMapOffset}|{sampler}";
+        MetallicGlossResult WithMainUV(MetallicGlossResult result) => result with
+        {
+            Scale = result.Scale * info.MainTexScale,
+            Offset = result.Scale * info.MainTexOffset + result.Offset
+        };
+        if (cache.TryGetValue(key, out var cached)) return WithMainUV(cached);
 
-        BakeSampler sampler = ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid)));
+        var engine = assets.Engine;
+        await default(ToBackground);
+        BakeTexture ReadMask(string guid)
+        {
+            try { return ReadBakeTexture(package, guid, sampler: sampler, bottomUp: true); }
+            catch (Exception ex)
+            {
+                UniLog.Warning($"Could not read metallic/gloss mask {guid} on {info.Name}: {ex.Message}");
+                return null;
+            }
+        }
+        var metallic = ReadMask(metalGuid);
+        var gloss = glossGuid == metalGuid ? metallic : ReadMask(glossGuid);
+        if (metallic == null && gloss == null)
+        {
+            await default(ToWorld);
+            return default;
+        }
         (float Scale, float Offset, float MetalScale, float GlossScale) SplitAxis(
             float metalScale, float metalOffset, float glossScale, float glossOffset, int wrap)
         {
@@ -40,23 +61,14 @@ internal static partial class VrchatMaterialBuilder
             info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV);
         Vector2 maskScale = new(u.Scale, v.Scale);
         Vector2 maskOffset = new(u.Offset, v.Offset);
-        Vector2 scale = info.MainTexScale * maskScale;
-        Vector2 offset = info.MainTexOffset * maskScale + maskOffset;
         Vector2 metalScale = new(u.MetalScale, v.MetalScale);
         Vector2 glossScale = new(u.GlossScale, v.GlossScale);
         Vector2 metalOffset = metallic == null ? Vector2.Zero : info.MetallicMapOffset - maskOffset;
         Vector2 glossOffset = gloss == null ? Vector2.Zero : info.GlossMapOffset - maskOffset;
-        string key = $"lil-metallic-gloss|{metallic}|{gloss}|{metalScale}|{metalOffset}|{glossScale}|{glossOffset}|{sampler}";
-        if (cache.TryGetValue(key, out var cached)) return cached with { Scale = scale, Offset = offset };
-
-        var engine = assets.Engine;
         Uri uri = null;
         try
         {
-            await default(ToBackground);
-            var metalTexture = ReadBakeTexture(package, metallic, sampler: sampler, bottomUp: true);
-            var glossTexture = gloss == metallic ? metalTexture : ReadBakeTexture(package, gloss, sampler: sampler, bottomUp: true);
-            var pixels = PackLilToonMetallicGloss(metalTexture, metalScale, metalOffset, glossTexture, glossScale, glossOffset);
+            var pixels = PackLilToonMetallicGloss(metallic, metalScale, metalOffset, gloss, glossScale, glossOffset);
             uri = await engine.LocalDB.SaveAssetAsync(pixels);
         }
         catch (Exception ex)
@@ -68,18 +80,16 @@ internal static partial class VrchatMaterialBuilder
         var texture = assets.AddSlot($"MetallicGlossMap: {info.Name}").AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
         texture.PreferredProfile.Value = ColorProfile.Linear;
-        texture.WrapModeU.Value = (TextureWrapMode)Math.Clamp(sampler.WrapU, 0, 3);
-        texture.WrapModeV.Value = (TextureWrapMode)Math.Clamp(sampler.WrapV, 0, 3);
-        if (sampler.Point) texture.FilterMode.Value = Renderite.Shared.TextureFilterMode.Point;
-        var result = new MetallicGlossResult(texture, null, scale, offset);
+        sampler.Apply(texture);
+        var result = new MetallicGlossResult(texture, null, maskScale, maskOffset);
         cache[key] = result;
-        return result;
+        return WithMainUV(result);
     }
 
     private static Bitmap2D PackLilToonMetallicGloss(BakeTexture metallic, Vector2 metalScale, Vector2 metalOffset,
         BakeTexture gloss, Vector2 glossScale, Vector2 glossOffset)
     {
-        static int Dimension(int metalSize, float metalScale, int glossSize, float glossScale)
+        int Dimension(int metalSize, float metalScale, float metalOffset, int glossSize, float glossScale, float glossOffset)
         {
             double size = Math.Max(1, Math.Max(metalSize * Math.Abs((double)metalScale),
                 glossSize * Math.Abs((double)glossScale)));
@@ -90,10 +100,26 @@ internal static partial class VrchatMaterialBuilder
                 UniLog.Warning($"Metallic/gloss mask resolution reduced from {size} to 8192 on one axis.");
                 return 8192;
             }
-            return (int)Math.Ceiling(size);
+            int minimum = (int)Math.Ceiling(size);
+            if (!(metallic ?? gloss).Sampler.Point) return minimum;
+            // Point boundaries occur at (k / sourceSize - offset) / scale.
+            // Both their spacing and their phase must be whole output texels.
+            static bool Aligned(int n, int sourceSize, double scale, double offset)
+            {
+                if (sourceSize <= 1 || scale == 0) return true;
+                double spacing = n / (sourceSize * Math.Abs(scale));
+                double phase = n * offset / scale;
+                return Math.Abs(spacing - Math.Round(spacing)) * Math.Max(1, sourceSize * Math.Abs(scale)) < 0.001 &&
+                    Math.Abs(phase - Math.Round(phase)) < 0.001;
+            }
+            for (int n = minimum; n <= 8192; n++)
+                if (Aligned(n, metalSize, metalScale, metalOffset) && Aligned(n, glossSize, glossScale, glossOffset))
+                    return n;
+            UniLog.Warning("Point mask boundaries do not fit an exact texel grid up to 8192; approximating this axis.");
+            return Math.Min(8192, minimum * 4);
         }
-        int width = Dimension(metallic?.Width ?? 0, metalScale.X, gloss?.Width ?? 0, glossScale.X);
-        int height = Dimension(metallic?.Height ?? 0, metalScale.Y, gloss?.Height ?? 0, glossScale.Y);
+        int width = Dimension(metallic?.Width ?? 0, metalScale.X, metalOffset.X, gloss?.Width ?? 0, glossScale.X, glossOffset.X);
+        int height = Dimension(metallic?.Height ?? 0, metalScale.Y, metalOffset.Y, gloss?.Height ?? 0, glossScale.Y, glossOffset.Y);
         var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.Linear);
         Parallel.For(0, height, y =>
         {

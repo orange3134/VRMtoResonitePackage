@@ -209,7 +209,7 @@ internal static partial class VrchatMaterialBuilder
         var bitmap = DecodeBitmap(asset);
         var importer = ReadTextureImporter(asset);
         return new BakeTexture(bitmap, IsSrgbTexture(importer),
-            sampler ?? (linearClamp ? new BakeSampler(1, 1, false) : ReadSampler(importer)), bottomUp);
+            sampler ?? (linearClamp ? new BakeSampler(1, 1) : ReadSampler(importer)), bottomUp);
     }
 
     private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
@@ -221,15 +221,31 @@ internal static partial class VrchatMaterialBuilder
     private static BakeSampler ReadSampler(YamlNode importer)
     {
         var settings = importer?["textureSettings"];
-        return new BakeSampler(settings?["wrapU"]?.AsInt() ?? 0, settings?["wrapV"]?.AsInt() ?? 0,
-            settings?["filterMode"]?.AsInt(1) == 0);
+        int wrap = settings?["wrapMode"]?.AsInt() ?? 0;
+        var filter = settings?["filterMode"]?.AsInt(1) switch
+        {
+            0 => Renderite.Shared.TextureFilterMode.Point,
+            2 => Renderite.Shared.TextureFilterMode.Trilinear,
+            _ => Renderite.Shared.TextureFilterMode.Bilinear
+        };
+        return new BakeSampler(settings?["wrapU"]?.AsInt() ?? wrap, settings?["wrapV"]?.AsInt() ?? wrap, filter);
     }
 
     private static Vector4 LinearColor(Vector4 c) => new(ToLinear(c.X), ToLinear(c.Y), ToLinear(c.Z), c.W);
     private static float ToLinear(float c) => c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
     private static float ToSrgb(float c) => c <= 0.0031308f ? c * 12.92f : 1.055f * MathF.Pow(c, 1f / 2.4f) - 0.055f;
 
-    private readonly record struct BakeSampler(int WrapU, int WrapV, bool Point);
+    private readonly record struct BakeSampler(int WrapU, int WrapV, Renderite.Shared.TextureFilterMode? Filter = null)
+    {
+        public bool Point => Filter == Renderite.Shared.TextureFilterMode.Point;
+
+        public void Apply(StaticTexture2D texture)
+        {
+            texture.WrapModeU.Value = (Renderite.Shared.TextureWrapMode)Math.Clamp(WrapU, 0, 3);
+            texture.WrapModeV.Value = (Renderite.Shared.TextureWrapMode)Math.Clamp(WrapV, 0, 3);
+            texture.FilterMode.Value = Filter ?? Renderite.Shared.TextureFilterMode.Bilinear;
+        }
+    }
 
     private sealed class BakeTexture
     {
