@@ -159,7 +159,7 @@ internal static partial class VrchatMaterialBuilder
                     pixel.W = ApplyAlphaMask(pixel.W, mask, info.AlphaMaskMode);
                 }
                 var result = new color(ToSrgb(pixel.X), ToSrgb(pixel.Y), ToSrgb(pixel.Z), pixel.W);
-                output.SetPixel(x, y, in result);
+                output.SetPixel(x, height - 1 - y, in result);
             }
         });
         return output;
@@ -196,7 +196,7 @@ internal static partial class VrchatMaterialBuilder
     }
 
     private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, bool linearClamp = false,
-        BakeSampler? sampler = null, bool bottomUp = false)
+        BakeSampler? sampler = null)
     {
         if (string.IsNullOrEmpty(guid)) return null; // Shader's default white texture.
         var asset = package.ByGuid(guid);
@@ -209,7 +209,7 @@ internal static partial class VrchatMaterialBuilder
         var bitmap = DecodeBitmap(asset);
         var importer = ReadTextureImporter(asset);
         return new BakeTexture(bitmap, IsSrgbTexture(importer),
-            sampler ?? (linearClamp ? new BakeSampler(1, 1) : ReadSampler(importer)), bottomUp);
+            sampler ?? (linearClamp ? new BakeSampler(1, 1) : ReadSampler(importer)));
     }
 
     private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
@@ -254,14 +254,15 @@ internal static partial class VrchatMaterialBuilder
         private readonly Vector4[] _pixels;
         public BakeSampler Sampler { get; }
 
-        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler, bool bottomUp = false)
+        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler)
         {
             Width = bitmap.Size.x; Height = bitmap.Size.y;
             Sampler = sampler;
             _pixels = new Vector4[Width * Height];
             Parallel.For(0, Height, y =>
             {
-                int sourceRow = bottomUp ? Height - 1 - y : y;
+                // Unity UVs start at the bottom left. Bitmap2D stores row zero at the top.
+                int sourceRow = Height - 1 - y;
                 for (int x = 0; x < Width; x++)
                 {
                     var c = bitmap.GetPixel(x, sourceRow);

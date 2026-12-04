@@ -51,9 +51,12 @@ internal static partial class VrchatMaterialBuilder
         var emission = ReadBakeTexture(package, info.EmissionMapGuid);
         var mask = ReadBakeTexture(package, info.EmissionBlendMaskGuid);
         float strength = Math.Clamp(info.EmissionMainStrength, 0f, 1f);
-        var main = strength > 0
-            ? bakedMain != null ? new BakeTexture(bakedMain, srgb: true, default) : ReadBakeTexture(package, info.MainTexGuid)
-            : null;
+        BakeTexture main = null;
+        if (strength > 0)
+        {
+            main = bakedMain == null ? ReadBakeTexture(package, info.MainTexGuid)
+                : new BakeTexture(bakedMain, srgb: true, ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid))));
+        }
         Vector2 mainScale = bakedMain != null ? Vector2.One : info.MainTexScale;
         Vector2 mainOffset = bakedMain != null ? Vector2.Zero : info.MainTexOffset;
         double requiredWidth = 1, requiredHeight = 1;
@@ -90,7 +93,7 @@ internal static partial class VrchatMaterialBuilder
                 // GetRgbTimesAlphaTexture path exactly once; emission tint stays on the material.
                 var pixel = new color(ToSrgb(rgb.X) * source.W, ToSrgb(rgb.Y) * source.W,
                     ToSrgb(rgb.Z) * source.W, source.W);
-                output.SetPixel(x, y, in pixel);
+                output.SetPixel(x, height - 1 - y, in pixel);
             }
         });
         return output;

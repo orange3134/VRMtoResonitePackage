@@ -84,6 +84,9 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   sampler settings (`sampler_MainTex`), while retaining each mask's own sRGB decode.
   Layer textures retain their own samplers; the gradation lookup uses linear clamp.
   出力はUV0の1タイルを表す。MainTextureのSTを焼き込んだ場合、割当先はidentityへ戻す。
+  メイン画像、レイヤー、マスク、発光のCPU合成では、Unityと同じ左下原点でUV変換とサンプリングを行う。
+  保存画像は上から行が並ぶため、読み書きの際に行順を反転する。例えば高さ4画素のRepeat画像に
+  Vオフセット +0.25 を設定すると、出力の先頭行には入力の最下行が来る。
   Bake resolution follows transformed texel density, including negative tiling and layer rotation.
   For a W×H layer scaled by (sx, sy) then rotated by angle a, the UV0-axis densities are
   |sx| (W |cos a| + H |sin a|) and |sy| (W |sin a| + H |cos a|).
@@ -158,7 +161,8 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   main画像がある場合に `VrchatEmissionTextureBaker` でCPU合成する。
   `_EmissionMap` 単独なら既存画像・ST・UVを保持し、不要な再ベイクをしない。
   main画像は成功したmainベイクの画素を再利用し、HSVG・2nd/3rd・alpha maskの結果を含める。
-  その場合のmain STはidentity。mainベイクなし／失敗時は元のmain画像とSTを使う。
+  その場合のmain STはidentityで、補間とラップはベイク済みMainTextureと同じ設定を使う。
+  mainベイクなし／失敗時は元のmain画像とSTを使う。
   SDK同様、mainの `_Color` はmainベイクに含まれた場合だけ画像側へ反映される。
 - 合成はUnitySDKのmultiply layer方式を使う。linear RGBで、発光画像（欠落時は白）へ
   `lerp(1, mask.rgb, mask.a)` と `lerp(1, main.rgb, clamp01(_EmissionMainStrength) * main.a)`
@@ -170,7 +174,7 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   `_EmissionBlendMask` のSTはmaterial variantから継承できる。
   出力解像度は各入力の変換後のtexel密度を満たす大きさにし、8192を超える軸や不正なSTは
   警告してベイクを中止する。成功した場合だけ出力のSTをidentity、UVを0にする。
-  出力はUV0の1タイルを繰り返すため、発光画像・mask・未ベイクmainの各軸で周期を検証する。
+  出力はUV0の1タイルを繰り返すため、発光画像・mask・mainの各軸で周期を検証する。
   Repeatは整数倍率（負も可）、Mirrorは偶数整数倍率だけを許可する。
   Clamp/MirrorOnceの変化する軸は周期を持たないため除外する。倍率0または画像の該当軸が1画素なら
   値が変化しないため許可する。小数倍率などで周期を保持できない場合は警告して合成を省略し、

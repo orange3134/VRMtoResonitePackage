@@ -18,6 +18,9 @@ internal static class EmissionBakeChecks
         Directory.CreateDirectory(Path.Combine(folder, "Assets"));
         Directory.CreateDirectory(Path.Combine(folder, "ProjectSettings"));
         string white = Texture(true, color.White, color.White);
+        string wideWhite = Texture(true, color.White, color.White, color.White, color.White);
+        color[] bands = { new(1, 0, 0, 1), new(0, 1, 0, 1), new(0, 0, 1, 1), color.White };
+        string rows = SaveTexture(true, 1, bands);
         string red = Texture(true, new color(1, 0, 0, 1));
         string stripes = Texture(true, new color(0, 1, 0, 1), new color(1, 0, 0, 1));
         string main = Texture(true, new color(0, 0, 1, 1), color.White);
@@ -44,6 +47,15 @@ internal static class EmissionBakeChecks
                   m_Offset: {x: 0.25, y: 0}
             """);
         string inherited = Material("Inherited", "  m_Floats: []", baseMaterial);
+        string vertical = Material("VerticalMask", $$"""
+              m_TexEnvs:
+              - _EmissionMap:
+                  m_Texture: {fileID: 0}
+              - _EmissionBlendMask:
+                  m_Texture: {fileID: 2800000, guid: {{rows}}}
+                  m_Scale: {x: 1, y: 1}
+                  m_Offset: {x: 0, y: 0.25}
+            """, baseMaterial);
         string fractionalSource = Material("FractionalSource", $$"""
               m_TexEnvs:
               - _EmissionMap:
@@ -75,7 +87,7 @@ internal static class EmissionBakeChecks
                   m_Texture: {fileID: 2800000, guid: {{stripes}}}
                   m_Offset: {x: 0.5, y: 0}
               - _EmissionMap:
-                  m_Texture: {fileID: 2800000, guid: {{white}}}
+                  m_Texture: {fileID: 2800000, guid: {{wideWhite}}}
                   m_Scale: {x: 1, y: 1}
                   m_Offset: {x: 0, y: 0}
               - _EmissionBlendMask:
@@ -126,6 +138,7 @@ internal static class EmissionBakeChecks
         var cache = Activator.CreateInstance(build.GetParameters()[4].ParameterType);
         var original = await Build(baseMaterial);
         var variant = await Build(inherited);
+        var verticalMask = await Build(vertical);
         var differentUv = await Build(uv1);
         var failed = await Build(oversized);
         var correctedMain = await Build(mainBake);
@@ -194,11 +207,15 @@ internal static class EmissionBakeChecks
                 return Bitmap2D.Load(memory, ".webp", false);
             }
             var correctedPixels = Saved(correctedMain);
-            pixel = correctedPixels.GetPixel(0, 0);
-            var nextPixel = correctedPixels.GetPixel(1, 0);
-            Check(Near(pixel.r, 0) && Near(pixel.g, 1) && Near(pixel.b, 0) &&
-                  Near(nextPixel.r, 0) && Near(nextPixel.g, 0) && Near(nextPixel.b, 1),
-                "saved emission uses HSVG main bake and does not apply baked main offset twice");
+            Check(correctedPixels.Size == new int2(4, 1) && Enumerable.Range(0, 4).All(x =>
+            {
+                var sample = correctedPixels.GetPixel(x, 0);
+                return Near(sample.r, 0) && Near(sample.g, x < 2 ? 1 : 0) && Near(sample.b, x < 2 ? 0 : 1);
+            }), "saved emission keeps point filtering and applies HSVG and main offset once when upsampling the baked main");
+            var verticalPixels = Saved(verticalMask);
+            Check(verticalPixels.Size == new int2(1, 4) && Enumerable.Range(0, 4).All(y =>
+                verticalPixels.GetPixel(0, y) == bands[(y + 3) % 4]),
+                "saved emission samples positive mask V offset from bottom-left UVs");
             var first = Saved(original); var child = Saved(variant);
             Check(first.Size == child.Size && first.Size.x == 4 &&
                   Near(child.GetPixel(0, 0).r, 1) && Near(child.GetPixel(1, 0).g, 1),
@@ -251,11 +268,12 @@ internal static class EmissionBakeChecks
                 $"    wrapU: {wrap}\n    wrapV: {wrap}\n");
             return guid;
         }
-        string Texture(bool srgb, params color[] values)
+        string Texture(bool srgb, params color[] values) => SaveTexture(srgb, values.Length, values);
+        string SaveTexture(bool srgb, int width, color[] values)
         {
             string guid = Guid.NewGuid().ToString("N"), path = Path.Combine(folder, "Assets", guid + ".png");
-            var image = new Bitmap2D(values.Length, 1, TextureFormat.RGBA32, false, ColorProfile.sRGB);
-            for (int x = 0; x < values.Length; x++) image.SetPixel(x, 0, values[x]);
+            var image = new Bitmap2D(width, values.Length / width, TextureFormat.RGBA32, false, ColorProfile.sRGB);
+            for (int i = 0; i < values.Length; i++) image.SetPixel(i % width, i / width, values[i]);
             if (!image.Save(path)) throw new Exception("Could not save emission fixture");
             File.WriteAllText(path + ".meta", $"guid: {guid}\nTextureImporter:\n  mipmaps:\n    sRGBTexture: {(srgb ? 1 : 0)}\n  textureSettings:\n    filterMode: 0\n");
             return guid;

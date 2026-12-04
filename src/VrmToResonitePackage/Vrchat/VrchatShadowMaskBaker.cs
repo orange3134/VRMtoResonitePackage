@@ -37,7 +37,7 @@ internal static partial class VrchatMaterialBuilder
             }
             await default(ToBackground);
             // lilToon uses linear-repeat on uvMain; Xiexe samples raw UV0 with the main sampler.
-            var source = ReadBakeTexture(package, guid, sampler: new BakeSampler(0, 0), bottomUp: true);
+            var source = ReadBakeTexture(package, guid, sampler: new BakeSampler(0, 0));
             if (source != null)
             {
                 int Dimension(int pixels, float tiling, float shift, int wrap)

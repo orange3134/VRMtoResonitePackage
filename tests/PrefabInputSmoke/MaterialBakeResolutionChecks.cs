@@ -23,6 +23,13 @@ internal static class MaterialBakeResolutionChecks
         stripe.SetPixel(1, 0, new color(1, 1, 1, 1));
         if (!stripe.Save(imagePath)) throw new Exception("Could not save stripe fixture");
         File.WriteAllText(imagePath + ".meta", $"guid: {stripeGuid}\nTextureImporter:\n  textureSettings:\n    filterMode: 0\n");
+        string rowGuid = Guid.NewGuid().ToString("N");
+        string rowPath = Path.Combine(folder, "Assets/Rows.png");
+        var rows = new Bitmap2D(1, 4, TextureFormat.RGBA32, false, ColorProfile.sRGB);
+        color[] bands = { new(1, 0, 0, 1), new(0, 1, 0, 1), new(0, 0, 1, 1), color.White };
+        for (int row = 0; row < bands.Length; row++) rows.SetPixel(0, row, bands[row]);
+        if (!rows.Save(rowPath)) throw new Exception("Could not save row fixture");
+        File.WriteAllText(rowPath + ".meta", $"guid: {rowGuid}\n");
         string Texture(string name, color left, color right, bool srgb, int wrap, int filter)
         {
             string guid = Guid.NewGuid().ToString("N");
@@ -136,10 +143,19 @@ internal static class MaterialBakeResolutionChecks
             layer.TextureGuid = stripeGuid;
             layer.Angle = MathF.PI / 2;
             baked = Bake(rotated);
-            Check(baked.Size.y >= 2 && baked.GetPixel(0, 0).r > 0.99f &&
-                baked.GetPixel(0, baked.Size.y - 1).r < 0.01f,
-                $"Rotated rectangular {(third ? "3rd" : "2nd")} layer retains detail on the vertical axis (size {baked.Size})");
+            Check(baked.Size.y >= 2 && baked.GetPixel(0, 0).r < 0.01f &&
+                baked.GetPixel(0, baked.Size.y - 1).r > 0.99f,
+                $"A +90 degree {(third ? "3rd" : "2nd")} layer samples left (black) at the top and right (white) at the bottom");
         }
+        var shifted = new LilToonInfo { MainTexGuid = rowGuid, MainTexOffset = new Vector2(0, 0.25f),
+            AlphaMaskGuid = rowGuid, AlphaMaskMode = 1, AlphaMaskTexOffset = new Vector2(0, -0.25f) };
+        baked = Bake(shifted);
+        Check(baked.Size == new int2(1, 4) && Enumerable.Range(0, 4).All(row =>
+        {
+            var expected = bands[(row + 3) % 4];
+            return baked.GetPixel(0, row) == new color(expected.r, expected.g, expected.b, bands[row].r);
+        }),
+            "Positive V wraps the bottom color to the top; the opposite alpha mask offset restores the unshifted alpha pattern");
         var masked = new LilToonInfo { MainTexScale = new Vector2(2, 1),
             Main2nd = new() { Enabled = true, Color = new Vector4(0, 0, 0, 1), MaskGuid = stripeGuid,
                 Scale = new Vector2(100, 100) } };

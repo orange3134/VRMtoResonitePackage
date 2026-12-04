@@ -56,6 +56,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | FaceEmo | VRChat表情の検出と選択処理の移植。[取り込み資料](vrchat-expression-import.md)参照 |
 | Resonite.UnitySDK | MaterialTuner、LilToonConverter、VrchatMaterialBuilder、ShaderPropertyFallbackConverter、ベイク計画。MToon・lilToon変換を照合 |
 | Resonite.UnitySDK（fa7ff92d4）、Resonite.UnityShaders（aa22eff）、lilToon 2.4.1 | lilToon 変換のマスク既定値、Xiexe のランプ座標、lilToon の強度・境界・ぼかしマスクを仕様参照。保存画像の行順はローカルで測定し独立して修正した。追加の外部コード・素材の同梱はない |
+| lilToon 2.4.1（e698a2f、MIT、lilxyzw） | メインレイヤーを90度回転させたときのサンプリング方向を `lil_common_functions.hlsl` の `lilRotateUV` と照合。UVと画像の行順の変換は独立実装し、テスト画像は色帯から生成した。外部コード・画像の追加はない |
 | lilToon 2.4.1 / Resonite.UnityShaders（aa22eff） | シェーダー宣言名・反射プロパティの既定値、金属度・滑らかさ・影強度・影境界のチャンネル、UV とサンプラーの選択を仕様参照。マスク合成・UV とサンプリング位置の計算は独立実装。Unity YAML の Texture2D は face-emo（829f9dd）のテスト用アセットのフィールド構造を照合し、自作の画素データで検証。Plum の素材もローカル照合のみで、追加のコード・素材・許諾文の同梱はない |
 | lilToon | VrchatMainTextureBaker とレイヤー処理。lil_common_functions.hlsl 等の色補正・グラデーション・アルファマスク・合成 |
 | lilToon 2.4.1（e698a2f、MIT、lilxyzw） | `LilToonShaders.cs` に `Assets/lilToon/Shader` の材質用シェーダー52種の宣言名、メタファイルの GUID、描画設定の既定値を記録。ソースに出典、配布通知に対象範囲を記載。回帰テストの材質は自作 |

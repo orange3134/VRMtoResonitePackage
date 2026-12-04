@@ -71,8 +71,6 @@ internal static partial class VrchatMaterialBuilder
                 var split = SplitOutlineTriangles(mesh, i, uv =>
                 {
                     var mainUv = new Vec2(uv.x, uv.y) * info.MainTexScale + info.MainTexOffset;
-                    // Mesh UVs use Unity's bottom-left origin; decoded bitmap rows are top-down.
-                    mainUv.Y = 1f - mainUv.Y;
                     float width = info.OutlineWidth * 0.01f * (mask?.Sample(mainUv).X ?? 1f);
                     return width > -0.000001f && width < 0.000001f;
                 });
