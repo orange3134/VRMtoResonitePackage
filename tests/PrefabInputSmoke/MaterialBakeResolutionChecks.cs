@@ -76,6 +76,12 @@ internal static class MaterialBakeResolutionChecks
             Math.Abs(middle.r - 0.88083f) < 0.0001f && Math.Abs(middle.b - 0.53710f) < 0.0001f &&
             first.r > 0.999f && first.b == 0f && light.g > 0.999f,
             "Second shadow uses its own opacity and blur in linear light; zero first blur makes a hard edge");
+        var shadowRamp = VrchatMaterialBuilder.BakeShadowRamp(shadow);
+        int shadowColumn = shadowRamp.Size.x / 2;
+        float MaskedGreen(int row) => shadowRamp.GetPixel(shadowColumn, row).g;
+        Check(MaskedGreen(0) == 0f && Math.Abs(MaskedGreen(shadowRamp.Size.y / 2) - 0.5f) < 0.01f &&
+            MaskedGreen(shadowRamp.Size.y - 1) == 1f,
+            "White, gray and black mask values select full, partial and neutral shading from top to bottom");
         var shadowVariant = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
             --- !u!21 &2100000
             Material:

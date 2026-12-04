@@ -622,6 +622,20 @@ internal static partial class VrchatMaterialBuilder
     {
         Engine engine = assetsSlot.Engine;
         await default(ToBackground);
+        Bitmap2D bitmap = BakeShadowRamp(info);
+        Uri uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+        await default(ToWorld);
+
+        Slot rampSlot = assetsSlot.AddSlot($"ShadowRamp {info.Name}");
+        StaticTexture2D texture = rampSlot.AttachComponent<StaticTexture2D>();
+        texture.URL.Value = uri;
+        texture.Uncompressed.Value = true;
+        texture.WrapMode = TextureWrapMode.Clamp;
+        return texture;
+    }
+
+    internal static Bitmap2D BakeShadowRamp(LilToonInfo info)
+    {
         bool useSecondShadow = info.IsLilToon && info.Shadow2ndColor.W > 0f;
         int width = useSecondShadow ? 128 : 256;
         const int height = 256;
@@ -634,7 +648,8 @@ internal static partial class VrchatMaterialBuilder
                 : SampleSingleShadow(info, x / (width - 1f));
             for (int y = 0; y < height; y++)
             {
-                float mask = y / (height - 1f);
+                // Bitmap2D row zero is the top of the saved image, sampled at V=1 by XiexeToon.
+                float mask = 1f - y / (height - 1f);
                 var maskedPixel = new color(
                     MathX.Lerp(1f, pixel.r, mask),
                     MathX.Lerp(1f, pixel.g, mask),
@@ -643,15 +658,7 @@ internal static partial class VrchatMaterialBuilder
                 bitmap.SetPixel(x, y, in maskedPixel);
             }
         }
-        Uri uri = await engine.LocalDB.SaveAssetAsync(bitmap);
-        await default(ToWorld);
-
-        Slot rampSlot = assetsSlot.AddSlot($"ShadowRamp {info.Name}");
-        StaticTexture2D texture = rampSlot.AttachComponent<StaticTexture2D>();
-        texture.URL.Value = uri;
-        texture.Uncompressed.Value = true;
-        texture.WrapMode = TextureWrapMode.Clamp;
-        return texture;
+        return bitmap;
     }
 
     // Two-shadow ramp adapted from lilToon 2.4.1, ltspass_bakeramp.shader.
