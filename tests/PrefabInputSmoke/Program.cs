@@ -285,12 +285,42 @@ AnimatorState:
     ExpectInvalid(() => UnityPackage.Open(outside));
 
     string archive = Path.Combine(root, "avatar.unitypackage");
+    string embeddedMat = Guid.NewGuid().ToString("N"), sharedMat = Guid.NewGuid().ToString("N");
+    string missingTexture = Guid.NewGuid().ToString("N");
     using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
     using (var writer = new TarWriter(gzip))
     {
         Entry(selectedGuid + "/pathname", "Assets/Selected.prefab");
         Entry(selectedGuid + "/asset", Avatar("Selected"));
         Entry(selectedGuid + "/asset.meta", "guid: " + selectedGuid);
+        Entry(embeddedMat + "/pathname", "Assets/Embedded.mat");
+        Entry(embeddedMat + "/asset", """
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: -28}
+            --- !u!28 &-28
+            Texture2D:
+              m_Width: 1
+              m_Height: 1
+              m_TextureFormat: 4
+              _typelessdata: 400000ff
+            """);
+        Entry(sharedMat + "/pathname", "Assets/Shared.mat");
+        Entry(sharedMat + "/asset", $$"""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: -28, guid: {{embeddedMat}}}
+                - _SmoothnessTex:
+                    m_Texture: {fileID: 28, guid: {{missingTexture}}}
+            """);
+        Entry(missingTexture + "/pathname", "Assets/MissingTexture.asset");
+        Entry(missingTexture + "/asset.meta", "guid: " + missingTexture);
         foreach (var (guid, name) in new[] { (new string('e', 32), "selected"), (new string('f', 32), "Selected") })
         {
             Entry(guid + "/pathname", $"Assets/Variants/{guid}.prefab");
@@ -307,6 +337,13 @@ AnimatorState:
     using (UnityPackage package = UnityPackage.Open(archive))
     {
         Check(package.InputPrefab == null, "Unitypackage remains unscoped");
+        string MetallicMap(string guid) =>
+            LilToonConverter.Parse(package.ReadScene(package.ByGuid(guid)).Doc(2100000)).MetallicMapGuid;
+        string embeddedMap = MetallicMap(embeddedMat);
+        string sharedMap = MetallicMap(sharedMat);
+        Check(embeddedMap == embeddedMat + "@-28" && sharedMap == embeddedMap &&
+            package.ByGuid(sharedMap) is { HasContent: true, Extension: ".png" },
+            "A .mat's embedded texture resolves to the same PNG locally and from another material with a missing gloss asset");
         var choices = VrchatAvatarParser.ListAvatars(package);
         Check(choices.Count == 3, "Same-named and case-only avatar variants remain selectable");
         Check(VrchatAvatarParser.SelectAvatar(package, "selected").SourceGuid == new string('e', 32)

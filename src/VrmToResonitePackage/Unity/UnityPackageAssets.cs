@@ -6,9 +6,12 @@ public sealed partial class UnityPackage
     private readonly Dictionary<string, List<YamlDocument>> _nativeYamlDocuments = new(StringComparer.OrdinalIgnoreCase);
     private string _nativeAssetDirectory;
 
+    private static bool IsNativeContainer(UnityAsset asset) =>
+        asset?.Extension is ".asset" or ".mat" or ".anim" or ".controller";
+
     private UnitySerializedAssets SerializedFile(UnityAsset asset)
     {
-        if (asset?.HasContent != true || asset.Extension is not (".asset" or ".mat" or ".anim" or ".controller")) return null;
+        if (!IsNativeContainer(asset) || !asset.HasContent) return null;
         if (_serializedFiles.TryGetValue(asset.DiskPath, out var file)) return file;
         using var stream = File.OpenRead(asset.DiskPath);
         // SerializedFile headers begin with a big endian metadata size (zero in v22).
@@ -61,7 +64,7 @@ public sealed partial class UnityPackage
             if (node.FileID is long id && id != 0)
             {
                 var source = ByGuid(node.Guid ?? owner);
-                if (source?.Extension == ".asset")
+                if (IsNativeContainer(source) && (textureReference || source.Extension == ".asset") && source.HasContent)
                 {
                     int type = SerializedFile(source)?.ClassId(id) ??
                         RawDocuments(source).FirstOrDefault(d => d.FileId == id)?.ClassId ?? 0;
