@@ -43,28 +43,42 @@ internal static partial class VrchatMaterialBuilder
             return default;
         }
         (float Scale, float Offset, float MetalScale, float GlossScale) SplitAxis(
-            float metalScale, float metalOffset, float glossScale, float glossOffset, int wrap)
+            int metalPixels, float metalScale, float metalOffset, int glossPixels, float glossScale, float glossOffset, int wrap)
         {
             if (gloss == null) return (metalScale, metalOffset, 1, 1);
             if (metallic == null) return (glossScale, glossOffset, 1, 1);
-            if (metalScale == glossScale)
+            if (metalScale == glossScale && metalOffset == glossOffset && metalScale != 0)
+                return (metalScale, metalOffset, 1, 1);
+            bool metalVaries = metalPixels > 1 && metalScale != 0;
+            bool glossVaries = glossPixels > 1 && glossScale != 0;
+            if (!metalVaries && !glossVaries) return (1, 0, 0, 0);
+            if (!metalVaries) return (glossScale, glossOffset, 0, 1);
+            if (!glossVaries) return (metalScale, metalOffset, 1, 0);
+            if (wrap <= 0 && float.IsFinite(metalScale) && float.IsFinite(glossScale))
             {
-                if (metalOffset == glossOffset) return (metalScale, metalOffset, 1, 1);
-                // With Repeat a phase shift has the same period as the unshifted input.
-                if (wrap <= 0 && metalScale != 0) return (metalScale, 0, 1, 1);
+                if (metalScale == glossScale) return (metalScale, 0, 1, 1);
+                // One output tile must contain a whole number of cycles of both Repeat inputs.
+                // Finite binary floats have an exact common divisor, but it can be impractically small.
+                double common = Math.Abs((double)metalScale), divisor = Math.Abs((double)glossScale);
+                while (divisor != 0) (common, divisor) = (divisor, common % divisor);
+                double density = Math.Max(metalPixels * Math.Abs((double)metalScale), glossPixels * Math.Abs((double)glossScale));
+                if (common >= 1 || density / common <= Math.Min(8192, Math.Max(64, density * 4)))
+                    return ((float)common, 0, (float)(metalScale / common), (float)(glossScale / common));
+                UniLog.Warning($"Metallic/gloss masks on {info.Name} exceed the common-period bake budget " +
+                    $"at tilings {metalScale} and {glossScale}; approximating one main UV tile.");
             }
             return (1, 0, metalScale, glossScale);
         }
-        var u = SplitAxis(info.MetallicMapScale.X, info.MetallicMapOffset.X,
-            info.GlossMapScale.X, info.GlossMapOffset.X, sampler.WrapU);
-        var v = SplitAxis(info.MetallicMapScale.Y, info.MetallicMapOffset.Y,
-            info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV);
+        var u = SplitAxis(metallic?.Width ?? 0, info.MetallicMapScale.X, info.MetallicMapOffset.X,
+            gloss?.Width ?? 0, info.GlossMapScale.X, info.GlossMapOffset.X, sampler.WrapU);
+        var v = SplitAxis(metallic?.Height ?? 0, info.MetallicMapScale.Y, info.MetallicMapOffset.Y,
+            gloss?.Height ?? 0, info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV);
         Vector2 maskScale = new(u.Scale, v.Scale);
         Vector2 maskOffset = new(u.Offset, v.Offset);
         Vector2 metalScale = new(u.MetalScale, v.MetalScale);
         Vector2 glossScale = new(u.GlossScale, v.GlossScale);
-        Vector2 metalOffset = metallic == null ? Vector2.Zero : info.MetallicMapOffset - maskOffset;
-        Vector2 glossOffset = gloss == null ? Vector2.Zero : info.GlossMapOffset - maskOffset;
+        Vector2 metalOffset = info.MetallicMapOffset - metalScale * maskOffset;
+        Vector2 glossOffset = info.GlossMapOffset - glossScale * maskOffset;
         Uri uri = null;
         try
         {

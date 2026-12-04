@@ -138,7 +138,8 @@ internal static class MaterialLayerChecks
             "  m_Width: 4\n  m_Height: 4\n  m_TextureFormat: 12\n  _typelessdata: 00000000000000000000000000000000\n");
         string corrupt = InvalidMask("Corrupt.png", "invalid image");
         string MaskMaterial(string main, string metal, string gloss, float mainOffset = 0, float metalOffset = 0,
-            string strength = null, long mainFileId = 2800000)
+            string strength = null, long mainFileId = 2800000, float metalScale = 1, float glossScale = 1,
+            float glossOffset = 0)
         {
             string guid = Guid.NewGuid().ToString("N");
             WriteReflectionMaterial(guid, FormattableString.Invariant($$"""
@@ -154,12 +155,12 @@ internal static class MaterialLayerChecks
                         m_Offset: {x: {{mainOffset}}, y: 0}
                     - _MetallicGlossMap:
                         m_Texture: {fileID: 2800000, guid: {{metal}}}
-                        m_Scale: {x: 1, y: 1}
+                        m_Scale: {x: {{metalScale}}, y: 1}
                         m_Offset: {x: {{metalOffset}}, y: 0}
                     - _SmoothnessTex:
                         m_Texture: {fileID: 2800000, guid: {{gloss}}}
-                        m_Scale: {x: 1, y: 1}
-                        m_Offset: {x: 0, y: 0}
+                        m_Scale: {x: {{glossScale}}, y: 1}
+                        m_Offset: {x: {{glossOffset}}, y: 0}
                     - _ShadowStrengthMask:
                         m_Texture: {fileID: 2800000, guid: {{strength ?? stripeGuid}}}
                         m_Scale: {x: 2, y: 1}
@@ -221,6 +222,11 @@ internal static class MaterialLayerChecks
         string fineStripe = Guid.NewGuid().ToString("N");
         Save("FineStripe", fineStripe, Enumerable.Range(0, 512).Select(x => x % 2 == 0 ? color.Black : color.White).ToArray());
         string shiftedFine = MaskMaterial(bilinearGuid, stripeGuid, stripeGuid, mainOffset: 1f / 1024, strength: fineStripe);
+        string clampedGloss = MaskMaterial(stripeGuid, gradientGuid, stripeGuid, glossScale: 0.5f, glossOffset: -0.25f);
+        string fixedGloss = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: -0.5f, metalOffset: 0.25f,
+            glossScale: 0f, glossOffset: 0.625f);
+        string fractionalPair = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: 0.5f, glossScale: -0.75f);
+        string longPeriod = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: 0.5f, glossScale: 0.5f + 1f / 4096);
         using var package = UnityPackage.Open(prefab);
         var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
         Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
@@ -350,6 +356,27 @@ internal static class MaterialLayerChecks
         }
         Task<Bitmap2D> ReadPacked(XiexeToonMaterial material) =>
             ReadLinearTexture((StaticTexture2D)material.MetallicGlossMap.Target);
+        async Task CheckPointMasks(string guid, Func<float, float> metal, Func<float, float> gloss)
+        {
+            var material = await Build(guid);
+            var bitmap = await ReadPacked(material);
+            var texture = (StaticTexture2D)material.MetallicGlossMap.Target;
+            bool clamp = texture.WrapModeU.Value == TextureWrapMode.Clamp;
+            Check(texture.FilterMode.Value == TextureFilterMode.Point && Enumerable.Range(-64, 160).All(i =>
+            {
+                float u = (i + 0.25f) / 16;
+                float sampleU = u * material.MetallicGlossMapScale.Value.x + material.MetallicGlossMapOffset.Value.x;
+                float wrapped = clamp ? Math.Clamp(sampleU, 0f, 1f) : sampleU - MathF.Floor(sampleU);
+                int x = Math.Min((int)(wrapped * bitmap.Size.x), bitmap.Size.x - 1);
+                var pixel = bitmap.GetPixel(x, 0);
+                return Near(pixel.r, metal(u)) && Near(pixel.a, gloss(u));
+            }), $"Packed metal and gloss match source UVs inside and outside the first tile (scale {material.MetallicGlossMapScale.Value.x})");
+        }
+        static float PointStripe(float u) => u - MathF.Floor(u) < 0.5f ? 0f : 1f;
+        await CheckPointMasks(clampedGloss, _ => 0.5f, u => u * 0.5f - 0.25f < 0.5f ? 0f : 1f);
+        await CheckPointMasks(fixedGloss, u => PointStripe(u * -0.5f + 0.25f), _ => 1f);
+        await CheckPointMasks(fractionalPair, u => PointStripe(u * 0.5f), u => PointStripe(u * -0.75f));
+        Check((await ReadPacked(await Build(longPeriod))).Size.x <= 64, "A long common repeat period keeps the packed mask bounded");
         var shifted = await Build(shiftedShadow);
         var embedded = await Build(inlinePixels);
         var inlineMap = await ReadPacked(embedded);
