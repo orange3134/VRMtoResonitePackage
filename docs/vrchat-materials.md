@@ -172,7 +172,10 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
 - 合成はUnitySDKのmultiply layer方式を使う。linear RGBで、発光画像（欠落時は白）へ
   `lerp(1, mask.rgb, mask.a)` と `lerp(1, main.rgb, clamp01(_EmissionMainStrength) * main.a)`
   を乗算する。mask/mainがない場合はその因子を1とし、出力alphaは発光画像のalphaを保持する。
-  sRGBへ戻してから既存のRGB×alpha処理を一度だけ適用する。
+  マスクと main の乗算後、発光画像の元の色空間（画像なしなら sRGB）で RGB に alpha を一度だけ掛け、
+  その色空間を出力テクスチャにも設定する。Linear の赤 0.5、alpha 0.5 は、単独でも白マスク付きでも
+  赤 0.25、alpha 0.5 になる。UnitySDK の合成先は既定の sRGB テクスチャだが、ResoPon は
+  Linear 入力に白マスクを追加しただけで明るさが変わらないよう、合成後も Linear を保つ。
   `_EmissionColor`・blend・fluorescenceの補正は引き続きmaterial側で行い、画像には重ねて適用しない。
   これはSDKの静的近似であり、lilToon実描画の全発光モードを再現するものではない。
 - 発光画像・mask・元のmain画像はそれぞれのST、TextureImporterのsRGB/wrap/filter設定を読む。

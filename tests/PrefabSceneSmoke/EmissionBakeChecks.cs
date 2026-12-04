@@ -53,6 +53,26 @@ internal static class EmissionBakeChecks
                   m_Offset: {x: 0.25, y: 0}
             """);
         string inherited = Material("Inherited", "  m_Floats: []", baseMaterial);
+        string DirectEmission(string name, bool srgb)
+        {
+            string image = Texture(srgb, new color(0.5f, 0.25f, 0.75f, 0.5f));
+            return Material(name, $$"""
+                  m_TexEnvs:
+                  - _EmissionMap:
+                      m_Texture: {fileID: 2800000, guid: {{image}}}
+                  - _EmissionBlendMask:
+                      m_Texture: {fileID: 0}
+                """, baseMaterial);
+        }
+        string linearSource = DirectEmission("LinearSource", false);
+        string srgbSource = DirectEmission("SrgbSource", true);
+        string neutralMask = $$"""
+              m_TexEnvs:
+              - _EmissionBlendMask:
+                  m_Texture: {fileID: 2800000, guid: {{white}}}
+            """;
+        string linearMasked = Material("LinearMasked", neutralMask, linearSource);
+        string srgbMasked = Material("SrgbMasked", neutralMask, srgbSource);
         string vertical = Material("VerticalMask", $$"""
               m_TexEnvs:
               - _EmissionMap:
@@ -183,6 +203,10 @@ internal static class EmissionBakeChecks
         var textures = new Dictionary<string, StaticTexture2D>();
         var cache = Activator.CreateInstance(build.GetParameters()[4].ParameterType);
         var original = await Build(baseMaterial);
+        var linearDirect = await Build(linearSource);
+        var linearBaked = await Build(linearMasked);
+        var srgbDirect = await Build(srgbSource);
+        var srgbBaked = await Build(srgbMasked);
         var variant = await Build(inherited);
         var verticalMask = await Build(vertical);
         var differentUv = await Build(uv1);
@@ -270,6 +294,17 @@ internal static class EmissionBakeChecks
                 return Bitmap2D.Load(memory, ".webp", false);
             }
             var correctedPixels = Saved(correctedMain);
+            foreach (var (direct, baked, profile) in new[] {
+                (linearDirect, linearBaked, ColorProfile.Linear), (srgbDirect, srgbBaked, ColorProfile.sRGB) })
+            {
+                var sourcePixel = Saved(direct).GetPixel(0, 0);
+                var bakedPixel = Saved(baked).GetPixel(0, 0);
+                Check(new[] { direct, baked }.All(m => ((StaticTexture2D)m.EmissionMap.Target).PreferredProfile.Value == profile) &&
+                      Near(sourcePixel.r, 0.25f) && Near(sourcePixel.g, 0.125f) && Near(sourcePixel.b, 0.375f) &&
+                      Near(sourcePixel.a, 0.5f) && Near(bakedPixel.r, sourcePixel.r) && Near(bakedPixel.g, sourcePixel.g) &&
+                      Near(bakedPixel.b, sourcePixel.b) && Near(bakedPixel.a, sourcePixel.a),
+                    $"A neutral mask preserves {profile} emission RGB and alpha (direct R={sourcePixel.r}, baked R={bakedPixel.r})");
+            }
             var fromBakedMain = Saved(onlyBakedMain);
             Check(onlyBakedMain.EmissionMapScale.Value == float2.One && onlyBakedMain.EmissionMapOffset.Value == float2.Zero &&
                   fromBakedMain.GetPixel(0, 0).g > 0.99f && fromBakedMain.GetPixel(0, 0).r == 0,

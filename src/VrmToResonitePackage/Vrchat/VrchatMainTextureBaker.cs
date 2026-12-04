@@ -265,11 +265,13 @@ internal static partial class VrchatMaterialBuilder
         public int Height { get; }
         private readonly Vector4[] _pixels;
         public BakeSampler Sampler { get; }
+        public bool SourceIsSrgb { get; }
 
         public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler)
         {
             Width = bitmap.Size.x; Height = bitmap.Size.y;
             Sampler = sampler;
+            SourceIsSrgb = srgb;
             _pixels = new Vector4[Width * Height];
             Parallel.For(0, Height, y =>
             {

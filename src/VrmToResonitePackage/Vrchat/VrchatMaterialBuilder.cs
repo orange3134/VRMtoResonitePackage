@@ -1000,14 +1000,20 @@ internal static partial class VrchatMaterialBuilder
 
         Engine engine = assetsSlot.Engine;
         Uri uri = null;
+        ColorProfile profile = ColorProfile.sRGB;
         try
         {
             await default(ToBackground);
             Bitmap2D bitmap = DecodeBitmap(asset);
+            bool srgb = IsSrgbTexture(ReadTextureImporter(asset));
             if (modulationStrength is float strength)
-                bitmap = BakeEmissionMultiplier(bitmap, IsSrgbTexture(ReadTextureImporter(asset)), strength);
+                bitmap = BakeEmissionMultiplier(bitmap, srgb, strength);
             else
+            {
+                bitmap.ReinterpretProfile(srgb ? ColorProfile.sRGB : ColorProfile.Linear);
                 MultiplyRgbByAlpha(bitmap);
+            }
+            profile = bitmap.Profile;
             uri = await engine.LocalDB.SaveAssetAsync(bitmap);
         }
         catch (Exception ex)
@@ -1022,7 +1028,7 @@ internal static partial class VrchatMaterialBuilder
 
         Slot textureSlot = assetsSlot.AddSlot($"{label}: {Path.GetFileNameWithoutExtension(asset.LogicalPath)}");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();
-        if (modulationStrength.HasValue) texture.PreferredProfile.Value = ColorProfile.sRGB;
+        texture.PreferredProfile.Value = profile;
         texture.URL.Value = uri;
         cache[cacheKey] = texture;
         return texture;

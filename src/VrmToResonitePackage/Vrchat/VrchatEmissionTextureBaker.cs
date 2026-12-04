@@ -29,11 +29,16 @@ internal static partial class VrchatMaterialBuilder
 
         var engine = assets.Engine;
         Uri uri = null;
+        ColorProfile profile = ColorProfile.sRGB;
         try
         {
             await default(ToBackground);
             var bitmap = CompositeEmissionMap(package, info, bakedMain);
-            if (bitmap != null) uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+            if (bitmap != null)
+            {
+                profile = bitmap.Profile;
+                uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+            }
         }
         catch (Exception ex)
         {
@@ -43,7 +48,7 @@ internal static partial class VrchatMaterialBuilder
         if (uri == null) return null;
         var texture = assets.AddSlot($"EmissionMap Baked: {info.Name}").AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
-        texture.PreferredProfile.Value = ColorProfile.sRGB;
+        texture.PreferredProfile.Value = profile;
         UniLog.Log($"Baked emission on {info.Name}.");
         return texture;
     }
@@ -76,7 +81,9 @@ internal static partial class VrchatMaterialBuilder
             throw new InvalidOperationException($"Transformed emission bake requires {requiredWidth}x{requiredHeight} " +
                 $"texels, exceeding the {maxDimension} per-axis limit");
         int width = (int)Math.Ceiling(requiredWidth), height = (int)Math.Ceiling(requiredHeight);
-        var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
+        bool srgb = emission?.SourceIsSrgb ?? true;
+        var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false,
+            srgb ? ColorProfile.sRGB : ColorProfile.Linear);
         Parallel.For(0, height, y =>
         {
             for (int x = 0; x < width; x++)
@@ -96,10 +103,9 @@ internal static partial class VrchatMaterialBuilder
                     var value = main.Sample(uv * mainScale + mainOffset);
                     rgb *= EmissionMultiplier(value, strength);
                 }
-                // The SDK applies Opacify after its sRGB bake. Match the existing
-                // RGB-times-alpha processing exactly once; emission tint stays on the material.
-                var pixel = new color(ToSrgb(rgb.X) * source.W, ToSrgb(rgb.Y) * source.W,
-                    ToSrgb(rgb.Z) * source.W, source.W);
+                // Match the direct map's RGB-times-alpha operation in its own encoding.
+                if (srgb) rgb = new Vector3(ToSrgb(rgb.X), ToSrgb(rgb.Y), ToSrgb(rgb.Z));
+                var pixel = new color(rgb.X * source.W, rgb.Y * source.W, rgb.Z * source.W, source.W);
                 output.SetPixel(x, height - 1 - y, in pixel);
             }
         });
