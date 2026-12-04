@@ -302,10 +302,13 @@ internal static partial class VrchatMaterialBuilder
                 ? MathX.Clamp01(MathX.Max(info.Smoothness, 1f - info.SpecularBorder))
                 : MathX.Clamp01(info.Smoothness);
             material.Glossiness.Value = info.ApplyReflection ? MathX.Clamp01(info.Smoothness) : 0f;
-            MetallicGlossResult packed = info.IsToonStandard || info.SmoothnessFromAlbedoAlpha ||
-                info.GlossMapGuid != null
-                ? await GetMetallicGlossTexture(assetsSlot, package, info, metallicGlossCache)
-                : new MetallicGlossResult(await GetTexture(assetsSlot, package,
+            MetallicGlossResult packed;
+            if (info.IsLilToon)
+                packed = await GetLilToonMetallicGlossTexture(assetsSlot, package, info, metallicGlossCache);
+            else if (info.IsToonStandard || info.SmoothnessFromAlbedoAlpha || info.GlossMapGuid != null)
+                packed = await GetMetallicGlossTexture(assetsSlot, package, info, metallicGlossCache);
+            else
+                packed = new MetallicGlossResult(await GetTexture(assetsSlot, package,
                     info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null,
                     textureCache, "MetallicGlossMap", preferredProfile: ColorProfile.Linear), null);
             material.Reflectivity.Value = MathX.Clamp01(packed.SpecularReflectance ?? info.Reflectance);
@@ -313,8 +316,8 @@ internal static partial class VrchatMaterialBuilder
             if (metallicGloss != null)
             {
                 material.MetallicGlossMap.Target = metallicGloss;
-                material.MetallicGlossMapScale.Value = ToFloat2(info.MetallicGlossMapScale);
-                material.MetallicGlossMapOffset.Value = ToFloat2(info.MetallicGlossMapOffset);
+                material.MetallicGlossMapScale.Value = ToFloat2(packed.Scale ?? info.MetallicGlossMapScale);
+                material.MetallicGlossMapOffset.Value = ToFloat2(packed.Offset ?? info.MetallicGlossMapOffset);
             }
         }
         else
@@ -812,7 +815,7 @@ internal static partial class VrchatMaterialBuilder
     }
 
     private readonly record struct MetallicGlossResult(
-        StaticTexture2D Texture, float? SpecularReflectance);
+        StaticTexture2D Texture, float? SpecularReflectance, Vec2? Scale = null, Vec2? Offset = null);
 
     private static async Task<MetallicGlossResult> GetMetallicGlossTexture(Slot assetsSlot,
         UnityPackage package, LilToonInfo info, Dictionary<string, MetallicGlossResult> cache)

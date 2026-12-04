@@ -207,14 +207,19 @@ internal static partial class VrchatMaterialBuilder
             return null;
         }
         var bitmap = DecodeBitmap(asset);
-        var importer = asset.MetaPath != null && File.Exists(asset.MetaPath)
-            ? UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"] : null;
+        var importer = ReadTextureImporter(asset);
         bool srgb = (importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) ?? 1) != 0;
+        return new BakeTexture(bitmap, srgb, sampler ?? (linearClamp ? new BakeSampler(1, 1, false) : ReadSampler(importer)));
+    }
+
+    private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
+        ? UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"] : null;
+
+    private static BakeSampler ReadSampler(YamlNode importer)
+    {
         var settings = importer?["textureSettings"];
-        return new BakeTexture(bitmap, srgb, sampler ?? new BakeSampler(
-            linearClamp ? 1 : settings?["wrapU"]?.AsInt() ?? 0,
-            linearClamp ? 1 : settings?["wrapV"]?.AsInt() ?? 0,
-            !linearClamp && settings?["filterMode"]?.AsInt(1) == 0));
+        return new BakeSampler(settings?["wrapU"]?.AsInt() ?? 0, settings?["wrapV"]?.AsInt() ?? 0,
+            settings?["filterMode"]?.AsInt(1) == 0);
     }
 
     private static Vector4 LinearColor(Vector4 c) => new(ToLinear(c.X), ToLinear(c.Y), ToLinear(c.Z), c.W);

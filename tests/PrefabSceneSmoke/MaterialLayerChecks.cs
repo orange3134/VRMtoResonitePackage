@@ -42,6 +42,46 @@ internal static class MaterialLayerChecks
         File.WriteAllText(cameraPath, "--- !u!84 &8400000\nRenderTexture:\n  m_Name: Camera\n");
         File.WriteAllText(cameraPath + ".meta", "guid: " + cameraGuid);
         SaveMaterial(cameraMaterialGuid, 2, true, mainGuid: cameraGuid, emission: true);
+        const string metalGuid = "dddddddddddddddddddddddddddddddd";
+        const string reflectionGuid = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        const string variantGuid = "ffffffffffffffffffffffffffffffff";
+        Save("Metal", metalGuid, new color(0.5f, 1, 1, 1), new color(1, 0, 0, 1));
+        void WriteReflectionMaterial(string guid, string yaml)
+        {
+            string path = Path.Combine(folder, "Assets", guid + ".mat");
+            File.WriteAllText(path, "--- !u!21 &2100000\nMaterial:\n" + yaml);
+            File.WriteAllText(path + ".meta", "guid: " + guid);
+        }
+        WriteReflectionMaterial(reflectionGuid, $$"""
+              m_Name: Masked reflection
+              m_SavedProperties:
+                m_Floats:
+                - _lilToonVersion: 44
+                - _UseReflection: 1
+                - _Metallic: 0.8
+                - _Smoothness: 0.2
+                - _ApplyReflection: 1
+                m_TexEnvs:
+                - _MainTex:
+                    m_Texture: {fileID: 2800000, guid: {{baseGuid}}}
+                    m_Scale: {x: 2, y: 1}
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: 2800000, guid: {{metalGuid}}}
+                    m_Scale: {x: 0.5, y: 1}
+                    m_Offset: {x: 0.25, y: 0}
+                - _SmoothnessTex:
+                    m_Texture: {fileID: 2800000, guid: {{maskGuid}}}
+                    m_Scale: {x: 0.5, y: 1}
+                    m_Offset: {x: 0.25, y: 0}
+            """);
+        WriteReflectionMaterial(variantGuid, $$"""
+              m_Name: Smoothness only
+              m_Parent: {fileID: 2100000, guid: {{reflectionGuid}}, type: 2}
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: 0}
+            """);
         using var package = UnityPackage.Open(prefab);
         var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
         Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
@@ -151,6 +191,30 @@ internal static class MaterialLayerChecks
         // Exercise production material assignment too: the caller must retain tint only
         // for unbaked/alpha-only textures and reset UV transforms only after a successful bake.
         var tintMaterial = await Build(tintOnlyGuid);
+        var reflection = await Build(reflectionGuid);
+        var glossOnly = await Build(variantGuid);
+        Check(reflection.Metallic.Value == 0.8f && reflection.Glossiness.Value == 0.2f &&
+              reflection.MetallicGlossMapScale.Value == float2.One &&
+              reflection.MetallicGlossMapOffset.Value == new float2(0.25f, 0),
+            "lilToon keeps the scalar multipliers and composes main UV and mask transforms");
+        async Task<Bitmap2D> ReadPacked(XiexeToonMaterial material)
+        {
+            var texture = (StaticTexture2D)material.MetallicGlossMap.Target;
+            Check(texture.PreferredProfile.Value == ColorProfile.Linear, "Packed masks use linear data");
+            using var stream = await root.Engine.LocalDB.TryOpenAsset(texture.URL.Value);
+            using var memory = new MemoryStream();
+            stream.CopyTo(memory);
+            memory.Position = 0;
+            return Bitmap2D.Load(memory, ".webp", false);
+        }
+        var packed = await ReadPacked(reflection);
+        Check(Near(packed.GetPixel(0, 0).r, 0.215f) && Near(packed.GetPixel(0, 0).a, 1) &&
+              Near(packed.GetPixel(1, 0).r, 1) && Near(packed.GetPixel(1, 0).a, 0),
+            "Metallic R is linearized, smoothness R becomes alpha, and zero gloss preserves metallic");
+        var glossPixels = await ReadPacked(glossOnly);
+        Check(Near(glossPixels.GetPixel(0, 0).r, 1) && Near(glossPixels.GetPixel(1, 0).a, 0) &&
+              tintMaterial.MetallicGlossMap.Target == null,
+            "Variants can clear the metallic mask and retain inherited gloss with a neutral metallic channel");
         var alphaMaterial = await Build(alphaOnlyGuid);
         var colorMaterial = await Build(colorAlphaGuid);
         var tint = new colorX(0.2f, 0.3f, 0.4f, 0.5f, ColorProfile.sRGB);

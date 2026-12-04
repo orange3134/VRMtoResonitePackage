@@ -315,6 +315,13 @@ public static class LilToonConverter
 
             UseReflection = B("_UseReflection", parent?.UseReflection ?? false),
             Metallic = F("_Metallic", parent?.Metallic ?? 0f),
+            MetallicMapGuid = TexOrParent("_MetallicGlossMap", parent?.MetallicMapGuid),
+            MetallicMapScale = TexScale("_MetallicGlossMap", parent?.MetallicMapScale ?? Vec2.One),
+            MetallicMapOffset = TexOffset("_MetallicGlossMap", parent?.MetallicMapOffset ?? Vec2.Zero),
+            GlossMapGuid = TexOrParent("_SmoothnessTex", parent?.GlossMapGuid),
+            GlossMapScale = TexScale("_SmoothnessTex", parent?.GlossMapScale ?? Vec2.One),
+            GlossMapOffset = TexOffset("_SmoothnessTex", parent?.GlossMapOffset ?? Vec2.Zero),
+            GlossMapChannel = 0,
             Reflectance = F("_Reflectance", parent?.Reflectance ?? 0f),
             ApplySpecular = B("_ApplySpecular", parent?.ApplySpecular ?? false),
             ApplyReflection = B("_ApplyReflection", parent?.ApplyReflection ?? false),

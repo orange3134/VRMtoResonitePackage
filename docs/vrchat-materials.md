@@ -196,8 +196,21 @@ Plum (Sailor) Variant の `JK_Uniform` と `JK_Skirt` では、Unity、MA、Reso
 metallic はいずれも 0.8。lilToon は `_MetallicGlossMap` の R をこの係数に掛ける。
 元 PNG の R はスカートで全画素が 0、上着で約 89.4% が 0 だった。ワールドの
 Renderer が参照する XiexeToon を ResoLoop で調べると、MA には合成済みの
-`MetallicGlossMap` があり、ResoPon では未割当だった。布の反射を調べる際は
+`MetallicGlossMap` があり、修正前の ResoPon 版では未割当だった。布の反射を調べる際は
 係数に加えてマスクの割当とチャンネルを確認する。画像全体の画素比率はメッシュの表面積とは異なる。
+
+ResoPon は反射が有効な lilToon 材質で、金属マスク `_MetallicGlossMap` と滑らかさマスク
+`_SmoothnessTex` の R を、それぞれ XiexeToon の R と A に格納する。各入力の
+TextureImporter の sRGB 指定で線形化し、出力は Linear。片方だけがある場合、他方の
+チャンネルは 1。金属度と滑らかさの係数は材質側で掛ける。材質バリアントは親のマスクと
+UV 設定を継承でき、明示的な空参照でマスクを解除できる。
+
+単一マスクまたは両マスクの UV 変換が同じときは、その変換をメイン UV の変換と合成して
+出力材質に設定する。変換が異なるときはメイン UV の1タイル内で個別にサンプリングする。
+この場合、タイル外まで同じ見た目になるのは入力の繰り返し周期が出力と一致するときに限る。
+Plum の上着、スカート、鞄、飾りは金属マスクだけを使う。再変換後のパッケージでは
+4 Renderer から保存画像までの参照をたどり、全画素で R が元のマスクの線形値と
+8ビットの量子化誤差内で一致し、A が常に 1 であることを確認した。
 
 この上下には乗算の MatCap（blend 0.659、色の alpha 0.5）と加算の第2 MatCap
 （blend 1、色の alpha 0.3）がある。ワールドの MA 版は第1テクスチャを参照し、
