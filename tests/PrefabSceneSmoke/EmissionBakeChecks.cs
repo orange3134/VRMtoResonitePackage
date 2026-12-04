@@ -29,6 +29,12 @@ internal static class EmissionBakeChecks
         string grayLinear = Texture(false, new color(0.5f, 0.5f, 0.5f, 1));
         string graySrgb = Texture(true, new color(0.5f, 0.5f, 0.5f, 1));
         string mirrored = WrappedTexture(2), clamped = WrappedTexture(1), mirrorOnce = WrappedTexture(3);
+        string translucent = Texture(false, new color(0, 0, 0, 0.5f), new color(0.5f, 0.5f, 0.5f, 1));
+        File.AppendAllText(Path.Combine(folder, "Assets", translucent + ".png.meta"), "    wrapU: 1\n");
+        string corrupt = Guid.NewGuid().ToString("N");
+        string corruptPath = Path.Combine(folder, "Assets", "Corrupt.png");
+        File.WriteAllText(corruptPath, "invalid image");
+        File.WriteAllText(corruptPath + ".meta", "guid: " + corrupt);
         string baseMaterial = Material("Base", $$"""
               m_Floats:
               - _lilToonVersion: 44
@@ -71,6 +77,34 @@ internal static class EmissionBakeChecks
                   m_Texture: {fileID: 2800000, guid: {{white}}}
             """, fractionalSource);
         string uv1 = Material("UV1", "  m_Floats:\n  - _EmissionMap_UVMode: 1", baseMaterial);
+        string brokenUv1 = Material("BrokenUV1", $$"""
+              m_TexEnvs:
+              - _EmissionMap:
+                  m_Texture: {fileID: 2800000, guid: {{corrupt}}}
+            """, uv1);
+        string clampedFallback = Material("ClampedFallback", $$"""
+              m_TexEnvs:
+              - _EmissionBlendMask:
+                  m_Texture: {fileID: 2800000, guid: {{translucent}}}
+                  m_Scale: {x: 0.5, y: 1}
+                  m_Offset: {x: -0.25, y: 0}
+            """, brokenUv1);
+        string mainFallback = Material("MainFallback", $$"""
+              m_Floats:
+              - _EmissionMainStrength: 0.5
+              m_TexEnvs:
+              - _EmissionBlendMask:
+                  m_Texture: {fileID: 2800000, guid: {{corrupt}}}
+              - _MainTex:
+                  m_Texture: {fileID: 2800000, guid: {{translucent}}}
+                  m_Scale: {x: 2, y: 1}
+                  m_Offset: {x: 0.25, y: 0}
+            """, brokenUv1);
+        string whiteFallback = Material("WhiteFallback", """
+              m_TexEnvs:
+              - _EmissionBlendMask:
+                  m_Texture: {fileID: 0}
+            """, brokenUv1);
         string oversized = Material("Oversized", $$"""
               m_TexEnvs:
               - _EmissionBlendMask:
@@ -94,6 +128,14 @@ internal static class EmissionBakeChecks
                   m_Texture: {fileID: 0}
             """, baseMaterial);
         string prefab = Path.Combine(folder, "Assets/Test.prefab");
+        string clampedBakedMain = Material("ClampedBakedMain", $$"""
+              m_TexEnvs:
+              - _MainTex:
+                  m_Texture: {fileID: 2800000, guid: {{clamped}}}
+                  m_Offset: {x: 0.5, y: 0}
+              - _EmissionMap:
+                  m_Texture: {fileID: 0}
+            """, mainBake);
         File.WriteAllText(prefab, "%YAML 1.1\n");
         File.WriteAllText(prefab + ".meta", "guid: ffffffffffffffffffffffffffffffff\n");
         using var package = UnityPackage.Open(prefab);
@@ -120,7 +162,7 @@ internal static class EmissionBakeChecks
         Check(Near(pixel.r, 0.323f) && Near(pixel.a, 0.502f),
             "mask/main alpha weights are blended while emission alpha multiplies encoded RGB once");
         info.EmissionMapGuid = null; info.EmissionBlendMaskGuid = null; info.EmissionMainStrength = 0;
-        Check(Near(Bake(info).GetPixel(0, 0).r, 1), "missing emission starts white and zero main strength has no effect");
+        Check(Bake(info) == null, "absent emission inputs with zero main strength use the shared white fallback");
         info.MainTexGuid = red; info.EmissionMainStrength = 2;
         pixel = Bake(info).GetPixel(0, 0);
         Check(Near(pixel.r, 1) && Near(pixel.g, 0), "main-only emission clamps strength at one");
@@ -130,7 +172,11 @@ internal static class EmissionBakeChecks
         Check(Near(linearValue, 0.737f) && Near(Bake(info).GetPixel(0, 0).r, 0.502f),
             "emission mask honors TextureImporter sRGB setting");
         info.EmissionBlendMaskGuid = "dddddddddddddddddddddddddddddddd";
-        Check(Near(Bake(info).GetPixel(0, 0).r, 1), "missing mask is neutral white");
+        Check(Bake(info) == null, "missing mask alone does not require a bake");
+        info.EmissionMapGuid = halfWhite; info.EmissionBlendMaskGuid = corrupt;
+        info.MainTexGuid = halfBlack; info.EmissionMainStrength = 1;
+        pixel = Bake(info).GetPixel(0, 0);
+        Check(Near(pixel.r, 0.368f) && Near(pixel.a, 0.502f), "a corrupt mask preserves main modulation and source alpha");
 
         var root = parent.AddSlot("Emission bake regression");
         var build = builder.GetMethod("BuildMaterial", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -140,8 +186,25 @@ internal static class EmissionBakeChecks
         var variant = await Build(inherited);
         var verticalMask = await Build(vertical);
         var differentUv = await Build(uv1);
+        var recovered = await Build(brokenUv1);
+        var maskOnly = await Build(clampedFallback);
+        var mainOnly = await Build(mainFallback);
+        var whiteOnly = await Build(whiteFallback);
+        Check(recovered.EmissionMap.Target is StaticTexture2D bakedMask && bakedMask.Slot.Name.Contains("Baked") &&
+              recovered.EmissionUV.Value == 0, "an unreadable UV1 emission map still allows the UV0 mask to bake");
+        Check(maskOnly.EmissionMap.Target != null && maskOnly.EmissionUV.Value == 0 &&
+              maskOnly.EmissionMapScale.Value == new float2(0.5f, 1) && maskOnly.EmissionMapOffset.Value == new float2(-0.25f, 0),
+            "an unreadable emission map falls through to the nonperiodic mask and uses its transform");
+        Check(mainOnly.EmissionMap.Target != null && mainOnly.EmissionMap.Target != maskOnly.EmissionMap.Target &&
+              mainOnly.EmissionUV.Value == 0 && mainOnly.EmissionMapScale.Value == new float2(2, 1) &&
+              mainOnly.EmissionMapOffset.Value == new float2(0.25f, 0),
+            "a failed mask falls through to the weighted main texture with its own transform");
+        Check(whiteOnly.EmissionMap.Target is StaticTexture2D solid && solid.Slot.Name.Contains("White") &&
+              whiteOnly.EmissionMapScale.Value == float2.One && whiteOnly.EmissionMapOffset.Value == float2.Zero,
+            "an unreadable emission map with no other inputs uses white at identity ST");
         var failed = await Build(oversized);
         var correctedMain = await Build(mainBake);
+        var onlyBakedMain = await Build(clampedBakedMain);
         var sourceMaterial = await Build(fractionalSource);
         var fractionalMaterial = await Build(fractional);
         Check(fractionalMaterial.EmissionMap.Target == sourceMaterial.EmissionMap.Target &&
@@ -158,13 +221,13 @@ internal static class EmissionBakeChecks
             Reject(fractionalInfo, $"fractional {input} period is rejected instead of truncated");
         }
         foreach (string wrapped in new[] { mirrored, clamped, mirrorOnce })
-            Reject(new LilToonInfo { EmissionMapGuid = wrapped }, "nonperiodic wrap at scale one is rejected");
-        pixels = Bake(new LilToonInfo { EmissionMapGuid = mirrored, EmissionMapScale = new Vector2(2, 1) });
+            Reject(new LilToonInfo { EmissionBlendMaskGuid = wrapped }, "nonperiodic wrap at scale one is rejected");
+        pixels = Bake(new LilToonInfo { EmissionBlendMaskGuid = mirrored, EmissionBlendMaskScale = new Vector2(2, 1) });
         Check(pixels.Size.x == 4 && Near(pixels.GetPixel(0, 0).g, 1) && Near(pixels.GetPixel(1, 0).r, 1) &&
               Near(pixels.GetPixel(2, 0).r, 1) && Near(pixels.GetPixel(3, 0).g, 1),
             "even mirror tiling preserves its complete two-image period");
-        pixels = Bake(new LilToonInfo { EmissionMapGuid = clamped,
-            EmissionMapScale = Vector2.Zero, EmissionMapOffset = new Vector2(2, 0) });
+        pixels = Bake(new LilToonInfo { EmissionBlendMaskGuid = clamped,
+            EmissionBlendMaskScale = Vector2.Zero, EmissionBlendMaskOffset = new Vector2(2, 0) });
         Check(Near(pixels.GetPixel(0, 0).r, 1), "zero scale is constant even for clamp wrapping");
         Check(original.EmissionUV.Value == 0 && variant.EmissionMapScale.Value == float2.One &&
               variant.EmissionMapOffset.Value == float2.Zero && original.EmissionMap.Target != null,
@@ -207,6 +270,16 @@ internal static class EmissionBakeChecks
                 return Bitmap2D.Load(memory, ".webp", false);
             }
             var correctedPixels = Saved(correctedMain);
+            var fromBakedMain = Saved(onlyBakedMain);
+            Check(onlyBakedMain.EmissionMapScale.Value == float2.One && onlyBakedMain.EmissionMapOffset.Value == float2.Zero &&
+                  fromBakedMain.GetPixel(0, 0).g > 0.99f && fromBakedMain.GetPixel(0, 0).r == 0,
+                "a lone clamped baked main retains its hue correction and consumes its offset once");
+            var maskPixels = Saved(maskOnly);
+            var mainPixels = Saved(mainOnly);
+            Check(Near(maskPixels.GetPixel(0, 0).r, 0.735f) && Near(maskPixels.GetPixel(1, 0).r, 0.735f) &&
+                  Near(mainPixels.GetPixel(0, 0).r, 0.881f) && Near(mainPixels.GetPixel(1, 0).r, 0.881f) &&
+                  maskPixels.GetPixel(0, 0).a == 1 && mainPixels.GetPixel(0, 0).a == 1,
+                "saved fallback pixels retain mask alpha weighting, linear gray and partial main strength");
             Check(correctedPixels.Size == new int2(4, 1) && Enumerable.Range(0, 4).All(x =>
             {
                 var sample = correctedPixels.GetPixel(x, 0);

@@ -59,7 +59,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | lilToon 2.4.1（e698a2f、MIT、lilxyzw） | メインレイヤーを90度回転させたときのサンプリング方向を `lil_common_functions.hlsl` の `lilRotateUV` と照合。UVと画像の行順の変換は独立実装し、テスト画像は色帯から生成した。外部コード・画像の追加はない |
 | lilToon 2.4.1（e698a2f）/ Resonite.UnityShaders（aa22eff） | 輪郭幅マスクについて `lil_common_vert.hlsl`・`lilGetOutlineWidth` と XSToon の `XSVert.cginc`・`XSGeom.cginc` の UV、赤チャンネル、サンプラーを照合。変換は既存のマスク合成処理を共用し、回帰材質は自作。外部コード・画像の追加はない |
 | lilToon 2.4.1（e698a2f）/ Resonite.UnitySDK（fa7ff92d4） | 通常版・Lite のフラグメント処理、`lil_replace_keywords.hlsl` の Multi キーワード、SDK の `LilToonXiexeConverter.GetBlendMode` の屈折近似を仕様参照。描画モードの判定とテスト材質は独立実装で、外部コードや素材の同梱はない |
-| lilToon 2.4.1 / Resonite.UnityShaders（aa22eff） | シェーダー宣言名・反射プロパティの既定値、金属度・滑らかさ・影強度・影境界のチャンネル、UV とサンプラーの選択を仕様参照。マスク合成・UV とサンプリング位置の計算は独立実装。Unity YAML の Texture2D は face-emo（829f9dd）のテスト用アセットのフィールド構造を照合し、自作の画素データで検証。Plum の素材もローカル照合のみで、追加のコード・素材・許諾文の同梱はない |
+| lilToon 2.4.1 / Resonite.UnityShaders（aa22eff） | シェーダー宣言名・反射プロパティの既定値、金属度・滑らかさ・影強度・影境界のチャンネル、UV とサンプラーの選択を仕様参照。発光スロットのメインサンプラー共有は `XSFrag.cginc` を照合。マスク合成・UV とサンプリング位置の計算は独立実装。Unity YAML の Texture2D は face-emo（829f9dd）のテスト用アセットのフィールド構造を照合し、自作の画素データで検証。Plum の素材もローカル照合のみで、追加のコード・素材・許諾文の同梱はない |
 | Unity 5.6.7f1 の型情報 | 埋め込み Texture2D の共通ラップ設定のフィールド名を照合。型情報の転載・同梱はなく、Clamp の区間計算とテスト材質は自作。[TypeTreeDumps の参照版](https://github.com/AssetRipper/TypeTreeDumps/blob/739b3f97077502d2a004ee55a7c87ca28428f18a/StructsDump/editor/5.6.7f1.dump) |
 | lilToon 2.4.1（e698a2f） | VrchatMainTextureBaker とレイヤー処理。lil_common_functions.hlsl 等の色補正・グラデーション・アルファマスク・合成。`lts.shader` で色補正・第2／第3レイヤーの画像とマスクの既定値を照合。デコード失敗時の処理と回帰テストは自作で、追加のコード・素材の同梱はない |
 | lilToon 2.4.1（e698a2f、MIT、lilxyzw） | `LilToonShaders.cs` に `Assets/lilToon/Shader` の材質用シェーダー52種の宣言名、メタファイルの GUID、描画設定の既定値を記録。ソースに出典、配布通知に対象範囲を記載。回帰テストの材質は自作 |

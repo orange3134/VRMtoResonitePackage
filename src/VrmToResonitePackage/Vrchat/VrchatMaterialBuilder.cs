@@ -411,7 +411,7 @@ internal static partial class VrchatMaterialBuilder
                 info.IsLilToon ? ColorProfile.Linear : ColorProfile.sRGB);
 
             StaticTexture2D emission = info.IsLilToon
-                ? await BakeEmissionMap(assetsSlot, package, info, bakedMain)
+                ? await BakeEmissionMap(assetsSlot, package, info, bakedMain, textureCache)
                 : null;
             // Mask/main/white fallbacks use UV0, independently of the emission map's selector.
             material.EmissionUV.Value = 0;
@@ -423,7 +423,7 @@ internal static partial class VrchatMaterialBuilder
             else if (info.EmissionMapGuid != null)
             {
                 emission = info.IsLilToon
-                    ? await GetRgbTimesAlphaTexture(assetsSlot, package, info.EmissionMapGuid,
+                    ? await GetProcessedColorTexture(assetsSlot, package, info.EmissionMapGuid,
                         textureCache, "EmissionMap")
                     : await GetTexture(assetsSlot, package, info.EmissionMapGuid,
                         textureCache, "EmissionMap");
@@ -440,22 +440,22 @@ internal static partial class VrchatMaterialBuilder
                             $"{info.EmissionMapUVMode}; XiexeToon supports UV0/UV1 only. Using UV0.");
                 }
             }
-            else if (info.EmissionBlendMaskGuid != null)
+            if (emission == null && info.EmissionBlendMaskGuid != null)
             {
-                emission = await GetRgbTimesAlphaTexture(assetsSlot, package, info.EmissionBlendMaskGuid,
-                    textureCache, "EmissionBlendMask");
-                material.EmissionMapScale.Value = float2.One;
-                material.EmissionMapOffset.Value = float2.Zero;
+                emission = await GetProcessedColorTexture(assetsSlot, package, info.EmissionBlendMaskGuid,
+                    textureCache, "EmissionBlendMask", modulationStrength: 1f);
+                material.EmissionMapScale.Value = ToFloat2(info.EmissionBlendMaskScale);
+                material.EmissionMapOffset.Value = ToFloat2(info.EmissionBlendMaskOffset);
             }
-            else if (info.EmissionMainStrength > 0f && info.MainTexGuid != null &&
+            if (emission == null && info.EmissionMainStrength > 0f && info.MainTexGuid != null &&
                      package.ByGuid(info.MainTexGuid)?.IsRenderTexture != true)
             {
-                emission = await GetRgbTimesAlphaTexture(assetsSlot, package, info.MainTexGuid,
-                    textureCache, "EmissionMainTexture");
-                material.EmissionMapScale.Value = float2.One;
-                material.EmissionMapOffset.Value = float2.Zero;
+                emission = await GetProcessedColorTexture(assetsSlot, package, info.MainTexGuid,
+                    textureCache, "EmissionMainTexture", modulationStrength: MathX.Clamp01(info.EmissionMainStrength));
+                material.EmissionMapScale.Value = ToFloat2(info.MainTexScale);
+                material.EmissionMapOffset.Value = ToFloat2(info.MainTexOffset);
             }
-            else
+            if (emission == null)
             {
                 emission = await GetSolidTexture(assetsSlot, textureCache, "__liltoon_white", color.White,
                     "LilToon White");
@@ -494,7 +494,7 @@ internal static partial class VrchatMaterialBuilder
         // --- Matcap ---
         if (info.UseMatcap && info.MatcapBlendMode == 1 && info.MatcapBlendMaskGuid == null)
         {
-            StaticTexture2D matcap = await GetRgbTimesAlphaTexture(assetsSlot, package, info.MatcapGuid,
+            StaticTexture2D matcap = await GetProcessedColorTexture(assetsSlot, package, info.MatcapGuid,
                 textureCache, "Matcap");
             if (matcap != null)
             {
@@ -975,15 +975,15 @@ internal static partial class VrchatMaterialBuilder
         _ => pixel.r,
     };
 
-    private static async Task<StaticTexture2D> GetRgbTimesAlphaTexture(Slot assetsSlot, UnityPackage package,
-        string guid, Dictionary<string, StaticTexture2D> cache, string label)
+    private static async Task<StaticTexture2D> GetProcessedColorTexture(Slot assetsSlot, UnityPackage package,
+        string guid, Dictionary<string, StaticTexture2D> cache, string label, float? modulationStrength = null)
     {
         if (string.IsNullOrEmpty(guid))
         {
             return null;
         }
 
-        string cacheKey = $"{guid}|rgb-times-alpha";
+        string cacheKey = modulationStrength.HasValue ? $"{guid}|emission-multiplier|{modulationStrength:R}" : $"{guid}|rgb-times-alpha";
         if (cache.TryGetValue(cacheKey, out StaticTexture2D cached))
         {
             return cached;
@@ -1003,10 +1003,11 @@ internal static partial class VrchatMaterialBuilder
         try
         {
             await default(ToBackground);
-            string extension = Path.GetExtension(asset.LogicalPath);
-            using var source = File.OpenRead(asset.DiskPath);
-            Bitmap2D bitmap = TextureDecoder.Decode(source, extension, generateMipMaps: false);
-            MultiplyRgbByAlpha(bitmap);
+            Bitmap2D bitmap = DecodeBitmap(asset);
+            if (modulationStrength is float strength)
+                bitmap = BakeEmissionMultiplier(bitmap, IsSrgbTexture(ReadTextureImporter(asset)), strength);
+            else
+                MultiplyRgbByAlpha(bitmap);
             uri = await engine.LocalDB.SaveAssetAsync(bitmap);
         }
         catch (Exception ex)
@@ -1021,6 +1022,7 @@ internal static partial class VrchatMaterialBuilder
 
         Slot textureSlot = assetsSlot.AddSlot($"{label}: {Path.GetFileNameWithoutExtension(asset.LogicalPath)}");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();
+        if (modulationStrength.HasValue) texture.PreferredProfile.Value = ColorProfile.sRGB;
         texture.URL.Value = uri;
         cache[cacheKey] = texture;
         return texture;

@@ -189,7 +189,12 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   mainベイク自体のタイル外の制約は上記main処理の説明に従う。
   実在する発光画像が非UV0の場合は、UV0のmask/mainとの合成を警告して省略し、元の発光画像・STを保持する。
   合成不要／失敗時のfallbackは `_EmissionMap`、`_EmissionBlendMask`、
-  `_EmissionMainStrength>0` のmain texture、白の順で選ぶ。
+  `_EmissionMainStrength>0` のmain texture、白の順で、実際に取り込めた画像を使う。
+  破損した発光画像の UV 指定は使わず、読めた mask/main は UV0 で合成する。
+  読める mask/main がなく発光画像だけが残る場合は、その画像の ST と UV を保つ。
+  単一の mask/main に戻す場合は元画像の ST を設定し、発光画像がないときの白を基準に
+  上記の乗算係数を画像化する。出力 alpha は 1。ワールドでの補間とラップは XiexeToon の
+  発光スロットが共有するメインサンプラーに依存する。
   `EmissionBakeChecks` で画素値・独立ST・alpha・色空間・強度・欠落参照・variant・
   ベイク失敗時のfallback、正負のタイル外UVにおける発光画像の周期、
   パッケージ保存画像・inspect・再読込を確認する。
