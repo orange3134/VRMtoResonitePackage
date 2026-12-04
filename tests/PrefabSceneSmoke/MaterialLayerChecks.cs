@@ -227,6 +227,28 @@ internal static class MaterialLayerChecks
             glossScale: 0f, glossOffset: 0.625f);
         string fractionalPair = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: 0.5f, glossScale: -0.75f);
         string longPeriod = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: 0.5f, glossScale: 0.5f + 1f / 4096);
+        string outlineGuid = Guid.NewGuid().ToString("N"), tiledOutlineGuid = Guid.NewGuid().ToString("N");
+        WriteReflectionMaterial(outlineGuid, $$"""
+              m_Name: Outline mask
+              m_Shader: {fileID: 4800000, guid: efa77a80ca0344749b4f19fdd5891cbe}
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MainTex:
+                    m_Texture: {fileID: 2800000, guid: {{stripeGuid}}}
+                - _OutlineWidthMask:
+                    m_Texture: {fileID: 2800000, guid: {{metalGuid}}}
+                    m_Scale: {x: 0, y: 0}
+            """);
+        WriteReflectionMaterial(tiledOutlineGuid, $$"""
+              m_Name: Tiled outline mask
+              m_Parent: {fileID: 2100000, guid: {{outlineGuid}}}
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MainTex:
+                    m_Texture: {fileID: 2800000, guid: {{stripeGuid}}}
+                    m_Scale: {x: 2, y: 1}
+                    m_Offset: {x: 0.5, y: 0}
+            """);
         using var package = UnityPackage.Open(prefab);
         var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
         Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
@@ -356,6 +378,16 @@ internal static class MaterialLayerChecks
         }
         Task<Bitmap2D> ReadPacked(XiexeToonMaterial material) =>
             ReadLinearTexture((StaticTexture2D)material.MetallicGlossMap.Target);
+        var directOutline = (StaticTexture2D)(await Build(outlineGuid)).OutlineMask.Target;
+        var tiledOutline = (StaticTexture2D)(await Build(tiledOutlineGuid)).OutlineMask.Target;
+        Check(tiledOutline != directOutline && directOutline.PreferredProfile.Value == ColorProfile.sRGB &&
+              new[] { directOutline, tiledOutline }.All(mask => mask.WrapModeU.Value == TextureWrapMode.Repeat &&
+                  mask.WrapModeV.Value == TextureWrapMode.Repeat && mask.FilterMode.Value == TextureFilterMode.Bilinear),
+            "Direct and baked outline masks use linear-repeat sampling independently of the main sampler");
+        var outlinePixels = await ReadLinearTexture(tiledOutline);
+        Check(outlinePixels.Size == new int2(4, 1) && Enumerable.Range(0, 4).All(x =>
+              Near(outlinePixels.GetPixel(x, 0).r, x % 2 == 0 ? 1f : 0.216f)),
+            "Outline width uses transformed main UV and decodes sRGB red once, including in a material variant");
         async Task CheckPointMasks(string guid, Func<float, float> metal, Func<float, float> gloss)
         {
             var material = await Build(guid);

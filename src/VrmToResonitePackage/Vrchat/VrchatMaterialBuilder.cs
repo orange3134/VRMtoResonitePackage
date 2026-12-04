@@ -344,7 +344,8 @@ internal static partial class VrchatMaterialBuilder
             material.ShadowRim.Value = colorX.White;
             StaticTexture2D shadowMask = info.IsToonStandard
                 ? null
-                : info.IsLilToon ? await GetLilToonShadowMask(assetsSlot, package, info, mainSampler.Value, textureCache)
+                : info.IsLilToon ? await GetLilToonUv0Mask(assetsSlot, package, info, info.ShadowStrengthMaskGuid,
+                    "ShadowStrengthMask", mainSampler.Value, textureCache)
                 : await GetTexture(assetsSlot, package, info.ShadowStrengthMaskGuid, textureCache, "ShadowStrengthMask");
             shadowMask ??= await GetSolidTexture(assetsSlot, textureCache, "__liltoon_white", color.White,
                 "LilToon White");
@@ -477,6 +478,8 @@ internal static partial class VrchatMaterialBuilder
             StaticTexture2D mask = info.IsToonStandard
                 ? await GetChannelTexture(assetsSlot, package, info.OutlineMaskGuid,
                     info.OutlineMaskChannel, 1f, textureCache, "OutlineMask")
+                : info.IsLilToon ? await GetLilToonUv0Mask(assetsSlot, package, info, info.OutlineMaskGuid,
+                    "OutlineMask", LinearRepeatSampler, textureCache)
                 : await GetTexture(assetsSlot, package, info.OutlineMaskGuid, textureCache, "OutlineMask");
             if (mask != null)
             {

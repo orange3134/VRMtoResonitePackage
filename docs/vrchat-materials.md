@@ -198,6 +198,11 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   `EmissionUvChecks` でvariant継承、明示0、共有画像、ST、無効化、画像解除時のfallback、
   未対応値、パッケージ保存・inspect・再読込後のUV設定を確認する。
 - outline shader variantとoutline property overrideを認識し、`_OutlineWidth` をXiexeToonへ割り当てる。
+  lilToon は `_OutlineWidthMask` の赤を、メイン画像のタイリング・オフセットと Bilinear・Repeat で読む。
+  XiexeToon の `OutlineMask` は独自のサンプラーで UV0 を直接読み、UV変換のフィールドを持たない。
+  メインのUV変換が恒等なら元画像とその色空間を保持し、変換がある場合はUV0の1タイルに
+  赤の線形値をベイクする。輪郭幅マスク自身のタイリング・オフセットは使わない。
+  小数タイリングでは、タイル外の繰り返しは元の周期と異なる場合がある。
 - lilToon Rimは表現差が大きいため変換せず、`RimIntensity=0` とする。
 
 ### 幅0の輪郭線と目の裏面
