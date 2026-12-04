@@ -58,7 +58,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | Resonite.UnitySDK（fa7ff92d4）、Resonite.UnityShaders（aa22eff）、lilToon 2.4.1 | lilToon 変換のマスク既定値、Xiexe のランプ座標、lilToon の強度・境界・ぼかしマスクを仕様参照。保存画像の行順はローカルで測定し独立して修正した。追加の外部コード・素材の同梱はない |
 | lilToon 2.4.1 / Resonite.UnityShaders（aa22eff） | 金属度・滑らかさのチャンネルと UV の計算を参照し、マスクの合成を既存の画像サンプラーで独立実装。回帰テストは自作画像。Plum の制服とマスクはローカル照合のみで、追加のコード・素材・許諾文の同梱はない |
 | lilToon | VrchatMainTextureBaker とレイヤー処理。lil_common_functions.hlsl 等の色補正・グラデーション・アルファマスク・合成 |
-| lilToon 2.4.1（MIT, lilxyzw） | `Shader/ltspass_bakeramp.shader` の第1・第2影と境界色の補間を `VrchatMaterialBuilder.SampleLilToonShadow` に移植。ソースに出典、配布通知に対象ファイルを記録。シェーダーとアバター素材は同梱しない |
+| lilToon 2.4.1（MIT, lilxyzw） | `Shader/ltspass_bakeramp.shader` の第1・第2影と境界色の補間を `VrchatMaterialBuilder.SampleLilToonShadow` に移植。`lts.shader` の既定色と Lite のプロパティ宣言を仕様参照。ソースに出典、配布通知に対象ファイルを記録。回帰画像は自作で、シェーダーとアバター素材は同梱しない |
 | Unity-Chan Toon Shader 2.0.9 | Unity Technologies Japan、Unity-Chan License 2.0。シェーダー宣言、メインテクスチャの参照先、NoOutline 透明シェーダーの GUID と色描画パスの状態を確認し、変換を独立実装。シェーダーのソースは同梱しない |
 | Lyphos 1.10（Kocha_no_omise） | 作者規約 Ver1.00 に基づき、ユーザー提供の Ex・Fa のマテリアル、口の初期値、音素の共有先、BodyのFBXチャンネル名、保存メッシュの名前・頂点変位をローカルで照合。チャンネル名の復元は既存のFBX読み書きを用いた独立実装で、回帰試験のFBXは合成データ。無音時の接続処理と信号試験も独立実装。アバター、画像、変換パッケージは配布物・テストコードに含めない |
 | UniVRM / MToon | VrmParser の MToon 0.x → 1.0 変換。MToon10Migrator のシェーディング範囲・中心変換 |

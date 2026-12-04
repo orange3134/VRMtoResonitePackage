@@ -196,7 +196,7 @@ internal static partial class VrchatMaterialBuilder
     }
 
     private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, bool linearClamp = false,
-        BakeSampler? sampler = null)
+        BakeSampler? sampler = null, bool bottomUp = false)
     {
         if (string.IsNullOrEmpty(guid)) return null; // Shader's default white texture.
         var asset = package.ByGuid(guid);
@@ -208,12 +208,15 @@ internal static partial class VrchatMaterialBuilder
         }
         var bitmap = DecodeBitmap(asset);
         var importer = ReadTextureImporter(asset);
-        bool srgb = (importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) ?? 1) != 0;
-        return new BakeTexture(bitmap, srgb, sampler ?? (linearClamp ? new BakeSampler(1, 1, false) : ReadSampler(importer)));
+        return new BakeTexture(bitmap, IsSrgbTexture(importer),
+            sampler ?? (linearClamp ? new BakeSampler(1, 1, false) : ReadSampler(importer)), bottomUp);
     }
 
     private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
         ? UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"] : null;
+
+    private static bool IsSrgbTexture(YamlNode importer) =>
+        (importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) ?? 1) != 0;
 
     private static BakeSampler ReadSampler(YamlNode importer)
     {
@@ -235,16 +238,17 @@ internal static partial class VrchatMaterialBuilder
         private readonly Vector4[] _pixels;
         public BakeSampler Sampler { get; }
 
-        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler)
+        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler, bool bottomUp = false)
         {
             Width = bitmap.Size.x; Height = bitmap.Size.y;
             Sampler = sampler;
             _pixels = new Vector4[Width * Height];
             Parallel.For(0, Height, y =>
             {
+                int sourceRow = bottomUp ? Height - 1 - y : y;
                 for (int x = 0; x < Width; x++)
                 {
-                    var c = bitmap.GetPixel(x, y);
+                    var c = bitmap.GetPixel(x, sourceRow);
                     var pixel = new Vector4(c.r, c.g, c.b, c.a);
                     _pixels[y * Width + x] = srgb ? LinearColor(pixel) : pixel;
                 }

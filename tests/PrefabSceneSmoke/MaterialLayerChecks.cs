@@ -82,6 +82,42 @@ internal static class MaterialLayerChecks
                 - _MetallicGlossMap:
                     m_Texture: {fileID: 0}
             """);
+        const string bandsGuid = "0123456789abcdef0123456789abcdef";
+        const string tiledReflectionGuid = "fedcba9876543210fedcba9876543210";
+        const string mixedTilingGuid = "123456789abcdef0123456789abcdef0";
+        var bands = new Bitmap2D(1, 4096, TextureFormat.RGBA32, false, ColorProfile.Linear);
+        for (int y = 0; y < bands.Size.y; y++)
+            bands.SetPixel(0, y, new color((y / 1024) / 3f, 0, 0, 1));
+        string bandsPath = Path.Combine(folder, "Assets", "Bands.png");
+        if (!bands.Save(bandsPath)) throw new Exception("Could not save vertical mask fixture");
+        File.WriteAllText(bandsPath + ".meta", $"guid: {bandsGuid}\nTextureImporter:\n  mipmaps:\n    sRGBTexture: 0\n");
+        WriteReflectionMaterial(tiledReflectionGuid, $$"""
+              m_Name: Vertically tiled masks
+              m_Parent: {fileID: 2100000, guid: {{reflectionGuid}}, type: 2}
+              m_SavedProperties:
+                m_Floats:
+                - _UseShadow: 1
+                m_TexEnvs:
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: 2800000, guid: {{bandsGuid}}}
+                    m_Scale: {x: 1, y: 4}
+                    m_Offset: {x: 0, y: 0.25}
+                - _SmoothnessTex:
+                    m_Texture: {fileID: 2800000, guid: {{bandsGuid}}}
+                    m_Scale: {x: 2, y: 4}
+                    m_Offset: {x: 0, y: 0}
+                - _ShadowStrengthMask:
+                    m_Texture: {fileID: 2800000, guid: {{bandsGuid}}}
+            """);
+        WriteReflectionMaterial(mixedTilingGuid, $$"""
+              m_Name: Independent mask tiling
+              m_Parent: {fileID: 2100000, guid: {{tiledReflectionGuid}}, type: 2}
+              m_SavedProperties:
+                m_TexEnvs:
+                - _SmoothnessTex:
+                    m_Texture: {fileID: 2800000, guid: {{bandsGuid}}}
+                    m_Scale: {x: 2, y: 3}
+            """);
         using var package = UnityPackage.Open(prefab);
         var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
         Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
@@ -215,6 +251,21 @@ internal static class MaterialLayerChecks
         Check(Near(glossPixels.GetPixel(0, 0).r, 1) && Near(glossPixels.GetPixel(1, 0).a, 0) &&
               tintMaterial.MetallicGlossMap.Target == null,
             "Variants can clear the metallic mask and retain inherited gloss with a neutral metallic channel");
+        var tiledReflection = await Build(tiledReflectionGuid);
+        var tiledMasks = await ReadPacked(tiledReflection);
+        Check(tiledMasks.Size.y == 4096 && tiledReflection.MetallicGlossMapScale.Value == new float2(2, 4) &&
+            Enumerable.Range(0, 4).All(band =>
+            {
+                color sample = tiledMasks.GetPixel(0, band * 1024 + 512);
+                return Near(sample.r, ((band + 3) % 4) / 3f) && Near(sample.a, band / 3f);
+            }), "4096-row masks keep shared vertical tiling live and shift metallic by +0.25 in Unity V");
+        Check(tiledReflection.ShadowRampMask.Target is StaticTexture2D strengthMask &&
+            strengthMask.PreferredProfile.Value == ColorProfile.Linear,
+            "A linear strength mask keeps its numeric red value as the ramp V coordinate");
+        var mixed = await ReadPacked(await Build(mixedTilingGuid));
+        color mixedSample = mixed.GetPixel(0, 3686); // V ~= 0.55
+        Check(mixed.Size.y == 8192 && Near(mixedSample.r, 2f / 3) && Near(mixedSample.a, 1f / 3),
+            "Independent 4x and 3x tiling keeps both mask channels at the bake resolution limit");
         var alphaMaterial = await Build(alphaOnlyGuid);
         var colorMaterial = await Build(colorAlphaGuid);
         var tint = new colorX(0.2f, 0.3f, 0.4f, 0.5f, ColorProfile.sRGB);

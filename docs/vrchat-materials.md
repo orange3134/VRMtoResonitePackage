@@ -127,16 +127,20 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   XiexeToon の `ShadowRampMask.r` はランプの縦座標 V を選ぶ。UnitySDK の lilToon 変換と同様に、
   強度マスク未指定時は白（V=1）を割り当てる。横方向のランプには既に `_ShadowStrength` を含む。
   `Bitmap2D` で生成する場合は保存画像の上端（y=0、V=1）に本来の影色を、
-  下端（y=height−1、V=0）に白を置く。Unity の `Texture2D.SetPixels` と行順が逆になる。
+  下端（y=height−1、V=0）に白を置く。中間行は線形 RGB で影色と白を補間してから sRGB に符号化する。
+  強度マスク自体の sRGB/Linear は入力の TextureImporter から引き継ぐ。黒い影・強度1なら、
+  線形マスクの R=128/255 で選ばれる行は sRGB で約187/255 になる。
   マスクのない XiexeToon の V=0 とは区別する。
 - `_ShadowBorderMask` は各段の影境界に効くため、UnitySDK と同様に `OcclusionMap` で近似する。
   `_ShadowBlurMask` は RGB で各段のぼかしを変える。XiexeToon の単一ランプにはこの個別指定や
   `_ShadowMaskType` の Flat / SDF モードを直接表す入力がない。
-- lilToon の `_Shadow2ndColor.a` が正なら、第1影と第2影の色を線形色空間で合成する。
+- 通常版 lilToon の第1影と第2影は同じランプで線形色空間で合成する。
   第2影の境界とぼかしには `_Shadow2ndBorder` と `_Shadow2ndBlur` を使い、
   境界色・境界幅と全体の影強度も適用する。MA と同じ横128画素の中心でサンプリングし、
   XiexeToon の sRGB ランプへ保存する。材質バリアントの省略値は親から継承する。
-  第2影の色が未指定または alpha が 0 の場合は従来の単色ランプを使う。
+  親にも色指定がなければ lilToon 2.4.1 の既定色（第1影 RGB 0.82/0.76/0.85、
+  第2影 RGBA 0.68/0.66/0.79/1）を使う。第2影の alpha を 0 にするとその寄与だけが消える。
+  lilToonLite は影色をテクスチャで指定するため、この既定色の対象外。
   この変換の対象は照明に応じた影色で、UV位置で変わる `_Shadow2ndColorTex` の模様は含まない。
 - MatCapはAdd modeかつblend maskなしの場合だけ変換し、color alphaとtexture alphaをRGBへ焼き込む。
 - lilToon emissionは `_EmissionBlendMask` がある、または `_EmissionMainStrength>0` で
@@ -220,7 +224,12 @@ TextureImporter の sRGB 指定で線形化し、出力は Linear。片方だけ
 UV 設定を継承でき、明示的な空参照でマスクを解除できる。
 
 単一マスクまたは両マスクの UV 変換が同じときは、その変換をメイン UV の変換と合成して
-出力材質に設定する。変換が異なるときはメイン UV の1タイル内で個別にサンプリングする。
+出力材質に設定する。U/V 軸ごとに共通変換を判定し、Repeat 軸は位相が異なっても共通の
+タイリングを材質に残せる。例えば4096画素の2枚が縦4倍でオフセットだけ異なる場合、
+縦4096画素にオフセットを焼き、材質の縦タイリングを4倍にする。その他の異なる変換は
+メイン UV の1タイル内で個別にサンプリングする。UV の V=0 は保存画像の下端に対応する。
+分離できない変換で必要解像度が1軸8192画素を超えた場合、その軸を8192画素に抑えて警告し、
+両チャンネルを保持する。この場合は細かい模様の解像度が下がる。
 この場合、タイル外まで同じ見た目になるのは入力の繰り返し周期が出力と一致するときに限る。
 Plum の上着、スカート、鞄、飾りは金属マスクだけを使う。再変換後のパッケージでは
 4 Renderer から保存画像までの参照をたどり、全画素で R が元のマスクの線形値と

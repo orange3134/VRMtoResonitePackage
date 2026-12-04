@@ -338,10 +338,13 @@ internal static partial class VrchatMaterialBuilder
                 : await GenerateShadowRamp(assetsSlot, info);
             material.ShadowSharpness.Value = 0f;
             material.ShadowRim.Value = colorX.White;
+            ColorProfile? maskProfile = null;
+            if (info.IsLilToon && package.ByGuid(info.ShadowStrengthMaskGuid) is { } maskAsset)
+                maskProfile = IsSrgbTexture(ReadTextureImporter(maskAsset)) ? ColorProfile.sRGB : ColorProfile.Linear;
             StaticTexture2D shadowMask = info.IsToonStandard
                 ? null
                 : await GetTexture(assetsSlot, package, info.ShadowStrengthMaskGuid,
-                    textureCache, "ShadowStrengthMask");
+                    textureCache, "ShadowStrengthMask", preferredProfile: maskProfile);
             shadowMask ??= await GetSolidTexture(assetsSlot, textureCache, "__liltoon_white", color.White,
                 "LilToon White");
             material.ShadowRampMask.Target = shadowMask;
@@ -526,13 +529,13 @@ internal static partial class VrchatMaterialBuilder
             parent = ResolveMaterialInfo(parentGuid, package, resolving);
         }
 
+        string shaderName = GetShaderName(matDoc, package);
         if (LilToonConverter.IsLilToon(matDoc) || parent?.IsLilToon == true)
         {
-            return LilToonConverter.Parse(matDoc, parent, IsOutlineShader(matDoc, package),
-                IsFakeShadowShader(matDoc, package));
+            return LilToonConverter.Parse(matDoc, parent, IsOutlineShader(matDoc, package, shaderName),
+                IsFakeShadowShader(matDoc, shaderName), shaderName);
         }
 
-        string shaderName = GetShaderName(matDoc, package);
         bool isToonStandard = ToonStandardConverter.IsToonStandard(matDoc, shaderName);
         if (isToonStandard || parent?.IsToonStandard == true)
         {
@@ -551,7 +554,7 @@ internal static partial class VrchatMaterialBuilder
         return ShaderPropertyFallbackConverter.Parse(matDoc, parent, GetShaderSource(matDoc, package));
     }
 
-    private static bool IsOutlineShader(YamlDocument material, UnityPackage package)
+    private static bool IsOutlineShader(YamlDocument material, UnityPackage package, string shaderName)
     {
         string shaderGuid = material.Root?["m_Shader"]?.Guid;
         if (VrchatConstants.LilToonOutlineShaderGuids.Contains(shaderGuid))
@@ -571,11 +574,10 @@ internal static partial class VrchatMaterialBuilder
             return true;
         }
 
-        string shaderName = GetShaderName(material, package);
         return shaderName?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
     }
 
-    private static bool IsFakeShadowShader(YamlDocument material, UnityPackage package)
+    private static bool IsFakeShadowShader(YamlDocument material, string shaderName)
     {
         string shaderGuid = material.Root?["m_Shader"]?.Guid;
         if (string.Equals(shaderGuid, VrchatConstants.LilToonFakeShadowShaderGuid,
@@ -584,7 +586,6 @@ internal static partial class VrchatMaterialBuilder
             return true;
         }
 
-        string shaderName = GetShaderName(material, package);
         return string.Equals(shaderName, "_lil/[Optional] lilToonFakeShadow",
             StringComparison.Ordinal);
     }
@@ -636,14 +637,14 @@ internal static partial class VrchatMaterialBuilder
 
     internal static Bitmap2D BakeShadowRamp(LilToonInfo info)
     {
-        bool useSecondShadow = info.IsLilToon && info.Shadow2ndColor.W > 0f;
-        int width = useSecondShadow ? 128 : 256;
+        bool lilToonRamp = info.IsLilToon && !info.IsLilToonLite;
+        int width = lilToonRamp ? 128 : 256;
         const int height = 256;
         var bitmap = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
 
         for (int x = 0; x < width; x++)
         {
-            color pixel = useSecondShadow
+            color pixel = lilToonRamp
                 ? SampleLilToonShadow(info, (x + 0.5f) / width)
                 : SampleSingleShadow(info, x / (width - 1f));
             for (int y = 0; y < height; y++)
@@ -655,6 +656,8 @@ internal static partial class VrchatMaterialBuilder
                     MathX.Lerp(1f, pixel.g, mask),
                     MathX.Lerp(1f, pixel.b, mask),
                     1f);
+                if (lilToonRamp)
+                    maskedPixel = new color(ToSrgb(maskedPixel.r), ToSrgb(maskedPixel.g), ToSrgb(maskedPixel.b), 1f);
                 bitmap.SetPixel(x, y, in maskedPixel);
             }
         }
@@ -678,7 +681,7 @@ internal static partial class VrchatMaterialBuilder
         shade += (Vec4.One - shade) * LinearColor(info.ShadowBorderColor) * edge;
         float strength = (1f - Transition(info.ShadowBorder, info.ShadowBlur)) * info.ShadowStrength;
         Vec4 result = Vec4.Lerp(Vec4.One, shade, strength);
-        return new color(ToSrgb(result.X), ToSrgb(result.Y), ToSrgb(result.Z), 1f);
+        return new color(result.X, result.Y, result.Z, 1f);
     }
 
     private static color SampleSingleShadow(LilToonInfo info, float light)

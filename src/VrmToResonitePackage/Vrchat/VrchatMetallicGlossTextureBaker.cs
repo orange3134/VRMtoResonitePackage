@@ -20,19 +20,32 @@ internal static partial class VrchatMaterialBuilder
         string gloss = StaticMap(info.GlossMapGuid);
         if (metallic == null && gloss == null) return default;
 
-        // Both masks use uvMain, followed by their own texture transform. Keep a common
-        // transform live (also for a single mask); differing transforms bake one main-UV tile.
-        bool sharedTransform = metallic == null || gloss == null ||
-            (info.MetallicMapScale == info.GlossMapScale && info.MetallicMapOffset == info.GlossMapOffset);
-        Vector2 maskScale = metallic != null ? info.MetallicMapScale : info.GlossMapScale;
-        Vector2 maskOffset = metallic != null ? info.MetallicMapOffset : info.GlossMapOffset;
-        Vector2 scale = sharedTransform ? info.MainTexScale * maskScale : info.MainTexScale;
-        Vector2 offset = sharedTransform ? info.MainTexOffset * maskScale + maskOffset : info.MainTexOffset;
-        Vector2 metalScale = sharedTransform ? Vector2.One : info.MetallicMapScale;
-        Vector2 metalOffset = sharedTransform ? Vector2.Zero : info.MetallicMapOffset;
-        Vector2 glossScale = sharedTransform ? Vector2.One : info.GlossMapScale;
-        Vector2 glossOffset = sharedTransform ? Vector2.Zero : info.GlossMapOffset;
         BakeSampler sampler = ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid)));
+        (float Scale, float Offset, float MetalScale, float GlossScale) SplitAxis(
+            float metalScale, float metalOffset, float glossScale, float glossOffset, int wrap)
+        {
+            if (gloss == null) return (metalScale, metalOffset, 1, 1);
+            if (metallic == null) return (glossScale, glossOffset, 1, 1);
+            if (metalScale == glossScale)
+            {
+                if (metalOffset == glossOffset) return (metalScale, metalOffset, 1, 1);
+                // With Repeat a phase shift has the same period as the unshifted input.
+                if (wrap <= 0 && metalScale != 0) return (metalScale, 0, 1, 1);
+            }
+            return (1, 0, metalScale, glossScale);
+        }
+        var u = SplitAxis(info.MetallicMapScale.X, info.MetallicMapOffset.X,
+            info.GlossMapScale.X, info.GlossMapOffset.X, sampler.WrapU);
+        var v = SplitAxis(info.MetallicMapScale.Y, info.MetallicMapOffset.Y,
+            info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV);
+        Vector2 maskScale = new(u.Scale, v.Scale);
+        Vector2 maskOffset = new(u.Offset, v.Offset);
+        Vector2 scale = info.MainTexScale * maskScale;
+        Vector2 offset = info.MainTexOffset * maskScale + maskOffset;
+        Vector2 metalScale = new(u.MetalScale, v.MetalScale);
+        Vector2 glossScale = new(u.GlossScale, v.GlossScale);
+        Vector2 metalOffset = metallic == null ? Vector2.Zero : info.MetallicMapOffset - maskOffset;
+        Vector2 glossOffset = gloss == null ? Vector2.Zero : info.GlossMapOffset - maskOffset;
         string key = $"lil-metallic-gloss|{metallic}|{gloss}|{metalScale}|{metalOffset}|{glossScale}|{glossOffset}|{sampler}";
         if (cache.TryGetValue(key, out var cached)) return cached with { Scale = scale, Offset = offset };
 
@@ -41,8 +54,8 @@ internal static partial class VrchatMaterialBuilder
         try
         {
             await default(ToBackground);
-            var metalTexture = ReadBakeTexture(package, metallic, sampler: sampler);
-            var glossTexture = gloss == metallic ? metalTexture : ReadBakeTexture(package, gloss, sampler: sampler);
+            var metalTexture = ReadBakeTexture(package, metallic, sampler: sampler, bottomUp: true);
+            var glossTexture = gloss == metallic ? metalTexture : ReadBakeTexture(package, gloss, sampler: sampler, bottomUp: true);
             var pixels = PackLilToonMetallicGloss(metalTexture, metalScale, metalOffset, glossTexture, glossScale, glossOffset);
             uri = await engine.LocalDB.SaveAssetAsync(pixels);
         }
@@ -70,8 +83,13 @@ internal static partial class VrchatMaterialBuilder
         {
             double size = Math.Max(1, Math.Max(metalSize * Math.Abs((double)metalScale),
                 glossSize * Math.Abs((double)glossScale)));
-            if (!double.IsFinite(size) || size > 8192)
-                throw new InvalidDataException($"Metallic/gloss bake dimension {size} exceeds the supported range.");
+            if (!double.IsFinite(size))
+                throw new InvalidDataException("Non-finite metallic/gloss texture scale.");
+            if (size > 8192)
+            {
+                UniLog.Warning($"Metallic/gloss mask resolution reduced from {size} to 8192 on one axis.");
+                return 8192;
+            }
             return (int)Math.Ceiling(size);
         }
         int width = Dimension(metallic?.Width ?? 0, metalScale.X, gloss?.Width ?? 0, glossScale.X);
@@ -85,7 +103,8 @@ internal static partial class VrchatMaterialBuilder
                 float metal = metallic?.Sample(uv * metalScale + metalOffset).X ?? 1f;
                 float smoothness = gloss?.Sample(uv * glossScale + glossOffset).X ?? 1f;
                 var pixel = new color(metal, metal, metal, smoothness);
-                output.SetPixel(x, y, in pixel);
+                // Sampling uses bottom-origin Unity UVs; Bitmap2D row zero is the image top.
+                output.SetPixel(x, height - 1 - y, in pixel);
             }
         });
         return output;

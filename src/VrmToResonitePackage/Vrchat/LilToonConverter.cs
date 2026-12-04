@@ -9,6 +9,7 @@ public sealed class LilToonInfo
 {
     public string Name { get; set; }
     public bool IsLilToon { get; set; } = true;
+    public bool IsLilToonLite { get; set; }
     public bool IsToonStandard { get; set; }
     public bool IsMobileToonLit { get; set; }
     public bool IsUnityChanToon2 { get; set; }
@@ -51,10 +52,12 @@ public sealed class LilToonInfo
 
     public bool UseShadow { get; set; }
     public string ShadowRampGuid { get; set; }
-    public Vec4 ShadowColor { get; set; } = new(1f, 1f, 1f, 1f);
+    internal static readonly Vec4 DefaultShadowColor = new(0.82f, 0.76f, 0.85f, 1f);
+    internal static readonly Vec4 DefaultShadow2ndColor = new(0.68f, 0.66f, 0.79f, 1f);
+    public Vec4 ShadowColor { get; set; } = Vec4.One;
     public float ShadowBorder { get; set; } = 0.5f;
     public float ShadowBlur { get; set; } = 0.1f;
-    public Vec4 Shadow2ndColor { get; set; }
+    public Vec4 Shadow2ndColor { get; set; } = DefaultShadow2ndColor;
     public float Shadow2ndBorder { get; set; } = 0.15f;
     public float Shadow2ndBlur { get; set; } = 0.1f;
     public Vec4 ShadowBorderColor { get; set; } = new(1f, 0.1f, 0f, 1f);
@@ -166,6 +169,10 @@ public static class LilToonConverter
 
     public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent = null,
         bool isOutlineShader = false, bool isFakeShadowShader = false)
+        => Parse(material, parent, isOutlineShader, isFakeShadowShader, null);
+
+    internal static LilToonInfo Parse(YamlDocument material, LilToonInfo parent,
+        bool isOutlineShader, bool isFakeShadowShader, string shaderName)
     {
         YamlNode root = material.Root;
         YamlNode props = root?["m_SavedProperties"];
@@ -240,9 +247,12 @@ public static class LilToonConverter
 
         int customRenderQueue = root?["m_CustomRenderQueue"]?.AsInt(-1) ?? -1;
 
+        bool lite = shaderName?.Contains("lilToonLite", StringComparison.OrdinalIgnoreCase)
+            ?? (parent?.IsLilToonLite ?? HasTex("_TriMask"));
         var info = new LilToonInfo
         {
             Name = root?["m_Name"]?.AsString(),
+            IsLilToonLite = lite,
             IsFakeShadow = isFakeShadowShader || parent?.IsFakeShadow == true,
             Color = C("_Color", parent?.Color ?? new Vec4(1f, 1f, 1f, 1f)),
             MainTexGuid = TexAnyOrParent(parent?.MainTexGuid, "_MainTex", "_BaseMap", "_BaseColorMap"),
@@ -273,10 +283,10 @@ public static class LilToonConverter
             ColorMask = (int)F("_ColorMask", parent?.ColorMask ?? 15f),
 
             UseShadow = B("_UseShadow", parent?.UseShadow ?? false),
-            ShadowColor = C("_ShadowColor", parent?.ShadowColor ?? new Vec4(1f, 1f, 1f, 1f)),
+            ShadowColor = C("_ShadowColor", parent?.ShadowColor ?? (lite ? Vec4.One : LilToonInfo.DefaultShadowColor)),
             ShadowBorder = F("_ShadowBorder", parent?.ShadowBorder ?? 0.5f),
             ShadowBlur = F("_ShadowBlur", parent?.ShadowBlur ?? 0.1f),
-            Shadow2ndColor = C("_Shadow2ndColor", parent?.Shadow2ndColor ?? Vec4.Zero),
+            Shadow2ndColor = C("_Shadow2ndColor", parent?.Shadow2ndColor ?? (lite ? Vec4.Zero : LilToonInfo.DefaultShadow2ndColor)),
             Shadow2ndBorder = F("_Shadow2ndBorder", parent?.Shadow2ndBorder ?? 0.15f),
             Shadow2ndBlur = F("_Shadow2ndBlur", parent?.Shadow2ndBlur ?? 0.1f),
             ShadowBorderColor = C("_ShadowBorderColor", parent?.ShadowBorderColor ?? new Vec4(1f, 0.1f, 0f, 1f)),

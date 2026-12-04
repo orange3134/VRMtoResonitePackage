@@ -72,14 +72,15 @@ internal static class MaterialBakeResolutionChecks
         color middle = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.25f);
         color first = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.5f);
         color light = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.75f);
-        Check(Math.Abs(dark.r - 0.73536f) < 0.0001f && Math.Abs(dark.b - dark.r) < 0.0001f &&
-            Math.Abs(middle.r - 0.88083f) < 0.0001f && Math.Abs(middle.b - 0.53710f) < 0.0001f &&
+        Check(Math.Abs(dark.r - 0.5f) < 0.0001f && Math.Abs(dark.b - dark.r) < 0.0001f &&
+            Math.Abs(middle.r - 0.75f) < 0.0001f && Math.Abs(middle.b - 0.25f) < 0.0001f &&
             first.r > 0.999f && first.b == 0f && light.g > 0.999f,
             "Second shadow uses its own opacity and blur in linear light; zero first blur makes a hard edge");
         var shadowRamp = VrchatMaterialBuilder.BakeShadowRamp(shadow);
         int shadowColumn = shadowRamp.Size.x / 2;
         float MaskedGreen(int row) => shadowRamp.GetPixel(shadowColumn, row).g;
-        Check(MaskedGreen(0) == 0f && Math.Abs(MaskedGreen(shadowRamp.Size.y / 2) - 0.5f) < 0.01f &&
+        // R=128/255 blends black with white in linear light, giving sRGB byte 187.
+        Check(MaskedGreen(0) == 0f && Math.Abs(MaskedGreen(127) - 187 / 255f) < 0.001f &&
             MaskedGreen(shadowRamp.Size.y - 1) == 1f,
             "White, gray and black mask values select full, partial and neutral shading from top to bottom");
         var shadowVariant = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
@@ -102,6 +103,19 @@ internal static class MaterialBakeResolutionChecks
             """).Single(), shadow);
         Check(clearShadow.Shadow2ndColor.W == 0f && shadow.Shadow2ndColor.W == 0.5f,
             "A variant can disable its inherited second shadow without changing the parent");
+        clearShadow.ShadowStrength = 0.5f;
+        var disabled = VrchatMaterialBuilder.BakeShadowRamp(clearShadow);
+        clearShadow.Shadow2ndColor = clearShadow.ShadowColor with { W = 0.0001f };
+        var barelyEnabled = VrchatMaterialBuilder.BakeShadowRamp(clearShadow);
+        Check(disabled.Size == barelyEnabled.Size && Math.Abs(disabled.GetPixel(0, 0).g - 188 / 255f) < 0.001f &&
+            Enumerable.Range(0, disabled.Size.x).All(x => disabled.GetPixel(x, 0) == barelyEnabled.GetPixel(x, 0)),
+            "Enabling an identical second tint keeps the entire first-shadow ramp");
+        var minimal = UnityYaml.ParseDocuments("--- !u!21 &2100000\nMaterial:\n  m_SavedProperties:\n    m_Floats:\n    - _UseShadow: 1\n").Single();
+        var defaults = LilToonConverter.Parse(minimal);
+        var lite = LilToonConverter.Parse(minimal, null, false, false, "Hidden/lilToonLite");
+        Check(defaults.Shadow2ndColor == new Vector4(0.68f, 0.66f, 0.79f, 1f) &&
+            defaults.ShadowColor == new Vector4(0.82f, 0.76f, 0.85f, 1f) && lite.Shadow2ndColor.W == 0f,
+            "Omitted colors use the regular lilToon shader defaults only for the regular shader");
         var tiled = new LilToonInfo { MainTexGuid = stripeGuid, MainTexScale = new Vector2(2, 1),
             Main2nd = new() { Enabled = true, Color = Vector4.Zero } };
         var baked = Bake(tiled);
