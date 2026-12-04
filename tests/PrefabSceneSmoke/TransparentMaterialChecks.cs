@@ -52,6 +52,14 @@ internal static class TransparentMaterialChecks
         Material(5, "ExistingCutout", 0, 2450, alphaToMask: 1);
         Material(6, "Additive", 1, 3100);
         Material(7, "Unreferenced", 10, 3000);
+        Sparse(8, "m_Shader: {fileID: 4800000, guid: 8cf5267d397b04846856f6d3d9561da0}",
+            "    - _UseShadow: 1\n    - _Cutoff: 0.27");
+        Sparse(9, "m_Shader: {fileID: 4800000, guid: 165365ab7100a044ca85fc8c33548a62}",
+            "    - _UseShadow: 1");
+        Sparse(10, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(9)}}}", "    - _SrcBlend: 2\n    - _DstBlend: 1");
+        Sparse(11, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(10)}}}", "    - _DstBlend: 10");
+        Sparse(12, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(8)}}}\n  m_CustomRenderQueue: 2901",
+            "    - _DstBlend: 0");
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -83,13 +91,14 @@ internal static class TransparentMaterialChecks
             var avatar = new VrchatAvatar();
             var materials = new VrchatRendererMaterials { RendererGameObjectName = "Surface" };
             materials.MaterialGuids.AddRange(Enumerable.Range(1, 6).Select(GuidFor));
+            materials.MaterialGuids.AddRange(Enumerable.Range(8, 5).Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
             additional.MaterialGuids["Inherited"] = GuidFor(3);
             avatar.AdditionalFbxs.Add(additional);
             Check(VrchatMaterialBuilder.ListTransparentMaterials(avatar, package)
-                    .SequenceEqual(new[] { "Assets/1.mat", "Assets/2.mat", "Assets/3.mat" }),
+                    .SequenceEqual(new[] { "Assets/1.mat", "Assets/2.mat", "Assets/3.mat", "Assets/9.mat" }),
                 "Alpha choices distinguish namesakes, inherit variant modes and exclude unused/non-Alpha materials: " + Path.GetExtension(input));
 
             Slot root = parent.AddSlot("Transparent regression " + Path.GetExtension(input));
@@ -142,6 +151,14 @@ internal static class TransparentMaterialChecks
             }
         }
 
+        void Sparse(int id, string reference, string values)
+        {
+            string path = Path.Combine(folder, "Assets", id + ".mat");
+            File.WriteAllText(path, $"--- !u!21 &2100000\nMaterial:\n  m_Name: Sparse{id}\n  {reference}\n" +
+                $"  m_SavedProperties:\n    m_Floats:\n{values}\n");
+            File.WriteAllText(path + ".meta", "guid: " + GuidFor(id) + "\n");
+        }
+
         void Material(int id, string name, int? dstBlend, int? queue, int? parentId = null, int alphaToMask = 0)
         {
             string path = Path.Combine(folder, "Assets", id + ".mat");
@@ -164,6 +181,14 @@ internal static class TransparentMaterialChecks
 
     private static void AssertSelection(XiexeToonMaterial[] materials)
     {
+        Check(materials[6].BlendMode.Value == BlendMode.Cutout && materials[6].RenderQueue.Value == 2450 &&
+              MathF.Abs(materials[6].AlphaClip.Value - 0.27f) < 0.0001f && materials[6].Culling.Value == Culling.Back &&
+              materials[6].ShadowRamp.Target != null && materials[7].BlendMode.Value == BlendMode.Alpha &&
+              materials[7].RenderQueue.Value == 2460 && materials[7].Culling.Value == Culling.Off,
+            "Sparse external Lite Cutout and regular Transparent materials use their shader GUID and render defaults");
+        Check(materials[8].BlendMode.Value == BlendMode.Multiply && materials[9].BlendMode.Value == BlendMode.Multiply &&
+              materials[10].BlendMode.Value == BlendMode.Cutout && materials[10].RenderQueue.Value == 2901,
+            "Partial variant overrides inherit individual blend factors and alpha-to-coverage independently of queue");
         foreach (int index in new[] { 0, 2 })
             Check(materials[index].BlendMode.Value == BlendMode.Cutout &&
                   MathF.Abs(materials[index].AlphaClip.Value - 0.5f) < 0.0001f &&

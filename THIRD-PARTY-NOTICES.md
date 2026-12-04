@@ -114,6 +114,8 @@ and layer-blending behavior for CPU texture baking, including logic from
 Assets/lilToon/Shader/Includes/lil_common_functions.hlsl.
 VrchatMaterialBuilder adapts the two-shadow color ramp from lilToon 2.4.1
 (Shader/ltspass_bakeramp.shader) for XiexeToon materials.
+LilToonShaders records the names, GUIDs and render defaults of the material
+shaders in Assets/lilToon/Shader from the same version.
 The lilToon Unity package and its textures are not bundled.
 
 Project: https://github.com/lilxyzw/lilToon

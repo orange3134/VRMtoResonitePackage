@@ -9,6 +9,7 @@ public sealed class LilToonInfo
 {
     public string Name { get; set; }
     public bool IsLilToon { get; set; } = true;
+    internal string LilToonShaderName { get; set; }
     public bool IsLilToonLite { get; set; }
     public bool IsToonStandard { get; set; }
     public bool IsMobileToonLit { get; set; }
@@ -44,6 +45,7 @@ public sealed class LilToonInfo
     public string AlphaMode { get; set; } = "opaque";
     public int? SrcBlend { get; set; }
     public int? DstBlend { get; set; }
+    internal bool? AlphaToMask { get; set; }
     public float Cutoff { get; set; } = 0.5f;
     public bool ZWrite { get; set; } = true;
     public int RenderQueue { get; set; } = -1;
@@ -157,7 +159,8 @@ public sealed class LilToonInfo
 /// </summary>
 public static class LilToonConverter
 {
-    public static bool IsLilToon(YamlDocument material) => IsLilToon(material, null);
+    public static bool IsLilToon(YamlDocument material) =>
+        IsLilToon(material, LilToonShaders.NameForGuid(material?.Root?["m_Shader"]?.Guid));
 
     internal static bool IsLilToon(YamlDocument material, string shaderName)
     {
@@ -175,12 +178,15 @@ public static class LilToonConverter
 
     public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent = null,
         bool isOutlineShader = false, bool isFakeShadowShader = false)
-        => Parse(material, parent, isOutlineShader, isFakeShadowShader, null);
+        => Parse(material, parent, isOutlineShader, isFakeShadowShader,
+            LilToonShaders.NameForGuid(material.Root?["m_Shader"]?.Guid));
 
     internal static LilToonInfo Parse(YamlDocument material, LilToonInfo parent,
         bool isOutlineShader, bool isFakeShadowShader, string shaderName)
     {
         YamlNode root = material.Root;
+        if (root?["m_Shader"]?.Guid == null) shaderName ??= parent?.LilToonShaderName;
+        var defaults = LilToonShaders.DefaultsForName(shaderName);
         YamlNode props = root?["m_SavedProperties"];
         YamlNode floats = FlattenProps(props?["m_Floats"]);
         YamlNode colors = FlattenProps(props?["m_Colors"]);
@@ -247,7 +253,8 @@ public static class LilToonConverter
         bool hasOutlineProperties = floats?["_OutlineWidth"] != null ||
             floats?["_OutlineEnableLighting"] != null || floats?["_OutlineLitApplyTex"] != null ||
             colors?["_OutlineColor"] != null || texEnvs?["_OutlineWidthMask"] != null;
-        bool useOutline = isOutlineShader || (floats?["_UseOutline"] != null
+        bool outlineShader = isOutlineShader || shaderName?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
+        bool useOutline = outlineShader || (floats?["_UseOutline"] != null
             ? B("_UseOutline")
             : hasOutlineProperties || parent?.UseOutline == true);
 
@@ -259,7 +266,8 @@ public static class LilToonConverter
         {
             Name = root?["m_Name"]?.AsString(),
             IsLilToonLite = lite,
-            IsFakeShadow = isFakeShadowShader || parent?.IsFakeShadow == true,
+            LilToonShaderName = shaderName,
+            IsFakeShadow = isFakeShadowShader || shaderName == "_lil/[Optional] lilToonFakeShadow" || parent?.IsFakeShadow == true,
             Color = C("_Color", parent?.Color ?? new Vec4(1f, 1f, 1f, 1f)),
             MainTexGuid = TexAnyOrParent(parent?.MainTexGuid, "_MainTex", "_BaseMap", "_BaseColorMap"),
             Main2nd = Layer("2nd", parent?.Main2nd),
@@ -282,10 +290,13 @@ public static class LilToonConverter
             NormalMapScale = TexScale("_BumpMap", parent?.NormalMapScale ?? Vec2.One),
             NormalMapOffset = TexOffset("_BumpMap", parent?.NormalMapOffset ?? Vec2.Zero),
             NormalScale = F("_BumpScale", parent?.NormalScale ?? 1f),
-            Cull = (int)F("_Cull", parent?.Cull ?? 2f),
+            Cull = (int)F("_Cull", parent?.Cull ?? defaults?.Cull ?? 2),
             Cutoff = F("_Cutoff", parent?.Cutoff ?? 0.5f),
-            ZWrite = F("_ZWrite", parent?.ZWrite == false ? 0f : 1f) >= 0.5f,
-            RenderQueue = customRenderQueue >= 0 ? customRenderQueue : parent?.RenderQueue ?? -1,
+            ZWrite = B("_ZWrite", parent?.ZWrite ?? defaults?.ZWrite ?? true),
+            RenderQueue = customRenderQueue >= 0 ? customRenderQueue : parent?.RenderQueue ?? defaults?.Queue ?? -1,
+            SrcBlend = floats?["_SrcBlend"] != null ? (int)F("_SrcBlend") : parent?.SrcBlend ?? defaults?.SrcBlend,
+            DstBlend = floats?["_DstBlend"] != null ? (int)F("_DstBlend") : parent?.DstBlend ?? defaults?.DstBlend,
+            AlphaToMask = floats?["_AlphaToMask"] != null ? B("_AlphaToMask") : parent?.AlphaToMask ?? defaults?.AlphaToMask,
             ColorMask = (int)F("_ColorMask", parent?.ColorMask ?? 15f),
 
             UseShadow = B("_UseShadow", parent?.UseShadow ?? false),
@@ -356,33 +367,31 @@ public static class LilToonConverter
             SpecularBorder = F("_SpecularBorder", parent?.SpecularBorder ?? 0.5f),
         };
 
-        info.AlphaMode = DetermineAlphaMode(info, F("_AlphaToMask"), (int)F("_SrcBlend", -1f),
-            (int)F("_DstBlend", -1f), customRenderQueue >= 0, parent?.AlphaMode);
+        info.AlphaMode = DetermineAlphaMode(info, customRenderQueue >= 0, parent?.AlphaMode);
         return info;
     }
 
-    private static string DetermineAlphaMode(LilToonInfo info, float alphaToMask, int srcBlend, int dstBlend,
-        bool renderQueueSpecified, string parentAlphaMode)
+    private static string DetermineAlphaMode(LilToonInfo info, bool renderQueueSpecified, string parentAlphaMode)
     {
         // UnityEngine.Rendering.BlendMode: Zero=0, One=1, DstColor=2, OneMinusSrcAlpha=10.
-        if (dstBlend == 0)
+        if (info.DstBlend == 0)
         {
-            return alphaToMask >= 0.5f ? "cutout" : "opaque";
+            return info.AlphaToMask == true ? "cutout" : "opaque";
         }
-        if (dstBlend == 1)
+        if (info.DstBlend == 1)
         {
-            return srcBlend == 2 ? "multiply" : "additive";
+            return info.SrcBlend == 2 ? "multiply" : "additive";
         }
-        if (dstBlend == 10)
+        if (info.DstBlend == 10)
         {
-            if (srcBlend == 2)
+            if (info.SrcBlend == 2)
             {
                 return "multiply";
             }
             // lilToon transparent passes premultiply internally. The source texture remains straight alpha.
             return "transparent";
         }
-        if (alphaToMask >= 0.5f || info.RenderQueue == 2450)
+        if (info.AlphaToMask == true || info.RenderQueue == 2450)
         {
             return "cutout";
         }

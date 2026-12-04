@@ -531,11 +531,13 @@ internal static partial class VrchatMaterialBuilder
             parent = ResolveMaterialInfo(parentGuid, package, resolving);
         }
 
-        string shaderName = GetShaderName(matDoc, package);
+        string shaderGuid = matDoc.Root?["m_Shader"]?.Guid;
+        string shaderName = GetShaderName(matDoc, package) ?? LilToonShaders.NameForGuid(shaderGuid);
         if (LilToonConverter.IsLilToon(matDoc, shaderName) || parent?.IsLilToon == true)
         {
-            return LilToonConverter.Parse(matDoc, parent, IsOutlineShader(matDoc, package, shaderName),
-                IsFakeShadowShader(matDoc, shaderName), shaderName);
+            string shaderPath = package.ByGuid(shaderGuid)?.LogicalPath;
+            bool outline = Path.GetFileNameWithoutExtension(shaderPath)?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
+            return LilToonConverter.Parse(matDoc, parent, outline, false, shaderName);
         }
 
         bool isToonStandard = ToonStandardConverter.IsToonStandard(matDoc, shaderName);
@@ -554,42 +556,6 @@ internal static partial class VrchatMaterialBuilder
         }
 
         return ShaderPropertyFallbackConverter.Parse(matDoc, parent, GetShaderSource(matDoc, package));
-    }
-
-    private static bool IsOutlineShader(YamlDocument material, UnityPackage package, string shaderName)
-    {
-        string shaderGuid = material.Root?["m_Shader"]?.Guid;
-        if (VrchatConstants.LilToonOutlineShaderGuids.Contains(shaderGuid))
-        {
-            return true;
-        }
-
-        UnityAsset shader = package.ByGuid(shaderGuid);
-        if (shader == null)
-        {
-            return false;
-        }
-
-        if (Path.GetFileNameWithoutExtension(shader.LogicalPath)?
-            .Contains("Outline", StringComparison.OrdinalIgnoreCase) == true)
-        {
-            return true;
-        }
-
-        return shaderName?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
-    }
-
-    private static bool IsFakeShadowShader(YamlDocument material, string shaderName)
-    {
-        string shaderGuid = material.Root?["m_Shader"]?.Guid;
-        if (string.Equals(shaderGuid, VrchatConstants.LilToonFakeShadowShaderGuid,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return string.Equals(shaderName, "_lil/[Optional] lilToonFakeShadow",
-            StringComparison.Ordinal);
     }
 
     private static string GetShaderName(YamlDocument material, UnityPackage package)

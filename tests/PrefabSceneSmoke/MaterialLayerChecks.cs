@@ -359,7 +359,8 @@ internal static class MaterialLayerChecks
             nativeMain.PreferredProfile.Value == ColorProfile.Linear &&
             Near(inlineMap.GetPixel(0, 0).r, 64f / 255) && Near(inlineMap.GetPixel(1, 0).r, 192f / 255),
             $"Native YAML's byte count and pixel payload decode a linear main and metallic map (R={inlineMap.GetPixel(0, 0).r})");
-        Check(sparseMaterial.ShadowRamp.Target != null && sparseMaterial.Glossiness.Value == 1 &&
+        Check(sparseMaterial.BlendMode.Value == BlendMode.Cutout && sparseMaterial.RenderQueue.Value == 2450 &&
+            sparseMaterial.ShadowRamp.Target != null && sparseMaterial.Glossiness.Value == 1 &&
             sparseMaterial.SpecularIntensity.Value == 1 && Near(sparseMaterial.Reflectivity.Value, 0.04f) &&
             zeroMaterial.ShadowRamp.Target != null && zeroMaterial.Glossiness.Value == 0 &&
             zeroMaterial.SpecularArea.Value == 0.5f &&
