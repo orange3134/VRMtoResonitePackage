@@ -222,3 +222,19 @@ ResoPon 版の Matcap は空だった。XiexeToon の単一スロットではこ
 参照範囲はユーザーの prefab・材質・マスクのローカル照合、lilToon 2.4.1 の
 金属度・MatCap の計算、Resonite.UnityShaders（aa22eff）の XSToon のチャンネル定義。
 この調査から配布物に加えた外部コードや素材はない。
+
+### Plum の髪の影を比較する例
+
+`Hair` の第1材質と `Hair_Base` は同じ `Plum_Hair` を参照する。
+lilToon 2.4.1 の第1影は境界 0.60・ぼかし 0.08、第2影は境界 0.35・ぼかし 0.40。
+影の強さは 0.5、第3影の色の alpha は 0。MA 0.0.49 は `lilToon2Ramp.Convert` を使い、
+両方の影色を含むランプを生成する。ResoPon の `GenerateShadowRamp` は第1影を使い、
+境界の前後半幅で白へ補間する。この設定ではランプの横座標 0.56 まで同じ影色になる。
+
+ワールドの Renderer から `ShadowRamp` を特定し、対応する両パッケージから画素を読み出した。
+暗端・中央・明端の RGB（8ビット）は MA が `E4D2E9 / F0C3D5 / FFFFFF`、
+ResoPon が `F1A3C8 / F1A3C8 / FFFFFF`。ここでは MA の強度マスクは未割当で
+上下端のランプは同色。ResoPon は白の強度マスクで選ぶ行を比較する。
+この RGB は髪のベース色やワールド照明を合成する前の色である。
+毛先を比較するときは描画モード（MA は Opaque、ResoPon は Alpha）と
+`OutlineAlbedoTint`（MA は false、ResoPon は true）も別々に確認する。
