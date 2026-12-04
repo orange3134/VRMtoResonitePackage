@@ -180,6 +180,39 @@ internal static class MaterialLayerChecks
         string invalidMain = MaskMaterial(compressed, stripeGuid, stripeGuid);
         string invalidMetal = MaskMaterial(baseGuid, compressed, stripeGuid);
         string invalidGloss = MaskMaterial(baseGuid, stripeGuid, corrupt);
+        string yamlTexture = InvalidMask("InlinePixels.asset", """
+            --- !u!28 &2800000
+            Texture2D:
+              m_Width: 2
+              m_Height: 1
+              m_TextureFormat: 4
+              m_ColorSpace: 0
+              image data: 8
+              _typelessdata: 400000ffc00000ff
+            """);
+        string inlinePixels = MaskMaterial(yamlTexture, yamlTexture, stripeGuid);
+        string shader = Guid.NewGuid().ToString("N");
+        File.WriteAllText(Path.Combine(folder, "Assets/Sparse.shader"), "Shader \"Hidden/lilToonCutout\" {}");
+        File.WriteAllText(Path.Combine(folder, "Assets/Sparse.shader.meta"), $"guid: {shader}\n");
+        string sparse = Guid.NewGuid().ToString("N"), explicitZero = Guid.NewGuid().ToString("N");
+        WriteReflectionMaterial(sparse, $$"""
+              m_Name: Sparse reflection
+              m_Shader: {fileID: 4800000, guid: {{shader}}}
+              m_SavedProperties:
+                m_Floats:
+                - _UseReflection: 1
+                - _ApplyReflection: 1
+                - _UseShadow: 1
+            """);
+        WriteReflectionMaterial(explicitZero, $$"""
+              m_Name: Reflection overrides
+              m_Parent: {fileID: 2100000, guid: {{sparse}}}
+              m_SavedProperties:
+                m_Floats:
+                - _Smoothness: 0
+                - _ApplySpecular: 0
+                - _Reflectance: 0
+            """);
         string brokenReference = MaskMaterial(compressed, stripeGuid, stripeGuid, mainFileId: 2800001);
         string nativeCamera = InvalidMask("Camera.asset", "--- !u!84 &8400000\nRenderTexture:\n  m_Name: Camera\n");
         string nativeCameraMaterial = Guid.NewGuid().ToString("N");
@@ -318,6 +351,20 @@ internal static class MaterialLayerChecks
         Task<Bitmap2D> ReadPacked(XiexeToonMaterial material) =>
             ReadLinearTexture((StaticTexture2D)material.MetallicGlossMap.Target);
         var shifted = await Build(shiftedShadow);
+        var embedded = await Build(inlinePixels);
+        var inlineMap = await ReadPacked(embedded);
+        var sparseMaterial = await Build(sparse);
+        var zeroMaterial = await Build(explicitZero);
+        Check(embedded.MainTexture.Target is StaticTexture2D nativeMain &&
+            nativeMain.PreferredProfile.Value == ColorProfile.Linear &&
+            Near(inlineMap.GetPixel(0, 0).r, 64f / 255) && Near(inlineMap.GetPixel(1, 0).r, 192f / 255),
+            $"Native YAML's byte count and pixel payload decode a linear main and metallic map (R={inlineMap.GetPixel(0, 0).r})");
+        Check(sparseMaterial.ShadowRamp.Target != null && sparseMaterial.Glossiness.Value == 1 &&
+            sparseMaterial.SpecularIntensity.Value == 1 && Near(sparseMaterial.Reflectivity.Value, 0.04f) &&
+            zeroMaterial.ShadowRamp.Target != null && zeroMaterial.Glossiness.Value == 0 &&
+            zeroMaterial.SpecularArea.Value == 0.5f &&
+            zeroMaterial.SpecularIntensity.Value == 0 && zeroMaterial.Reflectivity.Value == 0,
+            "A declared lilToon shader selects the shadow and reflection defaults, and its variant can explicitly clear them");
         var mainSampler = (StaticTexture2D)shifted.MainTexture.Target;
         var border = (StaticTexture2D)shifted.OcclusionMap.Target;
         Check(border.PreferredProfile.Value == ColorProfile.Linear && border.WrapModeU.Value == TextureWrapMode.Repeat &&

@@ -266,8 +266,8 @@ internal static partial class VrchatMaterialBuilder
         material.Color.Value = ToColor(info.Color, ColorProfile.sRGB);
         material.MainTextureScale.Value = ToFloat2(info.MainTexScale);
         material.MainTextureOffset.Value = ToFloat2(info.MainTexOffset);
-        BakeSampler? mainSampler = info.IsLilToon
-            ? ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid))) : null;
+        var mainImporter = info.IsLilToon ? ReadTextureImporter(package.ByGuid(info.MainTexGuid)) : null;
+        BakeSampler? mainSampler = info.IsLilToon ? ReadSampler(mainImporter) : null;
         var bakePlan = LilToonMainTextureBakePlan.Create(info, guid => package.ByGuid(guid)?.HasContent == true,
             guid => package.ByGuid(guid)?.IsRenderTexture == true);
         var (mainTex, bakedMain) = await BakeMainLayers(assetsSlot, package, info, bakePlan);
@@ -280,7 +280,8 @@ internal static partial class VrchatMaterialBuilder
         }
         else
         {
-            mainTex = await GetTexture(assetsSlot, package, info.MainTexGuid, textureCache, "MainTex", sampler: mainSampler);
+            mainTex = await GetTexture(assetsSlot, package, info.MainTexGuid, textureCache, "MainTex",
+                preferredProfile: IsSrgbTexture(mainImporter) ? null : ColorProfile.Linear, sampler: mainSampler);
         }
         if (mainTex != null)
         {
@@ -531,7 +532,7 @@ internal static partial class VrchatMaterialBuilder
         }
 
         string shaderName = GetShaderName(matDoc, package);
-        if (LilToonConverter.IsLilToon(matDoc) || parent?.IsLilToon == true)
+        if (LilToonConverter.IsLilToon(matDoc, shaderName) || parent?.IsLilToon == true)
         {
             return LilToonConverter.Parse(matDoc, parent, IsOutlineShader(matDoc, package, shaderName),
                 IsFakeShadowShader(matDoc, shaderName), shaderName);

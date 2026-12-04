@@ -152,13 +152,19 @@ public sealed class LilToonInfo
 
 /// <summary>
 /// Parses a liltoon .mat (Unity YAML) into <see cref="LilToonInfo"/>. liltoon ships many shader
-/// variants (different guids per render mode), so a material is recognized by its characteristic
-/// property set rather than its shader guid.
+/// variants. Use the shader declaration when available and recognize characteristic saved properties
+/// in packages that omit the shader.
 /// </summary>
 public static class LilToonConverter
 {
-    public static bool IsLilToon(YamlDocument material)
+    public static bool IsLilToon(YamlDocument material) => IsLilToon(material, null);
+
+    internal static bool IsLilToon(YamlDocument material, string shaderName)
     {
+        if (shaderName == "lilToon" || shaderName?.StartsWith("Hidden/lilToon", StringComparison.Ordinal) == true ||
+            shaderName?.StartsWith("_lil/lilToon", StringComparison.Ordinal) == true ||
+            shaderName?.StartsWith("_lil/[Optional] lilToon", StringComparison.Ordinal) == true)
+            return true;
         YamlNode floats = FlattenProps(material?.Root?["m_SavedProperties"]?["m_Floats"]);
         // _lilToonVersion is serialized even by minimal special variants such as FakeShadow,
         // which omit the regular lighting properties. The other properties keep compatibility
@@ -342,11 +348,11 @@ public static class LilToonConverter
             GlossMapScale = TexScale("_SmoothnessTex", parent?.GlossMapScale ?? Vec2.One),
             GlossMapOffset = TexOffset("_SmoothnessTex", parent?.GlossMapOffset ?? Vec2.Zero),
             GlossMapChannel = 0,
-            Reflectance = F("_Reflectance", parent?.Reflectance ?? 0f),
-            ApplySpecular = B("_ApplySpecular", parent?.ApplySpecular ?? false),
+            Reflectance = F("_Reflectance", parent?.Reflectance ?? (lite ? 0f : 0.04f)),
+            ApplySpecular = B("_ApplySpecular", parent?.ApplySpecular ?? !lite),
             ApplyReflection = B("_ApplyReflection", parent?.ApplyReflection ?? false),
-            SpecularToon = B("_SpecularToon", parent?.SpecularToon ?? false),
-            Smoothness = F("_Smoothness", parent?.Smoothness ?? 0f),
+            SpecularToon = B("_SpecularToon", parent?.SpecularToon ?? !lite),
+            Smoothness = F("_Smoothness", parent?.Smoothness ?? (lite ? 0f : 1f)),
             SpecularBorder = F("_SpecularBorder", parent?.SpecularBorder ?? 0.5f),
         };
 

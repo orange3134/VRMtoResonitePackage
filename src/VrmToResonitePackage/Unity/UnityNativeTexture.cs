@@ -15,7 +15,8 @@ internal static class UnityNativeTexture
         int format = texture["m_TextureFormat"]?.AsInt() ?? 0;
         int size = format switch { 1 or 63 => 1, 3 => 3, 4 or 5 or 14 => 4,
             _ => throw new InvalidDataException($"Unsupported Unity Texture2D format {format}; save an uncompressed RGBA32 texture or PNG.") };
-        var source = UnityNativeMesh.Buffer(texture["image data"] ?? texture["_typelessdata"]);
+        // In text assets "image data" is the byte count; binary assets expose the bytes on that field.
+        var source = UnityNativeMesh.Buffer(texture["_typelessdata"] ?? texture["image data"]);
         if ((long)width * height * size > source.Length) throw new InvalidDataException("Truncated Unity Texture2D pixels.");
         byte[] bgra = new byte[checked(width * height * 4)];
         for (int y = 0; y < height; y++)
