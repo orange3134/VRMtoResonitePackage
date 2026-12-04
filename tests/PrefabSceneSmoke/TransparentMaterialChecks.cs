@@ -60,6 +60,19 @@ internal static class TransparentMaterialChecks
         Sparse(11, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(10)}}}", "    - _DstBlend: 10");
         Sparse(12, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(8)}}}\n  m_CustomRenderQueue: 2901",
             "    - _DstBlend: 0");
+        const string stale = "    - _lilToonVersion: 44\n    - _UseReflection: 1\n    - _Metallic: 1";
+        Sparse(13, "m_Shader: {fileID: 4800000, guid: affc81f3d164d734d8f13053effb1c5c}", stale);
+        Sparse(14, "m_Shader: {fileID: 4800000, guid: e765db0afa7ecfc44ade2e4e2491f65a}", stale);
+        Sparse(15, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(13)}}}", stale);
+        string shader = Path.Combine(folder, "Assets", "OldOutline.shader");
+        File.WriteAllText(shader, "/* Shader \"Hidden/lilToonOutline\" used previously */\n// Current shader\n" +
+            "Shader\n  \"Hidden/lilToonLiteCutout\" {}");
+        File.WriteAllText(shader + ".meta", "guid: " + GuidFor(16) + "\n");
+        Sparse(17, $"m_Shader: {{fileID: 4800000, guid: {GuidFor(16)}}}", "    - _UseOutline: 0");
+        string customShader = $"m_Shader: {{fileID: 4800000, guid: {GuidFor(30)}}}";
+        Sparse(18, customShader, stale + "\n    - _UseShadow: 1");
+        Sparse(19, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(18)}}}\n  {customShader}", "    - _Metallic: 0.65");
+        Sparse(20, "m_Shader: {fileID: 10751, guid: 0000000000000000f000000000000000}", stale);
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -92,6 +105,7 @@ internal static class TransparentMaterialChecks
             var materials = new VrchatRendererMaterials { RendererGameObjectName = "Surface" };
             materials.MaterialGuids.AddRange(Enumerable.Range(1, 6).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(8, 5).Select(GuidFor));
+            materials.MaterialGuids.AddRange(new[] { 13, 14, 15, 17, 19, 20 }.Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -181,6 +195,15 @@ internal static class TransparentMaterialChecks
 
     private static void AssertSelection(XiexeToonMaterial[] materials)
     {
+        Check(materials[11].ShadowRamp.Target != null && materials[13].ShadowRamp.Target != null &&
+              materials[11].Metallic.Value == 0 && materials[12].Metallic.Value == 0 && materials[13].Metallic.Value == 0,
+            "Mobile Toon Lit, Toon Standard and inherited Toon Lit ignore saved lilToon reflection properties");
+        Check(materials[14].BlendMode.Value == BlendMode.Cutout && materials[14].Culling.Value == Culling.Back &&
+              materials[14].Outline.Value == XiexeToonMaterial.OutlineStyle.None,
+            "Bundled shader declaration determines Lite Cutout and outline despite comments and filename");
+        Check(materials[15].ShadowRamp.Target != null && MathF.Abs(materials[15].Metallic.Value - 0.65f) < 0.0001f &&
+              materials[16].BlendMode.Value == BlendMode.Cutout,
+            "A repeated custom shader reference inherits its converter and a built-in shader retains its cutout mode");
         Check(materials[6].BlendMode.Value == BlendMode.Cutout && materials[6].RenderQueue.Value == 2450 &&
               MathF.Abs(materials[6].AlphaClip.Value - 0.27f) < 0.0001f && materials[6].Culling.Value == Culling.Back &&
               materials[6].ShadowRamp.Target != null && materials[7].BlendMode.Value == BlendMode.Alpha &&

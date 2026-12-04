@@ -9,6 +9,7 @@ public sealed class LilToonInfo
 {
     public string Name { get; set; }
     public bool IsLilToon { get; set; } = true;
+    internal (string Guid, long FileId) ShaderReference { get; set; }
     internal string LilToonShaderName { get; set; }
     public bool IsLilToonLite { get; set; }
     public bool IsToonStandard { get; set; }
@@ -168,6 +169,12 @@ public static class LilToonConverter
             shaderName?.StartsWith("_lil/lilToon", StringComparison.Ordinal) == true ||
             shaderName?.StartsWith("_lil/[Optional] lilToon", StringComparison.Ordinal) == true)
             return true;
+        // Unity retains unused saved properties after switching shaders.
+        if (MobileToonLitConverter.IsMobileToonLit(material, shaderName) ||
+            ToonStandardConverter.IsToonStandard(material, shaderName) ||
+            material?.Root?["m_Shader"]?.Guid == "0000000000000000f000000000000000" ||
+            ShaderPropertyFallbackConverter.IsUnityChanShader(shaderName, material?.Root?["m_Shader"]?.Guid))
+            return false;
         YamlNode floats = FlattenProps(material?.Root?["m_SavedProperties"]?["m_Floats"]);
         // _lilToonVersion is serialized even by minimal special variants such as FakeShadow,
         // which omit the regular lighting properties. The other properties keep compatibility

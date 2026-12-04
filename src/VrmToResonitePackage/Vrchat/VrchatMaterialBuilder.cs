@@ -531,51 +531,37 @@ internal static partial class VrchatMaterialBuilder
             parent = ResolveMaterialInfo(parentGuid, package, resolving);
         }
 
-        string shaderGuid = matDoc.Root?["m_Shader"]?.Guid;
-        string shaderName = GetShaderName(matDoc, package) ?? LilToonShaders.NameForGuid(shaderGuid);
-        if (LilToonConverter.IsLilToon(matDoc, shaderName) || parent?.IsLilToon == true)
+        var shader = matDoc.Root?["m_Shader"];
+        string shaderGuid = shader?.Guid;
+        var shaderAsset = package.ByGuid(shaderGuid);
+        string shaderSource = package.ReadText(shaderAsset);
+        string shaderName = ShaderPropertyFallbackConverter.ReadShaderName(shaderSource) ?? LilToonShaders.NameForGuid(shaderGuid);
+        var reference = (Guid: shaderGuid, FileId: shader?.FileID ?? 0);
+        bool inheritsShader = parent != null && (reference == default ||
+            (reference.FileId == parent.ShaderReference.FileId &&
+             string.Equals(reference.Guid, parent.ShaderReference.Guid, StringComparison.OrdinalIgnoreCase)));
+        LilToonInfo info;
+        if (inheritsShader ? parent.IsLilToon : LilToonConverter.IsLilToon(matDoc, shaderName))
         {
-            string shaderPath = package.ByGuid(shaderGuid)?.LogicalPath;
-            bool outline = Path.GetFileNameWithoutExtension(shaderPath)?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
-            return LilToonConverter.Parse(matDoc, parent, outline, false, shaderName);
+            bool outline = LilToonShaders.DefaultsForName(shaderName) == null &&
+                Path.GetFileNameWithoutExtension(shaderAsset?.LogicalPath)?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
+            info = LilToonConverter.Parse(matDoc, parent, outline, false, shaderName);
         }
-
-        bool isToonStandard = ToonStandardConverter.IsToonStandard(matDoc, shaderName);
-        if (isToonStandard || parent?.IsToonStandard == true)
+        else if (inheritsShader ? parent.IsToonStandard : ToonStandardConverter.IsToonStandard(matDoc, shaderName))
         {
-            bool isOutline = isToonStandard
-                ? ToonStandardConverter.IsOutline(matDoc, shaderName)
-                : parent?.UseOutline == true;
-            return ToonStandardConverter.Parse(matDoc, parent, isOutline);
+            bool outline = inheritsShader ? parent.UseOutline : ToonStandardConverter.IsOutline(matDoc, shaderName);
+            info = ToonStandardConverter.Parse(matDoc, parent, outline);
         }
-
-        if (MobileToonLitConverter.IsMobileToonLit(matDoc, shaderName) ||
-            parent?.IsMobileToonLit == true)
+        else if (inheritsShader ? parent.IsMobileToonLit : MobileToonLitConverter.IsMobileToonLit(matDoc, shaderName))
         {
-            return MobileToonLitConverter.Parse(matDoc, parent);
+            info = MobileToonLitConverter.Parse(matDoc, parent);
         }
-
-        return ShaderPropertyFallbackConverter.Parse(matDoc, parent, GetShaderSource(matDoc, package));
-    }
-
-    private static string GetShaderName(YamlDocument material, UnityPackage package)
-    {
-        string source = GetShaderSource(material, package);
-        int declaration = source?.IndexOf("Shader \"", StringComparison.Ordinal) ?? -1;
-        if (declaration < 0)
+        else
         {
-            return null;
+            info = ShaderPropertyFallbackConverter.Parse(matDoc, parent, shaderSource);
         }
-
-        int nameStart = declaration + "Shader \"".Length;
-        int nameEnd = source.IndexOf('"', nameStart);
-        return nameEnd > nameStart ? source[nameStart..nameEnd] : null;
-    }
-
-    private static string GetShaderSource(YamlDocument material, UnityPackage package)
-    {
-        string shaderGuid = material.Root?["m_Shader"]?.Guid;
-        return package.ReadText(package.ByGuid(shaderGuid));
+        info.ShaderReference = inheritsShader ? parent.ShaderReference : reference;
+        return info;
     }
 
     private static colorX ToColor(Vec4 c, ColorProfile profile) => new(c.X, c.Y, c.Z, c.W, profile);

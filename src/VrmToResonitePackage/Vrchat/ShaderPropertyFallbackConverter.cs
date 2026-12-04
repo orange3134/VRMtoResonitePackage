@@ -15,6 +15,19 @@ internal static class ShaderPropertyFallbackConverter
     private const string Uts2NoOutlineTransparentName = "UnityChanToonShader/NoOutline/ToonColor_DoubleShadeWithFeather_Transparent";
     private const string Uts2NoOutlineTransparentGuid = "97b7edb5fc0f5744c9b264c2224a0b1e";
 
+    internal static bool IsUnityChanShader(string shaderName, string guid) => shaderName != null
+        ? shaderName.StartsWith("UnityChanToonShader/", StringComparison.Ordinal)
+        : string.Equals(guid, Uts2NoOutlineTransparentGuid, StringComparison.OrdinalIgnoreCase);
+
+    internal static string ReadShaderName(string source)
+    {
+        if (string.IsNullOrEmpty(source)) return null;
+        // Read the ShaderLab declaration, skipping whitespace and complete leading comments.
+        const string trivia = @"(?>\s+|//[^\r\n]*|/\*[\s\S]*?\*/)*";
+        var name = Regex.Match(source, @"\A" + trivia + "Shader" + trivia + @"""([^""\r\n]+)""");
+        return name.Success ? name.Groups[1].Value : null;
+    }
+
     public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent = null,
         string shaderSource = null)
     {
@@ -29,14 +42,13 @@ internal static class ShaderPropertyFallbackConverter
         // UTS2 samples _MainTex even when its hidden _BaseMap also has a saved value.
         var shader = root?["m_Shader"];
         bool hasSource = !string.IsNullOrEmpty(shaderSource);
-        string shaderName = hasSource
-            ? Regex.Match(shaderSource, @"^\s*Shader\s+""([^""]+)""", RegexOptions.Multiline).Groups[1].Value : null;
+        string shaderName = ReadShaderName(shaderSource);
         bool inheritsShader = !hasSource && (shader?.FileID ?? 0) == 0;
         bool utsTransparent = hasSource ? shaderName == Uts2NoOutlineTransparentName :
             inheritsShader ? parent?.IsUts2NoOutlineTransparent == true :
             string.Equals(shader.Guid, Uts2NoOutlineTransparentGuid, StringComparison.OrdinalIgnoreCase);
         bool isUnityChanToon2 = utsTransparent || (hasSource
-            ? shaderName.StartsWith("UnityChanToonShader/", StringComparison.Ordinal)
+            ? IsUnityChanShader(shaderName, null)
             : TryFloat(floats, out float utsVersion, "_utsVersion")
                 ? utsVersion is >= 2f and < 3f
                 : parent?.IsUnityChanToon2 == true);

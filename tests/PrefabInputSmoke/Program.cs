@@ -2349,7 +2349,7 @@ static void CheckUnityChanMainTexture()
         "    - _MainTex:\n        m_Texture: {fileID: 0}\n"), parent);
     Check(cleared.MainTexGuid == null, "Clearing UTS2 _MainTex ignores the populated hidden _BaseMap");
     var byName = ShaderPropertyFallbackConverter.Parse(Material(textures + hidden + main),
-        shaderSource: "Shader \"UnityChanToonShader/Example\" {}");
+        shaderSource: "/*\nShader \"Example/Unused\"\n*/\nShader\t\"UnityChanToonShader/Example\" {}");
     var otherShader = ShaderPropertyFallbackConverter.Parse(Material(version + textures + hidden + main),
         shaderSource: "Shader \"Example/Other\" {}");
     Check(byName.MainTexGuid == "main" && otherShader.MainTexGuid == "hidden",
@@ -2357,7 +2357,8 @@ static void CheckUnityChanMainTexture()
     const string legacy = "    m_Floats:\n    - _Mode: 0\n    - _SrcBlend: 1\n    - _DstBlend: 0\n    - _ZWrite: 1\n";
     var cheek = UnityYaml.ParseDocuments("--- !u!21 &1\nMaterial:\n" +
         "  m_Shader: {fileID: 4800000, guid: 97b7edb5fc0f5744c9b264c2224a0b1e}\n" +
-        "  m_SavedProperties:\n" + legacy).Single();
+        "  m_SavedProperties:\n" + legacy + "    - _lilToonVersion: 44\n").Single();
+    Check(!LilToonConverter.IsLilToon(cheek), "External UTS2 shader identity overrides a stale lilToon marker");
     var external = ShaderPropertyFallbackConverter.Parse(cheek);
     var inherited = ShaderPropertyFallbackConverter.Parse(Material(legacy), external);
     Check(new[] { external, inherited }.All(m => m.AlphaMode == "transparent" && m.RenderQueue == 3000 && !m.ZWrite),
