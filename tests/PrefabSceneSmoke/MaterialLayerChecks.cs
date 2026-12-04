@@ -121,6 +121,11 @@ internal static class MaterialLayerChecks
         string stripeGuid = Guid.NewGuid().ToString("N");
         Save("ClampedStripe", stripeGuid, color.Black, color.White);
         File.AppendAllText(Path.Combine(folder, "Assets/ClampedStripe.png.meta"), "    wrapU: 1\n    wrapV: 1\n");
+        File.AppendAllText(Path.Combine(folder, "Assets/ClampedStripe.png.meta"), "  mipmaps:\n    sRGBTexture: 0\n");
+        string bilinearGuid = Guid.NewGuid().ToString("N");
+        Save("Bilinear", bilinearGuid, color.White);
+        File.WriteAllText(Path.Combine(folder, "Assets/Bilinear.png.meta"),
+            $"guid: {bilinearGuid}\nTextureImporter:\n  textureSettings:\n    filterMode: 1\n");
         string InvalidMask(string name, string content)
         {
             string guid = Guid.NewGuid().ToString("N");
@@ -158,6 +163,10 @@ internal static class MaterialLayerChecks
                         m_Texture: {fileID: 2800000, guid: {{stripeGuid}}}
                         m_Scale: {x: 2, y: 1}
                         m_Offset: {x: 0.25, y: 0}
+                    - _ShadowBorderMask:
+                        m_Texture: {fileID: 2800000, guid: {{stripeGuid}}}
+                        m_Scale: {x: 2, y: 1}
+                        m_Offset: {x: 0.25, y: 0}
                 """));
             return guid;
         }
@@ -165,6 +174,9 @@ internal static class MaterialLayerChecks
         string bakedMainGuid = Guid.NewGuid().ToString("N");
         SaveMaterial(bakedMainGuid, 2, true, mainGuid: stripeGuid);
         string shiftedMetal = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalOffset: 0.25f);
+        string shiftedLinear = MaskMaterial(bilinearGuid, stripeGuid, stripeGuid, mainOffset: 0.125f, metalOffset: 0.25f);
+        string shiftedLinearOther = MaskMaterial(bilinearGuid, stripeGuid, stripeGuid, mainOffset: 0.625f, metalOffset: 0.25f);
+        string invalidMain = MaskMaterial(compressed, stripeGuid, stripeGuid);
         string invalidMetal = MaskMaterial(baseGuid, compressed, stripeGuid);
         string invalidGloss = MaskMaterial(baseGuid, stripeGuid, corrupt);
         using var package = UnityPackage.Open(prefab);
@@ -275,6 +287,9 @@ internal static class MaterialLayerChecks
 
         // Exercise production material assignment too: the caller must retain tint only
         // for unbaked/alpha-only textures and reset UV transforms only after a successful bake.
+        var build = builder.GetMethod("BuildMaterial", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var reflectionCache = Activator.CreateInstance(build.GetParameters()[4].ParameterType);
+        var textureCache = new Dictionary<string, StaticTexture2D>();
         var tintMaterial = await Build(tintOnlyGuid);
         var reflection = await Build(reflectionGuid);
         var glossOnly = await Build(variantGuid);
@@ -295,6 +310,11 @@ internal static class MaterialLayerChecks
             ReadLinearTexture((StaticTexture2D)material.MetallicGlossMap.Target);
         var shifted = await Build(shiftedShadow);
         var mainSampler = (StaticTexture2D)shifted.MainTexture.Target;
+        var border = (StaticTexture2D)shifted.OcclusionMap.Target;
+        Check(border.PreferredProfile.Value == ColorProfile.Linear && border.WrapModeU.Value == TextureWrapMode.Repeat &&
+            border.WrapModeV.Value == TextureWrapMode.Repeat && border.FilterMode.Value == TextureFilterMode.Bilinear &&
+            shifted.OcclusionMapScale.Value == float2.One && shifted.OcclusionMapOffset.Value == new float2(0.5f, 0),
+            "Shadow border uses main UV and a dedicated linear-repeat sampler even when sharing the main image");
         Check(mainSampler.FilterMode.Value == TextureFilterMode.Point && mainSampler.WrapModeU.Value == TextureWrapMode.Clamp &&
             mainSampler.WrapModeV.Value == TextureWrapMode.Clamp, "Xiexe shared sampler reads Clamp/Point from MainTexture");
         var bakedMain = (StaticTexture2D)(await Build(bakedMainGuid)).MainTexture.Target;
@@ -315,6 +335,28 @@ internal static class MaterialLayerChecks
         Check(Enumerable.Range(0, 2).All(x => Near(glossFallback.GetPixel(x, 0).r, 1) &&
             Near(glossFallback.GetPixel(x, 0).a, x) && Near(metalFallback.GetPixel(x, 0).r, x) &&
             Near(metalFallback.GetPixel(x, 0).a, 1)), "A failed subasset or image decode drops only its own mask channel");
+        var missingMain = await Build(invalidMain);
+        Check(missingMain.MainTexture.Target == null && missingMain.MetallicGlossMap.Target != null,
+            "An unsupported native main texture preserves the material and its valid reflection masks");
+        var linearMaterial = await Build(shiftedLinear);
+        var reused = await Build(shiftedLinearOther);
+        Check(reused.MetallicGlossMap.Target == linearMaterial.MetallicGlossMap.Target &&
+            Near(reused.MetallicGlossMapOffset.Value.x - linearMaterial.MetallicGlossMapOffset.Value.x, 0.5f),
+            "Cached reflection masks keep the sampling grid and apply each material's main offset");
+        var linearPixels = await ReadPacked(linearMaterial);
+        static float Stripe(float u) => Math.Abs(2 * (u + 0.25f - MathF.Floor(u + 0.25f)) - 1);
+        Check(Enumerable.Range(-32, 97).All(i =>
+        {
+            float u = i / 64f;
+            float x = (u * linearMaterial.MetallicGlossMapScale.Value.x + linearMaterial.MetallicGlossMapOffset.Value.x)
+                * linearPixels.Size.x - 0.5f;
+            int left = (int)MathF.Floor(x);
+            int width = linearPixels.Size.x;
+            int wrapped = (left % width + width) % width;
+            color a = linearPixels.GetPixel(wrapped, 0), b = linearPixels.GetPixel((wrapped + 1) % width, 0);
+            return Near(a.r + (b.r - a.r) * (x - left), Stripe(u + 0.375f)) &&
+                Near(a.a + (b.a - a.a) * (x - left), Stripe(u + 0.125f));
+        }), "Bilinear packed channels preserve both shifted gradients and their repeat seams");
         var packed = await ReadPacked(reflection);
         Check(Near(packed.GetPixel(0, 0).r, 0.215f) && Near(packed.GetPixel(0, 0).a, 1) &&
               Near(packed.GetPixel(1, 0).r, 1) && Near(packed.GetPixel(1, 0).a, 0),
@@ -362,9 +404,7 @@ internal static class MaterialLayerChecks
 
         async Task<XiexeToonMaterial> Build(string guid)
         {
-            var build = builder.GetMethod("BuildMaterial", BindingFlags.NonPublic | BindingFlags.Static)!;
-            var cache = Activator.CreateInstance(build.GetParameters()[4].ParameterType);
-            var task = (Task)build.Invoke(null, new object[] { root, guid, package, new Dictionary<string, StaticTexture2D>(), cache })!;
+            var task = (Task)build.Invoke(null, new object[] { root, guid, package, textureCache, reflectionCache })!;
             await task;
             return (XiexeToonMaterial)task.GetType().GetProperty("Result")!.GetValue(task)!;
         }

@@ -68,7 +68,9 @@ internal static partial class VrchatMaterialBuilder
         Uri uri = null;
         try
         {
-            var pixels = PackLilToonMetallicGloss(metallic, metalScale, metalOffset, gloss, glossScale, glossOffset);
+            var pixels = PackLilToonMetallicGloss(metallic, metalScale, metalOffset, gloss, glossScale, glossOffset,
+                out var gridOffset);
+            maskOffset += gridOffset;
             uri = await engine.LocalDB.SaveAssetAsync(pixels);
         }
         catch (Exception ex)
@@ -87,45 +89,69 @@ internal static partial class VrchatMaterialBuilder
     }
 
     private static Bitmap2D PackLilToonMetallicGloss(BakeTexture metallic, Vector2 metalScale, Vector2 metalOffset,
-        BakeTexture gloss, Vector2 glossScale, Vector2 glossOffset)
+        BakeTexture gloss, Vector2 glossScale, Vector2 glossOffset, out Vector2 gridOffset)
     {
-        int Dimension(int metalSize, float metalScale, float metalOffset, int glossSize, float glossScale, float glossOffset)
+        var sampler = (metallic ?? gloss).Sampler;
+        (int Size, float Offset) Grid(int metalSize, float metalScale, float metalOffset,
+            int glossSize, float glossScale, float glossOffset, int wrap)
         {
-            double size = Math.Max(1, Math.Max(metalSize * Math.Abs((double)metalScale),
-                glossSize * Math.Abs((double)glossScale)));
+            // A single texel is constant on this axis, whatever its tiling.
+            double size = Math.Max(1, Math.Max(metalSize > 1 ? metalSize * Math.Abs((double)metalScale) : 0,
+                glossSize > 1 ? glossSize * Math.Abs((double)glossScale) : 0));
             if (!double.IsFinite(size))
                 throw new InvalidDataException("Non-finite metallic/gloss texture scale.");
             if (size > 8192)
             {
                 UniLog.Warning($"Metallic/gloss mask resolution reduced from {size} to 8192 on one axis.");
-                return 8192;
+                return (8192, 0);
             }
             int minimum = (int)Math.Ceiling(size);
-            if (!(metallic ?? gloss).Sampler.Point) return minimum;
-            // Point boundaries occur at (k / sourceSize - offset) / scale.
-            // Both their spacing and their phase must be whole output texels.
-            static bool Aligned(int n, int sourceSize, double scale, double offset)
+            // Point changes at texel edges. Linear changes slope at texel centers.
+            double center = sampler.Point ? 0 : 0.5;
+            bool Varies(int count, float scale) => count > 1 && scale != 0;
+            double Phase(int n, int count, double scale, double offset) =>
+                n * (center / count - offset) / scale - center;
+            bool Aligned(int n, int sourceSize, float scale, float offset, double shift)
             {
-                if (sourceSize <= 1 || scale == 0) return true;
-                double spacing = n / (sourceSize * Math.Abs(scale));
-                double phase = n * offset / scale;
-                return Math.Abs(spacing - Math.Round(spacing)) * Math.Max(1, sourceSize * Math.Abs(scale)) < 0.001 &&
+                if (!Varies(sourceSize, scale)) return true;
+                double density = sourceSize * Math.Abs((double)scale);
+                double spacing = n / density;
+                double phase = Phase(n, sourceSize, scale, offset) + shift;
+                return Math.Abs(spacing - Math.Round(spacing)) * Math.Max(1, density) < 0.001 &&
                     Math.Abs(phase - Math.Round(phase)) < 0.001;
             }
+            // Moving the origin of a periodic output preserves its seam. Clamp and mirror must keep their origin.
+            bool movable = !sampler.Point && wrap <= 0 &&
+                (!Varies(metalSize, metalScale) || metalScale == MathF.Truncate(metalScale)) &&
+                (!Varies(glossSize, glossScale) || glossScale == MathF.Truncate(glossScale));
             for (int n = minimum; n <= 8192; n++)
-                if (Aligned(n, metalSize, metalScale, metalOffset) && Aligned(n, glossSize, glossScale, glossOffset))
-                    return n;
-            UniLog.Warning("Point mask boundaries do not fit an exact texel grid up to 8192; approximating this axis.");
-            return Math.Min(8192, minimum * 4);
+            {
+                double shift = 0;
+                if (movable)
+                {
+                    double phase = Varies(metalSize, metalScale) ? Phase(n, metalSize, metalScale, metalOffset)
+                        : Varies(glossSize, glossScale) ? Phase(n, glossSize, glossScale, glossOffset) : 0;
+                    shift = Math.Round(phase) - phase;
+                }
+                if (Aligned(n, metalSize, metalScale, metalOffset, shift) && Aligned(n, glossSize, glossScale, glossOffset, shift))
+                    return (n, (float)(shift / n));
+            }
+            UniLog.Warning("Metallic/gloss mask samples do not fit an exact texel grid up to 8192; approximating this axis.");
+            return (Math.Min(8192, minimum * 4), 0);
         }
-        int width = Dimension(metallic?.Width ?? 0, metalScale.X, metalOffset.X, gloss?.Width ?? 0, glossScale.X, glossOffset.X);
-        int height = Dimension(metallic?.Height ?? 0, metalScale.Y, metalOffset.Y, gloss?.Height ?? 0, glossScale.Y, glossOffset.Y);
+        var (width, uShift) = Grid(metallic?.Width ?? 0, metalScale.X, metalOffset.X, gloss?.Width ?? 0,
+            glossScale.X, glossOffset.X, sampler.WrapU);
+        var (height, vShift) = Grid(metallic?.Height ?? 0, metalScale.Y, metalOffset.Y, gloss?.Height ?? 0,
+            glossScale.Y, glossOffset.Y, sampler.WrapV);
+        Vector2 shift = new(uShift, vShift);
+        gridOffset = shift;
         var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.Linear);
         Parallel.For(0, height, y =>
         {
             for (int x = 0; x < width; x++)
             {
                 Vector2 uv = new((x + 0.5f) / width, (y + 0.5f) / height);
+                uv -= shift;
                 float metal = metallic?.Sample(uv * metalScale + metalOffset).X ?? 1f;
                 float smoothness = gloss?.Sample(uv * glossScale + glossOffset).X ?? 1f;
                 var pixel = new color(metal, metal, metal, smoothness);

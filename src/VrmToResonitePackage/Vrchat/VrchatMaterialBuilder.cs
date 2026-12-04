@@ -351,13 +351,14 @@ internal static partial class VrchatMaterialBuilder
             material.ShadowRampMaskScale.Value = info.IsLilToon ? float2.One : ToFloat2(info.ShadowStrengthMaskScale);
             material.ShadowRampMaskOffset.Value = info.IsLilToon ? float2.Zero : ToFloat2(info.ShadowStrengthMaskOffset);
 
-            StaticTexture2D occlusion = await GetTexture(assetsSlot, package, info.ShadowBorderMaskGuid,
-                textureCache, "ShadowBorderMask");
+            StaticTexture2D occlusion = info.IsLilToon
+                ? await GetLilToonLinearRepeatMask(assetsSlot, package, info.ShadowBorderMaskGuid, textureCache, "ShadowBorderMask")
+                : await GetTexture(assetsSlot, package, info.ShadowBorderMaskGuid, textureCache, "ShadowBorderMask");
             if (occlusion != null)
             {
                 material.OcclusionMap.Target = occlusion;
-                material.OcclusionMapScale.Value = ToFloat2(info.ShadowBorderMaskScale);
-                material.OcclusionMapOffset.Value = ToFloat2(info.ShadowBorderMaskOffset);
+                material.OcclusionMapScale.Value = ToFloat2(info.IsLilToon ? info.MainTexScale : info.ShadowBorderMaskScale);
+                material.OcclusionMapOffset.Value = ToFloat2(info.IsLilToon ? info.MainTexOffset : info.ShadowBorderMaskOffset);
             }
             material.OcclusionColor.Value = ToColor(LerpColor(Vec4.One, info.ShadowColor,
                 MathX.Clamp01(info.ShadowStrength)), ColorProfile.sRGB);

@@ -10,6 +10,14 @@ namespace VrmToResonitePackage.Vrchat;
 
 internal static partial class VrchatMaterialBuilder
 {
+    private static Task<StaticTexture2D> GetLilToonLinearRepeatMask(Slot assets, UnityPackage package,
+        string guid, Dictionary<string, StaticTexture2D> cache, string label)
+    {
+        var importer = ReadTextureImporter(package.ByGuid(guid));
+        return GetTexture(assets, package, guid, cache, label, sampler: new BakeSampler(0, 0),
+            preferredProfile: IsSrgbTexture(importer) ? ColorProfile.sRGB : ColorProfile.Linear);
+    }
+
     private static async Task<StaticTexture2D> GetLilToonShadowMask(Slot assets, UnityPackage package,
         LilToonInfo info, BakeSampler mainSampler, Dictionary<string, StaticTexture2D> cache)
     {
@@ -25,9 +33,7 @@ internal static partial class VrchatMaterialBuilder
             if (scale == Vector2.One && offset == Vector2.Zero && !mainSampler.Point &&
                 mainSampler.WrapU <= 0 && mainSampler.WrapV <= 0)
             {
-                var importer = ReadTextureImporter(package.ByGuid(guid));
-                return await GetTexture(assets, package, guid, cache, "ShadowStrengthMask",
-                    preferredProfile: IsSrgbTexture(importer) ? ColorProfile.sRGB : ColorProfile.Linear);
+                return await GetLilToonLinearRepeatMask(assets, package, guid, cache, "ShadowStrengthMask");
             }
             await default(ToBackground);
             // lilToon uses linear-repeat on uvMain; Xiexe samples raw UV0 with the main sampler.

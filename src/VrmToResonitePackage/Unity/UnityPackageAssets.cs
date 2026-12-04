@@ -97,7 +97,17 @@ public sealed partial class UnityPackage
             Directory.CreateDirectory(_nativeAssetDirectory);
             alias.DiskPath = Path.Combine(_nativeAssetDirectory, source.Guid + "_" + id + ".png");
             alias.MetaPath = alias.DiskPath + ".meta";
-            UnityNativeTexture.WritePng(doc.Root, alias.DiskPath);
+            try
+            {
+                UnityNativeTexture.WritePng(doc.Root, alias.DiskPath);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or FormatException or OverflowException)
+            {
+                Console.WriteLine($"Could not extract Texture2D {key} from {source.LogicalPath}: {ex.Message}");
+                alias.DiskPath = alias.MetaPath = null;
+                _byGuid.Add(key, alias);
+                return alias;
+            }
             var settings = doc.Root["m_TextureSettings"];
             File.WriteAllText(alias.MetaPath, $"TextureImporter:\n  mipmaps:\n    sRGBTexture: {doc.Root["m_ColorSpace"]?.AsInt(1) ?? 1}\n  textureSettings:\n    filterMode: {settings?["m_FilterMode"]?.AsInt(1) ?? 1}\n    wrapU: {settings?["m_WrapU"]?.AsInt() ?? 0}\n    wrapV: {settings?["m_WrapV"]?.AsInt() ?? 0}\n");
         }
