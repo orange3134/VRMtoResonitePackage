@@ -47,6 +47,7 @@ public sealed class LilToonInfo
     public int? SrcBlend { get; set; }
     public int? DstBlend { get; set; }
     internal bool? AlphaToMask { get; set; }
+    internal string ReplaceBlendMode { get; set; }
     public float Cutoff { get; set; } = 0.5f;
     public bool ZWrite { get; set; } = true;
     public int RenderQueue { get; set; } = -1;
@@ -266,6 +267,15 @@ public static class LilToonConverter
             : hasOutlineProperties || parent?.UseOutline == true);
 
         int customRenderQueue = root?["m_CustomRenderQueue"]?.AsInt(-1) ?? -1;
+        string replaceBlendMode = defaults?.ReplaceBlendMode;
+        if (shaderName is "_lil/lilToonMulti" or "Hidden/lilToonMultiOutline")
+        {
+            // Both the Cutout and Transparent fragment variants discard pixels below the cutoff.
+            bool clipsAlpha = ShaderPropertyFallbackConverter.HasAnyKeyword(root, "UNITY_UI_ALPHACLIP", "UNITY_UI_CLIP_RECT")
+                ?? (floats?["_TransparentMode"] != null ? F("_TransparentMode") is 1 or 2 or 4 or 5
+                    : parent?.ReplaceBlendMode == "cutout");
+            replaceBlendMode = clipsAlpha ? "cutout" : "opaque";
+        }
 
         bool lite = shaderName?.Contains("lilToonLite", StringComparison.OrdinalIgnoreCase)
             ?? (parent?.IsLilToonLite ?? HasTex("_TriMask"));
@@ -304,6 +314,7 @@ public static class LilToonConverter
             SrcBlend = floats?["_SrcBlend"] != null ? (int)F("_SrcBlend") : parent?.SrcBlend ?? defaults?.SrcBlend,
             DstBlend = floats?["_DstBlend"] != null ? (int)F("_DstBlend") : parent?.DstBlend ?? defaults?.DstBlend,
             AlphaToMask = floats?["_AlphaToMask"] != null ? B("_AlphaToMask") : parent?.AlphaToMask ?? defaults?.AlphaToMask,
+            ReplaceBlendMode = replaceBlendMode,
             ColorMask = (int)F("_ColorMask", parent?.ColorMask ?? 15f),
 
             UseShadow = B("_UseShadow", parent?.UseShadow ?? false),
@@ -383,6 +394,8 @@ public static class LilToonConverter
         // UnityEngine.Rendering.BlendMode: Zero=0, One=1, DstColor=2, OneMinusSrcAlpha=10.
         if (info.DstBlend == 0)
         {
+            if (info.SrcBlend == 2) return "multiply";
+            if (info.SrcBlend == 1 && info.ReplaceBlendMode != null) return info.ReplaceBlendMode;
             return info.AlphaToMask == true ? "cutout" : "opaque";
         }
         if (info.DstBlend == 1)

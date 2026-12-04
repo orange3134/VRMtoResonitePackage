@@ -249,6 +249,12 @@ Toon Lit / Toon Standard、既知の UnityChanToonShader、Unity 組み込みシ
 宣言時の値を使う。例えば Lite Cutout は背面カリング・キュー2450、通常版 Transparent は
 両面・キュー2460になる。親材質のブレンド係数と AlphaToMask は個別に継承し、
 子材質でキューだけ変更してもブレンドモードを維持する。
+通常の上書きブレンド（One / Zero）では、lilToon の描画パスに従う。Cutout は
+`_AlphaToMask=0` でも `_Cutoff` 未満の画素を破棄し、Opaque は `_AlphaToMask=1` でも不透明になる。
+Transparent パスを上書きブレンドに変更した場合も元のカットオフを使う。
+Multi / MultiOutline は保存されたキーワードでアルファ判定を選ぶ。キーワード情報が省略された場合は
+`_TransparentMode` または親材質の設定を使う。Refraction は UnitySDK と同じ Alpha で近似する。
+DstColor / Zero は、描画先の色に入力色を掛ける XiexeToon の Multiply に変換する。
 通常版で反射設定が省略された場合は、滑らかさ 1、反射率 0.04、スペキュラーとそのトゥーン化は有効。
 材質バリアントは親の値を継承し、明示的な 0 で上書きできる。
 ネイティブ Texture2D の展開や画像のデコードが失敗した場合も、失敗したチャンネルだけを 1 にする。

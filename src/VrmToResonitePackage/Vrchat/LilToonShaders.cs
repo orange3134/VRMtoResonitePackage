@@ -1,21 +1,22 @@
 namespace VrmToResonitePackage.Vrchat;
 
 internal sealed record LilToonRenderDefaults(int Queue, int SrcBlend = 1, int DstBlend = 0,
-    bool AlphaToMask = false, int Cull = 0, bool ZWrite = true);
+    bool AlphaToMask = false, int Cull = 0, bool ZWrite = true, string ReplaceBlendMode = null);
 
 // Shader names, .meta GUIDs and declared render defaults of lilToon 2.4.1 (e698a2f).
 // Copyright (c) 2020-present lilxyzw, MIT. See THIRD-PARTY-NOTICES.md.
 // Material packages often reference the installed shaders without including their source.
 internal static class LilToonShaders
 {
-    private static readonly LilToonRenderDefaults Opaque = new(2000);
-    private static readonly LilToonRenderDefaults Cutout = new(2450, AlphaToMask: true);
-    private static readonly LilToonRenderDefaults Transparent = new(2460, DstBlend: 10);
+    // With One/Zero blending the fragment pass still controls which pixels survive.
+    private static readonly LilToonRenderDefaults Opaque = new(2000, ReplaceBlendMode: "opaque");
+    private static readonly LilToonRenderDefaults Cutout = new(2450, AlphaToMask: true, ReplaceBlendMode: "cutout");
+    private static readonly LilToonRenderDefaults Transparent = new(2460, DstBlend: 10, ReplaceBlendMode: "cutout");
     private static readonly LilToonRenderDefaults LiteOpaque = Opaque with { Cull = 2 };
     private static readonly LilToonRenderDefaults LiteCutout = Cutout with { Cull = 2 };
     private static readonly LilToonRenderDefaults LiteTransparent = Transparent with { Cull = 2 };
     private static readonly LilToonRenderDefaults Fur = Transparent with { Queue = 3000 };
-    private static readonly LilToonRenderDefaults Refraction = new(2900);
+    private static readonly LilToonRenderDefaults Refraction = new(2900, ReplaceBlendMode: "transparent");
     private static readonly LilToonRenderDefaults Gem = new(2900, DstBlend: 1, ZWrite: false);
     private static readonly LilToonRenderDefaults FakeShadow = new(2505, SrcBlend: 2, Cull: 2);
 

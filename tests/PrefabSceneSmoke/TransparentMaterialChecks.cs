@@ -73,6 +73,17 @@ internal static class TransparentMaterialChecks
         Sparse(18, customShader, stale + "\n    - _UseShadow: 1");
         Sparse(19, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(18)}}}\n  {customShader}", "    - _Metallic: 0.65");
         Sparse(20, "m_Shader: {fileID: 10751, guid: 0000000000000000f000000000000000}", stale);
+        Sparse(21, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(8)}}}\n  m_CustomRenderQueue: 2001",
+            "    - _AlphaToMask: 0");
+        Sparse(22, "m_Shader: {fileID: 4800000, guid: df12117ecd77c31469c224178886498e}", "    - _AlphaToMask: 1");
+        Sparse(23, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(22)}}}", "    - _SrcBlend: 2\n    - _DstBlend: 0");
+        Sparse(24, "m_Shader: {fileID: 4800000, guid: dce3f3e248acc7b4daeda00daf616b4d}", "    - _Cutoff: 0");
+        const string multi = "m_Shader: {fileID: 4800000, guid: 9294844b15dca184d914a632279b24e1}";
+        Sparse(25, multi + "\n  m_ValidKeywords:\n  - UNITY_UI_ALPHACLIP", "    - _AlphaToMask: 0");
+        Sparse(26, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(25)}}}", "    - _Cutoff: 0.34");
+        Sparse(27, multi, "    - _TransparentMode: 1");
+        Sparse(28, multi + "\n  m_ValidKeywords: []", "    - _TransparentMode: 1");
+        Sparse(29, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(9)}}}", "    - _DstBlend: 0\n    - _Cutoff: 0.18");
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -105,14 +116,15 @@ internal static class TransparentMaterialChecks
             var materials = new VrchatRendererMaterials { RendererGameObjectName = "Surface" };
             materials.MaterialGuids.AddRange(Enumerable.Range(1, 6).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(8, 5).Select(GuidFor));
-            materials.MaterialGuids.AddRange(new[] { 13, 14, 15, 17, 19, 20 }.Select(GuidFor));
+            materials.MaterialGuids.AddRange(new[] { 13, 14, 15, 17 }.Select(GuidFor));
+            materials.MaterialGuids.AddRange(Enumerable.Range(19, 11).Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
             additional.MaterialGuids["Inherited"] = GuidFor(3);
             avatar.AdditionalFbxs.Add(additional);
             Check(VrchatMaterialBuilder.ListTransparentMaterials(avatar, package)
-                    .SequenceEqual(new[] { "Assets/1.mat", "Assets/2.mat", "Assets/3.mat", "Assets/9.mat" }),
+                    .SequenceEqual(new[] { "Assets/1.mat", "Assets/2.mat", "Assets/24.mat", "Assets/3.mat", "Assets/9.mat" }),
                 "Alpha choices distinguish namesakes, inherit variant modes and exclude unused/non-Alpha materials: " + Path.GetExtension(input));
 
             Slot root = parent.AddSlot("Transparent regression " + Path.GetExtension(input));
@@ -195,6 +207,20 @@ internal static class TransparentMaterialChecks
 
     private static void AssertSelection(XiexeToonMaterial[] materials)
     {
+        XiexeToonMaterial Sparse(int id) => materials.Single(material => material.Slot.Name == $"Material: Sparse{id}");
+        var cutout = Sparse(21);
+        Check(cutout.BlendMode.Value == BlendMode.Cutout && cutout.RenderQueue.Value == 2001 &&
+              MathF.Abs(cutout.AlphaClip.Value - 0.27f) < 0.0001f && Sparse(22).BlendMode.Value == BlendMode.Opaque,
+            "Fixed Cutout and Opaque passes retain their fragment alpha behavior when alpha-to-coverage is overridden");
+        Check(Sparse(23).BlendMode.Value == BlendMode.Multiply, "DstColor/Zero multiplies the framebuffer color");
+        Check(Sparse(24).BlendMode.Value == BlendMode.Alpha && Sparse(24).RenderQueue.Value == 2900,
+            "Refraction uses the SDK alpha approximation and preserves its source queue");
+        Check(Sparse(25).BlendMode.Value == BlendMode.Cutout && Sparse(26).BlendMode.Value == BlendMode.Cutout &&
+              MathF.Abs(Sparse(26).AlphaClip.Value - 0.34f) < 0.0001f && Sparse(27).BlendMode.Value == BlendMode.Cutout &&
+              Sparse(28).BlendMode.Value == BlendMode.Opaque,
+            "Multi respects active shader keywords, inherited clipping, and mode when no keywords were serialized");
+        Check(Sparse(29).BlendMode.Value == BlendMode.Cutout && MathF.Abs(Sparse(29).AlphaClip.Value - 0.18f) < 0.0001f,
+            "A transparent pass with One/Zero blending still clips at its authored threshold");
         Check(materials[11].ShadowRamp.Target != null && materials[13].ShadowRamp.Target != null &&
               materials[11].Metallic.Value == 0 && materials[12].Metallic.Value == 0 && materials[13].Metallic.Value == 0,
             "Mobile Toon Lit, Toon Standard and inherited Toon Lit ignore saved lilToon reflection properties");
