@@ -26,8 +26,8 @@ internal static partial class VrchatMaterialBuilder
 
         var engine = assets.Engine;
         await default(ToBackground);
-        var metallic = ReadOptionalBakeMask(package, metalGuid, sampler, info.Name, "metallic");
-        var gloss = glossGuid == metalGuid ? metallic : ReadOptionalBakeMask(package, glossGuid, sampler, info.Name, "gloss");
+        var metallic = ReadOptionalBakeTexture(package, metalGuid, info.Name, "metallic mask", sampler);
+        var gloss = glossGuid == metalGuid ? metallic : ReadOptionalBakeTexture(package, glossGuid, info.Name, "gloss mask", sampler);
         if (metallic == null && gloss == null)
         {
             await default(ToWorld);

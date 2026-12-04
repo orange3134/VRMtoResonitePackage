@@ -49,14 +49,16 @@ internal static partial class VrchatMaterialBuilder
         // lilToon shares sampler_MainTex with these masks, but each texture retains
         // its own sRGB decode. A missing main texture uses the default sampler.
         var mainSampler = main?.Sampler ?? default;
-        var alphaMask = plan.Alpha ? ReadOptionalBakeMask(package, info.AlphaMaskGuid, mainSampler, info.Name, "alpha") : null;
+        BakeTexture Optional(string guid, string role, BakeSampler? sampler = null) =>
+            ReadOptionalBakeTexture(package, guid, info.Name, role, sampler);
+        var alphaMask = plan.Alpha ? Optional(info.AlphaMaskGuid, "alpha mask", mainSampler) : null;
         if (!plan.Color && alphaMask == null) return null;
-        var adjustMask = plan.Main ? ReadBakeTexture(package, info.MainColorAdjustMaskGuid, sampler: mainSampler) : null;
+        var adjustMask = plan.Main ? Optional(info.MainColorAdjustMaskGuid, "color adjustment mask", mainSampler) : null;
         var gradation = plan.Main && info.MainGradationStrength != 0
-            ? ReadBakeTexture(package, info.MainGradationTexGuid, linearClamp: true) : null;
+            ? Optional(info.MainGradationTexGuid, "gradation texture", new BakeSampler(1, 1)) : null;
         var inputs = layers.Select(layer => (layer,
-            texture: ReadBakeTexture(package, layer.TextureGuid),
-            mask: ReadBakeTexture(package, layer.MaskGuid, sampler: mainSampler))).ToArray();
+            texture: Optional(layer.TextureGuid, "layer texture"),
+            mask: Optional(layer.MaskGuid, "layer blend mask", mainSampler))).ToArray();
         double requiredWidth = 1, requiredHeight = 1;
         IncludeDensity(main, info.MainTexScale);
         IncludeDensity(adjustMask, info.MainTexScale);
@@ -196,19 +198,18 @@ internal static partial class VrchatMaterialBuilder
         return new Vector3(Channel(1f), Channel(2f / 3f), Channel(1f / 3f));
     }
 
-    private static BakeTexture ReadOptionalBakeMask(UnityPackage package, string guid, BakeSampler sampler,
-        string materialName, string role)
+    private static BakeTexture ReadOptionalBakeTexture(UnityPackage package, string guid, string materialName,
+        string role, BakeSampler? sampler)
     {
-        try { return ReadBakeTexture(package, guid, sampler: sampler); }
+        try { return ReadBakeTexture(package, guid, sampler); }
         catch (Exception ex)
         {
-            UniLog.Warning($"Skipping {role} mask {guid} on {materialName}: {ex.Message}");
+            UniLog.Warning($"Could not read {role} {guid} on {materialName}: {ex.Message}");
             return null;
         }
     }
 
-    private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, bool linearClamp = false,
-        BakeSampler? sampler = null)
+    private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, BakeSampler? sampler = null)
     {
         if (string.IsNullOrEmpty(guid)) return null; // Shader's default white texture.
         var asset = package.ByGuid(guid);
@@ -220,8 +221,7 @@ internal static partial class VrchatMaterialBuilder
         }
         var bitmap = DecodeBitmap(asset);
         var importer = ReadTextureImporter(asset);
-        return new BakeTexture(bitmap, IsSrgbTexture(importer),
-            sampler ?? (linearClamp ? new BakeSampler(1, 1) : ReadSampler(importer)));
+        return new BakeTexture(bitmap, IsSrgbTexture(importer), sampler ?? ReadSampler(importer));
     }
 
     private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)

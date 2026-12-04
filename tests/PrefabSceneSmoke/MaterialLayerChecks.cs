@@ -261,6 +261,24 @@ internal static class MaterialLayerChecks
         Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
             BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null,
                 new object[] { package, info, LilToonMainTextureBakePlan.Create(info) })!;
+        foreach (bool damageSecond in new[] { true, false })
+        {
+            var layered = new LilToonInfo { Name = "Optional layer inputs", MainTexGuid = redGuid, MainGradationStrength = 0.25f,
+                Main2nd = new() { Enabled = true, Color = new Vector4(1, 0, 0, 0.25f) },
+                Main3rd = new() { Enabled = true, Color = new Vector4(0, 1, 0, 0.5f) },
+                AlphaMaskGuid = maskGuid, AlphaMaskMode = 1 };
+            var valid = damageSecond ? layered.Main3rd : layered.Main2nd;
+            var damaged = damageSecond ? layered.Main2nd : layered.Main3rd;
+            valid.TextureGuid = layerGuid;
+            var expected = Bake(layered);
+            damaged.TextureGuid = damaged.MaskGuid = corrupt;
+            layered.MainColorAdjustMaskGuid = layered.MainGradationTexGuid = corrupt;
+            var actual = Bake(layered);
+            Check(actual.Size == expected.Size && actual.GetPixel(0, 0).Equals(expected.GetPixel(0, 0)) &&
+                actual.GetPixel(1, 0).Equals(expected.GetPixel(1, 0)) &&
+                actual.GetPixel(0, 0).a == 1 && actual.GetPixel(1, 0).a == 0,
+                $"Damaged color inputs use the shader defaults and preserve the other layer and alpha (damaged layer {(damageSecond ? 2 : 3)})");
+        }
         var info = new LilToonInfo { Name = "Layer regression", MainTexGuid = baseGuid,
             Main2nd = new() { Enabled = true, TextureGuid = layerGuid } };
         var baked = Bake(info);

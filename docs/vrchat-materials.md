@@ -126,6 +126,9 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   有効な色レイヤーがあれば、その色とアルファを合成する。アルファマスクだけを焼く予定だった場合は、
   元のメインテクスチャ、材質の RGBA、UV の倍率・オフセットを保持する。
   欠落したmain/layer画像は警告してshader既定の白として扱う。
+  色補正マスク、グラデーション画像、第2・第3色レイヤーの画像とブレンドマスクは、
+  デコードできない場合も個別に lilToon の既定値（白）を使う。レイヤー色、ほかの画像、
+  アルファマスクの合成は続行する。
   ベイク失敗時は元のtexture・Color・STへ戻し、白への変更だけが残らないようにする。
 - legacy `VRChat/Mobile/Toon Lit` はvertex colorを使わないため、XiexeToonでも無効にする。
 - lilToon の通常モード（`_ShadowMaskType=0`）では `_ShadowStrengthMask.r` が影の強さに掛かる。
