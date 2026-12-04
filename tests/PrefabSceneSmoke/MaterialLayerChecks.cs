@@ -188,6 +188,8 @@ internal static class MaterialLayerChecks
               m_Height: 1
               m_TextureFormat: 4
               m_ColorSpace: 0
+              m_TextureSettings:
+                m_WrapMode: 1
               image data: 8
               _typelessdata: 400000ffc00000ff
             """);
@@ -223,6 +225,8 @@ internal static class MaterialLayerChecks
         Save("FineStripe", fineStripe, Enumerable.Range(0, 512).Select(x => x % 2 == 0 ? color.Black : color.White).ToArray());
         string shiftedFine = MaskMaterial(bilinearGuid, stripeGuid, stripeGuid, mainOffset: 1f / 1024, strength: fineStripe);
         string clampedGloss = MaskMaterial(stripeGuid, gradientGuid, stripeGuid, glossScale: 0.5f, glossOffset: -0.25f);
+        string clampedPair = MaskMaterial(stripeGuid, stripeGuid, stripeGuid,
+            metalOffset: 2, glossScale: -0.5f, glossOffset: 1.5f);
         string fixedGloss = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: -0.5f, metalOffset: 0.25f,
             glossScale: 0f, glossOffset: 0.625f);
         string fractionalPair = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: 0.5f, glossScale: -0.75f);
@@ -406,6 +410,7 @@ internal static class MaterialLayerChecks
         }
         static float PointStripe(float u) => u - MathF.Floor(u) < 0.5f ? 0f : 1f;
         await CheckPointMasks(clampedGloss, _ => 0.5f, u => u * 0.5f - 0.25f < 0.5f ? 0f : 1f);
+        await CheckPointMasks(clampedPair, u => u < -1.5f ? 0f : 1f, u => u > 2 ? 0f : 1f);
         await CheckPointMasks(fixedGloss, u => PointStripe(u * -0.5f + 0.25f), _ => 1f);
         await CheckPointMasks(fractionalPair, u => PointStripe(u * 0.5f), u => PointStripe(u * -0.75f));
         Check((await ReadPacked(await Build(longPeriod))).Size.x <= 64, "A long common repeat period keeps the packed mask bounded");
@@ -414,6 +419,9 @@ internal static class MaterialLayerChecks
         var inlineMap = await ReadPacked(embedded);
         var sparseMaterial = await Build(sparse);
         var zeroMaterial = await Build(explicitZero);
+        Check(new[] { embedded.MainTexture.Target, embedded.MetallicGlossMap.Target }.Cast<StaticTexture2D>()
+            .All(t => t.WrapModeU.Value == TextureWrapMode.Clamp && t.WrapModeV.Value == TextureWrapMode.Clamp),
+            "A native Texture2D's shared wrap mode reaches both the main and packed textures");
         Check(embedded.MainTexture.Target is StaticTexture2D nativeMain &&
             nativeMain.PreferredProfile.Value == ColorProfile.Linear &&
             Near(inlineMap.GetPixel(0, 0).r, 64f / 255) && Near(inlineMap.GetPixel(1, 0).r, 192f / 255),

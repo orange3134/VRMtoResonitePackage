@@ -54,6 +54,22 @@ internal static partial class VrchatMaterialBuilder
             if (!metalVaries && !glossVaries) return (1, 0, 0, 0);
             if (!metalVaries) return (glossScale, glossOffset, 0, 1);
             if (!glossVaries) return (metalScale, metalOffset, 1, 0);
+            double density = Math.Max(metalPixels * Math.Abs((double)metalScale), glossPixels * Math.Abs((double)glossScale));
+            double budget = Math.Min(8192, Math.Max(64, density * 4));
+            if (wrap == (int)Renderite.Shared.TextureWrapMode.Clamp)
+            {
+                // Outside the union of these intervals both channels hold their edge color.
+                static (double Start, double End) Interval(double scale, double offset) =>
+                    scale > 0 ? (-offset / scale, (1 - offset) / scale) : ((1 - offset) / scale, -offset / scale);
+                var metalRange = Interval(metalScale, metalOffset);
+                var glossRange = Interval(glossScale, glossOffset);
+                double start = Math.Min(metalRange.Start, glossRange.Start);
+                double span = Math.Max(metalRange.End, glossRange.End) - start;
+                float scale = (float)(1 / span), offset = (float)(-start / span);
+                if (span * density <= budget && scale > 0 && float.IsFinite(scale) && float.IsFinite(offset))
+                    return (scale, offset, metalScale / scale, glossScale / scale);
+                UniLog.Warning($"Metallic/gloss clamp intervals on {info.Name} exceed the bake budget or UV precision; approximating one main UV tile.");
+            }
             if (wrap <= 0 && float.IsFinite(metalScale) && float.IsFinite(glossScale))
             {
                 if (metalScale == glossScale) return (metalScale, 0, 1, 1);
@@ -61,8 +77,7 @@ internal static partial class VrchatMaterialBuilder
                 // Finite binary floats have an exact common divisor, but it can be impractically small.
                 double common = Math.Abs((double)metalScale), divisor = Math.Abs((double)glossScale);
                 while (divisor != 0) (common, divisor) = (divisor, common % divisor);
-                double density = Math.Max(metalPixels * Math.Abs((double)metalScale), glossPixels * Math.Abs((double)glossScale));
-                if (common >= 1 || density / common <= Math.Min(8192, Math.Max(64, density * 4)))
+                if (common >= 1 || density / common <= budget)
                     return ((float)common, 0, (float)(metalScale / common), (float)(glossScale / common));
                 UniLog.Warning($"Metallic/gloss masks on {info.Name} exceed the common-period bake budget " +
                     $"at tilings {metalScale} and {glossScale}; approximating one main UV tile.");

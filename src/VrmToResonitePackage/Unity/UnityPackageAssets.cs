@@ -123,7 +123,10 @@ public sealed partial class UnityPackage
                 return alias;
             }
             var settings = doc.Root["m_TextureSettings"];
-            File.WriteAllText(alias.MetaPath, $"TextureImporter:\n  mipmaps:\n    sRGBTexture: {doc.Root["m_ColorSpace"]?.AsInt(1) ?? 1}\n  textureSettings:\n    filterMode: {settings?["m_FilterMode"]?.AsInt(1) ?? 1}\n    wrapU: {settings?["m_WrapU"]?.AsInt() ?? 0}\n    wrapV: {settings?["m_WrapV"]?.AsInt() ?? 0}\n");
+            int wrap = settings?["m_WrapMode"]?.AsInt() ?? 0;
+            int wrapU = settings?["m_WrapU"]?.AsInt() ?? wrap;
+            int wrapV = settings?["m_WrapV"]?.AsInt() ?? wrap;
+            File.WriteAllText(alias.MetaPath, $"TextureImporter:\n  mipmaps:\n    sRGBTexture: {doc.Root["m_ColorSpace"]?.AsInt(1) ?? 1}\n  textureSettings:\n    filterMode: {settings?["m_FilterMode"]?.AsInt(1) ?? 1}\n    wrapU: {wrapU}\n    wrapV: {wrapV}\n");
         }
         _byGuid.Add(key, alias);
         return alias;
