@@ -41,7 +41,7 @@ internal static class MaterialLayerChecks
         var cameraPath = Path.Combine(folder, "Assets/Camera.renderTexture");
         File.WriteAllText(cameraPath, "--- !u!84 &8400000\nRenderTexture:\n  m_Name: Camera\n");
         File.WriteAllText(cameraPath + ".meta", "guid: " + cameraGuid);
-        SaveMaterial(cameraMaterialGuid, 2, true, mainGuid: cameraGuid, emission: true);
+        SaveMaterial(cameraMaterialGuid, 2, true, mainGuid: cameraGuid, emission: true, mainFileId: 8400000);
         const string metalGuid = "dddddddddddddddddddddddddddddddd";
         const string reflectionGuid = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
         const string variantGuid = "ffffffffffffffffffffffffffffffff";
@@ -137,7 +137,8 @@ internal static class MaterialLayerChecks
         string compressed = InvalidMask("DXT5.asset", "--- !u!28 &2800000\nTexture2D:\n" +
             "  m_Width: 4\n  m_Height: 4\n  m_TextureFormat: 12\n  _typelessdata: 00000000000000000000000000000000\n");
         string corrupt = InvalidMask("Corrupt.png", "invalid image");
-        string MaskMaterial(string main, string metal, string gloss, float mainOffset = 0, float metalOffset = 0)
+        string MaskMaterial(string main, string metal, string gloss, float mainOffset = 0, float metalOffset = 0,
+            string strength = null, long mainFileId = 2800000)
         {
             string guid = Guid.NewGuid().ToString("N");
             WriteReflectionMaterial(guid, FormattableString.Invariant($$"""
@@ -148,7 +149,7 @@ internal static class MaterialLayerChecks
                     - _UseShadow: 1
                     m_TexEnvs:
                     - _MainTex:
-                        m_Texture: {fileID: 2800000, guid: {{main}}}
+                        m_Texture: {fileID: {{mainFileId}}, guid: {{main}}}
                         m_Scale: {x: 1, y: 1}
                         m_Offset: {x: {{mainOffset}}, y: 0}
                     - _MetallicGlossMap:
@@ -160,7 +161,7 @@ internal static class MaterialLayerChecks
                         m_Scale: {x: 1, y: 1}
                         m_Offset: {x: 0, y: 0}
                     - _ShadowStrengthMask:
-                        m_Texture: {fileID: 2800000, guid: {{stripeGuid}}}
+                        m_Texture: {fileID: 2800000, guid: {{strength ?? stripeGuid}}}
                         m_Scale: {x: 2, y: 1}
                         m_Offset: {x: 0.25, y: 0}
                     - _ShadowBorderMask:
@@ -179,6 +180,14 @@ internal static class MaterialLayerChecks
         string invalidMain = MaskMaterial(compressed, stripeGuid, stripeGuid);
         string invalidMetal = MaskMaterial(baseGuid, compressed, stripeGuid);
         string invalidGloss = MaskMaterial(baseGuid, stripeGuid, corrupt);
+        string brokenReference = MaskMaterial(compressed, stripeGuid, stripeGuid, mainFileId: 2800001);
+        string nativeCamera = InvalidMask("Camera.asset", "--- !u!84 &8400000\nRenderTexture:\n  m_Name: Camera\n");
+        string nativeCameraMaterial = Guid.NewGuid().ToString("N");
+        SaveMaterial(nativeCameraMaterial, 2, true, mainGuid: nativeCamera, mainFileId: 8400000);
+        string tinyPhase = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalOffset: 1f / 1024);
+        string fineStripe = Guid.NewGuid().ToString("N");
+        Save("FineStripe", fineStripe, Enumerable.Range(0, 512).Select(x => x % 2 == 0 ? color.Black : color.White).ToArray());
+        string shiftedFine = MaskMaterial(bilinearGuid, stripeGuid, stripeGuid, mainOffset: 1f / 1024, strength: fineStripe);
         using var package = UnityPackage.Open(prefab);
         var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
         Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
@@ -358,6 +367,25 @@ internal static class MaterialLayerChecks
                 Near(a.a + (b.a - a.a) * (x - left), Stripe(u + 0.125f));
         }), "Bilinear packed channels preserve both shifted gradients and their repeat seams");
         var packed = await ReadPacked(reflection);
+        var dangling = await Build(brokenReference);
+        var tiny = await ReadPacked(await Build(tinyPhase));
+        var fine = await ReadLinearTexture((StaticTexture2D)(await Build(shiftedFine)).ShadowRampMask.Target);
+        // These original UVs become the centers of a black and a white texel after adding the half-texel shift.
+        float AtU(float u)
+        {
+            float x = u * fine.Size.x - 0.5f;
+            int left = (int)MathF.Floor(x);
+            float a = fine.GetPixel(left, 0).r, b = fine.GetPixel(left + 1, 0).r;
+            return a + (b - a) * (x - left);
+        }
+        float blackStrength = AtU(0.5f), whiteStrength = AtU(0.5f + 1f / 512);
+        Check(dangling.MainTexture.Target == null && dangling.MetallicGlossMap.Target != null,
+            "A missing native texture fileID cannot import its enclosing .asset as an image");
+        Check(tiny.Size.x <= 64 && Near(tiny.GetPixel(tiny.Size.x / 4, 0).r, 0) &&
+            Near(tiny.GetPixel(3 * tiny.Size.x / 4, 0).a, 1),
+            $"A small phase difference on two texels keeps both masks within a bounded grid (width {tiny.Size.x})");
+        Check(blackStrength < 0.18f && whiteStrength > 0.82f,
+            $"A half-texel shift preserves alternating shadow strengths at 512 texels (black {blackStrength}, white {whiteStrength})");
         Check(Near(packed.GetPixel(0, 0).r, 0.215f) && Near(packed.GetPixel(0, 0).a, 1) &&
               Near(packed.GetPixel(1, 0).r, 1) && Near(packed.GetPixel(1, 0).a, 0),
             "Metallic R is linearized, smoothness R becomes alpha, and zero gloss preserves metallic");
@@ -384,6 +412,10 @@ internal static class MaterialLayerChecks
         var colorMaterial = await Build(colorAlphaGuid);
         var tint = new colorX(0.2f, 0.3f, 0.4f, 0.5f, ColorProfile.sRGB);
         var cameraMaterial = await Build(cameraMaterialGuid);
+        var embeddedCamera = await Build(nativeCameraMaterial);
+        Check(embeddedCamera.MainTexture.Target == null && embeddedCamera.Color.Value == tint &&
+            embeddedCamera.MainTextureScale.Value == new float2(2, 3),
+            "A native RenderTexture subasset retains the dynamic main texture fallback without baking its layers");
         Check(cameraMaterial.MainTexture.Target == null && cameraMaterial.Color.Value == tint &&
               cameraMaterial.MainTextureScale.Value == new float2(2, 3) &&
               cameraMaterial.EmissionMap.Target is StaticTexture2D white && white.Slot.Name.Contains("White"),
@@ -410,7 +442,7 @@ internal static class MaterialLayerChecks
         }
 
         void SaveMaterial(string guid, int alphaMode, bool second, string alphaGuid = maskGuid,
-            string mainGuid = redGuid, bool emission = false)
+            string mainGuid = redGuid, bool emission = false, long mainFileId = 2800000)
         {
             string path = Path.Combine(folder, "Assets", guid + ".mat");
             File.WriteAllText(path, $$"""
@@ -430,7 +462,7 @@ internal static class MaterialLayerChecks
                     - _Color2nd: {r: 0.3, g: 0.4, b: 0.5, a: 0.6}
                     m_TexEnvs:
                     - _MainTex:
-                        m_Texture: {fileID: {{(mainGuid == cameraGuid ? 8400000 : 2800000)}}, guid: {{mainGuid}}}
+                        m_Texture: {fileID: {{mainFileId}}, guid: {{mainGuid}}}
                         m_Scale: {x: 2, y: 3}
                         m_Offset: {x: 0.1, y: 0.2}
                     - _AlphaMask:

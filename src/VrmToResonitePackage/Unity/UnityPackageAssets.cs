@@ -40,7 +40,8 @@ public sealed partial class UnityPackage
         var binary = SerializedFile(asset);
         var documents = asset.SubAssetId is long id ? new List<YamlDocument> { ReadAssetDocument(asset.SourceGuid, id) } :
             binary == null ? RawDocuments(asset) : binary.SceneIds.Select(binary.Read).ToList();
-        foreach (var document in documents) NormalizeAssetReferences(document.Root, asset.SourceGuid ?? asset.Guid);
+        foreach (var document in documents)
+            NormalizeAssetReferences(document.Root, asset.SourceGuid ?? asset.Guid, document.ClassId == 21);
         return UnityScene.FromDocuments(documents);
     }
 
@@ -53,7 +54,7 @@ public sealed partial class UnityPackage
 
     // Existing material/texture caches use string keys. Include fileID for native subassets;
     // keep scene/animation references in their containing file's identity space.
-    private void NormalizeAssetReferences(YamlNode node, string owner)
+    private void NormalizeAssetReferences(YamlNode node, string owner, bool material, bool textureReference = false)
     {
         if (node?.Map != null)
         {
@@ -64,7 +65,13 @@ public sealed partial class UnityPackage
                 {
                     int type = SerializedFile(source)?.ClassId(id) ??
                         RawDocuments(source).FirstOrDefault(d => d.FileId == id)?.ClassId ?? 0;
-                    if (type is 21 or 28)
+                    if (textureReference && type is not (28 or 84))
+                    {
+                        Console.WriteLine($"Skipping native texture reference {source.LogicalPath} fileID {id} (class {type}).");
+                        node.Map.Remove("guid");
+                        node.Map["fileID"] = new() { ScalarValue = "0" };
+                    }
+                    else if (type is 21 or 28 || (textureReference && type == 84))
                         node.Map["guid"] = new() { ScalarValue = $"{source.Guid}@{id}" };
                     else if (type == 74 && node.Guid == null)
                         // YAML stores same-file clips as local PPtrs; clip readers need the
@@ -73,10 +80,11 @@ public sealed partial class UnityPackage
                 }
                 return;
             }
-            foreach (var child in node.Map.Values) NormalizeAssetReferences(child, owner);
+            foreach (var (name, child) in node.Map)
+                NormalizeAssetReferences(child, owner, material, textureReference: material && name == "m_Texture");
         }
         if (node?.Seq != null)
-            foreach (var child in node.Seq) NormalizeAssetReferences(child, owner);
+            foreach (var child in node.Seq) NormalizeAssetReferences(child, owner, material);
     }
 
     private UnityAsset ResolveSubAsset(string key)
@@ -90,7 +98,10 @@ public sealed partial class UnityPackage
         if (doc == null) throw new InvalidDataException($"Unity subasset missing: {key}");
         var alias = new UnityAsset { Guid = key, SourceGuid = source.Guid, SubAssetId = id,
             DiskPath = source.DiskPath, MetaPath = source.MetaPath,
-            LogicalPath = source.LogicalPath + "/" + id + (doc.ClassId == 21 ? ".mat" : doc.ClassId == 28 ? ".png" : ".asset") };
+            LogicalPath = source.LogicalPath + "/" + id + (doc.ClassId switch
+            {
+                21 => ".mat", 28 => ".png", 84 => ".renderTexture", _ => ".asset"
+            }) };
         if (doc.ClassId == 28)
         {
             _nativeAssetDirectory ??= Path.Combine(Path.GetTempPath(), "ResoPon", "native_" + System.Guid.NewGuid().ToString("N"));

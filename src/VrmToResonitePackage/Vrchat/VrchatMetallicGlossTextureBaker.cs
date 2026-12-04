@@ -124,7 +124,10 @@ internal static partial class VrchatMaterialBuilder
             bool movable = !sampler.Point && wrap <= 0 &&
                 (!Varies(metalSize, metalScale) || metalScale == MathF.Truncate(metalScale)) &&
                 (!Varies(glossSize, glossScale) || glossScale == MathF.Truncate(glossScale));
-            for (int n = minimum; n <= 8192; n++)
+            // A tiny phase difference can require thousands of output texels for a two-texel
+            // source. Bound the extra resolution spent on alignment independently of source density.
+            int alignmentLimit = Math.Min(8192, Math.Max(64, minimum * 4));
+            for (int n = minimum; n <= alignmentLimit; n++)
             {
                 double shift = 0;
                 if (movable)
@@ -136,7 +139,7 @@ internal static partial class VrchatMaterialBuilder
                 if (Aligned(n, metalSize, metalScale, metalOffset, shift) && Aligned(n, glossSize, glossScale, glossOffset, shift))
                     return (n, (float)(shift / n));
             }
-            UniLog.Warning("Metallic/gloss mask samples do not fit an exact texel grid up to 8192; approximating this axis.");
+            UniLog.Warning($"Metallic/gloss mask samples do not align within {alignmentLimit} texels; approximating this axis.");
             return (Math.Min(8192, minimum * 4), 0);
         }
         var (width, uShift) = Grid(metallic?.Width ?? 0, metalScale.X, metalOffset.X, gloss?.Width ?? 0,

@@ -42,6 +42,8 @@ internal static partial class VrchatMaterialBuilder
             {
                 int Dimension(int pixels, float tiling, float shift, int wrap)
                 {
+                    if (!float.IsFinite(tiling) || !float.IsFinite(shift))
+                        throw new InvalidDataException("Non-finite shadow strength mask UV transform.");
                     if (pixels == 1 || tiling == 0) return 1;
                     double density = Math.Abs((double)tiling) * pixels;
                     int n = (int)Math.Clamp(Math.Ceiling(density), 1, 8192);
@@ -51,9 +53,10 @@ internal static partial class VrchatMaterialBuilder
                     if (!mainSampler.Point && wrap <= 0 && tiling == MathF.Truncate(tiling) &&
                         density == n && Math.Abs(phase - Math.Round(phase)) < 1e-6)
                         return n;
-                    // An odd multiple preserves original texel centers. Limit the extra samples on small masks.
-                    int factor = Math.Clamp(1024 / n, 1, 17);
-                    return n * (factor % 2 == 0 ? factor - 1 : factor);
+                    // An odd multiple retains aligned centers. A single sample per input texel
+                    // averages alternating texels to gray when their phase is shifted by half a texel.
+                    int factor = Math.Clamp(1024 / n, 3, 17);
+                    return Math.Min(8192, n * (factor % 2 == 0 ? factor - 1 : factor));
                 }
                 int width = Dimension(source.Width, scale.X, offset.X, mainSampler.WrapU);
                 int height = Dimension(source.Height, scale.Y, offset.Y, mainSampler.WrapV);
