@@ -22,7 +22,7 @@ internal static partial class VrchatMaterialBuilder
         {
             await default(ToBackground);
             bitmap = CompositeMainLayers(package, info, plan);
-            uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+            if (bitmap != null) uri = await engine.LocalDB.SaveAssetAsync(bitmap);
         }
         catch (Exception ex)
         {
@@ -32,8 +32,6 @@ internal static partial class VrchatMaterialBuilder
         if (uri == null) return default;
         var texture = assets.AddSlot($"MainTex Baked: {info.Name}").AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
-        UniLog.Log($"Baked main texture on {info.Name}: main={plan.Main}, 2nd={plan.Main2nd}, " +
-            $"3rd={plan.Main3rd}, alpha={plan.Alpha}, colorBaked={plan.Color}.");
         // Reuse exactly the successful main bake for emission, without another bake or asset readback.
         return (texture, bitmap);
     }
@@ -51,7 +49,8 @@ internal static partial class VrchatMaterialBuilder
         // lilToon shares sampler_MainTex with these masks, but each texture retains
         // its own sRGB decode. A missing main texture uses the default sampler.
         var mainSampler = main?.Sampler ?? default;
-        var alphaMask = plan.Alpha ? ReadBakeTexture(package, info.AlphaMaskGuid, sampler: mainSampler) : null;
+        var alphaMask = plan.Alpha ? ReadOptionalBakeMask(package, info.AlphaMaskGuid, mainSampler, info.Name, "alpha") : null;
+        if (!plan.Color && alphaMask == null) return null;
         var adjustMask = plan.Main ? ReadBakeTexture(package, info.MainColorAdjustMaskGuid, sampler: mainSampler) : null;
         var gradation = plan.Main && info.MainGradationStrength != 0
             ? ReadBakeTexture(package, info.MainGradationTexGuid, linearClamp: true) : null;
@@ -152,7 +151,7 @@ internal static partial class VrchatMaterialBuilder
                 }
                 // SDK uses a separate alpha pass after the color bake, including when
                 // neither 2nd nor 3rd is eligible. Do not multiply RGB/tint again here.
-                if (plan.Alpha)
+                if (alphaMask != null)
                 {
                     float mask = alphaMask.Sample(mainUv * info.AlphaMaskTexScale + info.AlphaMaskTexOffset).X;
                     mask = Math.Clamp(mask * info.AlphaMaskScale + info.AlphaMaskValue, 0f, 1f);
@@ -162,6 +161,8 @@ internal static partial class VrchatMaterialBuilder
                 output.SetPixel(x, height - 1 - y, in result);
             }
         });
+        UniLog.Log($"Composited main texture on {info.Name}: main={plan.Main}, 2nd={plan.Main2nd}, " +
+            $"3rd={plan.Main3rd}, alpha={alphaMask != null}, colorBaked={plan.Color}.");
         return output;
     }
 
@@ -193,6 +194,17 @@ internal static partial class VrchatMaterialBuilder
             return value * (1f - saturation + saturation * Math.Clamp(MathF.Abs(h * 6f - 3f) - 1f, 0f, 1f));
         }
         return new Vector3(Channel(1f), Channel(2f / 3f), Channel(1f / 3f));
+    }
+
+    private static BakeTexture ReadOptionalBakeMask(UnityPackage package, string guid, BakeSampler sampler,
+        string materialName, string role)
+    {
+        try { return ReadBakeTexture(package, guid, sampler: sampler); }
+        catch (Exception ex)
+        {
+            UniLog.Warning($"Skipping {role} mask {guid} on {materialName}: {ex.Message}");
+            return null;
+        }
     }
 
     private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, bool linearClamp = false,

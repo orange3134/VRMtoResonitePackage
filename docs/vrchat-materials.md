@@ -122,7 +122,9 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   Alpha-onlyのときは空の2nd/3rd配列でも処理でき、mask解像度も出力解像度の選択に使う。
   HSVG・gradation・mask・UVModeはmaterial variantで継承し、明示0/nullで無効化できる。
   GUIDが残っていても実ファイルがない参照は、SDKの `Material.GetTexture` が返すnullと同じ扱いにする。
-  欠落alpha maskは警告してその処理だけを除外し、有効な色ベイクを止めない。
+  アルファマスクが欠落している場合や画像をデコードできない場合は、警告してマスクの適用を省く。
+  有効な色レイヤーがあれば、その色とアルファを合成する。アルファマスクだけを焼く予定だった場合は、
+  元のメインテクスチャ、材質の RGBA、UV の倍率・オフセットを保持する。
   欠落したmain/layer画像は警告してshader既定の白として扱う。
   ベイク失敗時は元のtexture・Color・STへ戻し、白への変更だけが残らないようにする。
 - legacy `VRChat/Mobile/Toon Lit` はvertex colorを使わないため、XiexeToonでも無効にする。

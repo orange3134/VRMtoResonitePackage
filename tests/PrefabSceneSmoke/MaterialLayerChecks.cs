@@ -137,6 +137,9 @@ internal static class MaterialLayerChecks
         string compressed = InvalidMask("DXT5.asset", "--- !u!28 &2800000\nTexture2D:\n" +
             "  m_Width: 4\n  m_Height: 4\n  m_TextureFormat: 12\n  _typelessdata: 00000000000000000000000000000000\n");
         string corrupt = InvalidMask("Corrupt.png", "invalid image");
+        string corruptAlphaOnly = Guid.NewGuid().ToString("N"), corruptAlphaWithLayer = Guid.NewGuid().ToString("N");
+        SaveMaterial(corruptAlphaOnly, 2, false, corrupt);
+        SaveMaterial(corruptAlphaWithLayer, 2, true, corrupt);
         string MaskMaterial(string main, string metal, string gloss, float mainOffset = 0, float metalOffset = 0,
             string strength = null, long mainFileId = 2800000, float metalScale = 1, float glossScale = 1,
             float glossOffset = 0)
@@ -548,6 +551,16 @@ internal static class MaterialLayerChecks
         Check(missingAlphaMaterial.Color.Value == new colorX(1, 1, 1, 1, ColorProfile.sRGB) &&
               missingAlphaMaterial.MainTextureScale.Value == float2.One,
             "Missing alpha mask does not prevent production color baking");
+        var withLayer = await Build(corruptAlphaWithLayer);
+        Check(withLayer.Color.Value == missingAlphaMaterial.Color.Value &&
+            withLayer.MainTextureScale.Value == float2.One && withLayer.MainTextureOffset.Value == float2.Zero &&
+            ((StaticTexture2D)withLayer.MainTexture.Target).URL.Value ==
+            ((StaticTexture2D)missingAlphaMaterial.MainTexture.Target).URL.Value,
+            "A corrupt alpha mask preserves the same baked layer pixels and tint as a missing alpha mask");
+        var withoutLayer = await Build(corruptAlphaOnly);
+        Check(withoutLayer.MainTexture.Target == tintMaterial.MainTexture.Target && withoutLayer.Color.Value == tint &&
+            withoutLayer.MainTextureScale.Value == new float2(2, 3) && withoutLayer.MainTextureOffset.Value == new float2(0.1f, 0.2f),
+            "A corrupt alpha-only mask retains the cached source texture, RGBA tint and UV transform");
 
         async Task<XiexeToonMaterial> Build(string guid)
         {

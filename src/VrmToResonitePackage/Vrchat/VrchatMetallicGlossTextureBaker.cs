@@ -26,17 +26,8 @@ internal static partial class VrchatMaterialBuilder
 
         var engine = assets.Engine;
         await default(ToBackground);
-        BakeTexture ReadMask(string guid)
-        {
-            try { return ReadBakeTexture(package, guid, sampler: sampler); }
-            catch (Exception ex)
-            {
-                UniLog.Warning($"Could not read metallic/gloss mask {guid} on {info.Name}: {ex.Message}");
-                return null;
-            }
-        }
-        var metallic = ReadMask(metalGuid);
-        var gloss = glossGuid == metalGuid ? metallic : ReadMask(glossGuid);
+        var metallic = ReadOptionalBakeMask(package, metalGuid, sampler, info.Name, "metallic");
+        var gloss = glossGuid == metalGuid ? metallic : ReadOptionalBakeMask(package, glossGuid, sampler, info.Name, "gloss");
         if (metallic == null && gloss == null)
         {
             await default(ToWorld);
