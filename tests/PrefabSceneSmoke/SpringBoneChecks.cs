@@ -128,7 +128,8 @@ internal static class SpringBoneChecks
     {
         var controller = root.Children.Single(s => s.Tag == "modular_avatar/dynamic_bone_controller");
         var chain = controller.GetComponent<DynamicBoneChain>();
-        if (controller.Name != "Dynamic Bone" || controller.GetComponent<ValueField<string>>() == null ||
+        if (controller.Name != "Dynamic Bone" ||
+            controller.Components.ToArray() is not [ValueField<string>, DynamicBoneChain, ..] ||
             root.GetComponent<DynamicBoneChain>() != null || controller.Children.Count != 21 ||
             controller.Children.Any(s => !s.GetComponents<Component>().OfType<IDynamicVariable>().Any()))
             throw new Exception("Unexpected Dynamic Bone controller layout on " + root.Name);

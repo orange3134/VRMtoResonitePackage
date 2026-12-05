@@ -214,8 +214,8 @@ Plum (Sailor) では鞄の飾り `JK_Hanging` の金属マスクで圧縮バリ�
 VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup` で
 `DynamicBoneChain` へ変換し、テンプレート設定を `modular_avatar` の動的変数として公開する。
 入力の参照解決・対応する形状・オフセット変換は各形式の資料を参照する。
-実ボーンの直下にチェーンごとの `Dynamic Bone` スロットを生成し、`DynamicBoneChain` と
-テンプレート選択用の `ValueField<string>` を取り付ける。`Damping` などのバインディングは
+実ボーンの直下にチェーンごとの `Dynamic Bone` スロットを生成する。インスペクターでは
+テンプレート選択用の `ValueField<string>`、`DynamicBoneChain` の順に並ぶ。`Damping` などのバインディングは
 このスロットの直下に並ぶ。骨の収集と分岐の判定では、生成したスロットを除外する。
 全チェーンの骨参照を確定してからコライダーとバインディングを生成する。
 VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。

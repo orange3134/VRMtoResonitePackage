@@ -91,6 +91,8 @@ internal static class SpringBoneSetup
                     }
                     Slot controller = boneRoot.AddSlot("Dynamic Bone");
                     controllers.Add(controller);
+                    // The Inspector lists components in attachment order.
+                    controller.AttachComponent<ValueField<string>>();
                     DynamicBoneChain dynamicChain = controller.AttachComponent<DynamicBoneChain>();
                     dynamicChain.SetupFromChildren(boneRoot, false, ShouldSimulate);
                     if (dynamicChain.Bones.Count == 0)
@@ -185,7 +187,7 @@ internal static class SpringBoneSetup
                 SetTemplateDefaultConfig(templateChain, templateName, source);
             }
 
-            IField<string> templateNameField = db.Slot.AttachComponent<ValueField<string>>().Value;
+            IField<string> templateNameField = db.Slot.GetComponent<ValueField<string>>().Value;
             templateNameField.Value = templateName;
 
             BindField(chain => chain.Inertia);
