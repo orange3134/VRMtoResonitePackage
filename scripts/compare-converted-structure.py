@@ -400,17 +400,19 @@ def compare(unity, parser, converted, overrides=None):
     for sid in sources:
         by_path[source_path(sid)].append(sid)
     suffixes = collections.defaultdict(list)
-    template_slots = set()
+    generated_physics_slots = set()
     for slot in slots.values():
-        # SpringBoneSetup creates disabled template chains under the avatar's settings.
-        # A template or its bindings can have the same name as an excluded Unity object.
+        # A generated controller, template or binding can share a name with a Unity transform.
         path = slot['path']
-        if slot['parent'] in template_slots or (
+        controller = (path[-1] == 'Dynamic Bone' and slot.get('tag') == 'modular_avatar/dynamic_bone_controller'
+                      and {'[FrooxEngine]FrooxEngine.DynamicBoneChain', '[FrooxEngine]FrooxEngine.ValueField<string>'}
+                      <= {c['type'] for c in slot['components']})
+        if controller or slot['parent'] in generated_physics_slots or (
                 len(path) == 4 and path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
                 and path[2] == 'Dynamic Bone Settings' and any(
                     c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain' and c.get('enabled') is False
                     for c in slot['components'])):
-            template_slots.add(slot['id'])
+            generated_physics_slots.add(slot['id'])
             continue
         for length in range(1, len(slot['path'])):
             suffixes[tuple(slot['path'][-length:])].append(slot['id'])

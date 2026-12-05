@@ -56,6 +56,7 @@ internal static class SpringBoneSetup
         public void Run(VrmModel vrm)
         {
             var chains = new List<(DynamicBoneChain Chain, VrmSpringChain Source)>();
+            var controllers = new HashSet<Slot>();
             foreach (VrmSpringChain chain in vrm.SpringChains)
             {
                 Predicate<Slot> include = null;
@@ -76,12 +77,10 @@ internal static class SpringBoneSetup
                         .Where(slot => slot != null).SelectMany(slot => slot.GetAllChildren().Prepend(slot)).ToHashSet();
                     include = slot => !excluded.Contains(slot);
                 }
-                if (chain.IgnoreMultiChild)
-                {
-                    var allowed = include;
-                    include = slot => (allowed == null || allowed(slot)) &&
-                        slot.Children.Count(child => allowed == null || allowed(child)) <= 1;
-                }
+                // Generated controllers are neither simulated bones nor authored branches.
+                bool IsSourceBone(Slot slot) => !controllers.Contains(slot) && (include == null || include(slot));
+                bool ShouldSimulate(Slot slot) => IsSourceBone(slot) &&
+                    (!chain.IgnoreMultiChild || slot.Children.Count(IsSourceBone) <= 1);
                 foreach (int rootNode in chain.RootNodes)
                 {
                     Slot boneRoot = ResolveNode(vrm, rootNode);
@@ -90,11 +89,13 @@ internal static class SpringBoneSetup
                         UniLog.Warning($"揺れものボーンのノードが見つかりません: {vrm.GetNodeName(rootNode) ?? rootNode.ToString()}");
                         continue;
                     }
-                    DynamicBoneChain dynamicChain = boneRoot.AttachComponent<DynamicBoneChain>();
-                    dynamicChain.SetupFromChildren(boneRoot, false, include);
+                    Slot controller = boneRoot.AddSlot("Dynamic Bone");
+                    controllers.Add(controller);
+                    DynamicBoneChain dynamicChain = controller.AttachComponent<DynamicBoneChain>();
+                    dynamicChain.SetupFromChildren(boneRoot, false, ShouldSimulate);
                     if (dynamicChain.Bones.Count == 0)
                     {
-                        dynamicChain.Destroy();
+                        controller.Destroy();
                         continue;
                     }
 
@@ -119,7 +120,7 @@ internal static class SpringBoneSetup
                 }
 
                 EnsureSettingsRoots();
-                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot), vrm.Source);
+                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot.Parent), vrm.Source);
                 dynamicChain.Slot.Tag = DynBoneControllerTag;
             }
             UniLog.Log($"揺れものを {chains.Count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
@@ -184,11 +185,8 @@ internal static class SpringBoneSetup
                 SetTemplateDefaultConfig(templateChain, templateName, source);
             }
 
-            Slot templateNameNode = db.Slot.AddSlot("Template Name");
-            IField<string> templateNameField = templateNameNode.AttachComponent<ValueField<string>>().Value;
+            IField<string> templateNameField = db.Slot.AttachComponent<ValueField<string>>().Value;
             templateNameField.Value = templateName;
-
-            Slot bindingsNode = db.Slot.AddSlot("Bindings");
 
             BindField(chain => chain.Inertia);
             BindField(chain => chain.InertiaForce);
@@ -236,7 +234,7 @@ internal static class SpringBoneSetup
                 }
 
                 // Member side: read the variable back into this chain's field.
-                Slot fieldBindingNode = bindingsNode.AddSlot(field.Name);
+                Slot fieldBindingNode = db.Slot.AddSlot(field.Name);
                 DynamicField<T> binding = fieldBindingNode.AttachComponent<DynamicField<T>>();
                 binding.TargetField.Value = field.ReferenceID;
                 binding.OverrideOnLink.Value = false;

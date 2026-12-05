@@ -15,12 +15,12 @@ internal static class SpringBoneChecks
             return child;
         }
         var root = Child(avatar, "Physics");
-        var keep = Child(root, "Keep");
+        var keep = Child(root, "Dynamic Bone");
         var ignored = Child(root, "Ignored");
         Child(ignored, "Ignored tip");
         var pb = new VrmModel { Source = ModelSource.VrchatFbx };
         pb.NodeNames.AddRange(["Physics", "Ignored"]);
-        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, ExcludedRootNodes = { 1 } });
+        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, ExcludedRootNodes = { 1 }, IgnoreMultiChild = true });
         SpringBoneSetup.Apply(avatar, pb);
         Expect(root, root, keep);
 
@@ -38,8 +38,7 @@ internal static class SpringBoneChecks
         physBone.SpringColliders.Add(new VrmSpringCollider { NodeIndex = 1, Radius = .025f,
             Offset = new(.03f, 0, 0), CapsuleAxis = new(0, .1f, 0) });
         SpringBoneSetup.Apply(avatar, physBone, metersPerUnit: _ => .01f);
-        Expect(skirt, left, tipLeft, right);
-        var skirtChain = skirt.GetComponent<DynamicBoneChain>();
+        var skirtChain = Expect(skirt, left, tipLeft, right);
         if (skirtChain.BaseBoneRadius.Value != 2f || skirtChain.Damping.Value != 50f ||
             skirtChain.Elasticity.Value != 600f ||
             !skirtChain.Bones.Select(b => b.RadiusModifier.Value).SequenceEqual([.5f, 1f, .5f]))
@@ -75,8 +74,9 @@ internal static class SpringBoneChecks
         legacy.SpringColliders.Add(new VrmSpringCollider { NodeIndex = 1, Radius = .01f,
             Offset = new System.Numerics.Vector3(0, .04f, 0) });
         SpringBoneSetup.Apply(avatar, legacy, new Dictionary<int, Slot> { [0] = first, [1] = second });
-        Expect(second, second, end);
-        if (first.GetComponent<DynamicBoneChain>().StaticColliders.Count != 1 ||
+        var firstChain = Expect(first, first);
+        var secondChain = Expect(second, second, end);
+        if (firstChain.StaticColliders.Count != 1 ||
             second.GetComponentInChildren<DynamicBoneSphereCollider>() == null)
             throw new Exception("Missing cross-chain collider");
         var hair = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "hair");
@@ -84,9 +84,9 @@ internal static class SpringBoneChecks
         var skirtTemplate = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "skirt");
         if (skirtTemplate.Damping.Value != 50f || skirtTemplate.Elasticity.Value != 600f ||
             skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f ||
-            hair.Damping.Value != 7f || second.GetComponent<DynamicBoneChain>().Damping.Value != 7f)
+            hair.Damping.Value != 7f || secondChain.Damping.Value != 7f)
             throw new Exception("Linking template names changed the VRChat skirt or VRM hair preset");
-        await CheckTemplateCopy(hair, first.GetComponent<DynamicBoneChain>(), second.GetComponent<DynamicBoneChain>());
+        await CheckTemplateCopy(hair, firstChain, secondChain);
         avatar.Destroy();
     }
 
@@ -95,11 +95,11 @@ internal static class SpringBoneChecks
         float oldDamping = original.Damping.Value;
         var copy = original.Slot.Duplicate(original.Slot.Parent);
         copy.Name = "bangs";
-        var selection = selected.Slot.FindChild("Template Name").GetComponent<ValueField<string>>().Value;
+        var selection = selected.Slot.GetComponent<ValueField<string>>().Value;
         selection.Value = copy.Name;
         await Settle();
         var variables = copy.GetComponents<Component>().OfType<IDynamicVariable>();
-        var expected = selected.Slot.FindChild("Bindings").Children
+        var expected = selected.Slot.Children
             .Select(s => "modular_avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
         if (expected.Count == 0 || !expected.IsSubsetOf(variables.Select(v => v.VariableName)))
             throw new Exception("Copied template did not generate the DV names from its new slot name");
@@ -124,11 +124,17 @@ internal static class SpringBoneChecks
         for (int i = 0; i < 12; i++) await default(NextUpdate);
     }
 
-    private static void Expect(Slot root, params Slot[] expected)
+    private static DynamicBoneChain Expect(Slot root, params Slot[] expected)
     {
-        var chain = root.GetComponent<DynamicBoneChain>();
+        var controller = root.Children.Single(s => s.Tag == "modular_avatar/dynamic_bone_controller");
+        var chain = controller.GetComponent<DynamicBoneChain>();
+        if (controller.Name != "Dynamic Bone" || controller.GetComponent<ValueField<string>>() == null ||
+            root.GetComponent<DynamicBoneChain>() != null || controller.Children.Count != 21 ||
+            controller.Children.Any(s => !s.GetComponents<Component>().OfType<IDynamicVariable>().Any()))
+            throw new Exception("Unexpected Dynamic Bone controller layout on " + root.Name);
         if (chain == null || !chain.Bones.Select(b => b.BoneSlot.Target).SequenceEqual(expected))
             throw new Exception("Unexpected dynamic bones on " + root.Name + ": " +
                 string.Join(", ", chain?.Bones.Select(b => b.BoneSlot.Target?.Name) ?? []));
+        return chain;
     }
 }

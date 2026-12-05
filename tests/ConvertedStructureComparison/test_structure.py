@@ -521,6 +521,19 @@ class ComparisonTests(unittest.TestCase):
         report = comparison.compare(unity, unity, converted)
         self.assertEqual('r/1', report['transforms'][2]['target'])
 
+    def test_generated_controller_does_not_hide_authored_dynamic_bone(self):
+        unity, converted = fixtures(('Dynamic Bone', 'Mesh'))
+        authored = converted['slots'][1]
+        controller = dict(authored, id='r/2', siblingIndex=2, serializedId='controller',
+                          tag='modular_avatar/dynamic_bone_controller', components=[])
+        for i, name in enumerate(('DynamicBoneChain', 'ValueField<string>')):
+            controller['components'].append(dict(id=f'r/2:{i}', type='[FrooxEngine]FrooxEngine.' + name,
+                                                 enabled=True, slotReferences=[], bones=None,
+                                                 rigBones=None, blendShapeWeights=None))
+        converted['slots'].append(controller)
+        report = comparison.compare(unity, unity, converted)
+        self.assertEqual(authored['id'], report['transforms'][1]['target'])
+
     def test_bone_order_and_repeated_entries_preserved(self):
         unity, converted = fixtures()
         converted['slots'][-1]['components'][0]['bones'].reverse()

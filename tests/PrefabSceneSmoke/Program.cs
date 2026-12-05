@@ -1099,9 +1099,10 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             (Slot)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ResolveImportedTarget",
                 entry.Value, physicsSources, physicsPaths, authoredPhysicsSlots));
         VrmToResonitePackage.SpringBoneSetup.Apply(physicsRoot, physicsModel, physicsNodes);
-        Check(leftJoint.GetComponents<DynamicBoneChain>().Count() == 1 &&
-              rightJoint.GetComponents<DynamicBoneChain>().Count() == 1,
-            "Repeated instances attach one PhysBone chain to each same-named joint");
+        Check(new[] { leftJoint, rightJoint }.All(joint =>
+            joint.Children.Where(s => s.Name == "Dynamic Bone").Single()
+                .GetComponents<DynamicBoneChain>().Single().Bones[0].BoneSlot.Target == joint),
+            "Repeated instances give each same-named joint its own PhysBone controller");
         Check(sameA.Bones.Count > 0 && sameA.Bones[0] == null && sameB.Bones[0] == null,
             "Same-named renderer copies apply authored bone overrides");
         Check(originalSlot.GetComponent<SkinnedMeshRenderer>() == null && !originalSlot.IsDestroyed,

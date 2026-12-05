@@ -140,12 +140,12 @@ internal static class PackageInspector
 
     /// <summary>
     /// Focused report of the modular_avatar DynamicBone setup: lists each chain slot
-    /// (tagged with the controller tag), its Template Name value and binding field slots,
+    /// (tagged with the controller tag), its selected template and binding field slots,
     /// plus the shared template container. Always printed so it survives without --inspect-verbose.
     /// </summary>
     private static void ReportDynamicBones(DataTreeDictionary objectRoot, List<string> typeNames)
     {
-        var chains = new List<(string slotName, string templateName, List<string> bindings, int colliders)>();
+        var chains = new List<(string slotName, string templateName, int bindings, int colliders)>();
         var templates = new List<string>();
         var colliderSlots = new List<(string parent, float[] pos)>();
         var transformNotes = new List<string>();
@@ -179,11 +179,12 @@ internal static class PackageInspector
             }
 
             // A chain slot is tagged and carries a DynamicBoneChain.
-            if (tag == "modular_avatar/dynamic_bone_controller")
+            if (tag == "modular_avatar/dynamic_bone_controller" &&
+                FindComponentData(slot, typeNames, "FrooxEngine.DynamicBoneChain") is { } chain)
             {
-                string templateName = null;
-                var bindings = new List<string>();
-                int colliders = 0;
+                string templateName = name == "Dynamic Bone" ? FindValueFieldString(slot, typeNames) : null;
+                string chainName = templateName != null ? parentName : name;
+                int bindings = 0;
                 if (slot.TryGetNode("Children") is DataTreeList chainChildren)
                 {
                     foreach (DataTreeNode child in chainChildren.Children)
@@ -193,24 +194,25 @@ internal static class PackageInspector
                             continue;
                         }
                         string childName = ExtractField<string>(cd.TryGetNode("Name"));
-                        if (childName == "Template Name")
+                        if (FindComponentData(cd, typeNames, "FrooxEngine.DynamicField<") != null)
+                        {
+                            bindings++;
+                        }
+                        // Older packages store the selector and binding slots in separate wrappers.
+                        else if (childName == "Template Name")
                         {
                             templateName = FindValueFieldString(cd, typeNames);
                         }
                         else if (childName == "Bindings" && cd.TryGetNode("Children") is DataTreeList bindList)
                         {
-                            foreach (DataTreeNode b in bindList.Children)
-                            {
-                                if (b is DataTreeDictionary bd)
-                                {
-                                    bindings.Add(ExtractField<string>(bd.TryGetNode("Name")) ?? "?");
-                                }
-                            }
+                            bindings += bindList.Children.OfType<DataTreeDictionary>().Count();
                         }
                     }
                 }
-                colliders = CountInSubtree(slot, typeNames, "DynamicBoneSphereCollider");
-                chains.Add((name, templateName, bindings, colliders));
+                var refs = chain.TryGetNode("StaticColliders");
+                if (refs is DataTreeDictionary wrapper) refs = wrapper.TryGetNode("Data");
+                int colliders = (refs as DataTreeList)?.Children.Count() ?? 0;
+                chains.Add((chainName, templateName, bindings, colliders));
             }
 
             // Template slots live directly under "Dynamic Bone Settings".
@@ -250,9 +252,9 @@ internal static class PackageInspector
         Console.WriteLine($"  AvatarSettingsRoot 公開: {(sawSettingsRoot ? "あり" : "なし")}");
         Console.WriteLine($"  テンプレート ({templates.Count}): {string.Join(", ", templates)}");
         Console.WriteLine($"  チェーン ({chains.Count}):");
-        foreach ((string slotName, string templateName, List<string> bindings, int colliders) in chains)
+        foreach ((string slotName, string templateName, int bindings, int colliders) in chains)
         {
-            Console.WriteLine($"    - {slotName}: template={templateName ?? "?"}, bindings={bindings.Count}, colliders={colliders}");
+            Console.WriteLine($"    - {slotName}: template={templateName ?? "?"}, bindings={bindings}, colliders={colliders}");
         }
         Console.WriteLine($"  コライダースロット ({colliderSlots.Count}):");
         foreach ((string parent, float[] pos) in colliderSlots)
@@ -306,6 +308,9 @@ internal static class PackageInspector
     }
 
     private static string FindValueFieldString(DataTreeDictionary slot, List<string> typeNames)
+        => ExtractField<string>(FindComponentData(slot, typeNames, "FrooxEngine.ValueField<string>")?.TryGetNode("Value"));
+
+    private static DataTreeDictionary FindComponentData(DataTreeDictionary slot, List<string> typeNames, string typeFragment)
     {
         if (slot.TryGetNode("Components") is DataTreeDictionary componentsDict &&
             componentsDict.TryGetNode("Data") is DataTreeList componentList)
@@ -313,30 +318,14 @@ internal static class PackageInspector
             foreach (DataTreeNode component in componentList.Children)
             {
                 if (component is DataTreeDictionary cd &&
-                    ResolveType(cd.TryGetNode("Type"), typeNames).Contains("ValueField") &&
+                    ResolveType(cd.TryGetNode("Type"), typeNames).Contains(typeFragment) &&
                     cd.TryGetNode("Data") is DataTreeDictionary data)
                 {
-                    return ExtractField<string>(data.TryGetNode("Value"));
+                    return data;
                 }
             }
         }
         return null;
-    }
-
-    private static int CountInSubtree(DataTreeDictionary slot, List<string> typeNames, string typeFragment)
-    {
-        int count = ComponentTypeNames(slot, typeNames).Count(t => t.Contains(typeFragment));
-        if (slot.TryGetNode("Children") is DataTreeList children)
-        {
-            foreach (DataTreeNode child in children.Children)
-            {
-                if (child is DataTreeDictionary cd)
-                {
-                    count += CountInSubtree(cd, typeNames, typeFragment);
-                }
-            }
-        }
-        return count;
     }
 
     private static string ResolveType(DataTreeNode typeNode, List<string> typeNames)

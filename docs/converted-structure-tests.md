@@ -223,8 +223,9 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 2. `transforms` の対応候補と `unmappedSlots` を確認する。完全なルート相対名前パスを
    変換後パスの末尾と照合する。変換用ラッパーの挿入を許容するが、同名の候補が複数なら
    `ambiguous` とし、自動選択しない。名前中の `/` は区切らず親IDからパスを復元する。
-   Avatar Settings の Dynamic Bone Settings に生成する無効なテンプレートチェーンとその子は、
-   自動対応の候補から外す。Legnia 4P では、Unity の `EditorOnly` の衣装と物理設定テンプレートが
+   実ボーン下の生成済み `Dynamic Bone` と、Avatar Settings の Dynamic Bone Settings に生成する
+   無効なテンプレートチェーンは、子も含めて自動対応の候補から外す。
+   Legnia 4P では、Unity の `EditorOnly` の衣装と物理設定テンプレートが
    同じ `skirt` という名前を持つ。対応先が見つからない衣装は未対応として残す。
 3. `unmappedSubtrees` で連続した未対応部分木を数え、`referencedBy` で利用箇所を追う。
    `sameNameSourceIds` は調査用で、対応判定には使わない。表情・装着・素材用の生成スロットも

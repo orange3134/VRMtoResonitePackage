@@ -214,7 +214,10 @@ Plum (Sailor) では鞄の飾り `JK_Hanging` の金属マスクで圧縮バリ�
 VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup` で
 `DynamicBoneChain` へ変換し、テンプレート設定を `modular_avatar` の動的変数として公開する。
 入力の参照解決・対応する形状・オフセット変換は各形式の資料を参照する。
-変換時は全チェーンの骨参照を確定してからコライダーと設定Slotを生成する。
+実ボーンの直下にチェーンごとの `Dynamic Bone` スロットを生成し、`DynamicBoneChain` と
+テンプレート選択用の `ValueField<string>` を取り付ける。`Damping` などのバインディングは
+このスロットの直下に並ぶ。骨の収集と分岐の判定では、生成したスロットを除外する。
+全チェーンの骨参照を確定してからコライダーとバインディングを生成する。
 VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
 
 VRChat の部位別テンプレートと実チェーンには modular-avatar-resonite の揺れの係数を適用する。
@@ -226,11 +229,11 @@ VRM は従来の係数を使う。
 子の `(Internal) Bindings` がテンプレートのスロット名から
 `modular_avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
 `ValueTextFormatDriver<string>` の `Source` はテンプレートではスロット名、実チェーンでは
-`Template Name` の値を直接参照する。名前を別のドライバーで中間フィールドにコピーすると、
+`Dynamic Bone` の `ValueField<string>` を直接参照する。名前を別のドライバーで中間フィールドにコピーすると、
 初回更新で部位名が空の DV に複数部位が接続し、その値が保存されることがある。
 回帰確認では DV の接続後とパッケージの再読み込み後に、テンプレートと実チェーンの両方で
 部位別の値を確認する。VRChat のスカートは `Damping=50`、`Elasticity=600`、髪は `Damping=16.2`。
-例えば `hair` を複製して `bangs` と名付け、前髪チェーンの `Template Name` の値を
+例えば `hair` を複製して `bangs` と名付け、前髪の `Dynamic Bone` にある `ValueField<string>` を
 `bangs` にすると、前髪だけ新しいテンプレートで調整できる。
 テンプレートの `Enabled` は MA と同じ個別の `dynamic_bone_activator.DBGroup_<GUID>` に接続し、
 既定値は false。物理設定の DV 名はテンプレートを改名すると更新される。
