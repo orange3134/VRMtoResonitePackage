@@ -66,32 +66,6 @@ internal static class ToonStandardConverter
         Vec2 metallicMapOffset = TexOffset("_MetallicMap", parent?.MetallicMapOffset ?? Vec2.Zero);
         Vec2 glossMapScale = TexScale("_GlossMap", parent?.GlossMapScale ?? Vec2.One);
         Vec2 glossMapOffset = TexOffset("_GlossMap", parent?.GlossMapOffset ?? Vec2.Zero);
-        Vec2 metallicGlossMapScale;
-        Vec2 metallicGlossMapOffset;
-        if (metallicMapGuid != null && glossMapGuid != null &&
-            (!NearlyEqual(metallicMapScale, glossMapScale) ||
-             !NearlyEqual(metallicMapOffset, glossMapOffset)))
-        {
-            // XiexeToon has one transform for the packed texture. Bake both source transforms
-            // into the generated channels in the material's base UV space.
-            metallicGlossMapScale = Vec2.One;
-            metallicGlossMapOffset = Vec2.Zero;
-        }
-        else if (metallicMapGuid != null)
-        {
-            metallicGlossMapScale = metallicMapScale;
-            metallicGlossMapOffset = metallicMapOffset;
-        }
-        else if (glossMapGuid != null)
-        {
-            metallicGlossMapScale = glossMapScale;
-            metallicGlossMapOffset = glossMapOffset;
-        }
-        else
-        {
-            metallicGlossMapScale = Vec2.One;
-            metallicGlossMapOffset = Vec2.Zero;
-        }
 
         Vec4 emissionColor = C("_EmissionColor", parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f));
         float emissionStrength = F("_EmissionStrength", parent?.EmissionStrength ?? 1f);
@@ -136,8 +110,6 @@ internal static class ToonStandardConverter
             GlossMapChannel = (int)F("_GlossMapChannel", parent?.GlossMapChannel ?? 3f),
             GlossMapScale = glossMapScale,
             GlossMapOffset = glossMapOffset,
-            MetallicGlossMapScale = metallicGlossMapScale,
-            MetallicGlossMapOffset = metallicGlossMapOffset,
 
             UseMatcap = useMatcap,
             MatcapGuid = TexOrParent("_Matcap", parent?.MatcapGuid),
@@ -182,7 +154,4 @@ internal static class ToonStandardConverter
 
     private static bool HasVisibleRgb(Vec4 color)
         => color.X != 0f || color.Y != 0f || color.Z != 0f;
-
-    private static bool NearlyEqual(Vec2 left, Vec2 right)
-        => MathF.Abs(left.X - right.X) < 1e-6f && MathF.Abs(left.Y - right.Y) < 1e-6f;
 }

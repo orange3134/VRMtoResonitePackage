@@ -105,6 +105,26 @@ internal static class TransparentMaterialChecks
         Sparse(39, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(14)}}}\n  m_ValidKeywords: []", "    - _BumpScale: 1");
         Sparse(40, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(38)}}}", "    - _MatcapStrength: 0.3",
             "    - _Matcap:\n        m_Texture: {fileID: 0}\n");
+        string bandsPath = Path.Combine(folder, "Assets", "Bands.png");
+        var bands = new Bitmap2D(1, 4, TextureFormat.RGBA32, false, ColorProfile.Linear);
+        for (int row = 0; row < 4; row++)
+            bands.SetPixel(0, row, new color(0, row / 3f, 0, 1f - row / 3f));
+        Check(bands.Save(bandsPath), "vertical reflection mask saved");
+        File.WriteAllText(bandsPath + ".meta", $"guid: {GuidFor(41)}\nTextureImporter:\n  mipmaps:\n    sRGBTexture: 0\n" +
+            "  textureSettings:\n    filterMode: 1\n    wrapU: 1\n    wrapV: 1\n");
+        Sparse(42, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(14)}}}", "    - _MetallicMapChannel: 1",
+            Tex("_MainTex", 41) + Tex("_MetallicMap", 41) + "        m_Offset: {x: 0, y: 0.25}\n" + Tex("_GlossMap", 41));
+        string invalid = Path.Combine(folder, "Assets", "Unreadable.png");
+        File.WriteAllBytes(invalid, [0]);
+        File.WriteAllText(invalid + ".meta", $"guid: {GuidFor(43)}\n");
+        Sparse(44, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(42)}}}", "    - _MetallicStrength: 1", Tex("_MetallicMap", 43));
+        Sparse(45, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(42)}}}", "    - _MetallicMapChannel: 0",
+            Tex("_MetallicMap", 41) + "        m_Offset: {x: 0, y: 3}\n");
+        Sparse(46, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(42)}}}", "    - _GlossStrength: 1", Tex("_GlossMap", 43));
+        Sparse(47, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(42)}}}", "    - _MetallicStrength: 1",
+            sharedMain + Tex("_MetallicMap", 41) + "        m_Scale: {x: 1, y: 0}\n        m_Offset: {x: 0, y: 0.4}\n" +
+            "    - _GlossMap:\n        m_Texture: {fileID: 0}\n");
+        Sparse(48, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(42)}}}", "    - _MetallicStrength: 1", sharedMain);
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -141,6 +161,7 @@ internal static class TransparentMaterialChecks
             materials.MaterialGuids.AddRange(Enumerable.Range(19, 11).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(31, 3).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(36, 5).Select(GuidFor));
+            materials.MaterialGuids.AddRange(new[] { 42, 44, 45, 46, 47, 48 }.Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -190,6 +211,7 @@ internal static class TransparentMaterialChecks
             var reloaded = renderer.Materials.Select(m => (XiexeToonMaterial)m).ToArray();
             AssertSelection(reloaded);
             await CheckSharedTextures(reloaded);
+            await CheckReflectionMasks(reloaded);
             restored.Destroy();
             root.Destroy();
 
@@ -246,8 +268,8 @@ internal static class TransparentMaterialChecks
         var main = (StaticTexture2D)toon.MainTexture.Target;
         var packed = (StaticTexture2D)toon.MetallicGlossMap.Target;
         var ao = (StaticTexture2D)toon.OcclusionMap.Target;
-        var metalGloss = await ReadPixel(packed);
-        var occlusion = await ReadPixel(ao);
+        var metalGloss = (await ReadImage(packed)).GetPixel(0, 0);
+        var occlusion = (await ReadImage(ao)).GetPixel(0, 0);
         Check(main == Material(8).MainTexture.Target && main == Material(13).MainTexture.Target &&
               main.PreferredProfile.Value == ColorProfile.Linear && main.FilterMode.Value == TextureFilterMode.Point &&
               main.WrapModeU.Value == TextureWrapMode.Clamp && main.WrapModeV.Value == TextureWrapMode.Mirror,
@@ -277,15 +299,59 @@ internal static class TransparentMaterialChecks
               ramp.FilterMode.Value == TextureFilterMode.Point && ao.WrapModeU.Value == TextureWrapMode.Clamp &&
               ao.WrapModeV.Value == TextureWrapMode.Mirror && ao.FilterMode.Value == TextureFilterMode.Point,
             "Ramp and extracted occlusion preserve filtering and their respective wrap settings");
+    }
 
-        async Task<color> ReadPixel(StaticTexture2D texture)
+    private static async Task CheckReflectionMasks(XiexeToonMaterial[] materials)
+    {
+        XiexeToonMaterial Material(int id) => materials.Single(m => m.Slot.Name == $"Material: Sparse{id}");
+        foreach (int id in new[] { 42, 44, 45, 46 })
         {
-            using var stream = await toon.Engine.LocalDB.TryOpenAsset(texture.URL.Value);
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            memory.Position = 0;
-            return Bitmap2D.Load(memory, ".webp", false).GetPixel(0, 0);
+            var material = Material(id);
+            var texture = (StaticTexture2D)material.MetallicGlossMap.Target;
+            Check(texture?.FilterMode.Value == TextureFilterMode.Bilinear && texture.WrapModeV.Value == TextureWrapMode.Clamp,
+                "Reloaded reflection masks retain the sampling used by their main texture");
+            var image = await ReadImage(texture);
+            if (id == 45)
+                Check(image.Size.y == 4 && material.MetallicGlossMapScale.Value == float2.One,
+                    "An unused varying channel in a packed source does not enlarge the bake interval");
+            foreach (float v in new[] { -0.125f, 0.125f, 0.25f, 0.375f, 0.625f, 0.875f, 1.125f })
+            {
+                float mapV = v * material.MetallicGlossMapScale.Value.y + material.MetallicGlossMapOffset.Value.y;
+                float row = Math.Clamp((1 - mapV) * image.Size.y - 0.5f, 0, image.Size.y - 1);
+                var lo = image.GetPixel(0, (int)row);
+                var hi = image.GetPixel(0, (int)MathF.Ceiling(row));
+                float metal = float.Lerp(lo.r, hi.r, row % 1), gloss = float.Lerp(lo.a, hi.a, row % 1);
+                float expectedMetal = id switch { 44 => 1, 45 => 0, _ => Math.Clamp((3.5f - 4 * (v + 0.25f)) / 3, 0, 1) };
+                float expectedGloss = id == 46 ? 1 : Math.Clamp((4 * v - 0.5f) / 3, 0, 1);
+                Check(MathF.Abs(metal - expectedMetal) < 0.008f && MathF.Abs(gloss - expectedGloss) < 0.008f,
+                    $"Reloaded Toon Standard reflection channels at V={v} give {metal}/{gloss}, expected {expectedMetal}/{expectedGloss}");
+            }
         }
+        var fixedMask = await ReadImage((StaticTexture2D)Material(47).MetallicGlossMap.Target);
+        Check(fixedMask.Size.y == 1 && MathF.Abs(fixedMask.GetPixel(0, 0).r - 1.9f / 3) < 0.008f,
+            "A zero-scale mask samples its fixed V with the source's bilinear filter before packing");
+        var mixed = Material(48);
+        var mixedTexture = (StaticTexture2D)mixed.MetallicGlossMap.Target;
+        var mixedPixels = await ReadImage(mixedTexture);
+        Check(mixedTexture.FilterMode.Value == TextureFilterMode.Point && mixedTexture.WrapModeV.Value == TextureWrapMode.Mirror &&
+              mixed.MetallicGlossMapScale.Value.y == 1 && mixed.MetallicGlossMapOffset.Value.y == 0,
+            "Different main and mask samplers bake the sources over mesh UV 0..1");
+        foreach (float v in new[] { 0.2f, 0.4f, 0.7f, 0.95f })
+        {
+            var sample = mixedPixels.GetPixel(0, mixedPixels.Size.y - 1 - (int)(v * mixedPixels.Size.y));
+            Check(MathF.Abs(sample.r - Math.Clamp((2.5f - 4 * v) / 3, 0, 1)) < 0.02f &&
+                  MathF.Abs(sample.a - Math.Clamp((4 * v - 0.5f) / 3, 0, 1)) < 0.02f,
+                $"Point output approximates the source bilinear Clamp masks inside the tile at V={v}");
+        }
+    }
+
+    private static async Task<Bitmap2D> ReadImage(StaticTexture2D texture)
+    {
+        using var stream = await texture.Engine.LocalDB.TryOpenAsset(texture.URL.Value);
+        using var memory = new MemoryStream();
+        stream.CopyTo(memory);
+        memory.Position = 0;
+        return Bitmap2D.Load(memory, ".webp", false);
     }
 
     private static void CheckCopy(SkinnedMeshRenderer copy) =>

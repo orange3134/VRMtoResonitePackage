@@ -194,17 +194,23 @@ internal static partial class VrchatMaterialBuilder
     private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, BakeSampler? sampler = null,
         BakeChannels channels = BakeChannels.Rgba)
     {
-        if (string.IsNullOrEmpty(guid)) return null; // Shader's default white texture.
+        var (bitmap, sampling) = ReadBakeImage(package, guid, sampler);
+        return bitmap == null ? null : new BakeTexture(bitmap, bitmap.Profile == ColorProfile.sRGB, sampling, channels);
+    }
+
+    private static (Bitmap2D Pixels, BakeSampler Sampler) ReadBakeImage(UnityPackage package, string guid, BakeSampler? sampler)
+    {
+        if (string.IsNullOrEmpty(guid)) return default; // Shader's default white texture.
         var asset = package.ByGuid(guid);
-        if (asset?.IsRenderTexture == true) return null;
+        if (asset?.IsRenderTexture == true) return default;
         if (asset?.HasContent != true)
         {
             UniLog.Warning($"Bake texture {guid} was not found; using the shader's default white texture.");
-            return null;
+            return default;
         }
         var importer = ReadTextureImporter(asset);
         var bitmap = DecodeBitmap(asset, importer);
-        return new BakeTexture(bitmap, bitmap.Profile == ColorProfile.sRGB, sampler ?? ReadSampler(importer), channels);
+        return (bitmap, sampler ?? ReadSampler(importer));
     }
 
     private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
@@ -223,7 +229,8 @@ internal static partial class VrchatMaterialBuilder
             2 => Renderite.Shared.TextureFilterMode.Trilinear,
             _ => Renderite.Shared.TextureFilterMode.Bilinear
         };
-        return new BakeSampler(settings?["wrapU"]?.AsInt() ?? wrap, settings?["wrapV"]?.AsInt() ?? wrap, filter);
+        return new BakeSampler(Math.Clamp(settings?["wrapU"]?.AsInt() ?? wrap, 0, 3),
+            Math.Clamp(settings?["wrapV"]?.AsInt() ?? wrap, 0, 3), filter);
     }
 
     private static Vector4 LinearColor(Vector4 c) => new(ToLinear(c.X), ToLinear(c.Y), ToLinear(c.Z), c.W);
@@ -242,13 +249,14 @@ internal static partial class VrchatMaterialBuilder
         }
     }
 
-    private enum BakeChannels { Rgba, Red, Alpha }
+    private enum BakeChannels { Red = 0, Green = 1, Blue = 2, Alpha = 3, Rgba }
 
     private sealed class BakeTexture
     {
         public int Width { get; }
         public int Height { get; }
         private readonly Vector4[] _pixels;
+        private readonly float[] _mask;
         public BakeSampler Sampler { get; }
         public bool SourceIsSrgb { get; }
         // A constant axis contributes zero texels to period and grid calculations.
@@ -260,7 +268,8 @@ internal static partial class VrchatMaterialBuilder
             Width = bitmap.Size.x; Height = bitmap.Size.y;
             Sampler = sampler;
             SourceIsSrgb = srgb;
-            _pixels = new Vector4[Width * Height];
+            if (channels == BakeChannels.Rgba) _pixels = new Vector4[Width * Height];
+            else _mask = new float[Width * Height];
             Parallel.For(0, Height, y =>
             {
                 // Unity UVs start at the bottom left. Bitmap2D stores row zero at the top.
@@ -268,19 +277,25 @@ internal static partial class VrchatMaterialBuilder
                 for (int x = 0; x < Width; x++)
                 {
                     var c = bitmap.GetPixel(x, sourceRow);
-                    var rgba = new Vector4(c.r, c.g, c.b, c.a);
-                    _pixels[y * Width + x] = channels switch
+                    int index = y * Width + x;
+                    if (_mask != null)
+                        _mask[index] = LinearChannel(c, (int)channels, srgb ? ColorProfile.sRGB : ColorProfile.Linear);
+                    else
                     {
-                        BakeChannels.Red => new Vector4(srgb ? ToLinear(c.r) : c.r),
-                        BakeChannels.Alpha => new Vector4(c.a),
-                        _ => srgb ? LinearColor(rgba) : rgba
-                    };
+                        var rgba = new Vector4(c.r, c.g, c.b, c.a);
+                        _pixels[index] = srgb ? LinearColor(rgba) : rgba;
+                    }
                 }
             });
-            VaryingWidth = Width > 1 && Enumerable.Range(0, Height)
-                .Any(y => _pixels.AsSpan(y * Width, Width).ContainsAnyExcept(_pixels[y * Width])) ? Width : 0;
-            VaryingHeight = Height > 1 && !_pixels.AsSpan(Width).SequenceEqual(_pixels.AsSpan(0, _pixels.Length - Width))
-                ? Height : 0;
+            (VaryingWidth, VaryingHeight) = _mask != null ? VaryingSize(_mask) : VaryingSize(_pixels);
+        }
+
+        private (int, int) VaryingSize<T>(T[] pixels) where T : IEquatable<T>
+        {
+            bool variesX = Width > 1 && Enumerable.Range(0, Height)
+                .Any(y => pixels.AsSpan(y * Width, Width).ContainsAnyExcept(pixels[y * Width]));
+            bool variesY = Height > 1 && !pixels.AsSpan(Width).SequenceEqual(pixels.AsSpan(0, pixels.Length - Width));
+            return (variesX ? Width : 0, variesY ? Height : 0);
         }
 
         public Vector4 Sample(Vector2 uv)
@@ -292,7 +307,11 @@ internal static partial class VrchatMaterialBuilder
                 Vector4.Lerp(Pixel(ix, iy + 1), Pixel(ix + 1, iy + 1), x - ix), y - iy);
         }
 
-        private Vector4 Pixel(int x, int y) => _pixels[Wrap(y, Height, Sampler.WrapV) * Width + Wrap(x, Width, Sampler.WrapU)];
+        private Vector4 Pixel(int x, int y)
+        {
+            int index = Wrap(y, Height, Sampler.WrapV) * Width + Wrap(x, Width, Sampler.WrapU);
+            return _mask == null ? _pixels[index] : new Vector4(_mask[index]);
+        }
         private static int Wrap(int i, int size, int mode)
         {
             if (mode == 1) return Math.Clamp(i, 0, size - 1); // Clamp

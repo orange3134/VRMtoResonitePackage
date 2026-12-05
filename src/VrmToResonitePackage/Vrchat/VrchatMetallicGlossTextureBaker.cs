@@ -10,30 +10,60 @@ namespace VrmToResonitePackage.Vrchat;
 
 internal static partial class VrchatMaterialBuilder
 {
-    private static async Task<MetallicGlossResult> GetLilToonMetallicGlossTexture(Slot assets,
+    private static async Task<MetallicGlossResult> GetMetallicGlossTexture(Slot assets,
         UnityPackage package, LilToonInfo info, BakeSampler sampler, Dictionary<string, MetallicGlossResult> cache)
     {
         string metalGuid = info.MetallicMapGuid, glossGuid = info.GlossMapGuid;
-        if (metalGuid == null && glossGuid == null) return default;
-        string key = $"lil-metallic-gloss|{metalGuid}|{glossGuid}|{info.MetallicMapScale}|{info.MetallicMapOffset}" +
-            $"|{info.GlossMapScale}|{info.GlossMapOffset}|{sampler}";
+        string specularGuid = info.IsSpecularWorkflow && info.UseSpecGlossMap ? info.SpecGlossMapGuid : null;
+        if (metalGuid == null && glossGuid == null && specularGuid == null) return default;
+        int metalChannel = info.IsLilToon ? 0 : Math.Clamp(info.MetallicMapChannel, 0, 3);
+        int glossChannel = info.IsLilToon ? 0 : Math.Clamp(info.GlossMapChannel, 0, 3);
+        string key = $"metallic-gloss|{metalGuid}|{metalChannel}|{info.MetallicMapScale}|{info.MetallicMapOffset}" +
+            $"|{glossGuid}|{glossChannel}|{info.GlossMapScale}|{info.GlossMapOffset}|{info.IsLilToon}|{sampler}" +
+            $"|{specularGuid}|{info.SpecGlossMapScale}|{info.SpecGlossMapOffset}";
         if (cache.TryGetValue(key, out var cached)) return cached;
 
         var engine = assets.Engine;
         await default(ToBackground);
-        var metallic = ReadOptionalBakeTexture(package, metalGuid, info.Name, "metallic mask", sampler, BakeChannels.Red);
-        var gloss = glossGuid == metalGuid ? metallic
-            : ReadOptionalBakeTexture(package, glossGuid, info.Name, "gloss mask", sampler, BakeChannels.Red);
+        BakeTexture metallic = null, gloss = null;
+        float? reflectance = null;
+        foreach (string guid in new[] { metalGuid, glossGuid, specularGuid }.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var (bitmap, sampling) = ReadBakeImage(package, guid, info.IsLilToon ? sampler : null);
+                if (bitmap == null) continue;
+                BakeTexture Read(BakeChannels channels) => new(bitmap, bitmap.Profile == ColorProfile.sRGB, sampling, channels);
+                bool isMetal = string.Equals(guid, metalGuid, StringComparison.OrdinalIgnoreCase);
+                if (isMetal) metallic = Read((BakeChannels)metalChannel);
+                if (string.Equals(guid, glossGuid, StringComparison.OrdinalIgnoreCase))
+                    gloss = isMetal && metalChannel == glossChannel ? metallic : Read((BakeChannels)glossChannel);
+                if (string.Equals(guid, specularGuid, StringComparison.OrdinalIgnoreCase))
+                    reflectance = AverageSpecularReflectance(Read(BakeChannels.Rgba), info.SpecGlossMapScale, info.SpecGlossMapOffset);
+            }
+            catch (Exception ex)
+            {
+                UniLog.Warning($"Could not read reflection texture {guid} on {info.Name}: {ex.Message}");
+            }
+        }
         if (metallic == null && gloss == null)
         {
             await default(ToWorld);
-            return default;
+            if (!reflectance.HasValue) return default;
+            var specularOnly = new MetallicGlossResult(null, reflectance);
+            cache[key] = specularOnly;
+            return specularOnly;
         }
         (float Scale, float Offset, float MetalScale, float GlossScale) SplitAxis(
-            int metalPixels, float metalScale, float metalOffset, int glossPixels, float glossScale, float glossOffset, int wrap)
+            int metalPixels, float metalScale, float metalOffset, int glossPixels, float glossScale, float glossOffset,
+            int wrap, int? metalWrap, int? glossWrap)
         {
-            if (gloss == null) return (metalScale, metalOffset, 1, 1);
-            if (metallic == null) return (glossScale, glossOffset, 1, 1);
+            // With incompatible addressing, preserve both sources over mesh UV 0..1.
+            if ((metalPixels > 1 && metalScale != 0 && metalWrap != wrap) ||
+                (glossPixels > 1 && glossScale != 0 && glossWrap != wrap))
+                return (1, 0, metalScale, glossScale);
+            if (gloss == null && metalScale != 0) return (metalScale, metalOffset, 1, 1);
+            if (metallic == null && glossScale != 0) return (glossScale, glossOffset, 1, 1);
             if (metalScale == glossScale && metalOffset == glossOffset && metalScale != 0)
                 return (metalScale, metalOffset, 1, 1);
             bool metalVaries = metalPixels > 1 && metalScale != 0;
@@ -72,9 +102,11 @@ internal static partial class VrchatMaterialBuilder
             return (1, 0, metalScale, glossScale);
         }
         var u = SplitAxis(metallic?.VaryingWidth ?? 0, info.MetallicMapScale.X, info.MetallicMapOffset.X,
-            gloss?.VaryingWidth ?? 0, info.GlossMapScale.X, info.GlossMapOffset.X, sampler.WrapU);
+            gloss?.VaryingWidth ?? 0, info.GlossMapScale.X, info.GlossMapOffset.X, sampler.WrapU,
+            metallic?.Sampler.WrapU, gloss?.Sampler.WrapU);
         var v = SplitAxis(metallic?.VaryingHeight ?? 0, info.MetallicMapScale.Y, info.MetallicMapOffset.Y,
-            gloss?.VaryingHeight ?? 0, info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV);
+            gloss?.VaryingHeight ?? 0, info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV,
+            metallic?.Sampler.WrapV, gloss?.Sampler.WrapV);
         Vector2 maskScale = new(u.Scale, v.Scale);
         Vector2 maskOffset = new(u.Offset, v.Offset);
         Vector2 metalScale = new(u.MetalScale, v.MetalScale);
@@ -84,8 +116,7 @@ internal static partial class VrchatMaterialBuilder
         Uri uri = null;
         try
         {
-            var pixels = PackLilToonMetallicGloss(metallic, metalScale, metalOffset, gloss, glossScale, glossOffset,
-                out var gridOffset);
+            var pixels = PackMetallicGloss(metallic, metalScale, metalOffset, gloss, glossScale, glossOffset, sampler, out var gridOffset);
             maskOffset += gridOffset;
             uri = await engine.LocalDB.SaveAssetAsync(pixels);
         }
@@ -94,20 +125,32 @@ internal static partial class VrchatMaterialBuilder
             UniLog.Warning($"Failed to bake metallic/gloss masks on {info.Name}: {ex.Message}");
         }
         await default(ToWorld);
-        if (uri == null) return default;
+        if (uri == null) return new MetallicGlossResult(null, reflectance);
         var texture = assets.AddSlot($"MetallicGlossMap: {info.Name}").AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
         texture.PreferredProfile.Value = ColorProfile.Linear;
         sampler.Apply(texture);
-        var result = new MetallicGlossResult(texture, null, maskScale, maskOffset);
+        var result = new MetallicGlossResult(texture, reflectance, maskScale, maskOffset);
         cache[key] = result;
         return result;
     }
 
-    private static Bitmap2D PackLilToonMetallicGloss(BakeTexture metallic, Vector2 metalScale, Vector2 metalOffset,
-        BakeTexture gloss, Vector2 glossScale, Vector2 glossOffset, out Vector2 gridOffset)
+    private static float AverageSpecularReflectance(BakeTexture specular, Vector2 scale, Vector2 offset)
     {
-        var sampler = (metallic ?? gloss).Sampler;
+        double total = 0;
+        for (int y = 0; y < specular.Height; y++)
+            for (int x = 0; x < specular.Width; x++)
+            {
+                var uv = new Vector2((x + 0.5f) / specular.Width, (y + 0.5f) / specular.Height);
+                var rgb = specular.Sample(uv * scale + offset);
+                total += Math.Max(rgb.X, Math.Max(rgb.Y, rgb.Z));
+            }
+        return (float)(total / ((double)specular.Width * specular.Height));
+    }
+
+    private static Bitmap2D PackMetallicGloss(BakeTexture metallic, Vector2 metalScale, Vector2 metalOffset,
+        BakeTexture gloss, Vector2 glossScale, Vector2 glossOffset, BakeSampler sampler, out Vector2 gridOffset)
+    {
         var layout = new TextureBakeLayout();
         layout.Include(metallic, metalScale, metalOffset);
         layout.Include(gloss, glossScale, glossOffset);

@@ -306,10 +306,8 @@ internal static partial class VrchatMaterialBuilder
                 : MathX.Clamp01(info.Smoothness);
             material.Glossiness.Value = info.ApplyReflection ? MathX.Clamp01(info.Smoothness) : 0f;
             MetallicGlossResult packed;
-            if (info.IsLilToon)
-                packed = await GetLilToonMetallicGlossTexture(assetsSlot, package, info, mainSampler, metallicGlossCache);
-            else if (info.IsToonStandard || info.SmoothnessFromAlbedoAlpha || info.GlossMapGuid != null)
-                packed = await GetMetallicGlossTexture(assetsSlot, package, info, metallicGlossCache);
+            if (info.IsLilToon || info.IsToonStandard || info.SmoothnessFromAlbedoAlpha || info.GlossMapGuid != null)
+                packed = await GetMetallicGlossTexture(assetsSlot, package, info, mainSampler, metallicGlossCache);
             else
                 packed = new MetallicGlossResult(await GetTexture(assetsSlot, package,
                     info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null, textureCache, "MetallicGlossMap"), null);
@@ -792,106 +790,6 @@ internal static partial class VrchatMaterialBuilder
     internal readonly record struct MetallicGlossResult(
         StaticTexture2D Texture, float? SpecularReflectance, Vec2? Scale = null, Vec2? Offset = null);
 
-    private static async Task<MetallicGlossResult> GetMetallicGlossTexture(Slot assetsSlot,
-        UnityPackage package, LilToonInfo info, Dictionary<string, MetallicGlossResult> cache)
-    {
-        bool useSpecularReflectance = info.IsSpecularWorkflow && info.UseSpecGlossMap &&
-            info.SpecGlossMapGuid != null;
-        if (info.MetallicMapGuid == null && info.GlossMapGuid == null && !useSpecularReflectance)
-        {
-            return default;
-        }
-
-        string cacheKey = $"{info.MetallicMapGuid}|{info.MetallicMapChannel}|" +
-            $"{info.MetallicMapScale.X:R},{info.MetallicMapScale.Y:R}|" +
-            $"{info.MetallicMapOffset.X:R},{info.MetallicMapOffset.Y:R}|" +
-            $"{info.GlossMapGuid}|{info.GlossMapChannel}|" +
-            $"{info.GlossMapScale.X:R},{info.GlossMapScale.Y:R}|" +
-            $"{info.GlossMapOffset.X:R},{info.GlossMapOffset.Y:R}|" +
-            $"{info.MetallicGlossMapScale.X:R},{info.MetallicGlossMapScale.Y:R}|" +
-            $"{info.MetallicGlossMapOffset.X:R},{info.MetallicGlossMapOffset.Y:R}|metallic-gloss";
-        cacheKey += useSpecularReflectance
-            ? $"|{info.SpecGlossMapGuid}|" +
-              $"{info.SpecGlossMapScale.X:R},{info.SpecGlossMapScale.Y:R}|" +
-              $"{info.SpecGlossMapOffset.X:R},{info.SpecGlossMapOffset.Y:R}|specular-reflectance"
-            : "|no-specular-reflectance";
-        if (cache.TryGetValue(cacheKey, out MetallicGlossResult cached))
-        {
-            return cached;
-        }
-
-        UnityAsset metallicAsset = package.ByGuid(info.MetallicMapGuid);
-        UnityAsset glossAsset = package.ByGuid(info.GlossMapGuid);
-        UnityAsset specularAsset = package.ByGuid(useSpecularReflectance ? info.SpecGlossMapGuid : null);
-        Engine engine = assetsSlot.Engine;
-        Uri uri = null;
-        float? specularReflectance = null;
-        try
-        {
-            await default(ToBackground);
-            Bitmap2D metallic = DecodeBitmap(metallicAsset);
-            Bitmap2D gloss = glossAsset == metallicAsset ? metallic : DecodeBitmap(glossAsset);
-            Bitmap2D specular = !useSpecularReflectance
-                ? null
-                : string.Equals(info.SpecGlossMapGuid, info.GlossMapGuid,
-                    StringComparison.OrdinalIgnoreCase)
-                    ? gloss
-                    : DecodeBitmap(specularAsset);
-            if (specular != null)
-            {
-                specularReflectance = AverageSpecularReflectance(specular,
-                    info.SpecGlossMapScale, info.SpecGlossMapOffset);
-            }
-
-            if (metallic != null || gloss != null)
-            {
-                int width = Math.Max(metallic?.Size.x ?? 1, gloss?.Size.x ?? 1);
-                int height = Math.Max(metallic?.Size.y ?? 1, gloss?.Size.y ?? 1);
-                var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false,
-                    ColorProfile.Linear);
-                for (int y = 0; y < height; y++)
-                {
-                    for (int x = 0; x < width; x++)
-                    {
-                        float metallicValue = SampleChannel(metallic, x, y, width, height,
-                            info.MetallicMapChannel, info.MetallicMapScale, info.MetallicMapOffset,
-                            info.MetallicGlossMapScale, info.MetallicGlossMapOffset);
-                        float glossValue = SampleChannel(gloss, x, y, width, height,
-                            info.GlossMapChannel, info.GlossMapScale, info.GlossMapOffset,
-                            info.MetallicGlossMapScale, info.MetallicGlossMapOffset);
-                        var pixel = new color(metallicValue, metallicValue, metallicValue, glossValue);
-                        output.SetPixel(x, y, in pixel);
-                    }
-                }
-                uri = await engine.LocalDB.SaveAssetAsync(output);
-            }
-            else if (specular == null)
-            {
-                throw new InvalidDataException("No source texture was found in the Unity package.");
-            }
-        }
-        catch (Exception ex)
-        {
-            UniLog.Warning($"Failed to combine Toon Standard metallic/gloss textures: {ex.Message}");
-        }
-        await default(ToWorld);
-        StaticTexture2D texture = null;
-        if (uri != null)
-        {
-            Slot textureSlot = assetsSlot.AddSlot($"MetallicGlossMap: {info.Name}");
-            texture = textureSlot.AttachComponent<StaticTexture2D>();
-            texture.PreferredProfile.Value = ColorProfile.Linear;
-            texture.URL.Value = uri;
-        }
-        if (texture == null && !specularReflectance.HasValue)
-        {
-            return default;
-        }
-        var result = new MetallicGlossResult(texture, specularReflectance);
-        cache[cacheKey] = result;
-        return result;
-    }
-
     private static Bitmap2D DecodeBitmap(UnityAsset asset) => DecodeBitmap(asset, ReadTextureImporter(asset));
 
     private static Bitmap2D DecodeBitmap(UnityAsset asset, YamlNode importer)
@@ -905,65 +803,6 @@ internal static partial class VrchatMaterialBuilder
             ?? throw new InvalidDataException($"Could not decode texture '{asset.LogicalPath}' ({asset.Guid}).");
         bitmap.ReinterpretProfile(ReadTextureProfile(importer));
         return bitmap;
-    }
-
-    private static float SampleChannel(Bitmap2D bitmap, int x, int y, int width, int height, int channel,
-        Vec2 sourceScale, Vec2 sourceOffset, Vec2 outputScale, Vec2 outputOffset)
-    {
-        if (bitmap == null)
-        {
-            return 1f;
-        }
-
-        return LinearChannel(SamplePixel(bitmap, x, y, width, height,
-            sourceScale, sourceOffset, outputScale, outputOffset), Math.Clamp(channel, 0, 3), bitmap.Profile);
-    }
-
-    private static color SamplePixel(Bitmap2D bitmap, int x, int y, int width, int height,
-        Vec2 sourceScale, Vec2 sourceOffset, Vec2 outputScale, Vec2 outputOffset)
-    {
-        float outputU = (x + 0.5f) / width;
-        float outputV = (y + 0.5f) / height;
-        float sourceU = TransformUv(outputU, sourceScale.X, sourceOffset.X,
-            outputScale.X, outputOffset.X);
-        float sourceV = TransformUv(outputV, sourceScale.Y, sourceOffset.Y,
-            outputScale.Y, outputOffset.Y);
-        int sourceX = WrappedPixel(sourceU, bitmap.Size.x);
-        int sourceY = WrappedPixel(sourceV, bitmap.Size.y);
-        return bitmap.GetPixel(sourceX, sourceY);
-    }
-
-    private static float AverageSpecularReflectance(Bitmap2D bitmap, Vec2 scale, Vec2 offset)
-    {
-        double total = 0d;
-        for (int y = 0; y < bitmap.Size.y; y++)
-        {
-            for (int x = 0; x < bitmap.Size.x; x++)
-            {
-                color pixel = SamplePixel(bitmap, x, y, bitmap.Size.x, bitmap.Size.y,
-                    scale, offset, Vec2.One, Vec2.Zero);
-                float reflectance = Math.Max(pixel.r, Math.Max(pixel.g, pixel.b));
-                total += bitmap.Profile == ColorProfile.sRGB ? ToLinear(reflectance) : reflectance;
-            }
-        }
-        return (float)(total / (bitmap.Size.x * (double)bitmap.Size.y));
-    }
-
-    private static float TransformUv(float outputUv, float sourceScale, float sourceOffset,
-        float outputScale, float outputOffset)
-    {
-        if (MathF.Abs(outputScale) < 1e-6f)
-        {
-            return sourceOffset;
-        }
-        float materialUv = (outputUv - outputOffset) / outputScale;
-        return materialUv * sourceScale + sourceOffset;
-    }
-
-    private static int WrappedPixel(float uv, int size)
-    {
-        float wrapped = uv - MathF.Floor(uv);
-        return Math.Min(size - 1, (int)(wrapped * size));
     }
 
     private static float LinearChannel(color pixel, int channel, ColorProfile profile)
