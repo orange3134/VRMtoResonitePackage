@@ -86,6 +86,13 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 SHA-256 は `30a0bc21f298c2e75427245468405849b6c7ea67eb9ced14ecbc5dc1ef3eabb3`。
 生成アバターへのライセンスコメント追加は行わず、出典と許諾文はソース・配布物側に保持する。
 
+PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプセルの球配置は
+modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
+`Editor/SerializeAvatar/Dynamics.cs` と `Puppeteer/conversion/Dynamics.cs` を参照した。
+NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設定項目の対応を確認した。
+カーブ評価は既存の ResoPon の補間処理を再利用する。ユーザーの Plum prefab とワールドの値は
+ローカル比較に使用し、配布物とコミットにはアバターデータを含めない。
+
 `Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。
 

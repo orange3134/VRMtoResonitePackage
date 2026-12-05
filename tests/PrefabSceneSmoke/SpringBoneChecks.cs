@@ -24,6 +24,31 @@ internal static class SpringBoneChecks
         SpringBoneSetup.Apply(avatar, pb);
         Expect(root, root, keep);
 
+        var skirt = Child(avatar, "Skirt");
+        var left = Child(skirt, "Left");
+        var tipLeft = Child(left, "Tip left");
+        var right = Child(skirt, "Right");
+        var curve = new VrmToResonitePackage.Expressions.ExpressionCurve();
+        curve.Keys.Add(new(0f, 0f, 1f, 1f));
+        curve.Keys.Add(new(1f, 1f, 1f, 1f));
+        var physBone = new VrmModel { Source = ModelSource.VrchatFbx };
+        physBone.NodeNames.AddRange(["Skirt", "Left"]);
+        physBone.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, IgnoreMultiChild = true,
+            HitRadius = .02f, RadiusCurve = curve, ColliderIndices = { 0 } });
+        physBone.SpringColliders.Add(new VrmSpringCollider { NodeIndex = 1, Radius = .025f,
+            Offset = new(.03f, 0, 0), CapsuleAxis = new(0, .1f, 0) });
+        SpringBoneSetup.Apply(avatar, physBone, metersPerUnit: _ => .01f);
+        Expect(skirt, left, tipLeft, right);
+        var skirtChain = skirt.GetComponent<DynamicBoneChain>();
+        if (skirtChain.BaseBoneRadius.Value != 2f || skirtChain.Damping.Value != 50f ||
+            skirtChain.Elasticity.Value != 600f ||
+            !skirtChain.Bones.Select(b => b.RadiusModifier.Value).SequenceEqual([.5f, 1f, .5f]))
+            throw new Exception("Incorrect skirt motion or FBX-unit PhysBone radii");
+        var spheres = skirtChain.StaticColliders.Cast<DynamicBoneSphereCollider>().ToArray();
+        if (spheres.Length != 4 || spheres.Any(c => c.Radius.Value != 2.5f || c.Slot.LocalPosition.x != 3f) ||
+            !spheres.Select(c => c.Slot.LocalPosition.y).SequenceEqual([0f, -2.5f, 0f, 2.5f]))
+            throw new Exception("Incorrect PhysBone capsule sphere positions or radii");
+
         var decoy = Child(avatar, "Accessory");
         Child(decoy, "Collider");
         var spring = Child(avatar, "Accessory");

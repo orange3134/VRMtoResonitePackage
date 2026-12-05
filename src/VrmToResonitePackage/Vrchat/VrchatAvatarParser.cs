@@ -3316,6 +3316,8 @@ public static partial class VrchatAvatarParser
                 GravityFalloff = r?["gravityFalloff"]?.AsFloat(0f) ?? 0f,
                 Immobile = r?["immobile"]?.AsFloat(0f) ?? 0f,
                 Radius = r?["radius"]?.AsFloat(0f) ?? 0f,
+                RadiusCurve = ReadRadiusCurve(r?["radiusCurve"]),
+                IgnoreMultiChild = (r?["multiChildType"]?.AsInt() ?? 0) == 0,
             };
             YamlNode ignore = r?["ignoreTransforms"];
             if (ignore?.Seq != null)
@@ -3352,6 +3354,22 @@ public static partial class VrchatAvatarParser
         {
             UniLog.Log($"PhysBone を {parsedCount} 個取得しました。");
         }
+    }
+
+    private static Expressions.ExpressionCurve ReadRadiusCurve(YamlNode node)
+    {
+        if (node?["m_Curve"]?.Seq is not { Count: > 0 } keys) return null;
+        var curve = new Expressions.ExpressionCurve();
+        foreach (var key in keys)
+        {
+            var point = new Expressions.ExpressionKey(key["time"]?.AsFloat() ?? 0, key["value"]?.AsFloat() ?? 0,
+                key["inSlope"]?.AsFloat() ?? 0, key["outSlope"]?.AsFloat() ?? 0);
+            if (!float.IsFinite(point.Time) || !float.IsFinite(point.Value) ||
+                float.IsNaN(point.InSlope) || float.IsNaN(point.OutSlope) ||
+                (curve.Keys.Count > 0 && point.Time <= curve.Keys[^1].Time)) return null;
+            curve.Keys.Add(point);
+        }
+        return UnityWeightedExpressionCurve.TryBake(curve, keys) ? curve : null;
     }
 
     private static VrchatPhysBoneCollider ParseCollider(UnityScene scene, long fileId,
@@ -3431,17 +3449,9 @@ public static partial class VrchatAvatarParser
             AttachBoneName = attachBone,
             AttachBoneTarget = attachTarget,
             Radius = MathX.Max(0.001f, radius),
+            Offset = center,
+            CapsuleAxis = shapeType == 1 ? Vec3.Transform(Vec3.UnitY * height, orient) : Vec3.Zero,
         };
-        if (shapeType == 1 && height > radius * 2f) // capsule: endpoints along the (oriented) local Y axis.
-        {
-            Vec3 axis = Vec3.Transform(new Vec3(0f, height * 0.5f - radius, 0f), orient);
-            collider.Offset = center - axis;
-            collider.Tail = center + axis;
-        }
-        else
-        {
-            collider.Offset = center;
-        }
         return collider;
     }
 

@@ -47,6 +47,7 @@ public sealed class VrmModel
         {
             ModelSource.Vrm0 when !OrientationBaked => new(-offset.X, offset.Y, -offset.Z),
             ModelSource.Vrm0 => offset,
+            ModelSource.VrchatFbx => offset, // Unity prefab local axes match the imported bone.
             ModelSource.Vrm1 when OrientationMirroredX => offset,
             _ => new(-offset.X, offset.Y, offset.Z),
         };
@@ -203,6 +204,8 @@ public sealed class VrmSpringChain
     public System.Numerics.Vector3 GravityDir { get; set; } = new(0f, -1f, 0f);
     public float DragForce { get; set; } = 0.4f;
     public float HitRadius { get; set; } = 0.02f;
+    internal Expressions.ExpressionCurve RadiusCurve { get; set; }
+    internal bool IgnoreMultiChild { get; set; }
 
     /// <summary>Indices into VrmModel.SpringColliders (already flattened from collider groups).</summary>
     public List<int> ColliderIndices { get; } = new();
@@ -216,6 +219,7 @@ public sealed class VrmSpringCollider
 
     /// <summary>Capsule tail offset (VRM1 only); null for spheres.</summary>
     public System.Numerics.Vector3? Tail { get; set; }
+    internal System.Numerics.Vector3 CapsuleAxis { get; set; } // PhysBone full oriented height
 }
 
 public sealed class VrmMaterialInfo

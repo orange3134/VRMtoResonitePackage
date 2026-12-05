@@ -377,6 +377,8 @@ public sealed class VrchatPhysBone
     public float GravityFalloff { get; set; }
     public float Immobile { get; set; }
     public float Radius { get; set; }
+    internal Expressions.ExpressionCurve RadiusCurve { get; set; }
+    internal bool IgnoreMultiChild { get; set; }
 
     public List<VrchatPhysBoneCollider> Colliders { get; } = new();
 }
@@ -387,11 +389,11 @@ public sealed class VrchatPhysBoneCollider
     public string AttachBoneName { get; set; }
     public VrchatBoneTarget AttachBoneTarget { get; set; }
 
-    /// <summary>Collider centre (sphere) or first endpoint (capsule), in the attach bone's local space.</summary>
+    /// <summary>Collider centre in the attach bone's local space.</summary>
     public Vec3 Offset { get; set; }
 
-    /// <summary>Capsule second endpoint in the attach bone's local space; null for spheres.</summary>
-    public Vec3? Tail { get; set; }
+    /// <summary>Full oriented height of a capsule in the attach bone's local space.</summary>
+    internal Vec3 CapsuleAxis { get; set; }
 
     public float Radius { get; set; }
 }

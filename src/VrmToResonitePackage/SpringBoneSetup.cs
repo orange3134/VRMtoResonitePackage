@@ -19,13 +19,14 @@ internal static class SpringBoneSetup
     private const string DynBoneTemplatePrefix = "modular_avatar/dynamic_bone_template.";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
 
-    public static void Apply(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null)
+    public static void Apply(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
+        Func<Slot, float> metersPerUnit = null)
     {
         if (vrm.SpringChains.Count == 0)
         {
             return;
         }
-        new Converter(root, resolvedNodes).Run(vrm);
+        new Converter(root, resolvedNodes, metersPerUnit).Run(vrm);
     }
 
     /// <summary>
@@ -37,16 +38,18 @@ internal static class SpringBoneSetup
         private readonly Slot _root;
         private readonly Dictionary<string, Slot> _slotsByName;
         private readonly IReadOnlyDictionary<int, Slot> _resolvedNodes;
+        private readonly Func<Slot, float> _metersPerUnit;
         private readonly Dictionary<int, List<IDynamicBoneCollider>> _colliderCache = new();
         private readonly HashSet<string> _generatedTemplates = new();
 
         private Slot _settingsRoot;
         private Slot _templateRoot;
 
-        public Converter(Slot root, IReadOnlyDictionary<int, Slot> resolvedNodes)
+        public Converter(Slot root, IReadOnlyDictionary<int, Slot> resolvedNodes, Func<Slot, float> metersPerUnit)
         {
             _root = root;
             _resolvedNodes = resolvedNodes;
+            _metersPerUnit = metersPerUnit;
             _slotsByName = SlotIndex.Build(root);
         }
 
@@ -73,6 +76,12 @@ internal static class SpringBoneSetup
                         .Where(slot => slot != null).SelectMany(slot => slot.GetAllChildren().Prepend(slot)).ToHashSet();
                     include = slot => !excluded.Contains(slot);
                 }
+                if (chain.IgnoreMultiChild)
+                {
+                    var allowed = include;
+                    include = slot => (allowed == null || allowed(slot)) &&
+                        slot.Children.Count(child => allowed == null || allowed(child)) <= 1;
+                }
                 foreach (int rootNode in chain.RootNodes)
                 {
                     Slot boneRoot = ResolveNode(vrm, rootNode);
@@ -89,7 +98,10 @@ internal static class SpringBoneSetup
                         continue;
                     }
 
-                    dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, chain.HitRadius);
+                    if (vrm.Source == ModelSource.VrchatFbx)
+                        SetPhysBoneRadii(dynamicChain, boneRoot, chain);
+                    else
+                        dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, chain.HitRadius);
                     chains.Add((dynamicChain, chain));
                 }
             }
@@ -107,10 +119,26 @@ internal static class SpringBoneSetup
                 }
 
                 EnsureSettingsRoots();
-                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot));
+                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot), vrm.Source);
                 dynamicChain.Slot.Tag = DynBoneControllerTag;
             }
             UniLog.Log($"揺れものを {chains.Count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+        }
+
+        private void SetPhysBoneRadii(DynamicBoneChain db, Slot root, VrmSpringChain chain)
+        {
+            // FrooxEngine multiplies BaseBoneRadius by the first simulated bone's scale.
+            float radius = chain.HitRadius / (_metersPerUnit?.Invoke(db.Bones[0].BoneSlot.Target) ?? 1f);
+            db.BaseBoneRadius.Value = radius;
+            if (chain.RadiusCurve == null) return;
+
+            var depths = db.Bones.Select(bone => bone.BoneSlot.Target.ComputeHierarchyDepth(root)).ToArray();
+            int maxDepth = Math.Max(1, depths.Max());
+            var factors = depths.Select(depth => Math.Max(0f, chain.RadiusCurve.Sample((float)depth / maxDepth))).ToArray();
+            float peak = factors.Max();
+            db.BaseBoneRadius.Value = radius * peak;
+            for (int i = 0; i < factors.Length; i++)
+                db.Bones[i].RadiusModifier.Value = peak > 0 ? factors[i] / peak : 0f;
         }
 
         /// <summary>
@@ -135,7 +163,7 @@ internal static class SpringBoneSetup
         /// the opinionated defaults and exposes them as template DynamicVariables, while the member
         /// chain reads those same variables back. Both sides key off the template name.
         /// </summary>
-        private void GenerateTemplateControls(DynamicBoneChain db, string templateName)
+        private void GenerateTemplateControls(DynamicBoneChain db, string templateName, ModelSource source)
         {
             if (string.IsNullOrWhiteSpace(templateName))
             {
@@ -144,7 +172,7 @@ internal static class SpringBoneSetup
 
             const string intron = ".";
 
-            SetTemplateDefaultConfig(db, templateName);
+            SetTemplateDefaultConfig(db, templateName, source);
 
             Slot templateRoot = null;
             DynamicBoneChain templateChain = null;
@@ -157,7 +185,7 @@ internal static class SpringBoneSetup
                 _generatedTemplates.Add(templateName);
 
                 templateBindings = templateRoot.AddSlot("(Internal) Bindings");
-                SetTemplateDefaultConfig(templateChain, templateName);
+                SetTemplateDefaultConfig(templateChain, templateName, source);
             }
 
             Slot templateNameNode = db.Slot.AddSlot("Template Name");
@@ -237,60 +265,48 @@ internal static class SpringBoneSetup
         /// All templates explicitly set DynamicPlayerCollision/CollideWithOwnBody to this
         /// project's verified avatar conventions.
         /// </summary>
-        private static void SetTemplateDefaultConfig(DynamicBoneChain db, string templateName)
+        private static void SetTemplateDefaultConfig(DynamicBoneChain db, string templateName, ModelSource source)
         {
-            switch (templateName)
+            // PhysBone templates follow modular-avatar-resonite's Dynamics.cs. Its generic
+            // template keeps the runtime defaults. VRM spring bones use the existing presets.
+            if (source == ModelSource.VrchatFbx)
             {
-                case "skirt":
-                    // Skirts lack angle constraints and clip easily, so keep them stiff and slow.
-                    db.Inertia.Value = 0.7f;
-                    db.InertiaForce.Value = -7.0f;
-                    db.Damping.Value = 14f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.75f;
-                    break;
-                case "breast":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.92f;
-                    break;
-                case "hair":
-                case "long_hair":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.92f;
-                    break;
-                case "ear":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.9f;
-                    break;
-                case "tail":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.55f;
-                    break;
-                default:
-                    db.Inertia.Value = 0.7f;
-                    db.InertiaForce.Value = -7.0f;
-                    db.Damping.Value = 14f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.75f;
-                    break;
+                switch (templateName)
+                {
+                    case "skirt": SetMotion(0.8f, 2f, 50f, 600f, 0.75f); break;
+                    case "breast": SetMotion(0.9f, 0.75f, 10f, 100f, 0.67f); break;
+                    case "hair":
+                    case "long_hair": SetMotion(0.34f, 2f, 16.2f, 100f, 0.2f); break;
+                    case "ear": SetMotion(0.5f, 2f, 12.43f, 100f, 0.2f); break;
+                    case "tail": SetMotion(0.2f, 2f, 5f, 100f, 0.2f); break;
+                }
+            }
+            else
+            {
+                switch (templateName)
+                {
+                    case "breast":
+                    case "hair":
+                    case "long_hair": SetMotion(0.4f, -4f, 7f, 100f, 0.92f); break;
+                    case "ear": SetMotion(0.4f, -4f, 7f, 100f, 0.9f); break;
+                    case "tail": SetMotion(0.4f, -4f, 7f, 100f, 0.55f); break;
+                    default: SetMotion(0.7f, -7f, 14f, 100f, 0.75f); break;
+                }
             }
 
             // This project's verified convention; set explicitly even when matching Resonite defaults.
             db.IsGrabbable.Value = templateName != "generic";
             db.DynamicPlayerCollision.Value = true;
             db.CollideWithOwnBody.Value = false;
+
+            void SetMotion(float inertia, float inertiaForce, float damping, float elasticity, float stiffness)
+            {
+                db.Inertia.Value = inertia;
+                db.InertiaForce.Value = inertiaForce;
+                db.Damping.Value = damping;
+                db.Elasticity.Value = elasticity;
+                db.Stiffness.Value = stiffness;
+            }
         }
 
         /// <summary>
@@ -347,8 +363,20 @@ internal static class SpringBoneSetup
                 return result;
             }
             // Resonite's sphere collider has no offset field; the slot position is the offset.
-            float3 offset = vrm.ToImportedBoneOffset(collider.Offset);
-            result.Add(CreateSphere(slot, offset, collider.Radius));
+            float units = _metersPerUnit?.Invoke(slot) ?? 1f;
+            float3 offset = (float3)vrm.ToImportedBoneOffset(collider.Offset) / units;
+            float radius = collider.Radius / units;
+            result.Add(CreateSphere(slot, offset, radius));
+            if (collider.CapsuleAxis != System.Numerics.Vector3.Zero)
+            {
+                // MA places the first sphere at the center and the rest at interior
+                // divisions of the full capsule height. Bound expansion on extreme inputs.
+                float height = collider.CapsuleAxis.Length();
+                int count = 1 + (int)Math.Clamp(Math.Ceiling(Math.Max(0f, height - collider.Radius) / collider.Radius), 0, 255);
+                float3 axis = (float3)collider.CapsuleAxis / units;
+                for (int i = 1; i < count; i++)
+                    result.Add(CreateSphere(slot, offset + axis * ((float)i / count - 0.5f), radius));
+            }
             if (collider.Tail.HasValue)
             {
                 // VRM1 capsule: approximate with extra spheres along the capsule axis.

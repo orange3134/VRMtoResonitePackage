@@ -1098,8 +1098,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         var physicsNodes = physicsModel.NodeTargets.ToDictionary(entry => entry.Key, entry =>
             (Slot)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ResolveImportedTarget",
                 entry.Value, physicsSources, physicsPaths, authoredPhysicsSlots));
-        typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.SpringBoneSetup")!
-            .GetMethod("Apply")!.Invoke(null, new object[] { physicsRoot, physicsModel, physicsNodes });
+        VrmToResonitePackage.SpringBoneSetup.Apply(physicsRoot, physicsModel, physicsNodes);
         Check(leftJoint.GetComponents<DynamicBoneChain>().Count() == 1 &&
               rightJoint.GetComponents<DynamicBoneChain>().Count() == 1,
             "Repeated instances attach one PhysBone chain to each same-named joint");

@@ -574,12 +574,19 @@ internal static class Converter
                         importedNodePaths, prefabSlots), descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins);
                 profile?.Mark("scene-and-modular-avatar");
 
+                float MetersPerBoneUnit(Slot bone)
+                {
+                    for (Slot slot = bone; slot != null && slot != root; slot = slot.Parent)
+                        if (importedMeshSources.TryGetValue(slot, out string guid)) return avatar.ImportScaleFor(guid);
+                    return 1f;
+                }
+
                 if (options.NoAvatar)
                 {
                     await Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources, authoredObjects, importedNodePaths,
                         options.TransparentCutoutMaterials);
                     profile?.Mark("materials");
-                    SpringBoneSetup.Apply(root, model, physicsNodes);
+                    SpringBoneSetup.Apply(root, model, physicsNodes, MetersPerBoneUnit);
                 }
                 else
                 {
@@ -605,7 +612,7 @@ internal static class Converter
                     profile?.Mark("materials");
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, model, physicsNodes);
                     profile?.Mark("first-person");
-                    SpringBoneSetup.Apply(root, model, physicsNodes);
+                    SpringBoneSetup.Apply(root, model, physicsNodes, MetersPerBoneUnit);
                 }
 
                 // Reflect prefab-authored scene state (inactive GameObjects, initial blendshape weights).

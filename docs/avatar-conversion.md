@@ -217,6 +217,11 @@ VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup`
 変換時は全チェーンの骨参照を確定してからコライダーと設定Slotを生成する。
 VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
 
+VRChat の部位別テンプレートと実チェーンには modular-avatar-resonite の揺れの係数を適用する。
+`generic` は実行中の FrooxEngine の既定値を使う。変換後は
+`Avatar Settings / Dynamic Bone Settings` にある各テンプレートで同じ部位を一括調整できる。
+VRM は従来の係数を使う。
+
 `generic` グループは袖などの揺れものが通常のGrabを妨げないよう `IsGrabbable=false` とする。
 他グループはtrueを維持する。テンプレートと各チェーンの `IsGrabbable` は他の設定と同様に
 `modular_avatar/dynamic_bone_template.<group>.IsGrabbable` で連動する。
