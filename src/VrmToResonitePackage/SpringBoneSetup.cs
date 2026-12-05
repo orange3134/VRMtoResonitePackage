@@ -170,20 +170,16 @@ internal static class SpringBoneSetup
                 templateName = "generic";
             }
 
-            const string intron = ".";
-
             SetTemplateDefaultConfig(db, templateName, source);
 
             Slot templateRoot = null;
             DynamicBoneChain templateChain = null;
             Slot templateBindings = null;
-            if (!_generatedTemplates.Contains(templateName))
+            if (_generatedTemplates.Add(templateName))
             {
                 templateRoot = _templateRoot.AddSlot(templateName);
                 templateChain = templateRoot.AttachComponent<DynamicBoneChain>();
                 templateChain.Enabled = false;
-                _generatedTemplates.Add(templateName);
-
                 templateBindings = templateRoot.AddSlot("(Internal) Bindings");
                 SetTemplateDefaultConfig(templateChain, templateName, source);
             }
@@ -216,6 +212,15 @@ internal static class SpringBoneSetup
             BindField(chain => chain.GrabTerminalBones);
             BindField(chain => chain.GrabVibration);
 
+            if (templateRoot != null)
+            {
+                // MA gives even its bone-less templates a separate activation group.
+                var activator = templateRoot.AttachComponent<DynamicValueVariableDriver<bool>>();
+                activator.VariableName.Value = "modular_avatar/dynamic_bone_activator.DBGroup_" + Guid.NewGuid();
+                activator.DefaultValue.Value = false;
+                activator.Target.Target = templateChain.EnabledField;
+            }
+
             void BindField<T>(Func<DynamicBoneChain, Sync<T>> getField)
             {
                 Sync<T> field = getField(db);
@@ -227,7 +232,7 @@ internal static class SpringBoneSetup
                     Sync<T> templateField = getField(templateChain);
                     templateBinding.OverrideOnLink.Value = true;
                     templateBinding.TargetField.Value = templateField.ReferenceID;
-                    templateBinding.VariableName.Value = BuildTemplateVariableName(templateName, field.Name, intron);
+                    DriveTemplateVariableName(templateBindings, templateRoot.Name_Field, field.Name, templateBinding.VariableName);
                 }
 
                 // Member side: read the variable back into this chain's field.
@@ -235,28 +240,22 @@ internal static class SpringBoneSetup
                 DynamicField<T> binding = fieldBindingNode.AttachComponent<DynamicField<T>>();
                 binding.TargetField.Value = field.ReferenceID;
                 binding.OverrideOnLink.Value = false;
-                StringConcatNode(fieldBindingNode, templateNameField, field.Name, binding.VariableName,
-                    DynBoneTemplatePrefix, intron);
+                DriveTemplateVariableName(fieldBindingNode, templateNameField, field.Name, binding.VariableName);
             }
-        }
-
-        private static string BuildTemplateVariableName(string templateName, string fieldName, string intron)
-        {
-            return DynBoneTemplatePrefix + templateName + intron + fieldName;
         }
 
         /// <summary>
         /// Builds "prefix" + templateName + "." + fieldName into <paramref name="target"/> via a
         /// StringConcatenationDriver, driving the middle segment from the template name field.
         /// </summary>
-        private static void StringConcatNode(Slot host, IField<string> templateName, string fieldName,
-            IField<string> target, string prefix, string intron)
+        private static void DriveTemplateVariableName(Slot host, IField<string> templateName, string fieldName,
+            IField<string> target)
         {
             StringConcatenationDriver driver = host.AttachComponent<StringConcatenationDriver>();
             driver.TargetString.Target = target;
-            driver.Strings.Add().Value = prefix;
+            driver.Strings.Add().Value = DynBoneTemplatePrefix;
             driver.Strings.Add().DriveFrom(templateName);
-            driver.Strings.Add().Value = intron + fieldName;
+            driver.Strings.Add().Value = "." + fieldName;
         }
 
         /// <summary>

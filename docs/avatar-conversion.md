@@ -222,6 +222,14 @@ VRChat の部位別テンプレートと実チェーンには modular-avatar-res
 `Avatar Settings / Dynamic Bone Settings` にある各テンプレートで同じ部位を一括調整できる。
 VRM は従来の係数を使う。
 
+各テンプレートの `DynamicField` は、同じスロットの無効な `DynamicBoneChain` の設定を公開する。
+子の `(Internal) Bindings` がテンプレートのスロット名から
+`modular_avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
+例えば `hair` を複製して `bangs` と名付け、前髪チェーンの `Template Name` の値を
+`bangs` にすると、前髪だけ新しいテンプレートで調整できる。
+テンプレートの `Enabled` は MA と同じ個別の `dynamic_bone_activator.DBGroup_<GUID>` に接続し、
+既定値は false。物理設定の DV 名はテンプレートを改名すると更新される。
+
 `generic` グループは袖などの揺れものが通常のGrabを妨げないよう `IsGrabbable=false` とする。
 他グループはtrueを維持する。テンプレートと各チェーンの `IsGrabbable` は他の設定と同様に
 `modular_avatar/dynamic_bone_template.<group>.IsGrabbable` で連動する。

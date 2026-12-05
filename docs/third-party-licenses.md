@@ -94,6 +94,9 @@ NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設�
 ローカル比較に使用し、配布物とコミットにはアバターデータを含めない。
 Collider の所有 Transform の追跡は、同じ prefab の Bone Proxy と保存パッケージで確認し、
 既存の PhysBone 参照解決を共用した。追加の外部コード・素材は取り込んでいない。
+テンプレート名から動的変数名を生成する構成は同版の `Dynamics.cs`、
+テンプレートの有効状態を駆動する部分は `Puppeteer/filters/DynBoneAutoEnableFilter.cs` を参照した。
+生成するコンポーネント構成は既存の Modular Avatar for Resonite の MIT 通知に含める。
 
 `Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。

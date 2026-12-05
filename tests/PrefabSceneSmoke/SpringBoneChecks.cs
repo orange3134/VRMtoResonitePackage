@@ -5,7 +5,7 @@ using VrmToResonitePackage.Vrm;
 
 internal static class SpringBoneChecks
 {
-    internal static void Run(Slot parent)
+    internal static async Task Run(Slot parent)
     {
         var avatar = parent.AddSlot("Spring fixtures");
         Slot Child(Slot slot, string name)
@@ -79,7 +79,40 @@ internal static class SpringBoneChecks
         if (first.GetComponent<DynamicBoneChain>().StaticColliders.Count != 1 ||
             second.GetComponentInChildren<DynamicBoneSphereCollider>() == null)
             throw new Exception("Missing cross-chain collider");
+        var hair = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "hair");
+        await CheckTemplateCopy(hair, first.GetComponent<DynamicBoneChain>(), second.GetComponent<DynamicBoneChain>());
         avatar.Destroy();
+    }
+
+    internal static async Task CheckTemplateCopy(DynamicBoneChain original, DynamicBoneChain selected, DynamicBoneChain other)
+    {
+        var copy = original.Slot.Duplicate(original.Slot.Parent);
+        copy.Name = "bangs";
+        var selection = selected.Slot.FindChild("Template Name").GetComponent<ValueField<string>>().Value;
+        selection.Value = copy.Name;
+        await Settle();
+        var drivers = copy.FindChild("(Internal) Bindings").GetComponents<StringConcatenationDriver>();
+        var expected = selected.Slot.FindChild("Bindings").Children
+            .Select(s => "modular_avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
+        if (expected.Count == 0 || !expected.SetEquals(drivers.Select(d => d.TargetString.Target.Value)))
+            throw new Exception("Copied template did not generate the DV names from its new slot name");
+
+        var copiedChain = copy.GetComponent<DynamicBoneChain>();
+        float oldDamping = original.Damping.Value;
+        copiedChain.Damping.Value = oldDamping + 2f;
+        await Settle();
+        if (selected.Damping.Value != oldDamping + 2f || other.Damping.Value != oldDamping)
+            throw new Exception("Editing a renamed template did not isolate the selected chain");
+        selection.Value = original.Slot.Name;
+        await Settle();
+        if (selected.Damping.Value != oldDamping)
+            throw new Exception("Reselecting the original template did not restore its settings");
+        copy.Destroy();
+
+        static async Task Settle()
+        {
+            for (int i = 0; i < 12; i++) await default(NextUpdate);
+        }
     }
 
     private static void Expect(Slot root, params Slot[] expected)
