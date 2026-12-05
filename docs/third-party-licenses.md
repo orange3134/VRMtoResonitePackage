@@ -97,6 +97,8 @@ Collider の所有 Transform の追跡は、同じ prefab の Bone Proxy と保�
 テンプレート名から動的変数名を生成する構成は同版の `Dynamics.cs`、
 テンプレートの有効状態を駆動する部分は `Puppeteer/filters/DynBoneAutoEnableFilter.cs` を参照した。
 生成するコンポーネント構成は既存の Modular Avatar for Resonite の MIT 通知に含める。
+DV 名の初期化順序への対処は、保存値の比較をもとに ResoPon で実装した。
+実行環境の FrooxEngine にある `ValueTextFormatDriver<string>` を使用する。
 
 `Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。

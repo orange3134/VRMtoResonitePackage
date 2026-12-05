@@ -225,6 +225,11 @@ VRM は従来の係数を使う。
 各テンプレートの `DynamicField` は、同じスロットの無効な `DynamicBoneChain` の設定を公開する。
 子の `(Internal) Bindings` がテンプレートのスロット名から
 `modular_avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
+`ValueTextFormatDriver<string>` の `Source` はテンプレートではスロット名、実チェーンでは
+`Template Name` の値を直接参照する。名前を別のドライバーで中間フィールドにコピーすると、
+初回更新で部位名が空の DV に複数部位が接続し、その値が保存されることがある。
+回帰確認では DV の接続後とパッケージの再読み込み後に、テンプレートと実チェーンの両方で
+部位別の値を確認する。VRChat のスカートは `Damping=50`、`Elasticity=600`、髪は `Damping=16.2`。
 例えば `hair` を複製して `bangs` と名付け、前髪チェーンの `Template Name` の値を
 `bangs` にすると、前髪だけ新しいテンプレートで調整できる。
 テンプレートの `Enabled` は MA と同じ個別の `dynamic_bone_activator.DBGroup_<GUID>` に接続し、

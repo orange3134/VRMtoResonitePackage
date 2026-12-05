@@ -245,17 +245,16 @@ internal static class SpringBoneSetup
         }
 
         /// <summary>
-        /// Builds "prefix" + templateName + "." + fieldName into <paramref name="target"/> via a
-        /// StringConcatenationDriver, driving the middle segment from the template name field.
+        /// Read the name directly. A concatenation fed by a separate ValueCopy can publish
+        /// the same incomplete key for every template before the first copy update.
         /// </summary>
         private static void DriveTemplateVariableName(Slot host, IField<string> templateName, string fieldName,
             IField<string> target)
         {
-            StringConcatenationDriver driver = host.AttachComponent<StringConcatenationDriver>();
-            driver.TargetString.Target = target;
-            driver.Strings.Add().Value = DynBoneTemplatePrefix;
-            driver.Strings.Add().DriveFrom(templateName);
-            driver.Strings.Add().Value = "." + fieldName;
+            var driver = host.AttachComponent<ValueTextFormatDriver<string>>();
+            driver.Source.Target = templateName;
+            driver.Format.Value = DynBoneTemplatePrefix + "{0}." + fieldName;
+            driver.Text.Target = target;
         }
 
         /// <summary>

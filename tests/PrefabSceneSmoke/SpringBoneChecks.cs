@@ -80,39 +80,48 @@ internal static class SpringBoneChecks
             second.GetComponentInChildren<DynamicBoneSphereCollider>() == null)
             throw new Exception("Missing cross-chain collider");
         var hair = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "hair");
+        await Settle();
+        var skirtTemplate = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "skirt");
+        if (skirtTemplate.Damping.Value != 50f || skirtTemplate.Elasticity.Value != 600f ||
+            skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f ||
+            hair.Damping.Value != 7f || second.GetComponent<DynamicBoneChain>().Damping.Value != 7f)
+            throw new Exception("Linking template names changed the VRChat skirt or VRM hair preset");
         await CheckTemplateCopy(hair, first.GetComponent<DynamicBoneChain>(), second.GetComponent<DynamicBoneChain>());
         avatar.Destroy();
     }
 
     internal static async Task CheckTemplateCopy(DynamicBoneChain original, DynamicBoneChain selected, DynamicBoneChain other)
     {
+        float oldDamping = original.Damping.Value;
         var copy = original.Slot.Duplicate(original.Slot.Parent);
         copy.Name = "bangs";
         var selection = selected.Slot.FindChild("Template Name").GetComponent<ValueField<string>>().Value;
         selection.Value = copy.Name;
         await Settle();
-        var drivers = copy.FindChild("(Internal) Bindings").GetComponents<StringConcatenationDriver>();
+        var variables = copy.GetComponents<Component>().OfType<IDynamicVariable>();
         var expected = selected.Slot.FindChild("Bindings").Children
             .Select(s => "modular_avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
-        if (expected.Count == 0 || !expected.SetEquals(drivers.Select(d => d.TargetString.Target.Value)))
+        if (expected.Count == 0 || !expected.IsSubsetOf(variables.Select(v => v.VariableName)))
             throw new Exception("Copied template did not generate the DV names from its new slot name");
 
         var copiedChain = copy.GetComponent<DynamicBoneChain>();
-        float oldDamping = original.Damping.Value;
+        if (copiedChain.Damping.Value != oldDamping || selected.Damping.Value != oldDamping)
+            throw new Exception("A renamed template lost its damping while linking");
         copiedChain.Damping.Value = oldDamping + 2f;
         await Settle();
-        if (selected.Damping.Value != oldDamping + 2f || other.Damping.Value != oldDamping)
+        if (selected.Damping.Value != oldDamping + 2f || other.Damping.Value != oldDamping ||
+            original.Damping.Value != oldDamping)
             throw new Exception("Editing a renamed template did not isolate the selected chain");
         selection.Value = original.Slot.Name;
         await Settle();
         if (selected.Damping.Value != oldDamping)
             throw new Exception("Reselecting the original template did not restore its settings");
         copy.Destroy();
+    }
 
-        static async Task Settle()
-        {
-            for (int i = 0; i < 12; i++) await default(NextUpdate);
-        }
+    private static async Task Settle()
+    {
+        for (int i = 0; i < 12; i++) await default(NextUpdate);
     }
 
     private static void Expect(Slot root, params Slot[] expected)
