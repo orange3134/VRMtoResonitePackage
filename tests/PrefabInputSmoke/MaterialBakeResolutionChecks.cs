@@ -48,10 +48,8 @@ internal static class MaterialBakeResolutionChecks
         string grayLinear = Texture("GrayLinear", new color(0.3f, 0.3f, 0.3f, 1), new color(0.3f, 0.3f, 0.3f, 1), false, 1, 0);
         string graySrgb = Texture("GraySrgb", new color(0.3f, 0.3f, 0.3f, 1), new color(0.3f, 0.3f, 0.3f, 1), true, 1, 0);
         using var package = UnityPackage.Open(prefab);
-        var method = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!
-            .GetMethod("CompositeMainLayers", BindingFlags.Static | BindingFlags.NonPublic)!;
-        Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)method.Invoke(null,
-            new object[] { package, info, LilToonMainTextureBakePlan.Create(info) })!;
+        Bitmap2D Bake(LilToonInfo info) => VrchatMaterialBuilder.CompositeMainLayers(package, info,
+            LilToonMainTextureBakePlan.Create(info))?.Pixels;
         var failures = new List<string>();
         void Check(bool passed, string message)
         {
@@ -183,7 +181,7 @@ internal static class MaterialBakeResolutionChecks
             tiled.MainTexScale = new Vector2(scale, 1);
             bool rejected = false;
             try { Bake(tiled); }
-            catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+            catch (InvalidOperationException)
             {
                 rejected = true;
             }
@@ -229,9 +227,10 @@ internal static class MaterialBakeResolutionChecks
                 var filtered = Masked(point ? mainPoint : mainLinear, point ? clampedMask : pointMask);
                 filtered.MainTexOffset = new Vector2(0.125f, 0);
                 float maskValue = point ? 0 : 0.25f;
-                float expected = kind == "alpha" ? maskValue :
-                    1.055f * MathF.Pow(1 - maskValue, 1 / 2.4f) - 0.055f;
-                float actual = Value(Bake(filtered).GetPixel(0, 0));
+                float expected = kind == "alpha" ? maskValue : 1 - maskValue;
+                var result = VrchatMaterialBuilder.CompositeMainLayers(package, filtered, LilToonMainTextureBakePlan.Create(filtered));
+                float actual = MaterialEquivalenceChecks.Sample(result.Pixels,
+                    new Vector2(0.125f, 0.875f) + result.Offset, point, alpha: kind == "alpha");
                 Check(Math.Abs(actual - expected) < 0.01f,
                     $"{kind} mask inherits main {(point ? "Point" : "Bilinear")} filtering (expected {expected}, got {actual})");
             }
@@ -252,7 +251,7 @@ internal static class MaterialBakeResolutionChecks
             "Dynamic second layer is reported and does not prevent the static third layer");
         Check(LilToonMainTextureBakePlan.Create(dynamicLayer, guid => guid != dynamicGuid, Dynamic).Main2nd,
             "Missing RenderTexture retains Unity's null/white fallback instead of becoming a dynamic stage");
-        var staticThird = (Bitmap2D)method.Invoke(null, new object[] { package, dynamicLayer, dynamicPlan })!;
+        var staticThird = VrchatMaterialBuilder.CompositeMainLayers(package, dynamicLayer, dynamicPlan).Pixels;
         Check(Math.Abs(staticThird.GetPixel(0, 0).r - 0.3f) < 0.01f,
             "Remaining static layer is actually baked without decoding the RenderTexture");
         Check(!LilToonMainTextureBakePlan.Create(new LilToonInfo {

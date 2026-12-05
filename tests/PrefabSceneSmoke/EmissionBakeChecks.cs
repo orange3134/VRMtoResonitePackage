@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Reflection;
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
@@ -18,7 +17,8 @@ internal static class EmissionBakeChecks
         Directory.CreateDirectory(Path.Combine(folder, "Assets"));
         Directory.CreateDirectory(Path.Combine(folder, "ProjectSettings"));
         string white = Texture(true, color.White, color.White);
-        string wideWhite = Texture(true, color.White, color.White, color.White, color.White);
+        // Red is zero in the hue-corrected main. Vary it in the four-texel multiplier to exercise upsampling.
+        string wideMultiplier = Texture(true, color.White, new color(0, 1, 1, 1), color.White, new color(0, 1, 1, 1));
         color[] bands = { new(1, 0, 0, 1), new(0, 1, 0, 1), new(0, 0, 1, 1), color.White };
         string rows = SaveTexture(true, 1, bands);
         string red = Texture(true, new color(1, 0, 0, 1));
@@ -141,13 +141,31 @@ internal static class EmissionBakeChecks
                   m_Texture: {fileID: 2800000, guid: {{stripes}}}
                   m_Offset: {x: 0.5, y: 0}
               - _EmissionMap:
-                  m_Texture: {fileID: 2800000, guid: {{wideWhite}}}
+                  m_Texture: {fileID: 2800000, guid: {{wideMultiplier}}}
                   m_Scale: {x: 1, y: 1}
                   m_Offset: {x: 0, y: 0}
               - _EmissionBlendMask:
                   m_Texture: {fileID: 0}
             """, baseMaterial);
         string prefab = Path.Combine(folder, "Assets/Test.prefab");
+        string linearStripe = Texture(false, color.Black, color.White);
+        File.WriteAllText(Path.Combine(folder, "Assets", linearStripe + ".png.meta"),
+            $"guid: {linearStripe}\nTextureImporter:\n  mipmaps:\n    sRGBTexture: 0\n  textureSettings:\n    filterMode: 1\n");
+        string shiftedMain = Material("ShiftedMain", $$"""
+              m_Floats:
+              - _AlphaMaskMode: 2
+              - _EmissionMainStrength: 1
+              m_TexEnvs:
+              - _MainTex:
+                  m_Texture: {fileID: 2800000, guid: {{linearStripe}}}
+                  m_Offset: {x: 0.25, y: 0}
+              - _AlphaMask:
+                  m_Texture: {fileID: 2800000, guid: {{white}}}
+              - _EmissionMap:
+                  m_Texture: {fileID: 0}
+              - _EmissionBlendMask:
+                  m_Texture: {fileID: 0}
+            """, baseMaterial);
         string clampedBakedMain = Material("ClampedBakedMain", $$"""
               m_TexEnvs:
               - _MainTex:
@@ -159,9 +177,7 @@ internal static class EmissionBakeChecks
         File.WriteAllText(prefab, "%YAML 1.1\n");
         File.WriteAllText(prefab + ".meta", "guid: ffffffffffffffffffffffffffffffff\n");
         using var package = UnityPackage.Open(prefab);
-        var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
-        var composite = builder.GetMethod("CompositeEmissionMap", BindingFlags.Static | BindingFlags.NonPublic)!;
-        Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)composite.Invoke(null, new object[] { package, info, null })!;
+        Bitmap2D Bake(LilToonInfo info) => VrchatMaterialBuilder.CompositeEmissionMap(package, info, null)?.Pixels;
         var info = new LilToonInfo { EmissionMapGuid = white, EmissionBlendMaskGuid = stripes,
             EmissionBlendMaskOffset = new Vector2(0.5f, 0), MainTexGuid = main, EmissionMainStrength = 0.5f };
         var pixels = Bake(info);
@@ -199,10 +215,10 @@ internal static class EmissionBakeChecks
         Check(Near(pixel.r, 0.368f) && Near(pixel.a, 0.502f), "a corrupt mask preserves main modulation and source alpha");
 
         var root = parent.AddSlot("Emission bake regression");
-        var build = builder.GetMethod("BuildMaterial", BindingFlags.Static | BindingFlags.NonPublic)!;
         var textures = new Dictionary<string, StaticTexture2D>();
-        var cache = Activator.CreateInstance(build.GetParameters()[4].ParameterType);
+        var cache = new Dictionary<string, VrchatMaterialBuilder.MetallicGlossResult>();
         var original = await Build(baseMaterial);
+        var shifted = await Build(shiftedMain);
         var linearDirect = await Build(linearSource);
         var linearBaked = await Build(linearMasked);
         var srgbDirect = await Build(srgbSource);
@@ -254,8 +270,8 @@ internal static class EmissionBakeChecks
             EmissionBlendMaskScale = Vector2.Zero, EmissionBlendMaskOffset = new Vector2(2, 0) });
         Check(Near(pixels.GetPixel(0, 0).r, 1), "zero scale is constant even for clamp wrapping");
         Check(original.EmissionUV.Value == 0 && variant.EmissionMapScale.Value == float2.One &&
-              variant.EmissionMapOffset.Value == float2.Zero && original.EmissionMap.Target != null,
-            "successful production bake resets ST and keeps UV0");
+              variant.EmissionMapOffset.Value == original.EmissionMapOffset.Value && original.EmissionMap.Target != null,
+            "Successful emission bake preserves the inherited sampling origin and uses UV0");
         Check(differentUv.EmissionUV.Value == 1 && differentUv.EmissionMapScale.Value == new float2(2, 3) &&
               differentUv.EmissionMapOffset.Value == new float2(0.1f, 0.2f) &&
               failed.EmissionMap.Target == differentUv.EmissionMap.Target &&
@@ -280,10 +296,10 @@ internal static class EmissionBakeChecks
             var tree = DataTreeConverter.LoadAuto(objectMemory);
             DataTreeNode Field(DataTreeDictionary node, string name) =>
                 (node.TryGetNode(name) as DataTreeDictionary)?.TryGetNode("Data");
-            Bitmap2D Saved(XiexeToonMaterial material)
+            Bitmap2D Saved(XiexeToonMaterial material, bool mainTexture = false)
             {
                 // PackageCreator rewrites local:// URLs in the saved graph to packdb:// URLs.
-                string slotName = ((StaticTexture2D)material.EmissionMap.Target).Slot.Name;
+                string slotName = ((StaticTexture2D)(mainTexture ? material.MainTexture.Target : material.EmissionMap.Target)).Slot.Name;
                 var slot = tree.EnumerateTree().OfType<DataTreeDictionary>()
                     .Single(node => (Field(node, "Name") as DataTreeValue)?.Extract<string>() == slotName);
                 var component = ((DataTreeList)Field(slot, "Components")).Children.OfType<DataTreeDictionary>().Single();
@@ -294,6 +310,9 @@ internal static class EmissionBakeChecks
                 return Bitmap2D.Load(memory, ".webp", false);
             }
             var correctedPixels = Saved(correctedMain);
+            foreach (var savedStripe in new[] { Saved(shifted, mainTexture: true), Saved(shifted) })
+                Check(savedStripe.Size == new int2(2, 1) && Near(savedStripe.GetPixel(0, 0).r, 0) && Near(savedStripe.GetPixel(1, 0).r, 1),
+                    "A half-texel shift keeps the black and white extrema in the saved main and derived emission");
             foreach (var (direct, baked, profile) in new[] {
                 (linearDirect, linearBaked, ColorProfile.Linear), (srgbDirect, srgbBaked, ColorProfile.sRGB) })
             {
@@ -325,9 +344,12 @@ internal static class EmissionBakeChecks
                 verticalPixels.GetPixel(0, y) == bands[(y + 3) % 4]),
                 "saved emission samples positive mask V offset from bottom-left UVs");
             var first = Saved(original); var child = Saved(variant);
-            Check(first.Size == child.Size && first.Size.x == 4 &&
-                  Near(child.GetPixel(0, 0).r, 1) && Near(child.GetPixel(1, 0).g, 1),
-                "variant inherits mask ST and saved pixels include its offset/tiling");
+            Check(first.Size == child.Size && first.Size.x == 4 && Enumerable.Range(0, child.Size.x).All(x =>
+            {
+                float u = (x + 0.5f) / child.Size.x - variant.EmissionMapOffset.Value.x;
+                float maskU = u * 2 + 0.25f;
+                return Near(child.GetPixel(x, 0).r, MathF.Floor(maskU * 2) % 2 == 0 ? 0 : 1);
+            }), "Saved emission and its material offset reproduce the inherited mask at each texel center");
             var fractionalPixels = Saved(fractionalMaterial);
             color SampleFractional(float meshU)
             {
@@ -347,6 +369,14 @@ internal static class EmissionBakeChecks
         Check(reloaded.EmissionMap.Target != null && reloaded.EmissionMapScale.Value == float2.One &&
               reloaded.EmissionMapOffset.Value == float2.Zero && reloaded.EmissionUV.Value == 0,
             "baked emission texture assignment and identity ST survive package reload");
+        var reloadedVariant = restored.GetComponentsInChildren<XiexeToonMaterial>().Single(m => m.Slot.Name == "Material: Inherited");
+        Check(reloadedVariant.EmissionMapOffset.Value == new float2(0.125f, 0),
+            "The displaced emission sampling origin survives package reload");
+        var reloadedShift = restored.GetComponentsInChildren<XiexeToonMaterial>().Single(m => m.Slot.Name == "Material: ShiftedMain");
+        Check(reloadedShift.MainTextureOffset.Value == new float2(0.25f, 0) &&
+            reloadedShift.EmissionMapOffset.Value == reloadedShift.MainTextureOffset.Value &&
+            reloadedShift.MainTextureScale.Value == float2.One && reloadedShift.EmissionMapScale.Value == float2.One,
+            "The source and reused main keep their common sampling position after package reload");
         var reloadedFractional = restored.GetComponentsInChildren<XiexeToonMaterial>()
             .Single(m => m.Slot.Name == "Material: Fractional");
         Check(reloadedFractional.EmissionMap.Target != null &&
@@ -355,17 +385,13 @@ internal static class EmissionBakeChecks
             "fractional emission sampling period survives package reload");
         restored.Destroy(); root.Destroy();
 
-        async Task<XiexeToonMaterial> Build(string guid)
-        {
-            var task = (Task)build.Invoke(null, new object[] { root, guid, package, textures, cache })!;
-            await task;
-            return (XiexeToonMaterial)task.GetType().GetProperty("Result")!.GetValue(task)!;
-        }
+        async Task<XiexeToonMaterial> Build(string guid) => (XiexeToonMaterial)await VrchatMaterialBuilder.BuildMaterial(
+            root, VrchatMaterialBuilder.ResolveMaterialInfo(guid, package), package, textures, cache);
         void Reject(LilToonInfo candidate, string message)
         {
             bool rejected = false;
             try { Bake(candidate); }
-            catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException error &&
+            catch (InvalidOperationException error) when (
                 error.Message.Contains("periodic")) { rejected = true; }
             Check(rejected, message);
         }

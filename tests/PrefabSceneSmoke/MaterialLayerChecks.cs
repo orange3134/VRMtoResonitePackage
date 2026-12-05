@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Reflection;
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
@@ -281,10 +280,8 @@ internal static class MaterialLayerChecks
                     m_Offset: {x: 0.5, y: 0}
             """);
         using var package = UnityPackage.Open(prefab);
-        var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
-        Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)builder.GetMethod("CompositeMainLayers",
-            BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null,
-                new object[] { package, info, LilToonMainTextureBakePlan.Create(info) })!;
+        Bitmap2D Bake(LilToonInfo info) => VrchatMaterialBuilder.CompositeMainLayers(package, info,
+            LilToonMainTextureBakePlan.Create(info))?.Pixels;
         foreach (bool damageSecond in new[] { true, false })
         {
             var layered = new LilToonInfo { Name = "Optional layer inputs", MainTexGuid = redGuid, MainGradationStrength = 0.25f,
@@ -356,13 +353,10 @@ internal static class MaterialLayerChecks
               parent.Main2nd.TextureGuid == layerGuid && parent.Main2nd.UVMode == 1,
             "Material variants inherit layer settings and can clear texture/UV restrictions without mutating parent");
 
-        var method = builder.GetMethod("BakeMainLayers", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var rejected = await (Task<(StaticTexture2D Texture, Bitmap2D Pixels)>)method.Invoke(null,
-            new object[] { root, package, parent, LilToonMainTextureBakePlan.Create(parent) })!;
-        Check(rejected.Texture == null && rejected.Pixels == null, "Unsupported UV sets are diagnosed instead of baked as UV0");
-        var provider = await (Task<(StaticTexture2D Texture, Bitmap2D Pixels)>)method.Invoke(null,
-            new object[] { root, package, info, LilToonMainTextureBakePlan.Create(info) })!;
-        Check(provider.Texture?.URL.Value != null && provider.Pixels != null, "Composited texture is saved to LocalDB and exposed through a texture provider");
+        var rejected = await VrchatMaterialBuilder.BakeMainLayers(root, package, parent, LilToonMainTextureBakePlan.Create(parent));
+        Check(rejected.Texture == null && rejected.Image == null, "Unsupported UV sets are diagnosed instead of baked as UV0");
+        var provider = await VrchatMaterialBuilder.BakeMainLayers(root, package, info, LilToonMainTextureBakePlan.Create(info));
+        Check(provider.Texture?.URL.Value != null && provider.Image != null, "Composited texture is saved to LocalDB and exposed through a texture provider");
 
         var alphaOnly = new LilToonInfo { MainTexGuid = redGuid, Color = new Vector4(0.2f, 0.3f, 0.4f, 0.5f),
             AlphaMaskGuid = maskGuid, AlphaMaskScale = 0.5f, AlphaMaskValue = 0.1f };
@@ -406,8 +400,7 @@ internal static class MaterialLayerChecks
 
         // Exercise production material assignment too: the caller must retain tint only
         // for unbaked/alpha-only textures and reset UV transforms only after a successful bake.
-        var build = builder.GetMethod("BuildMaterial", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var reflectionCache = Activator.CreateInstance(build.GetParameters()[4].ParameterType);
+        var reflectionCache = new Dictionary<string, VrchatMaterialBuilder.MetallicGlossResult>();
         var textureCache = new Dictionary<string, StaticTexture2D>();
         var tintMaterial = await Build(tintOnlyGuid);
         var reflection = await Build(reflectionGuid);
@@ -615,8 +608,8 @@ internal static class MaterialLayerChecks
             "Production no-bake path retains material tint and texture transform");
         Check(alphaMaterial.Color.Value == new colorX(0.2f, 0.3f, 0.4f, 1f, ColorProfile.sRGB) &&
               alphaMaterial.MainTextureScale.Value == float2.One &&
-              alphaMaterial.MainTextureOffset.Value == float2.Zero,
-            "Production alpha-only path retains RGB tint, resets baked alpha and texture transforms");
+              alphaMaterial.MainTextureOffset.Value == new float2(0.05f, 0),
+            "Production alpha-only path retains RGB tint and the transformed alpha mask boundaries");
         Check(colorMaterial.Color.Value == new colorX(1, 1, 1, 1, ColorProfile.sRGB) &&
               colorMaterial.MainTextureScale.Value == float2.One,
             "Production color+alpha path resets tint to white, preventing double multiplication");
@@ -626,7 +619,7 @@ internal static class MaterialLayerChecks
             "Missing alpha mask does not prevent production color baking");
         var withLayer = await Build(corruptAlphaWithLayer);
         Check(withLayer.Color.Value == missingAlphaMaterial.Color.Value &&
-            withLayer.MainTextureScale.Value == float2.One && withLayer.MainTextureOffset.Value == float2.Zero &&
+            withLayer.MainTextureScale.Value == float2.One && withLayer.MainTextureOffset.Value == missingAlphaMaterial.MainTextureOffset.Value &&
             ((StaticTexture2D)withLayer.MainTexture.Target).URL.Value ==
             ((StaticTexture2D)missingAlphaMaterial.MainTexture.Target).URL.Value,
             "A corrupt alpha mask preserves the same baked layer pixels and tint as a missing alpha mask");
@@ -635,12 +628,8 @@ internal static class MaterialLayerChecks
             withoutLayer.MainTextureScale.Value == new float2(2, 3) && withoutLayer.MainTextureOffset.Value == new float2(0.1f, 0.2f),
             "A corrupt alpha-only mask retains the cached source texture, RGBA tint and UV transform");
 
-        async Task<XiexeToonMaterial> Build(string guid)
-        {
-            var task = (Task)build.Invoke(null, new object[] { root, guid, package, textureCache, reflectionCache })!;
-            await task;
-            return (XiexeToonMaterial)task.GetType().GetProperty("Result")!.GetValue(task)!;
-        }
+        async Task<XiexeToonMaterial> Build(string guid) => (XiexeToonMaterial)await VrchatMaterialBuilder.BuildMaterial(
+            root, VrchatMaterialBuilder.ResolveMaterialInfo(guid, package), package, textureCache, reflectionCache);
 
         void SaveMaterial(string guid, int alphaMode, bool second, string alphaGuid = maskGuid,
             string mainGuid = redGuid, bool emission = false, long mainFileId = 2800000)

@@ -10,19 +10,19 @@ namespace VrmToResonitePackage.Vrchat;
 
 internal static partial class VrchatMaterialBuilder
 {
-    private static async Task<(StaticTexture2D Texture, Bitmap2D Pixels)> BakeMainLayers(Slot assets, UnityPackage package, LilToonInfo info,
+    internal static async Task<(StaticTexture2D Texture, BakedImage Image)> BakeMainLayers(Slot assets, UnityPackage package, LilToonInfo info,
         LilToonMainTextureBakePlan plan)
     {
         foreach (string warning in plan.Warnings) UniLog.Warning($"Main texture bake on {info.Name}: {warning}");
         if (!plan.Required) return default;
         var engine = assets.Engine;
         Uri uri = null;
-        Bitmap2D bitmap = null;
+        BakedImage image = null;
         try
         {
             await default(ToBackground);
-            bitmap = CompositeMainLayers(package, info, plan);
-            if (bitmap != null) uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+            image = CompositeMainLayers(package, info, plan);
+            if (image != null) uri = await engine.LocalDB.SaveAssetAsync(image.Pixels);
         }
         catch (Exception ex)
         {
@@ -33,13 +33,13 @@ internal static partial class VrchatMaterialBuilder
         var texture = assets.AddSlot($"MainTex Baked: {info.Name}").AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
         // Reuse exactly the successful main bake for emission, without another bake or asset readback.
-        return (texture, bitmap);
+        return (texture, image);
     }
 
     // Like lilToon's baker, composite main -> 2nd -> 3rd in linear light. Bake
     // the material tint once and retain main alpha unless a layer explicitly changes it.
-    // Output covers one UV0 tile; transforms are included, so its consumer uses identity ST.
-    private static Bitmap2D CompositeMainLayers(UnityPackage package, LilToonInfo info,
+    // Store the sample grid offset alongside the baked pixels for every consumer.
+    internal static BakedImage CompositeMainLayers(UnityPackage package, LilToonInfo info,
         LilToonMainTextureBakePlan plan)
     {
         var layers = new List<LilToonMainLayer>();
@@ -59,44 +59,26 @@ internal static partial class VrchatMaterialBuilder
         var inputs = layers.Select(layer => (layer,
             texture: Optional(layer.TextureGuid, "layer texture"),
             mask: Optional(layer.MaskGuid, "layer blend mask", mainSampler))).ToArray();
-        double requiredWidth = 1, requiredHeight = 1;
-        IncludeDensity(main, info.MainTexScale);
-        IncludeDensity(adjustMask, info.MainTexScale);
-        IncludeDensity(alphaMask, info.MainTexScale * info.AlphaMaskTexScale);
+        var layout = new TextureBakeLayout();
+        layout.Include(main, info.MainTexScale, info.MainTexOffset);
+        layout.Include(adjustMask, info.MainTexScale, info.MainTexOffset);
+        layout.Include(alphaMask, info.MainTexScale * info.AlphaMaskTexScale,
+            info.MainTexOffset * info.AlphaMaskTexScale + info.AlphaMaskTexOffset);
         foreach (var input in inputs)
         {
-            IncludeDensity(input.texture, input.layer.Scale, input.layer.Angle);
-            IncludeDensity(input.mask, info.MainTexScale);
+            layout.Include(input.texture, input.layer.Scale, input.layer.Offset, input.layer.Angle);
+            layout.Include(input.mask, info.MainTexScale, info.MainTexOffset);
         }
-        // Never silently clamp density: the caller retains the original texture,
-        // tint and ST when a bake fails. Bound allocation before converting to int.
-        const int maxDimension = 8192;
-        if (!double.IsFinite(requiredWidth) || !double.IsFinite(requiredHeight) ||
-            requiredWidth > maxDimension || requiredHeight > maxDimension)
-            throw new InvalidOperationException($"Transformed main texture bake requires {requiredWidth}x{requiredHeight} " +
-                $"texels, exceeding the {maxDimension} per-axis limit; retaining the original main texture and transform.");
-        int width = (int)Math.Ceiling(requiredWidth), height = (int)Math.Ceiling(requiredHeight);
-
-        void IncludeDensity(BakeTexture texture, Vector2 scale, float angle = 0)
-        {
-            if (texture == null) return;
-            // Sampling applies scale, then rotation. Project both source texel axes
-            // onto each output UV axis; summing magnitudes also covers oblique detail.
-            double sin = Math.Abs(Math.Sin(angle)), cos = Math.Abs(Math.Cos(angle));
-            requiredWidth = Math.Max(requiredWidth,
-                Math.Abs((double)scale.X) * (texture.Width * cos + texture.Height * sin));
-            requiredHeight = Math.Max(requiredHeight,
-                Math.Abs((double)scale.Y) * (texture.Width * sin + texture.Height * cos));
-        }
-        var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
+        var grid = layout.Resolve("main texture bake", mainSampler);
+        var output = new Bitmap2D(grid.Width, grid.Height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
         // Tint alpha precedes every mask mode, even when RGB remains on the material.
         Vector4 tint = plan.Color ? LinearColor(info.Color) : new Vector4(1, 1, 1, info.Color.W);
         var tints = inputs.Select(i => LinearColor(i.layer.Color)).ToArray();
-        Parallel.For(0, height, y =>
+        Parallel.For(0, grid.Height, y =>
         {
-            for (int x = 0; x < width; x++)
+            for (int x = 0; x < grid.Width; x++)
             {
-                var uv = new Vector2((x + 0.5f) / width, (y + 0.5f) / height);
+                var uv = grid.SourceUV(x, y);
                 Vector2 mainUv = uv * info.MainTexScale + info.MainTexOffset;
                 Vector4 pixel = main?.Sample(mainUv) ?? Vector4.One;
                 if (plan.Main)
@@ -160,12 +142,12 @@ internal static partial class VrchatMaterialBuilder
                     pixel.W = ApplyAlphaMask(pixel.W, mask, info.AlphaMaskMode);
                 }
                 var result = new color(ToSrgb(pixel.X), ToSrgb(pixel.Y), ToSrgb(pixel.Z), pixel.W);
-                output.SetPixel(x, height - 1 - y, in result);
+                output.SetPixel(x, grid.Height - 1 - y, in result);
             }
         });
         UniLog.Log($"Composited main texture on {info.Name}: main={plan.Main}, 2nd={plan.Main2nd}, " +
             $"3rd={plan.Main3rd}, alpha={alphaMask != null}, colorBaked={plan.Color}.");
-        return output;
+        return new(output, grid.Offset);
     }
 
     private static float ApplyAlphaMask(float alpha, float mask, int mode) => mode switch
@@ -266,6 +248,10 @@ internal static partial class VrchatMaterialBuilder
         private readonly Vector4[] _pixels;
         public BakeSampler Sampler { get; }
         public bool SourceIsSrgb { get; }
+        // Uniform rows/columns have no knots to align, even when their importer specifies an offset.
+        public bool VariesU => Width > 1 && Enumerable.Range(0, Height)
+            .Any(y => _pixels.AsSpan(y * Width, Width).ContainsAnyExcept(_pixels[y * Width]));
+        public bool VariesV => Height > 1 && !_pixels.AsSpan(Width).SequenceEqual(_pixels.AsSpan(0, _pixels.Length - Width));
 
         public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler)
         {

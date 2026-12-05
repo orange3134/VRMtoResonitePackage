@@ -303,9 +303,8 @@ public static class LilToonConverter
             AlphaMaskValue = F("_AlphaMaskValue", parent?.AlphaMaskValue ?? 0f),
             AlphaMaskTexScale = TexScale("_AlphaMask", parent?.AlphaMaskTexScale ?? Vec2.One),
             AlphaMaskTexOffset = TexOffset("_AlphaMask", parent?.AlphaMaskTexOffset ?? Vec2.Zero),
-            NormalMapGuid = B("_UseBumpMap", parent?.NormalMapGuid != null)
-                ? TexOrParent("_BumpMap", parent?.NormalMapGuid)
-                : null,
+            UseNormalMap = B("_UseBumpMap", parent?.UseNormalMap ?? false),
+            NormalMapGuid = TexOrParent("_BumpMap", parent?.NormalMapGuid),
             NormalMapScale = TexScale("_BumpMap", parent?.NormalMapScale ?? Vec2.One),
             NormalMapOffset = TexOffset("_BumpMap", parent?.NormalMapOffset ?? Vec2.Zero),
             NormalScale = F("_BumpScale", parent?.NormalScale ?? 1f),
@@ -352,18 +351,14 @@ public static class LilToonConverter
             MatcapColor = C("_MatCapColor", parent?.MatcapColor ?? new Vec4(1f, 1f, 1f, 1f)),
             MatcapBlend = F("_MatCapBlend", parent?.MatcapBlend ?? 1f),
             MatcapBlendMode = (int)F("_MatCapBlendMode", parent?.MatcapBlendMode ?? 1f),
-            MatcapGuid = B("_UseMatCap", parent?.MatcapGuid != null)
-                ? TexAnyOrParent(parent?.MatcapGuid, "_MatCapTex", "_MatCap")
-                : null,
+            MatcapGuid = TexAnyOrParent(parent?.MatcapGuid, "_MatCapTex", "_MatCap"),
             MatcapBlendMaskGuid = TexOrParent("_MatCapBlendMask", parent?.MatcapBlendMaskGuid),
 
             UseEmission = B("_UseEmission", parent?.UseEmission ?? false),
             EmissionColor = C("_EmissionColor", parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f)),
             EmissionBlend = F("_EmissionBlend", parent?.EmissionBlend ?? 1f),
             EmissionFluorescence = F("_EmissionFluorescence", parent?.EmissionFluorescence ?? 0f),
-            EmissionMapGuid = B("_UseEmission", parent?.EmissionMapGuid != null)
-                ? TexOrParent("_EmissionMap", parent?.EmissionMapGuid)
-                : null,
+            EmissionMapGuid = TexOrParent("_EmissionMap", parent?.EmissionMapGuid),
             EmissionMapScale = TexScale("_EmissionMap", parent?.EmissionMapScale ?? Vec2.One),
             EmissionMapOffset = TexOffset("_EmissionMap", parent?.EmissionMapOffset ?? Vec2.Zero),
             EmissionMapUVMode = (int)F("_EmissionMap_UVMode", parent?.EmissionMapUVMode ?? 0),

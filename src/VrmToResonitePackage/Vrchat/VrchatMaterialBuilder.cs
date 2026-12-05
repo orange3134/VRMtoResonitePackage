@@ -30,8 +30,7 @@ internal static partial class VrchatMaterialBuilder
     // Paths distinguish identically named materials and can be forwarded unchanged to the CLI.
     public static IReadOnlyList<string> ListTransparentMaterials(VrchatAvatar avatar, UnityPackage package) =>
         ReferencedMaterialGuids(avatar)
-            .Where(guid => IsAlphaMaterial(ResolveMaterialInfo(guid, package,
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase))))
+            .Where(guid => IsAlphaMaterial(ResolveMaterialInfo(guid, package)))
             .Select(guid => package.ByGuid(guid).LogicalPath)
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -55,14 +54,14 @@ internal static partial class VrchatMaterialBuilder
         // Build one XiexeToon material per unique Unity .mat referenced by the avatar.
         foreach (string guid in ReferencedMaterialGuids(avatar))
         {
+            var info = ResolveMaterialInfo(guid, package);
             IAssetProvider<FrooxEngine.Material> material = await BuildMaterial(
-                assetsSlot, guid, package, textureCache, metallicGlossCache);
+                assetsSlot, info, package, textureCache, metallicGlossCache);
             if (material != null)
             {
                 materialCache[guid] = material;
                 if (material is XiexeToonMaterial toon)
                 {
-                    var info = ResolveMaterialInfo(guid, package, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                     if (IsAlphaMaterial(info) && transparentCutoutMaterials != null &&
                         (transparentCutoutMaterials.Contains(info.Name) ||
                          transparentCutoutMaterials.Contains(package.ByGuid(guid).LogicalPath) ||
@@ -194,12 +193,11 @@ internal static partial class VrchatMaterialBuilder
         return additional?.MaterialGuids ?? avatar.FbxMaterialGuids;
     }
 
-    private static async Task<IAssetProvider<FrooxEngine.Material>> BuildMaterial(
-        Slot assetsSlot, string guid,
+    internal static async Task<IAssetProvider<FrooxEngine.Material>> BuildMaterial(
+        Slot assetsSlot, LilToonInfo info,
         UnityPackage package, Dictionary<string, StaticTexture2D> textureCache,
         Dictionary<string, MetallicGlossResult> metallicGlossCache)
     {
-        LilToonInfo info = ResolveMaterialInfo(guid, package, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         if (info == null)
         {
             return null;
@@ -276,7 +274,7 @@ internal static partial class VrchatMaterialBuilder
             mainSampler?.Apply(mainTex);
             material.Color.Value = ToColor(bakePlan.MaterialColorAfterBake(info.Color), ColorProfile.sRGB);
             material.MainTextureScale.Value = float2.One;
-            material.MainTextureOffset.Value = float2.Zero;
+            material.MainTextureOffset.Value = ToFloat2(bakedMain.Offset);
         }
         else
         {
@@ -413,15 +411,15 @@ internal static partial class VrchatMaterialBuilder
             material.EmissionColor.Value = ToColor(emissionColor,
                 info.IsLilToon ? ColorProfile.Linear : ColorProfile.sRGB);
 
-            StaticTexture2D emission = info.IsLilToon
+            var (emission, emissionOffset) = info.IsLilToon
                 ? await BakeEmissionMap(assetsSlot, package, info, bakedMain, textureCache)
-                : null;
+                : default;
             // Mask/main/white fallbacks use UV0, independently of the emission map's selector.
             material.EmissionUV.Value = 0;
             if (emission != null)
             {
                 material.EmissionMapScale.Value = float2.One;
-                material.EmissionMapOffset.Value = float2.Zero;
+                material.EmissionMapOffset.Value = ToFloat2(emissionOffset);
             }
             else if (info.EmissionMapGuid != null)
             {
@@ -511,6 +509,9 @@ internal static partial class VrchatMaterialBuilder
 
         return material;
     }
+
+    internal static LilToonInfo ResolveMaterialInfo(string guid, UnityPackage package) =>
+        ResolveMaterialInfo(guid, package, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
     private static LilToonInfo ResolveMaterialInfo(string guid, UnityPackage package, HashSet<string> resolving)
     {
@@ -796,7 +797,7 @@ internal static partial class VrchatMaterialBuilder
         return texture;
     }
 
-    private readonly record struct MetallicGlossResult(
+    internal readonly record struct MetallicGlossResult(
         StaticTexture2D Texture, float? SpecularReflectance, Vec2? Scale = null, Vec2? Offset = null);
 
     private static async Task<MetallicGlossResult> GetMetallicGlossTexture(Slot assetsSlot,

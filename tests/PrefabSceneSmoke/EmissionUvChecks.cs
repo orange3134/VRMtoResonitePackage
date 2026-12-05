@@ -1,4 +1,3 @@
-using System.Reflection;
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
@@ -53,10 +52,8 @@ internal static class EmissionUvChecks
         File.WriteAllText(prefab + ".meta", "guid: ffffffffffffffffffffffffffffffff\n");
         using var package = UnityPackage.Open(prefab);
         var root = parent.AddSlot("Emission UV regression");
-        var builder = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!;
-        var build = builder.GetMethod("BuildMaterial", BindingFlags.NonPublic | BindingFlags.Static)!;
         var textures = new Dictionary<string, StaticTexture2D>();
-        var metallicCache = Activator.CreateInstance(build.GetParameters()[4].ParameterType);
+        var metallicCache = new Dictionary<string, VrchatMaterialBuilder.MetallicGlossResult>();
         var first = await Build(1);
         var inherited = await Build(2);
         var reset = await Build(3);
@@ -97,12 +94,8 @@ internal static class EmissionUvChecks
         restored.Destroy();
         root.Destroy();
 
-        async Task<XiexeToonMaterial> Build(int id)
-        {
-            var task = (Task)build.Invoke(null, new object[] { root, id.ToString("x32"), package, textures, metallicCache })!;
-            await task;
-            return (XiexeToonMaterial)task.GetType().GetProperty("Result")!.GetValue(task)!;
-        }
+        async Task<XiexeToonMaterial> Build(int id) => (XiexeToonMaterial)await VrchatMaterialBuilder.BuildMaterial(
+            root, VrchatMaterialBuilder.ResolveMaterialInfo(id.ToString("x32"), package), package, textures, metallicCache);
 
         string Material(int id, string properties, string parentGuid = null)
         {

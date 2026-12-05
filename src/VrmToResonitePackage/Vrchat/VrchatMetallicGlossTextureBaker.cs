@@ -112,81 +112,22 @@ internal static partial class VrchatMaterialBuilder
         BakeTexture gloss, Vector2 glossScale, Vector2 glossOffset, out Vector2 gridOffset)
     {
         var sampler = (metallic ?? gloss).Sampler;
-        (int Size, float Offset) Grid(int metalSize, float metalScale, float metalOffset,
-            int glossSize, float glossScale, float glossOffset, int wrap)
+        var layout = new TextureBakeLayout();
+        layout.Include(metallic, metalScale, metalOffset);
+        layout.Include(gloss, glossScale, glossOffset);
+        var grid = layout.Resolve("Metallic/gloss mask", sampler, reduceOversized: true);
+        gridOffset = grid.Offset;
+        var output = new Bitmap2D(grid.Width, grid.Height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.Linear);
+        Parallel.For(0, grid.Height, y =>
         {
-            // A single texel is constant on this axis, whatever its tiling.
-            double metalDensity = metalSize > 1 ? metalSize * Math.Abs((double)metalScale) : 0;
-            double glossDensity = glossSize > 1 ? glossSize * Math.Abs((double)glossScale) : 0;
-            double size = Math.Max(metalDensity, glossDensity);
-            if (size == 0) return (1, 0);
-            if (!double.IsFinite(size))
-                throw new InvalidDataException("Non-finite metallic/gloss texture scale.");
-            if (size > 8192)
+            for (int x = 0; x < grid.Width; x++)
             {
-                UniLog.Warning($"Metallic/gloss mask resolution reduced from {size} to 8192 on one axis.");
-                return (8192, 0);
-            }
-            int minimum = (int)Math.Ceiling(size);
-            // Point changes at texel edges. Linear changes slope at texel centers.
-            double center = sampler.Point ? 0 : 0.5;
-            bool Varies(int count, float scale) => count > 1 && scale != 0;
-            double Phase(int n, int count, double scale, double offset) =>
-                n * (center / count - offset) / scale - center;
-            bool Aligned(int n, int sourceSize, float scale, float offset, double shift)
-            {
-                if (!Varies(sourceSize, scale)) return true;
-                double density = sourceSize * Math.Abs((double)scale);
-                double spacing = n / density;
-                double phase = Phase(n, sourceSize, scale, offset) + shift;
-                return Math.Abs(spacing - Math.Round(spacing)) * Math.Max(1, density) < 0.001 &&
-                    Math.Abs(phase - Math.Round(phase)) < 0.001;
-            }
-            // Moving the origin of a periodic output preserves its seam. Clamp and mirror must keep their origin.
-            bool movable = wrap <= 0 &&
-                (!Varies(metalSize, metalScale) || metalScale == MathF.Truncate(metalScale)) &&
-                (!Varies(glossSize, glossScale) || glossScale == MathF.Truncate(glossScale));
-            double Shift(int n)
-            {
-                if (!movable) return 0;
-                double phase = metalDensity >= glossDensity ? Phase(n, metalSize, metalScale, metalOffset)
-                    : Phase(n, glossSize, glossScale, glossOffset);
-                return Math.Round(phase) - phase;
-            }
-            // A tiny phase difference can require thousands of output texels for a two-texel
-            // source. Bound the extra resolution spent on alignment independently of source density.
-            int alignmentLimit = Math.Min(8192, Math.Max(64, minimum * 4));
-            for (int n = minimum; n <= alignmentLimit; n++)
-            {
-                double shift = Shift(n);
-                if (Aligned(n, metalSize, metalScale, metalOffset, shift) && Aligned(n, glossSize, glossScale, glossOffset, shift))
-                    return (n, (float)(shift / n));
-            }
-            UniLog.Warning($"Metallic/gloss mask samples do not align within {alignmentLimit} texels; approximating this axis.");
-            int width = Math.Min(8192, minimum * 4);
-            // With whole Repeat cycles, minimum is the denser input's integer texel count.
-            // Keep its edges/centers aligned even when the other input needs approximation.
-            if (movable) width -= width % minimum;
-            return (width, (float)(Shift(width) / width));
-        }
-        var (width, uShift) = Grid(metallic?.Width ?? 0, metalScale.X, metalOffset.X, gloss?.Width ?? 0,
-            glossScale.X, glossOffset.X, sampler.WrapU);
-        var (height, vShift) = Grid(metallic?.Height ?? 0, metalScale.Y, metalOffset.Y, gloss?.Height ?? 0,
-            glossScale.Y, glossOffset.Y, sampler.WrapV);
-        Vector2 shift = new(uShift, vShift);
-        gridOffset = shift;
-        var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.Linear);
-        Parallel.For(0, height, y =>
-        {
-            for (int x = 0; x < width; x++)
-            {
-                Vector2 uv = new((x + 0.5f) / width, (y + 0.5f) / height);
-                uv -= shift;
+                var uv = grid.SourceUV(x, y);
                 float metal = metallic?.Sample(uv * metalScale + metalOffset).X ?? 1f;
                 float smoothness = gloss?.Sample(uv * glossScale + glossOffset).X ?? 1f;
                 var pixel = new color(metal, metal, metal, smoothness);
                 // Sampling uses bottom-origin Unity UVs; Bitmap2D row zero is the image top.
-                output.SetPixel(x, height - 1 - y, in pixel);
+                output.SetPixel(x, grid.Height - 1 - y, in pixel);
             }
         });
         return output;

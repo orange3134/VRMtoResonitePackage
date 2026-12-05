@@ -48,6 +48,7 @@ static void Run()
     CheckUnityChanMainTexture();
     VrmToResonitePackage.ResoniteLocator.InstallAssemblyResolver(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite");
+    MaterialEquivalenceChecks.Run();
     MaterialBakeResolutionChecks.Run();
     System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite",

@@ -42,35 +42,18 @@ internal static partial class VrchatMaterialBuilder
             var source = ReadBakeTexture(package, guid, sampler: LinearRepeatSampler);
             if (source != null)
             {
-                int Dimension(int pixels, float tiling, float shift, int wrap)
+                var layout = new TextureBakeLayout();
+                layout.Include(source, scale, offset);
+                var grid = layout.Resolve(label, targetSampler, canMove: false, reduceOversized: true);
+                var output = new Bitmap2D(grid.Width, grid.Height, TextureFormat.RGBA32, false, ColorProfile.Linear);
+                Parallel.For(0, grid.Height, y =>
                 {
-                    if (!float.IsFinite(tiling) || !float.IsFinite(shift))
-                        throw new InvalidDataException($"Non-finite {label} UV transform.");
-                    if (pixels == 1 || tiling == 0) return 1;
-                    double density = Math.Abs((double)tiling) * pixels;
-                    int n = (int)Math.Clamp(Math.Ceiling(density), 1, 8192);
-                    // A denser grid also approximates linear sampling when the target sampler is Point
-                    // or the source texel centers land between output texel centers.
-                    double phase = (double)shift * pixels;
-                    if (!targetSampler.Point && wrap <= 0 && tiling == MathF.Truncate(tiling) &&
-                        density == n && Math.Abs(phase - Math.Round(phase)) < 1e-6)
-                        return n;
-                    // An odd multiple retains aligned centers. A single sample per input texel
-                    // averages alternating texels to gray when their phase is shifted by half a texel.
-                    int factor = Math.Clamp(1024 / n, 3, 17);
-                    return Math.Min(8192, n * (factor % 2 == 0 ? factor - 1 : factor));
-                }
-                int width = Dimension(source.Width, scale.X, offset.X, targetSampler.WrapU);
-                int height = Dimension(source.Height, scale.Y, offset.Y, targetSampler.WrapV);
-                var output = new Bitmap2D(width, height, TextureFormat.RGBA32, false, ColorProfile.Linear);
-                Parallel.For(0, height, y =>
-                {
-                    for (int x = 0; x < width; x++)
+                    for (int x = 0; x < grid.Width; x++)
                     {
-                        Vector2 uv = new((x + 0.5f) / width, (y + 0.5f) / height);
+                        var uv = grid.SourceUV(x, y);
                         var sample = source.Sample(uv * scale + offset);
                         float r = useAlpha ? sample.W : sample.X;
-                        output.SetPixel(x, height - 1 - y, new color(r, r, r, 1));
+                        output.SetPixel(x, grid.Height - 1 - y, new color(r, r, r, 1));
                     }
                 });
                 uri = await engine.LocalDB.SaveAssetAsync(output);

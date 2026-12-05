@@ -83,14 +83,17 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   Alpha, blend and color-adjust masks share the main texture's wrap U/V and point/bilinear
   sampler settings (`sampler_MainTex`), while retaining each mask's own sRGB decode.
   Layer textures retain their own samplers; the gradation lookup uses linear clamp.
-  出力はUV0の1タイルを表す。MainTextureのSTを焼き込んだ場合、割当先はidentityへ戻す。
+  出力はUV0の1タイルを表す。MainTexture の倍率を等倍にし、サンプリング位置を合わせるための
+  オフセットをベイク画像と一緒に保持する。
   メイン画像、レイヤー、マスク、発光のCPU合成では、Unityと同じ左下原点でUV変換とサンプリングを行う。
   保存画像は上から行が並ぶため、読み書きの際に行順を反転する。例えば高さ4画素のRepeat画像に
   Vオフセット +0.25 を設定すると、出力の先頭行には入力の最下行が来る。
   Bake resolution follows transformed texel density, including negative tiling and layer rotation.
   For a W×H layer scaled by (sx, sy) then rotated by angle a, the UV0-axis densities are
   |sx| (W |cos a| + H |sin a|) and |sy| (W |sin a| + H |cos a|).
-  Take the maximum density per axis across sampled inputs and round up (minimum 1).
+  各軸で変化する入力の最大密度を切り上げた値を、共通グリッド探索の最小幅とする（最低1画素）。
+  Point の境界と Bilinear の画素中心を照合する。整数周期の Repeat では出力側の原点も移動できる。
+  90度単位の回転では入力軸と向きを入れ替え、斜めの回転は固定原点と投影密度で近似する。
   Blend/color-adjust masks use main ST; alpha masks use main ST composed with mask ST.
   Gradation lookup dimensions do not describe spatial UV density. If required density is
   nonfinite or exceeds 8192 texels on either axis, reject the bake with a warning and retain
@@ -169,7 +172,7 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   main画像がある場合に `VrchatEmissionTextureBaker` でCPU合成する。
   `_EmissionMap` 単独なら既存画像・ST・UVを保持し、不要な再ベイクをしない。
   main画像は成功したmainベイクの画素を再利用し、HSVG・2nd/3rd・alpha maskの結果を含める。
-  その場合のmain STはidentityで、補間とラップはベイク済みMainTextureと同じ設定を使う。
+  その場合はベイク済み MainTexture のオフセット、補間とラップを使う。
   mainベイクなし／失敗時は元のmain画像とSTを使う。
   SDK同様、mainの `_Color` はmainベイクに含まれた場合だけ画像側へ反映される。
 - 合成はUnitySDKのmultiply layer方式を使う。linear RGBで、発光画像（欠落時は白）へ
@@ -184,14 +187,14 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
 - 発光画像・mask・元のmain画像はそれぞれのST、TextureImporterのsRGB/wrap/filter設定を読む。
   `_EmissionBlendMask` のSTはmaterial variantから継承できる。
   出力解像度は各入力の変換後のtexel密度を満たす大きさにし、8192を超える軸や不正なSTは
-  警告してベイクを中止する。成功した場合だけ出力のSTをidentity、UVを0にする。
+  警告してベイクを中止する。成功した場合は UV0・等倍で、ベイク時のグリッドに対応するオフセットを設定する。
   出力はUV0の1タイルを繰り返すため、発光画像・mask・mainの各軸で周期を検証する。
   Repeatは整数倍率（負も可）、Mirrorは偶数整数倍率だけを許可する。
-  Clamp/MirrorOnceの変化する軸は周期を持たないため除外する。倍率0または画像の該当軸が1画素なら
+  Clamp/MirrorOnceの変化する軸は周期を持たないため除外する。倍率0または画像が該当軸で一定なら
   値が変化しないため許可する。小数倍率などで周期を保持できない場合は警告して合成を省略し、
   下記fallbackに戻す。発光画像があれば元画像・ST・UVを保持する。
   例えばRepeatのX倍率0.5はメッシュUVで2単位ごとに繰り返すため、1タイルの画像への変換はしない。
-  これは解像度を増やしても解決しない。成功済みmainベイクは既存の1タイル画像・identity STとして扱い、
+  これは解像度を増やしても解決しない。成功済みmainベイクは既存の1タイル画像とグリッドのオフセットを引き継ぎ、
   mainベイク自体のタイル外の制約は上記main処理の説明に従う。
   実在する発光画像が非UV0の場合は、UV0のmask/mainとの合成を警告して省略し、元の発光画像・STを保持する。
   合成不要／失敗時のfallbackは `_EmissionMap`、`_EmissionBlendMask`、
@@ -320,7 +323,8 @@ Bilinear では線形補間の傾きが変わる画素中心を合わせる。Re
 1タイルに収まるときは、焼き込み位置と出力材質のオフセットを一緒にずらせる。これにより、
 2画素の白黒マスクを 0.25 タイルずらした場合も、両チャンネルの濃淡をタイル境界まで保持する。
 画素位置を合わせるための探索は、軸ごとに必要密度の4倍まで（小画像では64画素まで、全体の上限は
-8192画素）とする。その範囲でそろわなければ警告を出し、必要密度の4倍を上限に近似する。
+8192画素）とする。その範囲でそろわなければ警告を出す。原点を移動できる軸では必要密度の4倍まで、
+固定原点では密度に応じて3～17倍の奇数倍を使って近似する。いずれも1軸8192画素までとする。
 両入力が整数周期の Repeat 軸では、上限内で格子がそろわなくても、UV 1単位あたりの画素数が
 多い入力に格子の間隔と位置を合わせる。例えば2画素の金属度と8192画素の光沢を組み合わせたとき、
 光沢の白黒の縞が半画素ずれの補間で一様な灰色になるのを防げる。
@@ -370,5 +374,6 @@ lilToon 2.4.1 の第1影は境界 0.60・ぼかし 0.08、第2影は境界 0.35�
 - 画像を直接使う経路と焼き込む経路は、同じ UV でサンプルして比較する。例えば横2画素の
   白黒画像を Bilinear・Repeat、U オフセット 0.25 で使うと、U=0 と 0.5 で黒と白になる。
   白の乗算マスクを追加してメインや発光のベイクを通してもこの差は残るのが期待値。
-  `1c33aa5` ではメインの出力2画素はどちらも sRGB 0.737、発光はどちらも Linear 0.502
-  となった。比較には出力画像の色空間とマテリアル側の UV 変換も含める。
+  `MaterialEquivalenceChecks` は元画像とベイク画像を同じメッシュ UV で読み、RGB は線形色に戻して比較する。
+  発光・MatCap・法線の親子材質も実際の参照解決を通す。`EmissionBakeChecks` では出力パッケージ内の
+  白黒画素と、再読込したメイン・発光のオフセット 0.25 をそれぞれ検証する。
