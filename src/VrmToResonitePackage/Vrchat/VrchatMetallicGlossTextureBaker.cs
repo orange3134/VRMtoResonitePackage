@@ -17,12 +17,7 @@ internal static partial class VrchatMaterialBuilder
         if (metalGuid == null && glossGuid == null) return default;
         string key = $"lil-metallic-gloss|{metalGuid}|{glossGuid}|{info.MetallicMapScale}|{info.MetallicMapOffset}" +
             $"|{info.GlossMapScale}|{info.GlossMapOffset}|{sampler}";
-        MetallicGlossResult WithMainUV(MetallicGlossResult result) => result with
-        {
-            Scale = result.Scale * info.MainTexScale,
-            Offset = result.Scale * info.MainTexOffset + result.Offset
-        };
-        if (cache.TryGetValue(key, out var cached)) return WithMainUV(cached);
+        if (cache.TryGetValue(key, out var cached)) return cached;
 
         var engine = assets.Engine;
         await default(ToBackground);
@@ -106,7 +101,7 @@ internal static partial class VrchatMaterialBuilder
         sampler.Apply(texture);
         var result = new MetallicGlossResult(texture, null, maskScale, maskOffset);
         cache[key] = result;
-        return WithMainUV(result);
+        return result;
     }
 
     private static Bitmap2D PackLilToonMetallicGloss(BakeTexture metallic, Vector2 metalScale, Vector2 metalOffset,

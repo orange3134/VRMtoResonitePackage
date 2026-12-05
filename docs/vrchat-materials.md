@@ -74,6 +74,11 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
 
 - headless変換ではUnity editor bakerを実行できない。直接表現できるpropertyとtexture transformを保持し、
   必要なmaskやchannel合成だけを画像処理する。
+- lilToon の第1法線マップ `_BumpMap` は、メイン画像の UV 変換を適用した座標に、自身のタイリングと
+  オフセットを適用する。XiexeToon の法線マップはメッシュ UV から直接読むため、出力の倍率は
+  `mainScale * bumpScale`、移動量は `mainOffset * bumpScale + bumpOffset` とする（各軸別）。
+  メイン画像をベイクした場合も、材質バリアントの継承・上書きを解決した元のメイン設定を使う。
+  法線の強度 `_BumpScale` は別に `NormalScale` へ渡す。
 - `_Main2ndTex` / `_Main3rdTex` はXiexeToonに対応slotがないため、静的UV0レイヤーを
   `VrchatMainTextureBaker` でmain → 2nd → 3rdの順に焼き込む。lilToonの `lilBlendColor` と
   Resonite.UnitySDKのmain texture bakeを参考に、Normal/Add/Screen/Multiply、color、texture alpha、

@@ -289,9 +289,10 @@ internal static partial class VrchatMaterialBuilder
             info.UseNormalMap ? info.NormalMapGuid : null, textureCache, "NormalMap", isNormalMap: true);
         if (normal != null)
         {
+            var uv = info.MapFromMainUv(info.NormalMapScale, info.NormalMapOffset);
             material.NormalMap.Target = normal;
-            material.NormalMapScale.Value = ToFloat2(info.NormalMapScale);
-            material.NormalMapOffset.Value = ToFloat2(info.NormalMapOffset);
+            material.NormalMapScale.Value = ToFloat2(uv.Scale);
+            material.NormalMapOffset.Value = ToFloat2(uv.Offset);
             material.NormalScale.Value = info.NormalScale;
         }
 
@@ -317,9 +318,11 @@ internal static partial class VrchatMaterialBuilder
             StaticTexture2D metallicGloss = packed.Texture;
             if (metallicGloss != null)
             {
+                var uv = info.MapFromMainUv(packed.Scale ?? info.MetallicGlossMapScale,
+                    packed.Offset ?? info.MetallicGlossMapOffset);
                 material.MetallicGlossMap.Target = metallicGloss;
-                material.MetallicGlossMapScale.Value = ToFloat2(packed.Scale ?? info.MetallicGlossMapScale);
-                material.MetallicGlossMapOffset.Value = ToFloat2(packed.Offset ?? info.MetallicGlossMapOffset);
+                material.MetallicGlossMapScale.Value = ToFloat2(uv.Scale);
+                material.MetallicGlossMapOffset.Value = ToFloat2(uv.Offset);
             }
         }
         else

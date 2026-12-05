@@ -62,8 +62,8 @@ internal static partial class VrchatMaterialBuilder
         var layout = new TextureBakeLayout();
         layout.Include(main, info.MainTexScale, info.MainTexOffset);
         layout.Include(adjustMask, info.MainTexScale, info.MainTexOffset);
-        layout.Include(alphaMask, info.MainTexScale * info.AlphaMaskTexScale,
-            info.MainTexOffset * info.AlphaMaskTexScale + info.AlphaMaskTexOffset);
+        var alphaUv = info.MapFromMainUv(info.AlphaMaskTexScale, info.AlphaMaskTexOffset);
+        layout.Include(alphaMask, alphaUv.Scale, alphaUv.Offset);
         foreach (var input in inputs)
         {
             layout.Include(input.texture, input.layer.Scale, input.layer.Offset, input.layer.Angle);

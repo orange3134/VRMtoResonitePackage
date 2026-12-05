@@ -155,6 +155,10 @@ public sealed class LilToonInfo
     public int OutlineMaskChannel { get; set; }
 
     public int ColorMask { get; set; } = 15;
+
+    // For maps sampled at lilToon's uvMain. Other converters supply transforms on mesh UVs.
+    internal (Vec2 Scale, Vec2 Offset) MapFromMainUv(Vec2 scale, Vec2 offset) =>
+        IsLilToon ? (MainTexScale * scale, MainTexOffset * scale + offset) : (scale, offset);
 }
 
 /// <summary>

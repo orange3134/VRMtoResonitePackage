@@ -151,6 +151,20 @@ internal static class EmissionBakeChecks
         string linearStripe = Texture(false, color.Black, color.White);
         File.WriteAllText(Path.Combine(folder, "Assets", linearStripe + ".png.meta"),
             $"guid: {linearStripe}\nTextureImporter:\n  mipmaps:\n    sRGBTexture: 0\n  textureSettings:\n    filterMode: 1\n");
+        string normalSource = Material("NormalSource", $$"""
+              m_Floats:
+              - _UseBumpMap: 1
+              - _BumpScale: 1.5
+              m_TexEnvs:
+              - _MainTex:
+                  m_Texture: {fileID: 2800000, guid: {{linearStripe}}}
+                  m_Scale: {x: -2, y: 3}
+                  m_Offset: {x: 0.25, y: 0.375}
+              - _BumpMap:
+                  m_Texture: {fileID: 2800000, guid: {{stripes}}}
+                  m_Scale: {x: 0.5, y: -2}
+                  m_Offset: {x: -0.25, y: 0.125}
+            """, baseMaterial);
         string shiftedMain = Material("ShiftedMain", $$"""
               m_Floats:
               - _AlphaMaskMode: 2
@@ -158,14 +172,15 @@ internal static class EmissionBakeChecks
               m_TexEnvs:
               - _MainTex:
                   m_Texture: {fileID: 2800000, guid: {{linearStripe}}}
-                  m_Offset: {x: 0.25, y: 0}
+                  m_Scale: {x: 1, y: 4}
+                  m_Offset: {x: 0.25, y: -0.375}
               - _AlphaMask:
                   m_Texture: {fileID: 2800000, guid: {{white}}}
               - _EmissionMap:
                   m_Texture: {fileID: 0}
               - _EmissionBlendMask:
                   m_Texture: {fileID: 0}
-            """, baseMaterial);
+            """, normalSource);
         string clampedBakedMain = Material("ClampedBakedMain", $$"""
               m_TexEnvs:
               - _MainTex:
@@ -217,6 +232,7 @@ internal static class EmissionBakeChecks
         var textures = new Dictionary<string, StaticTexture2D>();
         var cache = new Dictionary<string, VrchatMaterialBuilder.MetallicGlossResult>();
         var original = await Build(baseMaterial);
+        await Build(normalSource);
         var shifted = await Build(shiftedMain);
         var linearDirect = await Build(linearSource);
         var linearBaked = await Build(linearMasked);
@@ -383,6 +399,16 @@ internal static class EmissionBakeChecks
         Check(reloadedVariant.EmissionMapOffset.Value == variant.EmissionMapOffset.Value,
             "The verified emission sampling origin survives package reload");
         var reloadedShift = restored.GetComponentsInChildren<XiexeToonMaterial>().Single(m => m.Slot.Name == "Material: ShiftedMain");
+        var reloadedNormal = restored.GetComponentsInChildren<XiexeToonMaterial>().Single(m => m.Slot.Name == "Material: NormalSource");
+        Check(reloadedNormal.MainTextureScale.Value == new float2(-2, 3) &&
+              reloadedNormal.NormalMapScale.Value == new float2(-1, -6) &&
+              reloadedNormal.NormalMapOffset.Value == new float2(-0.125f, -0.625f) &&
+              reloadedNormal.NormalMap.Target is StaticTexture2D normal && normal.IsNormalMap.Value,
+            "The saved lilToon normal map applies its own scale and offset after the main UV transform");
+        Check(reloadedShift.NormalMap.Target == reloadedNormal.NormalMap.Target && reloadedShift.NormalScale.Value == 1.5f &&
+              reloadedShift.NormalMapScale.Value == new float2(0.5f, -8) &&
+              reloadedShift.NormalMapOffset.Value == new float2(-0.125f, 0.875f),
+            "A baked variant keeps the inherited normal map aligned with its authored main UV transform");
         Check(reloadedShift.MainTextureOffset.Value == new float2(0.25f, 0) &&
             reloadedShift.EmissionMapOffset.Value == reloadedShift.MainTextureOffset.Value &&
             reloadedShift.MainTextureScale.Value == float2.One && reloadedShift.EmissionMapScale.Value == float2.One,
