@@ -279,7 +279,8 @@ internal static partial class VrchatMaterialBuilder
         else
         {
             mainTex = await GetTexture(assetsSlot, package, info.MainTexGuid, textureCache, "MainTex",
-                importer: mainImporter);
+                importer: mainImporter, forceOpaqueAlpha: info.IsBuiltInStandard &&
+                    info.SmoothnessFromAlbedoAlpha && material.BlendMode.Value != BlendMode.Opaque);
         }
         if (mainTex != null)
         {
@@ -299,7 +300,7 @@ internal static partial class VrchatMaterialBuilder
         material.Saturation.Value = 1f;
         if (info.UseReflection)
         {
-            material.Metallic.Value = MathX.Clamp01(info.Metallic);
+            material.Metallic.Value = info.IsBuiltInStandard && info.UseMetallicGlossMap ? 1f : MathX.Clamp01(info.Metallic);
             material.SpecularIntensity.Value = info.ApplySpecular ? 1f : 0f;
             material.SpecularArea.Value = info.SpecularToon
                 ? MathX.Clamp01(MathX.Max(info.Smoothness, 1f - info.SpecularBorder))
@@ -662,7 +663,7 @@ internal static partial class VrchatMaterialBuilder
 
     private static async Task<StaticTexture2D> GetTexture(Slot assetsSlot, UnityPackage package, string guid,
         Dictionary<string, StaticTexture2D> cache, string label, TextureWrapMode? wrapMode = null,
-        bool isNormalMap = false, BakeSampler? sampler = null, YamlNode importer = null)
+        bool isNormalMap = false, BakeSampler? sampler = null, YamlNode importer = null, bool forceOpaqueAlpha = false)
     {
         if (string.IsNullOrEmpty(guid))
         {
@@ -674,7 +675,7 @@ internal static partial class VrchatMaterialBuilder
         if (wrapMode.HasValue)
             sampling = sampling with { WrapU = (int)wrapMode.Value, WrapV = (int)wrapMode.Value };
         var profile = isNormalMap ? ColorProfile.Linear : ReadTextureProfile(importer);
-        string cacheKey = $"{guid}|raw|{sampling}|{profile}|{isNormalMap}";
+        string cacheKey = $"{guid}|raw|{sampling}|{profile}|{isNormalMap}|{forceOpaqueAlpha}";
         if (cache.TryGetValue(cacheKey, out StaticTexture2D cached))
         {
             return cached;
@@ -692,14 +693,20 @@ internal static partial class VrchatMaterialBuilder
         try
         {
             await default(ToBackground);
-            string extension = Path.GetExtension(asset.LogicalPath);
-            if (string.IsNullOrEmpty(extension))
+            if (forceOpaqueAlpha)
             {
-                extension = ".png";
+                var bitmap = DecodeBitmap(asset, importer);
+                bitmap.RemoveAlpha();
+                uri = await engine.LocalDB.SaveAssetAsync(bitmap);
             }
-            string tempFile = engine.LocalDB.GetTempFilePath(extension);
-            File.Copy(asset.DiskPath, tempFile, overwrite: true);
-            uri = await engine.LocalDB.ImportLocalAssetAsync(tempFile, LocalDB.ImportLocation.Move);
+            else
+            {
+                string extension = Path.GetExtension(asset.LogicalPath);
+                if (string.IsNullOrEmpty(extension)) extension = ".png";
+                string tempFile = engine.LocalDB.GetTempFilePath(extension);
+                File.Copy(asset.DiskPath, tempFile, overwrite: true);
+                uri = await engine.LocalDB.ImportLocalAssetAsync(tempFile, LocalDB.ImportLocation.Move);
+            }
         }
         catch (Exception ex)
         {
@@ -708,7 +715,9 @@ internal static partial class VrchatMaterialBuilder
         await default(ToWorld);
         if (uri == null)
         {
-            return null;
+            if (forceOpaqueAlpha)
+                cache[cacheKey] = await GetTexture(assetsSlot, package, guid, cache, label, importer: importer);
+            return cache[cacheKey];
         }
         Slot textureSlot = assetsSlot.AddSlot($"{label}: {Path.GetFileNameWithoutExtension(asset.LogicalPath)}");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();

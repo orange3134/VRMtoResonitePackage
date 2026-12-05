@@ -44,6 +44,8 @@ internal static class ShaderPropertyFallbackConverter
         bool hasSource = !string.IsNullOrEmpty(shaderSource);
         string shaderName = ReadShaderName(shaderSource);
         bool inheritsShader = !hasSource && (shader?.FileID ?? 0) == 0;
+        bool isStandard = inheritsShader ? parent?.IsBuiltInStandard == true :
+            shader?.Guid == "0000000000000000f000000000000000" && shader.FileID is 45 or 46;
         bool utsTransparent = hasSource ? shaderName == Uts2NoOutlineTransparentName :
             inheritsShader ? parent?.IsUts2NoOutlineTransparent == true :
             string.Equals(shader.Guid, Uts2NoOutlineTransparentGuid, StringComparison.OrdinalIgnoreCase);
@@ -52,7 +54,7 @@ internal static class ShaderPropertyFallbackConverter
             : TryFloat(floats, out float utsVersion, "_utsVersion")
                 ? utsVersion is >= 2f and < 3f
                 : parent?.IsUnityChanToon2 == true);
-        string mainTexName = isUnityChanToon2
+        string mainTexName = isUnityChanToon2 || isStandard
             ? FindName(texEnvs, "_MainTex")
             : FindName(texEnvs, "_BaseMap", "_BaseColorMap", "_MainTex",
                 "_AlbedoMap", "_Albedo", "_DiffuseMap", "_Diffuse");
@@ -65,9 +67,9 @@ internal static class ShaderPropertyFallbackConverter
         string specularColorName = FindName(colors, "_SpecColor");
         bool hasUrpSurface = FindName(floats, "_Surface", "_SurfaceType") != null;
         bool hasBuiltInMode = FindName(floats, "_Mode") != null;
-        bool usesUrpKeywords = hasUrpSurface ||
-            (!hasBuiltInMode && parent?.UsesUrpKeywords == true);
-        bool usesStandardKeywords = hasBuiltInMode || usesUrpKeywords ||
+        bool usesUrpKeywords = !isStandard && (hasUrpSurface ||
+            (!hasBuiltInMode && parent?.UsesUrpKeywords == true));
+        bool usesStandardKeywords = isStandard || hasBuiltInMode || usesUrpKeywords ||
             (!hasUrpSurface && parent?.UsesStandardKeywords == true);
 
         string Tex(string name) => name == null ? null : TextureGuid(texEnvs?[name]);
@@ -81,12 +83,13 @@ internal static class ShaderPropertyFallbackConverter
         bool Feature(bool gated, bool fallback, params string[] keywords) =>
             gated ? HasAnyKeyword(root, keywords) ?? fallback : fallback;
 
-        Vec4 color = ReadColor(colors, parent?.Color ?? Vec4.One,
-            "_BaseColor", "_Color", "_TintColor", "_MainColor");
+        Vec4 baseColor = parent?.Color ?? Vec4.One;
+        Vec4 color = isStandard ? ReadColor(colors, baseColor, "_Color") :
+            ReadColor(colors, baseColor, "_BaseColor", "_Color", "_TintColor", "_MainColor");
+        Vec4 defaultSpecular = parent?.SpecularColor ?? (isStandard
+            ? new Vec4(0.2f, 0.2f, 0.2f, 1f) : new Vec4(0.5f, 0.5f, 0.5f, 1f));
         Vec4 specularColor = specularColorName == null
-            ? parent?.SpecularColor ?? new Vec4(0.5f, 0.5f, 0.5f, 1f)
-            : LilToonConverter.ReadColor(colors[specularColorName],
-                parent?.SpecularColor ?? new Vec4(0.5f, 0.5f, 0.5f, 1f));
+            ? defaultSpecular : LilToonConverter.ReadColor(colors[specularColorName], defaultSpecular);
         Vec4 emissionColor = emissionColorName == null
             ? parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f)
             : LilToonConverter.ReadColor(colors[emissionColorName],
@@ -99,46 +102,49 @@ internal static class ShaderPropertyFallbackConverter
         string occlusionMapGuid = TexOrParent(occlusionMapName, parent?.OcclusionMapGuid);
         Vec2 mainTexScale = TexScale(mainTexName, parent?.MainTexScale ?? Vec2.One);
         Vec2 mainTexOffset = TexOffset(mainTexName, parent?.MainTexOffset ?? Vec2.Zero);
-        Vec2 metallicMapScale = TexScale(metallicMapName,
+        // Unity's built-in Standard vertex shader supplies one transformed UV0 to its primary maps.
+        Vec2 MapScale(string name, Vec2 fallback) => isStandard ? mainTexScale : TexScale(name, fallback);
+        Vec2 MapOffset(string name, Vec2 fallback) => isStandard ? mainTexOffset : TexOffset(name, fallback);
+        Vec2 metallicMapScale = MapScale(metallicMapName,
             parent?.MetallicMapScale ?? parent?.MetallicGlossMapScale ?? Vec2.One);
-        Vec2 metallicMapOffset = TexOffset(metallicMapName,
+        Vec2 metallicMapOffset = MapOffset(metallicMapName,
             parent?.MetallicMapOffset ?? parent?.MetallicGlossMapOffset ?? Vec2.Zero);
-        Vec2 specGlossMapScale = TexScale(specGlossMapName, parent?.SpecGlossMapScale ?? Vec2.One);
-        Vec2 specGlossMapOffset = TexOffset(specGlossMapName, parent?.SpecGlossMapOffset ?? Vec2.Zero);
+        Vec2 specGlossMapScale = MapScale(specGlossMapName, parent?.SpecGlossMapScale ?? Vec2.One);
+        Vec2 specGlossMapOffset = MapOffset(specGlossMapName, parent?.SpecGlossMapOffset ?? Vec2.Zero);
         int defaultOcclusionChannel = occlusionMapName != null
             ? Normalize(occlusionMapName) == Normalize("_OcclusionMap") ? 1 : 0
             : parent?.OcclusionMapChannel ?? 0;
 
         bool hasMetallic = TryFloat(floats, out float metallic, "_Metallic");
         bool hasGlossiness = TryFloat(floats, out float glossiness, "_Glossiness");
-        bool hasUrpSmoothness = TryFloat(floats, out float urpSmoothness, "_Smoothness");
+        bool hasUrpSmoothness = TryFloat(floats, out float urpSmoothness, "_Smoothness") && !isStandard;
         bool hasGlossMapScale = TryFloat(floats, out float glossMapScale, "_GlossMapScale");
         bool smoothnessFromAlbedoAlpha = Float(floats,
             parent?.SmoothnessFromAlbedoAlpha == true ? 1f : 0f, "_SmoothnessTextureChannel") >= 0.5f;
-        bool hasWorkflowMode = TryFloat(floats, out float workflowMode, "_WorkflowMode");
-        bool hasActiveSpecGlossKeyword = HasKeyword(root, "_SPECGLOSSMAP") == true;
-        bool hasActiveMetallicGlossKeyword = HasKeyword(root, "_METALLICGLOSSMAP") == true;
-        bool isSpecularWorkflow = hasWorkflowMode
-            ? workflowMode < 0.5f
-            : hasActiveSpecGlossKeyword
-                ? true
-                : hasActiveMetallicGlossKeyword
-                    ? false
-                    : specGlossMapName != null && metallicMapName == null
-                        ? true
-                        : metallicMapName != null
-                            ? false
-                            : parent?.IsSpecularWorkflow ?? false;
-        bool useMetallicGlossMap = !isSpecularWorkflow && Feature(usesStandardKeywords,
-            metallicMapName == null && parent != null
-                ? parent.UseMetallicGlossMap
-                : metallicMapGuid != null,
-            "_METALLICGLOSSMAP", "_METALLICSPECGLOSSMAP");
-        bool useSpecGlossMap = isSpecularWorkflow && Feature(usesStandardKeywords,
-            specGlossMapName == null && parent != null
-                ? parent.UseSpecGlossMap
-                : specGlossMapGuid != null,
-            "_SPECGLOSSMAP", "_METALLICSPECGLOSSMAP");
+        bool isSpecularWorkflow, useMetallicGlossMap, useSpecGlossMap;
+        if (isStandard)
+        {
+            isSpecularWorkflow = inheritsShader ? parent.IsSpecularWorkflow : shader.FileID == 45;
+            useMetallicGlossMap = !isSpecularWorkflow && (HasKeyword(root, "_METALLICGLOSSMAP") ??
+                parent?.UseMetallicGlossMap ?? metallicMapGuid != null);
+            useSpecGlossMap = isSpecularWorkflow && (HasKeyword(root, "_SPECGLOSSMAP") ??
+                parent?.UseSpecGlossMap ?? specGlossMapGuid != null);
+            smoothnessFromAlbedoAlpha = HasKeyword(root, "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A") ??
+                parent?.SmoothnessFromAlbedoAlpha ?? smoothnessFromAlbedoAlpha;
+        }
+        else
+        {
+            if (TryFloat(floats, out float workflowMode, "_WorkflowMode")) isSpecularWorkflow = workflowMode < 0.5f;
+            else if (HasKeyword(root, "_SPECGLOSSMAP") == true) isSpecularWorkflow = true;
+            else if (HasKeyword(root, "_METALLICGLOSSMAP") == true || metallicMapName != null) isSpecularWorkflow = false;
+            else isSpecularWorkflow = specGlossMapName != null || parent?.IsSpecularWorkflow == true;
+            useMetallicGlossMap = !isSpecularWorkflow && Feature(usesStandardKeywords,
+                metallicMapName == null && parent != null ? parent.UseMetallicGlossMap : metallicMapGuid != null,
+                "_METALLICGLOSSMAP", "_METALLICSPECGLOSSMAP");
+            useSpecGlossMap = isSpecularWorkflow && Feature(usesStandardKeywords,
+                specGlossMapName == null && parent != null ? parent.UseSpecGlossMap : specGlossMapGuid != null,
+                "_SPECGLOSSMAP", "_METALLICSPECGLOSSMAP");
+        }
         bool useOcclusionMap = Feature(usesUrpKeywords,
             occlusionMapName == null && parent != null ? parent.UseOcclusionMap : occlusionMapGuid != null,
             "_OCCLUSIONMAP");
@@ -146,19 +152,19 @@ internal static class ShaderPropertyFallbackConverter
             ? glossiness
             : hasUrpSmoothness
                 ? urpSmoothness
-                : parent?.SmoothnessWithoutMap ?? parent?.Smoothness ?? 0f;
+                : parent?.SmoothnessWithoutMap ?? parent?.Smoothness ?? (isStandard ? 0.5f : 0f);
         float smoothnessWithMap = hasGlossMapScale
             ? glossMapScale
             : hasUrpSmoothness
                 ? urpSmoothness
                 : parent?.SmoothnessWithMap ?? parent?.Smoothness ?? 1f;
-        float mappedSmoothness = smoothnessFromAlbedoAlpha
+        float mappedSmoothness = smoothnessFromAlbedoAlpha && !isStandard
             ? smoothnessWithMap * color.W
             : smoothnessWithMap;
         bool hasSpecularControl = TryFloat(floats, out float specularHighlights, "_SpecularHighlights");
         bool hasReflectionControl = TryFloat(floats, out float glossyReflections,
             "_GlossyReflections", "_EnvironmentReflections");
-        bool useReflection = hasMetallic || hasGlossiness || hasUrpSmoothness || hasGlossMapScale ||
+        bool useReflection = isStandard || hasMetallic || hasGlossiness || hasUrpSmoothness || hasGlossMapScale ||
             (useMetallicGlossMap && metallicMapGuid != null) ||
             (useSpecGlossMap && specGlossMapGuid != null) ||
             (isSpecularWorkflow && specularColorName != null) ||
@@ -214,6 +220,7 @@ internal static class ShaderPropertyFallbackConverter
             IsLilToon = false,
             IsUnityChanToon2 = isUnityChanToon2,
             IsUts2NoOutlineTransparent = utsTransparent,
+            IsBuiltInStandard = isStandard,
             UsesStandardKeywords = usesStandardKeywords,
             UsesUrpKeywords = usesUrpKeywords,
             Color = color,
@@ -222,8 +229,8 @@ internal static class ShaderPropertyFallbackConverter
             MainTexOffset = mainTexOffset,
             NormalMapGuid = normalMapGuid,
             UseNormalMap = useNormalMap,
-            NormalMapScale = TexScale(normalMapName, parent?.NormalMapScale ?? Vec2.One),
-            NormalMapOffset = TexOffset(normalMapName, parent?.NormalMapOffset ?? Vec2.Zero),
+            NormalMapScale = MapScale(normalMapName, parent?.NormalMapScale ?? Vec2.One),
+            NormalMapOffset = MapOffset(normalMapName, parent?.NormalMapOffset ?? Vec2.Zero),
             NormalScale = Float(floats, parent?.NormalScale ?? 1f, "_BumpScale", "_NormalScale"),
             AlphaMode = alphaMode,
             SrcBlend = srcBlend,
@@ -239,11 +246,11 @@ internal static class ShaderPropertyFallbackConverter
 
             UseReflection = useReflection,
             Metallic = isSpecularWorkflow ? 0f : hasMetallic ? metallic : parent?.Metallic ?? 0f,
-            Reflectance = isSpecularWorkflow
+            Reflectance = isStandard && useSpecGlossMap ? 1f : isSpecularWorkflow
                 ? Math.Max(specularColor.X, Math.Max(specularColor.Y, specularColor.Z))
                 : parent?.Reflectance ?? 0.5f,
-            Smoothness = (useMetallicGlossMap && metallicMapGuid != null) ||
-                (useSpecGlossMap && specGlossMapGuid != null) || smoothnessFromAlbedoAlpha
+            Smoothness = (useMetallicGlossMap && (isStandard || metallicMapGuid != null)) ||
+                (useSpecGlossMap && (isStandard || specGlossMapGuid != null)) || smoothnessFromAlbedoAlpha
                 ? mappedSmoothness
                 : smoothnessWithoutMap,
             SmoothnessWithoutMap = smoothnessWithoutMap,
@@ -280,13 +287,13 @@ internal static class ShaderPropertyFallbackConverter
             EmissionColor = emissionColor,
             EmissionBlend = 1f,
             EmissionMapGuid = emissionMapGuid,
-            EmissionMapScale = TexScale(emissionMapName, parent?.EmissionMapScale ?? Vec2.One),
-            EmissionMapOffset = TexOffset(emissionMapName, parent?.EmissionMapOffset ?? Vec2.Zero),
+            EmissionMapScale = MapScale(emissionMapName, parent?.EmissionMapScale ?? Vec2.One),
+            EmissionMapOffset = MapOffset(emissionMapName, parent?.EmissionMapOffset ?? Vec2.Zero),
 
             OcclusionMapGuid = occlusionMapGuid,
             UseOcclusionMap = useOcclusionMap,
-            OcclusionMapScale = TexScale(occlusionMapName, parent?.OcclusionMapScale ?? Vec2.One),
-            OcclusionMapOffset = TexOffset(occlusionMapName, parent?.OcclusionMapOffset ?? Vec2.Zero),
+            OcclusionMapScale = MapScale(occlusionMapName, parent?.OcclusionMapScale ?? Vec2.One),
+            OcclusionMapOffset = MapOffset(occlusionMapName, parent?.OcclusionMapOffset ?? Vec2.Zero),
             OcclusionMapChannel = (int)Float(floats, defaultOcclusionChannel, "_OcclusionMapChannel"),
             OcclusionStrength = Float(floats, parent?.OcclusionStrength ?? 1f, "_OcclusionStrength"),
         };

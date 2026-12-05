@@ -82,8 +82,8 @@ internal static class TransparentMaterialChecks
         string customShader = $"m_Shader: {{fileID: 4800000, guid: {GuidFor(30)}}}";
         Sparse(18, customShader, stale + "\n    - _UseShadow: 1");
         Sparse(19, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(18)}}}\n  {customShader}", "    - _Metallic: 0.65");
-        const string standard = "m_Shader: {fileID: 10751, guid: 0000000000000000f000000000000000}";
-        Sparse(20, standard, stale, Tex("_MetallicGlossMap", srgbImage));
+        const string cutoutShader = "m_Shader: {fileID: 10751, guid: 0000000000000000f000000000000000}";
+        Sparse(20, cutoutShader, stale, Tex("_MetallicGlossMap", srgbImage));
         Sparse(21, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(8)}}}\n  m_CustomRenderQueue: 2001",
             "    - _AlphaToMask: 0\n    - _OutlineEnableLighting: 0.25");
         Sparse(22, "m_Shader: {fileID: 4800000, guid: df12117ecd77c31469c224178886498e}", "    - _AlphaToMask: 1");
@@ -98,7 +98,8 @@ internal static class TransparentMaterialChecks
         Sparse(31, "m_Shader: {fileID: 4800000, guid: efa77a80ca0344749b4f19fdd5891cbe}", "    - _UseOutline: 0");
         Sparse(32, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(17)}}}", "    - _OutlineWidth: 0.3");
         Sparse(33, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(31)}}}", "    - _OutlineEnableLighting: 0\n    - _OutlineWidth: 0.03");
-        Sparse(36, standard + "\n  m_ValidKeywords:\n  - _SPECGLOSSMAP", "    - _Mode: 0", Tex("_SpecGlossMap", srgbImage));
+        const string specularShader = "m_Shader: {fileID: 45, guid: 0000000000000000f000000000000000}";
+        Sparse(36, specularShader + "\n  m_ValidKeywords:\n  - _SPECGLOSSMAP", "    - _Mode: 0", Tex("_SpecGlossMap", srgbImage));
         Sparse(37, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(14)}}}", "    - _MatcapType: 1\n    - _EmissionStrength: 0");
         Sparse(38, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(37)}}}", "    - _MatcapType: 0\n    - _EmissionStrength: 1",
             "    - _EmissionMap:\n        m_Texture: {fileID: 0}\n");
@@ -125,6 +126,22 @@ internal static class TransparentMaterialChecks
             sharedMain + Tex("_MetallicMap", 41) + "        m_Scale: {x: 1, y: 0}\n        m_Offset: {x: 0, y: 0.4}\n" +
             "    - _GlossMap:\n        m_Texture: {fileID: 0}\n");
         Sparse(48, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(42)}}}", "    - _MetallicStrength: 1", sharedMain);
+        const string metallicShader = "m_Shader: {fileID: 46, guid: 0000000000000000f000000000000000}";
+        const string mainUv = "        m_Scale: {x: 2, y: 0.5}\n        m_Offset: {x: 0.25, y: 0.125}\n";
+        Sparse(49, metallicShader + "\n  m_ValidKeywords:\n  - _METALLICGLOSSMAP\n  - _NORMALMAP\n  - _EMISSION",
+            "    - _Metallic: 0.23\n    - _Glossiness: 0.35\n    - _GlossMapScale: 0.65\n    - _SmoothnessTextureChannel: 1" +
+            "\n    m_Colors:\n    - _Color: {r: 1, g: 1, b: 1, a: 0.2}\n    - _EmissionColor: {r: 1, g: 1, b: 1, a: 1}",
+            Tex("_MainTex", 41) + mainUv + Tex("_MetallicGlossMap", linearImage) +
+            Tex("_BumpMap", linearImage) + Tex("_OcclusionMap", 41) + Tex("_EmissionMap", linearImage));
+        string standardParent = $"m_Parent: {{fileID: 2100000, guid: {GuidFor(49)}}}";
+        Sparse(50, standardParent + "\n  m_ValidKeywords:\n  - _METALLICGLOSSMAP\n  - _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A",
+            "    - _Mode: 1", Tex("_MainTex", 41) + "        m_Offset: {x: 0.25, y: 0.375}\n");
+        Sparse(51, standardParent + "\n  m_ValidKeywords: []", "    - _Mode: 0");
+        Sparse(52, specularShader + "\n  m_ValidKeywords:\n  - _SPECGLOSSMAP",
+            "    - _WorkflowMode: 1\n    - _GlossMapScale: 0.7",
+            Tex("_MainTex", 41) + mainUv + Tex("_SpecGlossMap", 41) + Tex("_MetallicGlossMap", linearImage));
+        Sparse(53, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(52)}}}\n  {specularShader}",
+            "    - _Glossiness: 0.1", "    - _SpecGlossMap:\n        m_Texture: {fileID: 0}\n");
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -162,6 +179,7 @@ internal static class TransparentMaterialChecks
             materials.MaterialGuids.AddRange(Enumerable.Range(31, 3).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(36, 5).Select(GuidFor));
             materials.MaterialGuids.AddRange(new[] { 42, 44, 45, 46, 47, 48 }.Select(GuidFor));
+            materials.MaterialGuids.AddRange(Enumerable.Range(49, 5).Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -212,6 +230,7 @@ internal static class TransparentMaterialChecks
             AssertSelection(reloaded);
             await CheckSharedTextures(reloaded);
             await CheckReflectionMasks(reloaded);
+            await CheckBuiltInStandard(reloaded);
             restored.Destroy();
             root.Destroy();
 
@@ -280,7 +299,7 @@ internal static class TransparentMaterialChecks
             $"Reloaded Toon Standard masks preserve linear metallic, alpha gloss and sRGB green occlusion ({metalGloss.r}, {metalGloss.a}, {occlusion.r})");
         Check(Material(20).MetallicGlossMap.Target is StaticTexture2D raw && raw.PreferredProfile.Value == ColorProfile.sRGB &&
               MathF.Abs(Material(36).Reflectivity.Value - 0.521f) < 0.008f,
-            "Standard direct metallic and baked specular reflectance both use the source RGB profile");
+            "A direct fallback metallic map and Standard specular reflectance both use the source RGB profile");
         Check(toon.NormalMap.Target is StaticTexture2D normal && normal != main && normal.IsNormalMap.Value &&
               normal.URL.Value == main.URL.Value && Material(37).NormalMap.Target == normal && Material(39).NormalMap.Target == null,
             "Toon Standard's normal keyword enables a separate normal provider and an explicit empty keyword list disables it");
@@ -343,6 +362,41 @@ internal static class TransparentMaterialChecks
                   MathF.Abs(sample.a - Math.Clamp((4 * v - 0.5f) / 3, 0, 1)) < 0.02f,
                 $"Point output approximates the source bilinear Clamp masks inside the tile at V={v}");
         }
+    }
+
+    private static async Task CheckBuiltInStandard(XiexeToonMaterial[] materials)
+    {
+        XiexeToonMaterial Material(int id) => materials.Single(m => m.Slot.Name == $"Material: Sparse{id}");
+        var mapped = Material(49);
+        var scale = new float2(2, 0.5f);
+        var offset = new float2(0.25f, 0.125f);
+        Check(mapped.Metallic.Value == 1 && mapped.Glossiness.Value == 0.65f &&
+              mapped.MetallicGlossMap.Target == Material(8).MainTexture.Target &&
+              mapped.MetallicGlossMapScale.Value == scale && mapped.MetallicGlossMapOffset.Value == offset,
+            "Standard uses the mapped metallic R directly and samples its A with the main texture UV");
+        Check(mapped.NormalMapScale.Value == scale && mapped.NormalMapOffset.Value == offset &&
+              mapped.OcclusionMapScale.Value == scale && mapped.OcclusionMapOffset.Value == offset &&
+              mapped.EmissionMapScale.Value == scale && mapped.EmissionMapOffset.Value == offset,
+            "Standard normal, occlusion and emission follow the main texture UV");
+        var albedoGloss = Material(50);
+        var mask = await ReadImage((StaticTexture2D)albedoGloss.MetallicGlossMap.Target);
+        var diffuse = await ReadImage((StaticTexture2D)albedoGloss.MainTexture.Target);
+        Check(albedoGloss.Metallic.Value == 1 && albedoGloss.Glossiness.Value == 0.65f &&
+              albedoGloss.MetallicGlossMapScale.Value == scale && albedoGloss.MetallicGlossMapOffset.Value == new float2(0.25f, 0.375f) &&
+              MathF.Abs(mask.GetPixel(0, 0).r - 0.5f) < 0.008f && mask.GetPixel(0, 0).a == 1 && mask.GetPixel(0, 3).a == 0 &&
+              albedoGloss.Color.Value.a == 0.2f && diffuse.GetPixel(0, 3).a == 1 && diffuse.GetPixel(0, 3).g == 1 &&
+              albedoGloss.MainTexture.Target != mapped.MainTexture.Target,
+            "A Standard cutout variant keeps albedo alpha in gloss, separate from opacity and tint, at its overridden main UV");
+        var scalar = Material(51);
+        Check(scalar.MetallicGlossMap.Target == null && scalar.Metallic.Value == 0.23f && scalar.Glossiness.Value == 0.35f,
+            "Disabling Standard's map keywords restores inherited metallic and glossiness sliders");
+        var specular = Material(52);
+        Check(specular.Metallic.Value == 0 && specular.MetallicGlossMap.Target != null && specular.Glossiness.Value == 0.7f &&
+              specular.MetallicGlossMapScale.Value == scale && specular.MetallicGlossMapOffset.Value == offset,
+            "Standard (Specular setup) samples its specular map with the main UV despite saved metallic workflow properties");
+        var cleared = Material(53);
+        Check(cleared.MetallicGlossMap.Target == null && cleared.Reflectivity.Value == 1 && cleared.Glossiness.Value == 0.7f,
+            "An enabled but empty Standard specular map uses the shader's white default and the mapped gloss slider");
     }
 
     private static async Task<Bitmap2D> ReadImage(StaticTexture2D texture)

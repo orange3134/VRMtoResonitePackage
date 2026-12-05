@@ -47,6 +47,18 @@ lilToon はメイン画像のサンプラー、Toon Standard は各マスクの�
 ベイク範囲・解像度を決める。片方の画像を読めない場合は、そのチャンネルを既定の白（1）にして
 もう一方のマスクと UV 変換を保持する。
 
+### Unity 組み込み Standard
+
+Unity 2022.3 の組み込みシェーダーでは、Standard（金属度）の fileID は 46、
+Standard (Specular setup) の fileID は 45。親からシェーダーを継承した材質にも同じ規則を適用する。
+法線・遮蔽・発光・反射マップは、すべてメッシュの UV0 に `_MainTex` のタイリングとオフセットを一度適用して読む。
+
+- 金属マップ有効時は R がそのまま金属度になる。XiexeToon では `Metallic=1` とし、無効にしたバリアントでは保存された `_Metallic` に戻す。
+- 光沢は有効なマップの A × `_GlossMapScale`。光沢源がアルベドの A の場合は元の A を読み、色のアルファは掛けない。
+  このとき Cutout・透明材質のメイン画像の A は 1 にして、表面の不透明度を `_Color.a` で制御する。
+  反射マップとアルベド A のキーワードが両方無効の場合は `_Glossiness` を使う。
+- Specular setup の RGB は既存の XiexeToon 向け近似に従い、反射率ひとつに集約する。
+
 ### VRChat/Mobile/Toon Standard
 
 - 通常版と Outline 版は `USE_NORMAL_MAPS` で法線を切り替える。発光はベースパスで常に評価され、
