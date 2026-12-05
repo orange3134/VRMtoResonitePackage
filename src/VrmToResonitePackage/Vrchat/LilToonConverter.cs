@@ -257,17 +257,14 @@ public static class LilToonConverter
             };
         }
 
-        // Material Variants often serialize only the overridden outline values and omit
-        // _UseOutline. Treat those overrides as enabling the feature, while preserving an
-        // explicitly serialized _UseOutline value. lilToon's dedicated Outline shaders enable
-        // it independently of _UseOutline, matching Resonite.UnitySDK's converter.
+        // Regular shaders also declare outline properties. Use those as evidence only
+        // when the actual shader defaults are unknown.
         bool hasOutlineProperties = floats?["_OutlineWidth"] != null ||
             floats?["_OutlineEnableLighting"] != null || floats?["_OutlineLitApplyTex"] != null ||
             colors?["_OutlineColor"] != null || texEnvs?["_OutlineWidthMask"] != null;
         bool outlineShader = isOutlineShader || shaderName?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
-        bool useOutline = outlineShader || (floats?["_UseOutline"] != null
-            ? B("_UseOutline")
-            : hasOutlineProperties || parent?.UseOutline == true);
+        bool useOutline = outlineShader || B("_UseOutline",
+            parent?.UseOutline == true || (defaults == null && hasOutlineProperties));
 
         int customRenderQueue = root?["m_CustomRenderQueue"]?.AsInt(-1) ?? -1;
         string replaceBlendMode = defaults?.ReplaceBlendMode;
@@ -282,6 +279,8 @@ public static class LilToonConverter
 
         bool lite = shaderName?.Contains("lilToonLite", StringComparison.OrdinalIgnoreCase)
             ?? (parent?.IsLilToonLite ?? HasTex("_TriMask"));
+        Vec4 defaultOutlineColor = defaults == null ? new Vec4(0, 0, 0, 1) :
+            lite ? new Vec4(0.8f, 0.85f, 0.9f, 1) : new Vec4(0.6f, 0.56f, 0.73f, 1);
         var info = new LilToonInfo
         {
             Name = root?["m_Name"]?.AsString(),
@@ -341,9 +340,9 @@ public static class LilToonConverter
             ShadowBorderMaskOffset = TexOffset("_ShadowBorderMask", parent?.ShadowBorderMaskOffset ?? Vec2.Zero),
 
             UseOutline = useOutline,
-            OutlineWidth = F("_OutlineWidth", parent?.OutlineWidth ?? 0.08f),
-            OutlineColor = C("_OutlineColor", parent?.OutlineColor ?? new Vec4(0f, 0f, 0f, 1f)),
-            OutlineLit = B("_OutlineEnableLighting", parent?.OutlineLit ?? true),
+            OutlineWidth = F("_OutlineWidth", parent?.OutlineWidth ?? (defaults != null && lite ? 0.05f : 0.08f)),
+            OutlineColor = C("_OutlineColor", parent?.OutlineColor ?? defaultOutlineColor),
+            OutlineLit = F("_OutlineEnableLighting", parent?.OutlineLit == false ? 0f : 1f) > 0,
             OutlineAlbedoTint = B("_OutlineLitApplyTex", parent?.OutlineAlbedoTint ?? false),
             OutlineMaskGuid = TexOrParent("_OutlineWidthMask", parent?.OutlineMaskGuid),
             OutlineDeleteMesh = B("_OutlineDeleteMesh", parent?.OutlineDeleteMesh ?? false),

@@ -68,13 +68,13 @@ internal static class TransparentMaterialChecks
         File.WriteAllText(shader, "/* Shader \"Hidden/lilToonOutline\" used previously */\n// Current shader\n" +
             "Shader\n  \"Hidden/lilToonLiteCutout\" {}");
         File.WriteAllText(shader + ".meta", "guid: " + GuidFor(16) + "\n");
-        Sparse(17, $"m_Shader: {{fileID: 4800000, guid: {GuidFor(16)}}}", "    - _UseOutline: 0");
+        Sparse(17, $"m_Shader: {{fileID: 4800000, guid: {GuidFor(16)}}}", "    - _OutlineWidth: 0.2");
         string customShader = $"m_Shader: {{fileID: 4800000, guid: {GuidFor(30)}}}";
         Sparse(18, customShader, stale + "\n    - _UseShadow: 1");
         Sparse(19, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(18)}}}\n  {customShader}", "    - _Metallic: 0.65");
         Sparse(20, "m_Shader: {fileID: 10751, guid: 0000000000000000f000000000000000}", stale);
         Sparse(21, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(8)}}}\n  m_CustomRenderQueue: 2001",
-            "    - _AlphaToMask: 0");
+            "    - _AlphaToMask: 0\n    - _OutlineEnableLighting: 0.25");
         Sparse(22, "m_Shader: {fileID: 4800000, guid: df12117ecd77c31469c224178886498e}", "    - _AlphaToMask: 1");
         Sparse(23, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(22)}}}", "    - _SrcBlend: 2\n    - _DstBlend: 0");
         Sparse(24, "m_Shader: {fileID: 4800000, guid: dce3f3e248acc7b4daeda00daf616b4d}", "    - _Cutoff: 0");
@@ -84,6 +84,9 @@ internal static class TransparentMaterialChecks
         Sparse(27, multi, "    - _TransparentMode: 1");
         Sparse(28, multi + "\n  m_ValidKeywords: []", "    - _TransparentMode: 1");
         Sparse(29, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(9)}}}", "    - _DstBlend: 0\n    - _Cutoff: 0.18");
+        Sparse(31, "m_Shader: {fileID: 4800000, guid: efa77a80ca0344749b4f19fdd5891cbe}", "    - _UseOutline: 0");
+        Sparse(32, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(17)}}}", "    - _OutlineWidth: 0.3");
+        Sparse(33, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(31)}}}", "    - _OutlineEnableLighting: 0\n    - _OutlineWidth: 0.03");
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -118,6 +121,7 @@ internal static class TransparentMaterialChecks
             materials.MaterialGuids.AddRange(Enumerable.Range(8, 5).Select(GuidFor));
             materials.MaterialGuids.AddRange(new[] { 13, 14, 15, 17 }.Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(19, 11).Select(GuidFor));
+            materials.MaterialGuids.AddRange(Enumerable.Range(31, 3).Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -209,6 +213,21 @@ internal static class TransparentMaterialChecks
     {
         XiexeToonMaterial Sparse(int id) => materials.Single(material => material.Slot.Name == $"Material: Sparse{id}");
         var cutout = Sparse(21);
+        var regularOutline = Sparse(31);
+        var liteOutline = Sparse(8);
+        Check(Sparse(17).Outline.Value == XiexeToonMaterial.OutlineStyle.None &&
+              Sparse(32).Outline.Value == XiexeToonMaterial.OutlineStyle.None,
+            "Saved outline widths on a known non-outline shader and its variant do not enable an outline");
+        Check(regularOutline.Outline.Value == XiexeToonMaterial.OutlineStyle.Lit &&
+              regularOutline.OutlineWidth.Value == 0.08f &&
+              regularOutline.OutlineColor.Value == new colorX(0.6f, 0.56f, 0.73f, 1, Renderite.Shared.ColorProfile.sRGB) &&
+              liteOutline.OutlineWidth.Value == 0.05f &&
+              liteOutline.OutlineColor.Value == new colorX(0.8f, 0.85f, 0.9f, 1, Renderite.Shared.ColorProfile.sRGB),
+            "Regular and Lite outlines use the width and color declared by their respective shader");
+        Check(cutout.Outline.Value == XiexeToonMaterial.OutlineStyle.Lit &&
+              cutout.OutlineWidth.Value == liteOutline.OutlineWidth.Value &&
+              Sparse(33).Outline.Value == XiexeToonMaterial.OutlineStyle.Emissive && Sparse(33).OutlineWidth.Value == 0.03f,
+            "Outline variants preserve fractional lighting as Lit and accept zero lighting and width overrides");
         Check(cutout.BlendMode.Value == BlendMode.Cutout && cutout.RenderQueue.Value == 2001 &&
               MathF.Abs(cutout.AlphaClip.Value - 0.27f) < 0.0001f && Sparse(22).BlendMode.Value == BlendMode.Opaque,
             "Fixed Cutout and Opaque passes retain their fragment alpha behavior when alpha-to-coverage is overridden");

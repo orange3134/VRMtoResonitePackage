@@ -213,7 +213,12 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   UnitySDKの値の単純転送とはここを意図的に変えている。UV2/UV3/Rimの再現は未対応。
   `EmissionUvChecks` でvariant継承、明示0、共有画像、ST、無効化、画像解除時のfallback、
   未対応値、パッケージ保存・inspect・再読込後のUV設定を確認する。
-- outline shader variantとoutline property overrideを認識し、`_OutlineWidth` をXiexeToonへ割り当てる。
+- 既知の lilToon は Outline シェーダー名または `_UseOutline` で輪郭の有効状態を決める。
+  非 Outline 版にも輪郭幅や色の宣言があるため、それらの保存値だけから有効と推定するのは
+  シェーダーを特定できない場合に限る。省略した値は親材質から継承する。
+  親にも指定がなければ、通常版の輪郭幅は 0.08、色は sRGB (0.6, 0.56, 0.73)、
+  Lite 版は 0.05 と (0.8, 0.85, 0.9) を使う。UnitySDK と同じく
+  `_OutlineEnableLighting` が正なら XiexeToon の Lit、0 なら Emissive にする。
   lilToon は `_OutlineWidthMask` の赤を、メイン画像のタイリング・オフセットと Bilinear・Repeat で読む。
   XiexeToon の `OutlineMask` は独自のサンプラーで UV0 を直接読み、UV変換のフィールドを持たない。
   メインのUV変換が恒等なら元画像とその色空間を保持し、変換がある場合はUV0の1タイルに
