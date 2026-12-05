@@ -96,6 +96,11 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   例えば赤が一定のアルファマスクは、高倍率でタイリングしてもメイン画像の必要解像度を増やさない。
   Point の境界と Bilinear の画素中心を照合する。整数周期の Repeat では出力側の原点も移動できる。
   90度単位の回転では入力軸と向きを入れ替え、斜めの回転は固定原点と投影密度で近似する。
+  Point 入力を Bilinear 出力に焼くときは、Point 入力の密度の4倍を目安に格子を探す（各軸8192画素まで）。
+  例えば Point の白黒2画素を一定色の Bilinear メインに重ねると、横8画素に焼くことで、
+  黒から白への補間区間が UV 幅 1/2 から 1/8 に縮まる。同じ判定を発光マスクにも使う。
+  Point 出力に両方式の入力がある場合は、Point の境界位置を保ち、Bilinear の濃淡に必要な画素数を確保する。
+  横256画素分の Point 模様に2画素の Bilinear レイヤーを重ねる例では、横256画素で両方を保持できる。
   Blend/color-adjust masks use main ST; alpha masks use main ST composed with mask ST.
   Gradation lookup dimensions do not describe spatial UV density. If required density is
   nonfinite or exceeds 8192 texels on either axis, reject the bake with a warning and retain

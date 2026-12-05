@@ -189,8 +189,7 @@ internal static class EmissionBakeChecks
             "main texture uses its own negative tiling and offset");
         info.MainTexGuid = null; info.EmissionBlendMaskScale = new Vector2(2, 1);
         pixels = Bake(info);
-        Check(pixels.Size.x == 4 && Near(pixels.GetPixel(0, 0).r, 1) && Near(pixels.GetPixel(1, 0).g, 1) &&
-              Near(pixels.GetPixel(2, 0).r, 1) && Near(pixels.GetPixel(3, 0).g, 1),
+        Check(HasBands(pixels, [bands[0], bands[1], bands[0], bands[1]]),
             "mask tiling determines output density without dropping stripes");
         info = new LilToonInfo { EmissionMapGuid = halfWhite, EmissionBlendMaskGuid = halfBlack,
             MainTexGuid = halfBlack, EmissionMainStrength = 0.5f };
@@ -263,8 +262,7 @@ internal static class EmissionBakeChecks
         foreach (string wrapped in new[] { mirrored, clamped, mirrorOnce })
             Reject(new LilToonInfo { EmissionBlendMaskGuid = wrapped }, "nonperiodic wrap at scale one is rejected");
         pixels = Bake(new LilToonInfo { EmissionBlendMaskGuid = mirrored, EmissionBlendMaskScale = new Vector2(2, 1) });
-        Check(pixels.Size.x == 4 && Near(pixels.GetPixel(0, 0).g, 1) && Near(pixels.GetPixel(1, 0).r, 1) &&
-              Near(pixels.GetPixel(2, 0).r, 1) && Near(pixels.GetPixel(3, 0).g, 1),
+        Check(HasBands(pixels, [bands[1], bands[0], bands[0], bands[1]]),
             "even mirror tiling preserves its complete two-image period");
         pixels = Bake(new LilToonInfo { EmissionBlendMaskGuid = clamped,
             EmissionBlendMaskScale = Vector2.Zero, EmissionBlendMaskOffset = new Vector2(2, 0) });
@@ -340,16 +338,28 @@ internal static class EmissionBakeChecks
                 return Near(sample.r, 0) && Near(sample.g, x < 2 ? 1 : 0) && Near(sample.b, x < 2 ? 0 : 1);
             }), "saved emission keeps point filtering and applies HSVG and main offset once when upsampling the baked main");
             var verticalPixels = Saved(verticalMask);
-            Check(verticalPixels.Size == new int2(1, 4) && Enumerable.Range(0, 4).All(y =>
-                verticalPixels.GetPixel(0, y) == bands[(y + 3) % 4]),
+            Check(HasBands(verticalPixels, [bands[3], bands[0], bands[1], bands[2]], vertical: true),
                 "saved emission samples positive mask V offset from bottom-left UVs");
             var first = Saved(original); var child = Saved(variant);
-            Check(first.Size == child.Size && first.Size.x == 4 && Enumerable.Range(0, child.Size.x).All(x =>
+            Check(first.Size == child.Size && child.Size.y == 1 && Enumerable.Range(0, child.Size.x).All(x =>
             {
                 float u = (x + 0.5f) / child.Size.x - variant.EmissionMapOffset.Value.x;
                 float maskU = u * 2 + 0.25f;
                 return Near(child.GetPixel(x, 0).r, MathF.Floor(maskU * 2) % 2 == 0 ? 0 : 1);
             }), "Saved emission and its material offset reproduce the inherited mask at each texel center");
+            float SampleRed(float meshU)
+            {
+                float x = (meshU + variant.EmissionMapOffset.Value.x) * child.Size.x - 0.5f;
+                int left = (int)MathF.Floor(x);
+                float Texel(int i) => child.GetPixel((i % child.Size.x + child.Size.x) % child.Size.x, 0).r;
+                return float.Lerp(Texel(left), Texel(left + 1), x - left);
+            }
+            Check(Enumerable.Range(-8, 20).All(k =>
+            {
+                float boundary = k * 0.25f - 0.125f;
+                float right = k % 2 == 0 ? 0f : 1f;
+                return Near(SampleRed(boundary - 1f / 16), 1f - right) && Near(SampleRed(boundary + 1f / 16), right);
+            }), "Saved point-mask stripes keep both solid colors beside each boundary under bilinear repeat");
             var fractionalPixels = Saved(fractionalMaterial);
             color SampleFractional(float meshU)
             {
@@ -370,8 +380,8 @@ internal static class EmissionBakeChecks
               reloaded.EmissionMapOffset.Value == float2.Zero && reloaded.EmissionUV.Value == 0,
             "baked emission texture assignment and identity ST survive package reload");
         var reloadedVariant = restored.GetComponentsInChildren<XiexeToonMaterial>().Single(m => m.Slot.Name == "Material: Inherited");
-        Check(reloadedVariant.EmissionMapOffset.Value == new float2(0.125f, 0),
-            "The displaced emission sampling origin survives package reload");
+        Check(reloadedVariant.EmissionMapOffset.Value == variant.EmissionMapOffset.Value,
+            "The verified emission sampling origin survives package reload");
         var reloadedShift = restored.GetComponentsInChildren<XiexeToonMaterial>().Single(m => m.Slot.Name == "Material: ShiftedMain");
         Check(reloadedShift.MainTextureOffset.Value == new float2(0.25f, 0) &&
             reloadedShift.EmissionMapOffset.Value == reloadedShift.MainTextureOffset.Value &&
@@ -387,6 +397,13 @@ internal static class EmissionBakeChecks
 
         async Task<XiexeToonMaterial> Build(string guid) => (XiexeToonMaterial)await VrchatMaterialBuilder.BuildMaterial(
             root, VrchatMaterialBuilder.ResolveMaterialInfo(guid, package), package, textures, cache);
+        static bool HasBands(Bitmap2D image, color[] expected, bool vertical = false)
+        {
+            int length = vertical ? image.Size.y : image.Size.x;
+            return (vertical ? image.Size.x : image.Size.y) == 1 && length % expected.Length == 0 &&
+                Enumerable.Range(0, length).All(i => (vertical ? image.GetPixel(0, i) : image.GetPixel(i, 0)) ==
+                    expected[i * expected.Length / length]);
+        }
         void Reject(LilToonInfo candidate, string message)
         {
             bool rejected = false;

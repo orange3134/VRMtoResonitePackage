@@ -111,6 +111,53 @@ internal static class MaterialEquivalenceChecks
             }
         }
         Console.WriteLine("PASS: Neutral masks preserve direct samples across main, emission and reused main pixels at the same mesh UV");
+        // The reference pattern has two texels per axis. Measure in source texels.
+        static float DistanceToEdge(float coord) => Math.Abs(coord * 2 - MathF.Round(coord * 2));
+        foreach (float angle in new[] { 0f, MathF.PI / 2, MathF.PI / 6 })
+        {
+            var layer = new LilToonMainLayer { Enabled = true, TextureGuid = nearest,
+                Angle = angle, Offset = new(0.125f, -0.25f) };
+            var info = new LilToonInfo { MainTexGuid = neutral, Main2nd = layer };
+            var baked = VrchatMaterialBuilder.CompositeMainLayers(package, info, LilToonMainTextureBakePlan.Create(info));
+            var rotation = Matrix3x2.CreateRotation(angle, new Vector2(0.5f));
+            for (int x = 0; x < 32; x++)
+            for (int y = 0; y < 32; y++)
+            {
+                var uv = new Vector2((x + 0.5f) / 32, (y + 0.5f) / 32);
+                var source = Vector2.Transform(uv + layer.Offset, rotation);
+                // Check the interior of each point texel, clear of its edges and the one-tile bake seam.
+                if (uv.X < 0.125f || uv.X > 0.875f || uv.Y < 0.125f || uv.Y > 0.875f) continue;
+                if (DistanceToEdge(source.X) < 0.25f || DistanceToEdge(source.Y) < 0.25f) continue;
+                float expected = Sample(pattern, source, point: true);
+                float actual = Sample(baked.Pixels, uv + baked.Offset, point: false);
+                if (Math.Abs(expected - actual) > 0.008f)
+                    throw new Exception($"Point layer on bilinear main changed texel interior at {uv}, angle {angle}: {expected} vs {actual}");
+            }
+        }
+        Console.WriteLine("PASS: Bilinear output retains solid interiors of point layers with offsets and rotation");
+        foreach (var (mainTiling, layerTiling, width) in new[] { (128, 1, 256), (1, 2048, 8192) })
+        {
+            var info = new LilToonInfo { MainTexGuid = linear, MainTexScale = new(mainTiling, 1),
+                Main2nd = new() { Enabled = true, TextureGuid = nearest, Scale = new(layerTiling, 1) } };
+            var baked = VrchatMaterialBuilder.CompositeMainLayers(package, info, LilToonMainTextureBakePlan.Create(info));
+            if (baked.Pixels.Size.x != width)
+                throw new Exception($"Mixed filters with tilings {mainTiling}/{layerTiling} produced width {baked.Pixels.Size.x}, expected {width}");
+        }
+        Console.WriteLine("PASS: Finer main detail is preserved and point-layer oversampling stays within the bake limit");
+        var pointMain = new LilToonInfo { MainTexGuid = nearest, MainTexScale = new(128, 1), MainTexOffset = new(0.125f, 0),
+            Main2nd = new() { Enabled = true, TextureGuid = linear, Color = new(1, 1, 1, 0.5f) } };
+        var mixed = VrchatMaterialBuilder.CompositeMainLayers(package, pointMain, LilToonMainTextureBakePlan.Create(pointMain));
+        if (mixed.Pixels.Size.x != 256)
+            throw new Exception($"A coarse bilinear overlay inflated a 256-texel point axis to {mixed.Pixels.Size.x}");
+        for (int i = -8; i <= 8; i++)
+        foreach (float side in new[] { -0.125f, 0.125f })
+        {
+            var uv = new Vector2((i - 0.25f + side) / 256, 1.5f / mixed.Pixels.Size.y - mixed.Offset.Y);
+            float original = Sample(pattern, uv * pointMain.MainTexScale + pointMain.MainTexOffset, true);
+            float expected = (original + Sample(pattern, uv, false)) * 0.5f;
+            if (Math.Abs(expected - Sample(mixed.Pixels, uv + mixed.Offset, true)) > 0.01f)
+                throw new Exception($"A bilinear overlay displaced the point main's edge at {uv}");
+        }
         foreach (int turn in new[] { 1, 2, 3 })
         {
             var layer = new LilToonMainLayer { Enabled = true, TextureGuid = linear,

@@ -33,8 +33,8 @@ internal static partial class VrchatMaterialBuilder
                 throw new InvalidOperationException("Nonfinite layer offset.");
             double sin = Math.Abs(Math.Sin(angle)), cos = Math.Abs(Math.Cos(angle));
             double width = texture.VaryingWidth, height = texture.VaryingHeight;
-            u.IncludeProjection(Math.Abs((double)scale.X) * (width * cos + height * sin));
-            v.IncludeProjection(Math.Abs((double)scale.Y) * (width * sin + height * cos));
+            u.IncludeProjection(Math.Abs((double)scale.X) * (width * cos + height * sin), sampler.Point);
+            v.IncludeProjection(Math.Abs((double)scale.Y) * (width * sin + height * cos), sampler.Point);
         }
 
         public TextureBakeGrid Resolve(string label, BakeSampler output, bool canMove = true,
@@ -57,7 +57,7 @@ internal sealed class TextureBakeAxis
 {
     internal const int Limit = 8192;
     private readonly List<Input> inputs = new();
-    private double density;
+    private double pointDensity, linearDensity;
     private bool periodic = true;
     private readonly record struct Input(int Pixels, double Scale, double Offset, double Center)
     {
@@ -71,21 +71,28 @@ internal sealed class TextureBakeAxis
             throw new InvalidOperationException("Nonfinite texture transform.");
         if (pixels <= 1 || scale == 0) return;
         var input = new Input(pixels, scale, offset, point ? 0 : 0.5);
-        density = Math.Max(density, input.Density);
+        IncludeDensity(input.Density, point);
         inputs.Add(input);
         periodic &= wrap <= 0 && scale == MathF.Truncate(scale);
     }
 
     // Oblique texel edges cross both axes; keep their projected density and fixed UV origin.
-    public void IncludeProjection(double projectedDensity)
+    public void IncludeProjection(double projectedDensity, bool point)
     {
         if (projectedDensity == 0) return;
-        density = Math.Max(density, projectedDensity);
+        IncludeDensity(projectedDensity, point);
         periodic = false;
+    }
+
+    private void IncludeDensity(double density, bool point)
+    {
+        if (point) pointDensity = Math.Max(pointDensity, density);
+        else linearDensity = Math.Max(linearDensity, density);
     }
 
     public (int Size, float Offset) Resolve(string label, bool allowShift, bool reduceOversized, bool outputPoint)
     {
+        double density = Math.Max(pointDensity, linearDensity);
         if (!double.IsFinite(density)) throw new InvalidDataException($"Nonfinite {label} density.");
         if (density > Limit)
         {
@@ -95,9 +102,21 @@ internal sealed class TextureBakeAxis
             return (Limit, 0);
         }
         int minimum = Math.Max(1, (int)Math.Ceiling(density));
-        if (inputs.Count == 0) return (minimum, 0);
-        var anchor = inputs.MaxBy(input => input.Density);
         bool movable = allowShift && periodic;
+        // Odd multiples at a fixed origin can retain the extrema of a linear input.
+        int factor = movable ? 4 : Math.Clamp(1024 / minimum, 3, 17);
+        if (!movable && factor % 2 == 0) factor--;
+        // With different input and output filters, aligning texel boundaries alone still
+        // spreads a step or quantizes a gradient over a whole source texel.
+        double mismatchedDensity = outputPoint ? linearDensity : pointDensity;
+        int filterMinimum = (int)Math.Min(Limit, Math.Ceiling(mismatchedDensity * (outputPoint ? factor : 4)));
+        int firstSize = Math.Max(minimum, filterMinimum);
+        // A point output must place point steps on boundaries. Smooth inputs only need
+        // enough samples and can have extrema between those boundaries.
+        var knots = outputPoint && pointDensity > 0 && linearDensity > 0
+            ? inputs.FindAll(input => input.Center == 0) : inputs;
+        if (knots.Count == 0) return (firstSize, 0);
+        var anchor = knots.MaxBy(input => input.Density);
         double Shift(int n) => movable ? Math.Round(anchor.Phase(n)) - anchor.Phase(n) : 0;
         // Point changes at edges, linear at centers. All knots must land on the output grid.
         bool Aligned(Input input, int n, double shift)
@@ -107,20 +126,17 @@ internal sealed class TextureBakeAxis
                    Math.Abs(phase - Math.Round(phase)) < 0.001;
         }
         int searchLimit = Math.Min(Limit, Math.Max(64, minimum * 4));
-        bool approximateLinearWithPoint = outputPoint && inputs.Exists(input => input.Center != 0);
+        bool approximateLinearWithPoint = outputPoint && pointDensity == 0;
         if (!approximateLinearWithPoint)
         {
-            for (int n = minimum; n <= searchLimit; n++)
+            for (int n = firstSize; n <= searchLimit; n++)
             {
                 double shift = Shift(n);
-                if (inputs.TrueForAll(input => Aligned(input, n, shift)))
+                if (knots.TrueForAll(input => Aligned(input, n, shift)))
                     return (n, (float)(shift / n));
             }
         }
-        // Fixed-origin masks need extra samples to retain extrema between output centers.
-        int factor = movable ? 4 : Math.Clamp(1024 / minimum, 3, 17);
-        if (!movable && factor % 2 == 0) factor--;
-        int width = Math.Min(Limit, minimum * factor);
+        int width = Math.Max(filterMinimum, Math.Min(Limit, minimum * factor));
         if (movable) width -= width % (int)anchor.Density;
         if (!approximateLinearWithPoint)
             UniLog.Warning($"{label} texel positions cannot align within {searchLimit} samples; approximating this axis.");
