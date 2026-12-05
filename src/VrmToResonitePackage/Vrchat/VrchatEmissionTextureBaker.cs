@@ -52,9 +52,11 @@ internal static partial class VrchatMaterialBuilder
 
     internal static BakedImage CompositeEmissionMap(UnityPackage package, LilToonInfo info, BakedImage bakedMain)
     {
-        BakeTexture Read(string guid, string role) => ReadOptionalBakeTexture(package, guid, info.Name, role, null);
-        var emission = info.EmissionMapUVMode == 0 ? Read(info.EmissionMapGuid, "emission map") : null;
-        var mask = Read(info.EmissionBlendMaskGuid, "emission blend mask");
+        var mainSampler = ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid)));
+        var emission = info.EmissionMapUVMode == 0
+            ? ReadOptionalBakeTexture(package, info.EmissionMapGuid, info.Name, "emission map", null) : null;
+        // lilToon samples the blend mask with sampler_MainTex, including its filter and per-axis wrap.
+        var mask = ReadOptionalBakeTexture(package, info.EmissionBlendMaskGuid, info.Name, "emission blend mask", mainSampler);
         float strength = Math.Clamp(info.EmissionMainStrength, 0f, 1f);
         // Preserve the grid of a lone baked main, including a shifted origin.
         if (strength > 0 && bakedMain != null && emission == null && mask == null)
@@ -62,8 +64,9 @@ internal static partial class VrchatMaterialBuilder
         BakeTexture main = null;
         if (strength > 0)
         {
-            main = bakedMain == null ? Read(info.MainTexGuid, "emission main texture")
-                : new BakeTexture(bakedMain.Pixels, srgb: true, ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid))));
+            main = bakedMain == null
+                ? ReadOptionalBakeTexture(package, info.MainTexGuid, info.Name, "emission main texture", mainSampler)
+                : new BakeTexture(bakedMain.Pixels, srgb: true, mainSampler);
         }
         if (mask == null && main == null) return null;
         Vector2 mainScale = bakedMain?.Scale ?? info.MainTexScale;
@@ -71,9 +74,8 @@ internal static partial class VrchatMaterialBuilder
         (BakeTexture Image, Vector2 Scale, Vector2 Offset)[] inputs = [
             (emission, info.EmissionMapScale, info.EmissionMapOffset),
             (mask, info.EmissionBlendMaskScale, info.EmissionBlendMaskOffset), (main, mainScale, mainOffset)];
-        var targetSampler = ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid)));
-        var u = OutputAxis(0, (TextureWrapMode)targetSampler.WrapU);
-        var v = OutputAxis(1, (TextureWrapMode)targetSampler.WrapV);
+        var u = OutputAxis(0, (TextureWrapMode)mainSampler.WrapU);
+        var v = OutputAxis(1, (TextureWrapMode)mainSampler.WrapV);
         var outputScale = new Vector2(u.Scale, v.Scale);
         var outputOffset = new Vector2(u.Offset, v.Offset);
         var layout = new TextureBakeLayout();
@@ -88,7 +90,7 @@ internal static partial class VrchatMaterialBuilder
         var emissionUv = inputs[0];
         var maskUv = inputs[1];
         var mainUv = inputs[2];
-        var grid = layout.Resolve("emission bake", targetSampler);
+        var grid = layout.Resolve("emission bake", mainSampler);
         bool srgb = emission?.SourceIsSrgb ?? true;
         var output = new Bitmap2D(grid.Width, grid.Height, TextureFormat.RGBA32, mipmaps: false,
             srgb ? ColorProfile.sRGB : ColorProfile.Linear);
@@ -121,42 +123,61 @@ internal static partial class VrchatMaterialBuilder
 
         (float Scale, float Offset) OutputAxis(int axis, TextureWrapMode outputWrap)
         {
-            double start = double.PositiveInfinity, end = double.NegativeInfinity;
+            var varying = new List<(TextureWrapMode Wrap, float Scale, float Offset, int Pixels)>(inputs.Length);
             foreach (var (image, tiling, shift) in inputs)
             {
                 if (image == null) continue;
                 float scale = tiling[axis], offset = shift[axis];
                 if (!float.IsFinite(scale) || !float.IsFinite(offset))
                     throw new InvalidOperationException("Emission bake has a nonfinite texture transform");
-                if (scale == 0 || (axis == 0 ? image.VaryingWidth : image.VaryingHeight) == 0) continue;
+                int pixels = axis == 0 ? image.VaryingWidth : image.VaryingHeight;
+                if (scale == 0 || pixels == 0) continue;
                 var wrap = (TextureWrapMode)(axis == 0 ? image.Sampler.WrapU : image.Sampler.WrapV);
-                if (outputWrap == TextureWrapMode.Clamp && wrap is TextureWrapMode.Clamp or TextureWrapMode.MirrorOnce)
+                varying.Add((wrap, scale, offset, pixels));
+            }
+            if (varying.Count == 0) return (1f, 0f);
+
+            if (outputWrap == TextureWrapMode.Clamp && varying.All(v => v.Wrap is TextureWrapMode.Clamp or TextureWrapMode.MirrorOnce))
+            {
+                // Clamp holds the edge colors outside the union of the inputs' varying intervals.
+                double start = double.PositiveInfinity, end = double.NegativeInfinity;
+                foreach (var (wrap, scale, offset, _) in varying)
                 {
-                    // Clamp holds the edge colors outside the union of the inputs' varying intervals.
                     double a = ((wrap == TextureWrapMode.MirrorOnce ? -1d : 0d) - offset) / scale;
                     double b = (1d - offset) / scale;
                     start = Math.Min(start, Math.Min(a, b));
                     end = Math.Max(end, Math.Max(a, b));
-                    continue;
                 }
-                bool compatible = outputWrap switch
-                {
-                    TextureWrapMode.Repeat => (wrap == TextureWrapMode.Repeat && scale == MathF.Truncate(scale)) ||
-                                              (wrap == TextureWrapMode.Mirror && scale % 2 == 0),
-                    TextureWrapMode.Mirror => wrap == TextureWrapMode.Mirror &&
-                                              scale == MathF.Truncate(scale) && offset == MathF.Truncate(offset),
-                    TextureWrapMode.MirrorOnce => wrap == TextureWrapMode.MirrorOnce && offset == 0 && Math.Abs(scale) >= 1,
-                    _ => false
-                };
-                if (!compatible)
-                    throw new InvalidOperationException($"Emission bake cannot preserve wrap {wrap} on output wrap {outputWrap} " +
-                        $"(axis={axis}, scale={scale}, offset={offset})");
+                float resultScale = (float)(1d / (end - start)), resultOffset = (float)(-start / (end - start));
+                if (!float.IsFinite(resultScale) || resultScale <= 0 || !float.IsFinite(resultOffset))
+                    throw new InvalidOperationException("Emission clamp interval exceeds UV precision");
+                return (resultScale, resultOffset);
             }
-            if (double.IsPositiveInfinity(start)) return (1f, 0f);
-            float resultScale = (float)(1d / (end - start)), resultOffset = (float)(-start / (end - start));
-            if (!float.IsFinite(resultScale) || resultScale <= 0 || !float.IsFinite(resultOffset))
-                throw new InvalidOperationException("Emission clamp interval exceeds UV precision");
-            return (resultScale, resultOffset);
+
+            var first = varying[0];
+            bool sharedTransform = varying.All(v => v.Wrap == outputWrap && v.Scale == first.Scale && v.Offset == first.Offset);
+            if (outputWrap == TextureWrapMode.Repeat && varying.All(v => v.Wrap is TextureWrapMode.Repeat or TextureWrapMode.Mirror))
+            {
+                double frequency = 0, density = 0;
+                foreach (var (wrap, scale, _, pixels) in varying)
+                {
+                    // One Mirror cycle spans two input tiles.
+                    frequency = TextureBakeAxis.CommonFrequency(frequency, wrap == TextureWrapMode.Mirror ? scale * 0.5d : scale);
+                    density = Math.Max(density, pixels * Math.Abs((double)scale));
+                }
+                if (frequency == Math.Truncate(frequency) && density <= TextureBakeAxis.Limit) return (1f, 0f);
+                if (sharedTransform) return (first.Scale, first.Offset);
+                if ((float)frequency > 0 && density / frequency <= Math.Min(TextureBakeAxis.Limit, Math.Max(64, density * 4)))
+                    return ((float)frequency, 0f);
+                throw new InvalidOperationException($"Emission repeat period exceeds the bake budget or UV precision on axis {axis}");
+            }
+
+            if (sharedTransform) return (first.Scale, first.Offset);
+            if (outputWrap == TextureWrapMode.Mirror && varying.All(v => v.Wrap == outputWrap &&
+                v.Scale == MathF.Truncate(v.Scale) && v.Offset == MathF.Truncate(v.Offset))) return (1f, 0f);
+            if (outputWrap == TextureWrapMode.MirrorOnce && varying.All(v => v.Wrap == outputWrap &&
+                v.Offset == 0 && Math.Abs(v.Scale) >= 1)) return (1f, 0f);
+            throw new InvalidOperationException($"Emission bake cannot preserve wrap on axis {axis} with output {outputWrap}");
         }
     }
 

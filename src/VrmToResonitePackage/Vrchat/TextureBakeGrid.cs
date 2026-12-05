@@ -59,6 +59,16 @@ internal readonly record struct TextureBakeGrid(int Width, int Height, Vector2 O
 internal sealed class TextureBakeAxis
 {
     internal const int Limit = 8192;
+    // Binary float tilings have an exact common frequency. Its reciprocal spans a whole
+    // number of cycles of every input, even when a tiling is fractional or negative.
+    internal static double CommonFrequency(double first, double second)
+    {
+        first = Math.Abs(first);
+        second = Math.Abs(second);
+        while (second != 0) (first, second) = (second, first % second);
+        return first;
+    }
+
     private readonly List<Input> inputs = new();
     private double pointDensity, linearDensity;
     private bool periodic = true;

@@ -82,20 +82,15 @@ internal static class EmissionBakeChecks
                   m_Scale: {x: 1, y: 1}
                   m_Offset: {x: 0, y: 0.25}
             """, baseMaterial);
-        string fractionalSource = Material("FractionalSource", $$"""
+        string fractional = Material("Fractional", $$"""
               m_TexEnvs:
-              - _EmissionMap:
+              - _MainTex:
+                  m_Texture: {fileID: 2800000, guid: {{white}}}
+              - _EmissionBlendMask:
                   m_Texture: {fileID: 2800000, guid: {{stripes}}}
                   m_Scale: {x: 0.5, y: 1}
                   m_Offset: {x: 0, y: 0}
-              - _EmissionBlendMask:
-                  m_Texture: {fileID: 0}
             """, baseMaterial);
-        string fractional = Material("Fractional", $$"""
-              m_TexEnvs:
-              - _EmissionBlendMask:
-                  m_Texture: {fileID: 2800000, guid: {{white}}}
-            """, fractionalSource);
         string uv1 = Material("UV1", "  m_Floats:\n  - _EmissionMap_UVMode: 1", baseMaterial);
         string brokenUv1 = Material("BrokenUV1", $$"""
               m_TexEnvs:
@@ -126,7 +121,11 @@ internal static class EmissionBakeChecks
                   m_Texture: {fileID: 0}
             """, brokenUv1);
         string oversized = Material("Oversized", $$"""
+              m_Floats:
+              - _EmissionMainStrength: 1
               m_TexEnvs:
+              - _MainTex:
+                  m_Texture: {fileID: 2800000, guid: {{stripes}}}
               - _EmissionBlendMask:
                   m_Texture: {fileID: 2800000, guid: {{stripes}}}
                   m_Scale: {x: 10000, y: 1}
@@ -194,7 +193,7 @@ internal static class EmissionBakeChecks
               - _MainTex:
                   m_Texture: {fileID: 2800000, guid: {{clamped}}}
               - _EmissionBlendMask:
-                  m_Texture: {fileID: 2800000, guid: {{clamped}}}
+                  m_Texture: {fileID: 2800000, guid: {{stripes}}}
                   m_Scale: {x: 0.5, y: 1}
                   m_Offset: {x: -0.25, y: 0}
             """, baseMaterial);
@@ -270,12 +269,10 @@ internal static class EmissionBakeChecks
         var correctedMain = await Build(mainBake);
         var onlyBakedMain = await Build(clampedBakedMain);
         var clampMaterial = await Build(clampBlend);
-        var sourceMaterial = await Build(fractionalSource);
         var fractionalMaterial = await Build(fractional);
-        Check(fractionalMaterial.EmissionMap.Target == sourceMaterial.EmissionMap.Target &&
-              fractionalMaterial.EmissionMapScale.Value == new float2(0.5f, 1) &&
+        Check(fractionalMaterial.EmissionMapScale.Value == new float2(0.5f, 1) &&
               fractionalMaterial.EmissionMapOffset.Value == float2.Zero,
-            "neutral mask does not shorten fractional emission tiling to one UV0 tile");
+            "a half-tiled emission mask keeps its two-tile period on the material");
         foreach (string input in new[] { "emission", "mask", "main" })
         {
             var fractionalInfo = new LilToonInfo { EmissionMapGuid = stripes, EmissionBlendMaskGuid = stripes,
@@ -283,23 +280,47 @@ internal static class EmissionBakeChecks
             if (input == "emission") fractionalInfo.EmissionMapScale = new Vector2(-0.5f, 1);
             if (input == "mask") fractionalInfo.EmissionBlendMaskScale = new Vector2(1.5f, 1);
             if (input == "main") fractionalInfo.MainTexScale = new Vector2(0.5f, 1);
-            Reject(fractionalInfo, $"fractional {input} period is rejected instead of truncated");
+            var result = VrchatMaterialBuilder.CompositeEmissionMap(package, fractionalInfo, null);
+            Check(result.Scale.X == 0.5f && Enumerable.Range(-10, 21).All(i =>
+            {
+                float u = (i + 0.3f) / 4;
+                static int Band(float uv) => (int)MathF.Floor((uv - MathF.Floor(uv)) * 2);
+                int emissionBand = Band(u * fractionalInfo.EmissionMapScale.X);
+                int maskBand = Band(u * fractionalInfo.EmissionBlendMaskScale.X);
+                int mainBand = Band(u * fractionalInfo.MainTexScale.X);
+                var expected = emissionBand == maskBand && maskBand == mainBand ? bands[1 - emissionBand] : color.Black;
+                float mapped = u * result.Scale.X + result.Offset.X;
+                int x = (int)((mapped - MathF.Floor(mapped)) * result.Pixels.Size.x);
+                return result.Pixels.GetPixel(x, 0) == expected;
+            }), $"fractional {input} shares a complete repeat period with the other two inputs");
         }
-        foreach (string wrapped in new[] { mirrored, clamped, mirrorOnce })
-            Reject(new LilToonInfo { EmissionBlendMaskGuid = wrapped }, "nonperiodic wrap at scale one is rejected");
+        foreach (string wrapped in new[] { clamped, mirrorOnce })
+            Reject(new LilToonInfo { EmissionMapGuid = wrapped, EmissionBlendMaskGuid = white },
+                "a non-repeating emission map at scale one cannot be baked to a repeating output");
         Reject(new LilToonInfo { MainTexGuid = clamped, EmissionMapGuid = stripes, EmissionBlendMaskGuid = white },
             "Clamp output cannot preserve a repeating emission image outside the mesh UV tile");
-        Reject(new LilToonInfo { MainTexGuid = mirrored, EmissionBlendMaskGuid = mirrored,
+        Reject(new LilToonInfo { MainTexGuid = mirrored, EmissionMainStrength = 1, EmissionBlendMaskGuid = mirrored,
             EmissionBlendMaskOffset = new Vector2(0.25f, 0) }, "A shifted mirror axis cannot fold at the output mirror boundary");
         Check(Bake(new LilToonInfo { MainTexGuid = mirrored, EmissionBlendMaskGuid = mirrored }) != null &&
               Bake(new LilToonInfo { MainTexGuid = mirrorOnce, EmissionBlendMaskGuid = mirrorOnce }) != null,
             "Aligned Mirror and MirrorOnce output retain both sides of their mask");
-        pixels = Bake(new LilToonInfo { EmissionBlendMaskGuid = mirrored, EmissionBlendMaskScale = new Vector2(2, 1) });
-        Check(HasBands(pixels, [bands[1], bands[0], bands[0], bands[1]]),
-            "even mirror tiling preserves its complete two-image period");
-        pixels = Bake(new LilToonInfo { EmissionBlendMaskGuid = clamped,
+        foreach (float scale in new[] { 1f, 2f })
+        {
+            var result = VrchatMaterialBuilder.CompositeEmissionMap(package, new LilToonInfo {
+                EmissionMapGuid = mirrored, EmissionMapScale = new Vector2(scale, 1), EmissionBlendMaskGuid = white }, null);
+            Check(result.Scale.X == scale / 2 && HasBands(result.Pixels, [bands[1], bands[0], bands[0], bands[1]]),
+                $"Mirror at tiling {scale} preserves its forward and reversed tiles on a Repeat output");
+        }
+        pixels = Bake(new LilToonInfo { MainTexGuid = clamped, EmissionBlendMaskGuid = stripes,
             EmissionBlendMaskScale = Vector2.Zero, EmissionBlendMaskOffset = new Vector2(2, 0) });
         Check(Near(pixels.GetPixel(0, 0).r, 1), "zero scale is constant even for clamp wrapping");
+        var maskFilter = new LilToonInfo { MainTexGuid = linearStripe, EmissionBlendMaskGuid = stripes,
+            EmissionBlendMaskScale = Vector2.Zero, EmissionBlendMaskOffset = new Vector2(0.5f, 0) };
+        var midpoint = Bake(maskFilter).GetPixel(0, 0);
+        Check(Near(midpoint.r, 0.735f) && Near(midpoint.g, 0.735f), "a point-imported emission mask uses the bilinear main sampler");
+        maskFilter.MainTexGuid = stripes;
+        maskFilter.EmissionBlendMaskGuid = linearStripe;
+        Check(Bake(maskFilter).GetPixel(0, 0) == color.White, "a bilinear-imported mask uses the point main sampler");
         Check(original.EmissionUV.Value == 0 && variant.EmissionMapScale.Value == float2.One &&
               variant.EmissionMapOffset.Value == original.EmissionMapOffset.Value && original.EmissionMap.Target != null,
             "Successful emission bake preserves the inherited sampling origin and uses UV0");
@@ -350,7 +371,7 @@ internal static class EmissionBakeChecks
                       int x = Math.Clamp((int)MathF.Floor(mapU * clampPixels.Size.x), 0, clampPixels.Size.x - 1);
                       var pixel = clampPixels.GetPixel(x, 0);
                       return Near(pixel.r, mapU < 0.5f ? 0 : 1) && Near(pixel.g, mapU < 0.5f ? 1 : 0);
-                  }), "Saved emission uses both clamp edge colors and the full transformed mask interval");
+                  }), "Saved emission preserves both edges of a repeat-imported mask on a clamped main texture");
             foreach (var savedStripe in new[] { Saved(shifted, mainTexture: true), Saved(shifted) })
                 Check(savedStripe.Size == new int2(2, 1) && Near(savedStripe.GetPixel(0, 0).r, 0) && Near(savedStripe.GetPixel(1, 0).r, 1),
                     "A half-texel shift keeps the black and white extrema in the saved main and derived emission");
@@ -400,9 +421,9 @@ internal static class EmissionBakeChecks
             Check(Enumerable.Range(-8, 20).All(k =>
             {
                 float boundary = k * 0.25f - 0.125f;
-                float right = k % 2 == 0 ? 0f : 1f;
+                float right = k % 2 == 0 ? 0.25f : 0.75f;
                 return Near(SampleRed(boundary - 1f / 16), 1f - right) && Near(SampleRed(boundary + 1f / 16), right);
-            }), "Saved point-mask stripes keep both solid colors beside each boundary under bilinear repeat");
+            }), "Saved mask stripes interpolate across each boundary with the default bilinear repeat main sampler");
             var fractionalPixels = Saved(fractionalMaterial);
             color SampleFractional(float meshU)
             {

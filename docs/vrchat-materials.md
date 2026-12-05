@@ -167,7 +167,7 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   90度単位の回転では入力軸と向きを入れ替え、斜めの回転は固定原点と投影密度で近似する。
   Point 入力を Bilinear 出力に焼くときは、Point 入力の密度の4倍を目安に格子を探す（各軸8192画素まで）。
   例えば Point の白黒2画素を一定色の Bilinear メインに重ねると、横8画素に焼くことで、
-  黒から白への補間区間が UV 幅 1/2 から 1/8 に縮まる。同じ判定を発光マスクにも使う。
+  黒から白への補間区間が UV 幅 1/2 から 1/8 に縮まる。同じ判定を発光画像の合成にも使う。
   Point 出力に両方式の入力がある場合は、Point の境界位置を保ち、Bilinear の濃淡に必要な画素数を確保する。
   横256画素分の Point 模様に2画素の Bilinear レイヤーを重ねる例では、横256画素で両方を保持できる。
   Blend/color-adjust masks use main ST; alpha masks use main ST composed with mask ST.
@@ -260,20 +260,24 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   Linear 入力に白マスクを追加しただけで明るさが変わらないよう、合成後も Linear を保つ。
   `_EmissionColor`・blend・fluorescenceの補正は引き続きmaterial側で行い、画像には重ねて適用しない。
   これはSDKの静的近似であり、lilToon実描画の全発光モードを再現するものではない。
-- 発光画像・mask・元のmain画像はそれぞれのST、TextureImporterのsRGB/wrap/filter設定を読む。
-  `_EmissionBlendMask` のSTはmaterial variantから継承できる。
+- 発光画像・発光マスク・メイン画像はそれぞれの ST と色空間を使う。発光画像は自身の Wrap と Filter を使い、
+  `_EmissionBlendMask` は lilToon と同じくメイン画像の Wrap U/V と Filter を使う。
+  メインが Clamp、マスクが Repeat の材質でも、合成後の発光画像にマスク両端の色が残る。
+  マスクの ST は material variant から継承できる。
   出力解像度は各入力の変換後のtexel密度を満たす大きさにし、8192を超える軸や不正なSTは
   警告してベイクを中止する。XiexeToon の発光はメイン画像のサンプラーを使うため、
   U・V 各軸の出力ラップ方式に合わせて、合成範囲と材質に設定する倍率・オフセットを決める。
   出力が Clamp なら、各 Clamp 入力の UV が 0〜1 を通る区間（MirrorOnce 入力なら −1〜1）の
   和集合を覆う範囲に焼く。その外側は端の色を保持する。例えば倍率 0.5、オフセット −0.25 の
   Clamp マスクは、メッシュ UV の 0.5〜2.5 の間で変化する。
-  出力が Repeat なら、Repeat 入力は整数倍率、Mirror 入力は偶数整数倍率で周期が合う。
+  出力が Repeat なら、発光画像・マスク・メイン画像が同時に繰り返す範囲をベイクし、その逆数を出力の倍率に使う。
+  例えばマスクの X 倍率が 0.5、発光画像の X 倍率が 1 なら、メッシュ UV の 2 単位分を焼き、出力を 0.5 にする。
+  Mirror 入力は往復で 1 周期と数える。異なる周期を合わせるために広げる軸は、金属度・光沢と同じく
+  元の1タイルの4倍（小画像では64画素）かつ8192画素までとする。
   Mirror 出力は Mirror 入力の折り返し位置、MirrorOnce 出力は原点と端での停止を確認する。
   倍率 0 または軸に沿って一定の入力は範囲を制限しない。出力ラップで再現できない場合は警告し、
   下記fallbackに戻す。発光画像があれば元画像・ST・UVを保持する。
-  例えばRepeatのX倍率0.5はメッシュUVで2単位ごとに繰り返すため、1タイルの画像への変換はしない。
-  これは解像度を増やしても解決しない。成功済みmainベイクは既存の1タイル画像とグリッドのオフセットを引き継ぎ、
+  成功済みmainベイクは既存の1タイル画像とグリッドのオフセットを引き継ぎ、
   mainベイク自体のタイル外の制約は上記main処理の説明に従う。
   実在する発光画像が非UV0の場合は、UV0のmask/mainとの合成を警告して省略し、元の発光画像・STを保持する。
   合成不要／失敗時のfallbackは `_EmissionMap`、`_EmissionBlendMask`、

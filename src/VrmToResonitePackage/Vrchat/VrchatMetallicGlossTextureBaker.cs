@@ -113,8 +113,7 @@ internal static partial class VrchatMaterialBuilder
                 if (metalScale == glossScale) return (metalScale, 0, 1, 1);
                 // One output tile must contain a whole number of cycles of both Repeat inputs.
                 // Finite binary floats have an exact common divisor, but it can be impractically small.
-                double common = Math.Abs((double)metalScale), divisor = Math.Abs((double)glossScale);
-                while (divisor != 0) (common, divisor) = (divisor, common % divisor);
+                double common = TextureBakeAxis.CommonFrequency(metalScale, glossScale);
                 if (common >= 1 || density / common <= budget)
                     return ((float)common, 0, (float)(metalScale / common), (float)(glossScale / common));
                 UniLog.Warning($"Metallic/gloss masks on {info.Name} exceed the common-period bake budget " +
