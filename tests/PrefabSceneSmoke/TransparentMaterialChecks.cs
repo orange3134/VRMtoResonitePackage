@@ -5,6 +5,7 @@ using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
 using FrooxEngine.Store;
+using Renderite.Shared;
 using SkyFrost.Base;
 using VrmToResonitePackage;
 using VrmToResonitePackage.Unity;
@@ -52,8 +53,12 @@ internal static class TransparentMaterialChecks
         Material(5, "ExistingCutout", 0, 2450, alphaToMask: 1);
         Material(6, "Additive", 1, 3100);
         Material(7, "Unreferenced", 10, 3000);
+        const int linearImage = 34, srgbImage = 35;
+        SaveImage(linearImage, srgb: false);
+        SaveImage(srgbImage, srgb: true);
+        string sharedMain = Tex("_MainTex", linearImage);
         Sparse(8, "m_Shader: {fileID: 4800000, guid: 8cf5267d397b04846856f6d3d9561da0}",
-            "    - _UseShadow: 1\n    - _Cutoff: 0.27");
+            "    - _UseShadow: 1\n    - _Cutoff: 0.27", sharedMain);
         Sparse(9, "m_Shader: {fileID: 4800000, guid: 165365ab7100a044ca85fc8c33548a62}",
             "    - _UseShadow: 1");
         Sparse(10, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(9)}}}", "    - _SrcBlend: 2\n    - _DstBlend: 1");
@@ -61,8 +66,10 @@ internal static class TransparentMaterialChecks
         Sparse(12, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(8)}}}\n  m_CustomRenderQueue: 2901",
             "    - _DstBlend: 0");
         const string stale = "    - _lilToonVersion: 44\n    - _UseReflection: 1\n    - _Metallic: 1";
-        Sparse(13, "m_Shader: {fileID: 4800000, guid: affc81f3d164d734d8f13053effb1c5c}", stale);
-        Sparse(14, "m_Shader: {fileID: 4800000, guid: e765db0afa7ecfc44ade2e4e2491f65a}", stale);
+        Sparse(13, "m_Shader: {fileID: 4800000, guid: affc81f3d164d734d8f13053effb1c5c}", stale, sharedMain);
+        Sparse(14, "m_Shader: {fileID: 4800000, guid: e765db0afa7ecfc44ade2e4e2491f65a}\n" +
+            "  m_ValidKeywords:\n  - USE_SPECULAR\n  - USE_OCCLUSION_MAP", stale,
+            sharedMain + Tex("_MetallicMap", linearImage) + Tex("_GlossMap", srgbImage) + Tex("_OcclusionMap", srgbImage));
         Sparse(15, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(13)}}}", stale);
         string shader = Path.Combine(folder, "Assets", "OldOutline.shader");
         File.WriteAllText(shader, "/* Shader \"Hidden/lilToonOutline\" used previously */\n// Current shader\n" +
@@ -72,7 +79,8 @@ internal static class TransparentMaterialChecks
         string customShader = $"m_Shader: {{fileID: 4800000, guid: {GuidFor(30)}}}";
         Sparse(18, customShader, stale + "\n    - _UseShadow: 1");
         Sparse(19, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(18)}}}\n  {customShader}", "    - _Metallic: 0.65");
-        Sparse(20, "m_Shader: {fileID: 10751, guid: 0000000000000000f000000000000000}", stale);
+        const string standard = "m_Shader: {fileID: 10751, guid: 0000000000000000f000000000000000}";
+        Sparse(20, standard, stale, Tex("_MetallicGlossMap", srgbImage));
         Sparse(21, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(8)}}}\n  m_CustomRenderQueue: 2001",
             "    - _AlphaToMask: 0\n    - _OutlineEnableLighting: 0.25");
         Sparse(22, "m_Shader: {fileID: 4800000, guid: df12117ecd77c31469c224178886498e}", "    - _AlphaToMask: 1");
@@ -87,6 +95,7 @@ internal static class TransparentMaterialChecks
         Sparse(31, "m_Shader: {fileID: 4800000, guid: efa77a80ca0344749b4f19fdd5891cbe}", "    - _UseOutline: 0");
         Sparse(32, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(17)}}}", "    - _OutlineWidth: 0.3");
         Sparse(33, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(31)}}}", "    - _OutlineEnableLighting: 0\n    - _OutlineWidth: 0.03");
+        Sparse(36, standard + "\n  m_ValidKeywords:\n  - _SPECGLOSSMAP", "    - _Mode: 0", Tex("_SpecGlossMap", srgbImage));
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -122,6 +131,7 @@ internal static class TransparentMaterialChecks
             materials.MaterialGuids.AddRange(new[] { 13, 14, 15, 17 }.Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(19, 11).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(31, 3).Select(GuidFor));
+            materials.MaterialGuids.Add(GuidFor(36));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -168,7 +178,9 @@ internal static class TransparentMaterialChecks
             CheckCopy(restored.GetComponentsInChildren<SkinnedMeshRenderer>().Single(r => r.Slot.Name == "Material copy"));
             var renderer = restored.GetComponentsInChildren<MeshRenderer>()
                 .Single(r => r.Slot.Parent.Name == "Selected");
-            AssertSelection(renderer.Materials.Select(m => (XiexeToonMaterial)m).ToArray());
+            var reloaded = renderer.Materials.Select(m => (XiexeToonMaterial)m).ToArray();
+            AssertSelection(reloaded);
+            await CheckSharedTextures(reloaded);
             restored.Destroy();
             root.Destroy();
 
@@ -181,11 +193,24 @@ internal static class TransparentMaterialChecks
             }
         }
 
-        void Sparse(int id, string reference, string values)
+        static string Tex(string name, int id) =>
+            $"    - {name}:\n        m_Texture: {{fileID: 2800000, guid: {GuidFor(id)}}}\n";
+
+        void SaveImage(int id, bool srgb)
+        {
+            var image = new Bitmap2D(1, 1, TextureFormat.RGBA32, false, ColorProfile.sRGB);
+            image.SetPixel(0, 0, new color(0.5f, 0.25f, 0.75f, 0.4f));
+            string path = Path.Combine(folder, "Assets", id + ".png");
+            Check(image.Save(path), "shared texture fixture saved");
+            File.WriteAllText(path + ".meta", $"guid: {GuidFor(id)}\nTextureImporter:\n" +
+                $"  mipmaps:\n    sRGBTexture: {(srgb ? 1 : 0)}\n  textureSettings:\n    filterMode: 0\n    wrapU: 1\n    wrapV: 2\n");
+        }
+
+        void Sparse(int id, string reference, string values, string textures = null)
         {
             string path = Path.Combine(folder, "Assets", id + ".mat");
             File.WriteAllText(path, $"--- !u!21 &2100000\nMaterial:\n  m_Name: Sparse{id}\n  {reference}\n" +
-                $"  m_SavedProperties:\n    m_Floats:\n{values}\n");
+                $"  m_SavedProperties:\n    m_Floats:\n{values}\n" + (textures == null ? "" : "    m_TexEnvs:\n" + textures));
             File.WriteAllText(path + ".meta", "guid: " + GuidFor(id) + "\n");
         }
 
@@ -204,6 +229,37 @@ internal static class TransparentMaterialChecks
     }
 
     private static string GuidFor(int id) => id.ToString("x32");
+
+    private static async Task CheckSharedTextures(XiexeToonMaterial[] materials)
+    {
+        XiexeToonMaterial Material(int id) => materials.Single(m => m.Slot.Name == $"Material: Sparse{id}");
+        var toon = Material(14);
+        var main = (StaticTexture2D)toon.MainTexture.Target;
+        var packed = (StaticTexture2D)toon.MetallicGlossMap.Target;
+        var ao = (StaticTexture2D)toon.OcclusionMap.Target;
+        var metalGloss = await ReadPixel(packed);
+        var occlusion = await ReadPixel(ao);
+        Check(main == Material(8).MainTexture.Target && main == Material(13).MainTexture.Target &&
+              main.PreferredProfile.Value == ColorProfile.Linear && main.FilterMode.Value == TextureFilterMode.Point &&
+              main.WrapModeU.Value == TextureWrapMode.Clamp && main.WrapModeV.Value == TextureWrapMode.Mirror,
+            "Reloaded lilToon, Mobile Toon Lit and Toon Standard share the main image with its Unity importer settings");
+        Check(packed.PreferredProfile.Value == ColorProfile.Linear && ao.PreferredProfile.Value == ColorProfile.Linear &&
+              MathF.Abs(metalGloss.r - 0.5f) < 0.008f && MathF.Abs(metalGloss.a - 0.4f) < 0.008f &&
+              MathF.Abs(occlusion.r - 0.051f) < 0.008f,
+            $"Reloaded Toon Standard masks preserve linear metallic, alpha gloss and sRGB green occlusion ({metalGloss.r}, {metalGloss.a}, {occlusion.r})");
+        Check(Material(20).MetallicGlossMap.Target is StaticTexture2D raw && raw.PreferredProfile.Value == ColorProfile.sRGB &&
+              MathF.Abs(Material(36).Reflectivity.Value - 0.521f) < 0.008f,
+            "Standard direct metallic and baked specular reflectance both use the source RGB profile");
+
+        async Task<color> ReadPixel(StaticTexture2D texture)
+        {
+            using var stream = await toon.Engine.LocalDB.TryOpenAsset(texture.URL.Value);
+            using var memory = new MemoryStream();
+            stream.CopyTo(memory);
+            memory.Position = 0;
+            return Bitmap2D.Load(memory, ".webp", false).GetPixel(0, 0);
+        }
+    }
 
     private static void CheckCopy(SkinnedMeshRenderer copy) =>
         Check(copy.Materials.Count == 2 && copy.Materials[0] == null && copy.Materials[1] is XiexeToonMaterial,

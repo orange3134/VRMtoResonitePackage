@@ -17,7 +17,7 @@ internal static partial class VrchatMaterialBuilder
     {
         var importer = ReadTextureImporter(package.ByGuid(guid));
         return GetTexture(assets, package, guid, cache, label, sampler: LinearRepeatSampler,
-            preferredProfile: IsSrgbTexture(importer) ? ColorProfile.sRGB : ColorProfile.Linear);
+            preferredProfile: ReadTextureProfile(importer));
     }
 
     private static async Task<StaticTexture2D> GetLilToonUv0Mask(Slot assets, UnityPackage package,

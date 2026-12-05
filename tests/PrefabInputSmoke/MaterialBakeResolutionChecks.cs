@@ -272,7 +272,8 @@ internal static class MaterialBakeResolutionChecks
             "Dynamic masks omit only their dependent stages");
         string invalidPath = Path.Combine(folder, "Assets/Invalid.png");
         File.WriteAllText(invalidPath, "not a PNG");
-        var decode = typeof(VrchatMaterialBuilder).GetMethod("DecodeBitmap", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var decode = typeof(VrchatMaterialBuilder).GetMethod("DecodeBitmap", BindingFlags.Static | BindingFlags.NonPublic,
+            types: [typeof(UnityAsset)])!;
         try
         {
             decode.Invoke(null, new object[] { new UnityAsset { Guid = "invalid", LogicalPath = "Assets/Invalid.png", DiskPath = invalidPath } });

@@ -264,14 +264,14 @@ internal static partial class VrchatMaterialBuilder
         material.Color.Value = ToColor(info.Color, ColorProfile.sRGB);
         material.MainTextureScale.Value = ToFloat2(info.MainTexScale);
         material.MainTextureOffset.Value = ToFloat2(info.MainTexOffset);
-        var mainImporter = info.IsLilToon ? ReadTextureImporter(package.ByGuid(info.MainTexGuid)) : null;
-        BakeSampler? mainSampler = info.IsLilToon ? ReadSampler(mainImporter) : null;
+        var mainImporter = ReadTextureImporter(package.ByGuid(info.MainTexGuid));
+        var mainSampler = ReadSampler(mainImporter);
         var bakePlan = LilToonMainTextureBakePlan.Create(info, guid => package.ByGuid(guid)?.HasContent == true,
             guid => package.ByGuid(guid)?.IsRenderTexture == true);
         var (mainTex, bakedMain) = await BakeMainLayers(assetsSlot, package, info, bakePlan);
         if (mainTex != null)
         {
-            mainSampler?.Apply(mainTex);
+            mainSampler.Apply(mainTex);
             material.Color.Value = ToColor(bakePlan.MaterialColorAfterBake(info.Color), ColorProfile.sRGB);
             material.MainTextureScale.Value = float2.One;
             material.MainTextureOffset.Value = ToFloat2(bakedMain.Offset);
@@ -279,7 +279,7 @@ internal static partial class VrchatMaterialBuilder
         else
         {
             mainTex = await GetTexture(assetsSlot, package, info.MainTexGuid, textureCache, "MainTex",
-                preferredProfile: IsSrgbTexture(mainImporter) ? null : ColorProfile.Linear, sampler: mainSampler);
+                preferredProfile: ReadTextureProfile(mainImporter), sampler: mainSampler);
         }
         if (mainTex != null)
         {
@@ -307,13 +307,16 @@ internal static partial class VrchatMaterialBuilder
             material.Glossiness.Value = info.ApplyReflection ? MathX.Clamp01(info.Smoothness) : 0f;
             MetallicGlossResult packed;
             if (info.IsLilToon)
-                packed = await GetLilToonMetallicGlossTexture(assetsSlot, package, info, mainSampler.Value, metallicGlossCache);
+                packed = await GetLilToonMetallicGlossTexture(assetsSlot, package, info, mainSampler, metallicGlossCache);
             else if (info.IsToonStandard || info.SmoothnessFromAlbedoAlpha || info.GlossMapGuid != null)
                 packed = await GetMetallicGlossTexture(assetsSlot, package, info, metallicGlossCache);
             else
-                packed = new MetallicGlossResult(await GetTexture(assetsSlot, package,
-                    info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null,
-                    textureCache, "MetallicGlossMap", preferredProfile: ColorProfile.Linear), null);
+            {
+                string guid = info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null;
+                var importer = ReadTextureImporter(package.ByGuid(guid));
+                packed = new MetallicGlossResult(await GetTexture(assetsSlot, package, guid, textureCache,
+                    "MetallicGlossMap", preferredProfile: ReadTextureProfile(importer)), null);
+            }
             material.Reflectivity.Value = MathX.Clamp01(packed.SpecularReflectance ?? info.Reflectance);
             StaticTexture2D metallicGloss = packed.Texture;
             if (metallicGloss != null)
@@ -348,7 +351,7 @@ internal static partial class VrchatMaterialBuilder
                 // Flat uses red to blend lighting directions and leaves shadow strength at its scalar value.
                 { IsToonStandard: true } or { IsLilToon: true, ShadowMaskType: LilToonShadowMaskType.Flat } => null,
                 { IsLilToon: true } => await GetLilToonUv0Mask(assetsSlot, package, info, info.ShadowStrengthMaskGuid,
-                    "ShadowStrengthMask", mainSampler.Value, textureCache, useAlpha: info.ShadowMaskType == LilToonShadowMaskType.Sdf),
+                    "ShadowStrengthMask", mainSampler, textureCache, useAlpha: info.ShadowMaskType == LilToonShadowMaskType.Sdf),
                 _ => await GetTexture(assetsSlot, package, info.ShadowStrengthMaskGuid, textureCache, "ShadowStrengthMask")
             };
             shadowMask ??= await GetSolidTexture(assetsSlot, textureCache, "__liltoon_white", color.White,
@@ -766,16 +769,14 @@ internal static partial class VrchatMaterialBuilder
         try
         {
             await default(ToBackground);
-            using FileStream source = File.OpenRead(asset.DiskPath);
-            Bitmap2D bitmap = TextureDecoder.Decode(source, Path.GetExtension(asset.LogicalPath),
-                generateMipMaps: false);
+            Bitmap2D bitmap = DecodeBitmap(asset);
             var output = new Bitmap2D(bitmap.Size.x, bitmap.Size.y, TextureFormat.RGBA32,
                 mipmaps: false, ColorProfile.Linear);
             for (int y = 0; y < bitmap.Size.y; y++)
             {
                 for (int x = 0; x < bitmap.Size.x; x++)
                 {
-                    float value = Channel(bitmap.GetPixel(x, y), channel);
+                    float value = LinearChannel(bitmap.GetPixel(x, y), channel, bitmap.Profile);
                     value = MathX.Lerp(1f, value, strength);
                     var pixel = new color(value, value, value, 1f);
                     output.SetPixel(x, y, in pixel);
@@ -795,6 +796,7 @@ internal static partial class VrchatMaterialBuilder
 
         Slot textureSlot = assetsSlot.AddSlot($"{label}: {Path.GetFileNameWithoutExtension(asset.LogicalPath)}");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();
+        texture.PreferredProfile.Value = ColorProfile.Linear;
         texture.URL.Value = uri;
         cache[cacheKey] = texture;
         return texture;
@@ -841,7 +843,7 @@ internal static partial class VrchatMaterialBuilder
         {
             await default(ToBackground);
             Bitmap2D metallic = DecodeBitmap(metallicAsset);
-            Bitmap2D gloss = DecodeBitmap(glossAsset);
+            Bitmap2D gloss = glossAsset == metallicAsset ? metallic : DecodeBitmap(glossAsset);
             Bitmap2D specular = !useSpecularReflectance
                 ? null
                 : string.Equals(info.SpecGlossMapGuid, info.GlossMapGuid,
@@ -867,12 +869,9 @@ internal static partial class VrchatMaterialBuilder
                         float metallicValue = SampleChannel(metallic, x, y, width, height,
                             info.MetallicMapChannel, info.MetallicMapScale, info.MetallicMapOffset,
                             info.MetallicGlossMapScale, info.MetallicGlossMapOffset);
-                        color glossPixel = gloss == null
-                            ? color.White
-                            : SamplePixel(gloss, x, y, width, height,
-                                info.GlossMapScale, info.GlossMapOffset,
-                                info.MetallicGlossMapScale, info.MetallicGlossMapOffset);
-                        float glossValue = Channel(glossPixel, Math.Clamp(info.GlossMapChannel, 0, 3));
+                        float glossValue = SampleChannel(gloss, x, y, width, height,
+                            info.GlossMapChannel, info.GlossMapScale, info.GlossMapOffset,
+                            info.MetallicGlossMapScale, info.MetallicGlossMapOffset);
                         var pixel = new color(metallicValue, metallicValue, metallicValue, glossValue);
                         output.SetPixel(x, y, in pixel);
                     }
@@ -894,6 +893,7 @@ internal static partial class VrchatMaterialBuilder
         {
             Slot textureSlot = assetsSlot.AddSlot($"MetallicGlossMap: {info.Name}");
             texture = textureSlot.AttachComponent<StaticTexture2D>();
+            texture.PreferredProfile.Value = ColorProfile.Linear;
             texture.URL.Value = uri;
         }
         if (texture == null && !specularReflectance.HasValue)
@@ -905,15 +905,19 @@ internal static partial class VrchatMaterialBuilder
         return result;
     }
 
-    private static Bitmap2D DecodeBitmap(UnityAsset asset)
+    private static Bitmap2D DecodeBitmap(UnityAsset asset) => DecodeBitmap(asset, ReadTextureImporter(asset));
+
+    private static Bitmap2D DecodeBitmap(UnityAsset asset, YamlNode importer)
     {
         if (asset?.HasContent != true || asset.IsRenderTexture)
         {
             return null;
         }
         using FileStream source = File.OpenRead(asset.DiskPath);
-        return TextureDecoder.Decode(source, Path.GetExtension(asset.LogicalPath), generateMipMaps: false)
+        var bitmap = TextureDecoder.Decode(source, Path.GetExtension(asset.LogicalPath), generateMipMaps: false)
             ?? throw new InvalidDataException($"Could not decode texture '{asset.LogicalPath}' ({asset.Guid}).");
+        bitmap.ReinterpretProfile(ReadTextureProfile(importer));
+        return bitmap;
     }
 
     private static float SampleChannel(Bitmap2D bitmap, int x, int y, int width, int height, int channel,
@@ -924,8 +928,8 @@ internal static partial class VrchatMaterialBuilder
             return 1f;
         }
 
-        return Channel(SamplePixel(bitmap, x, y, width, height,
-            sourceScale, sourceOffset, outputScale, outputOffset), Math.Clamp(channel, 0, 3));
+        return LinearChannel(SamplePixel(bitmap, x, y, width, height,
+            sourceScale, sourceOffset, outputScale, outputOffset), Math.Clamp(channel, 0, 3), bitmap.Profile);
     }
 
     private static color SamplePixel(Bitmap2D bitmap, int x, int y, int width, int height,
@@ -951,7 +955,8 @@ internal static partial class VrchatMaterialBuilder
             {
                 color pixel = SamplePixel(bitmap, x, y, bitmap.Size.x, bitmap.Size.y,
                     scale, offset, Vec2.One, Vec2.Zero);
-                total += Math.Max(pixel.r, Math.Max(pixel.g, pixel.b));
+                float reflectance = Math.Max(pixel.r, Math.Max(pixel.g, pixel.b));
+                total += bitmap.Profile == ColorProfile.sRGB ? ToLinear(reflectance) : reflectance;
             }
         }
         return (float)(total / (bitmap.Size.x * (double)bitmap.Size.y));
@@ -974,13 +979,12 @@ internal static partial class VrchatMaterialBuilder
         return Math.Min(size - 1, (int)(wrapped * size));
     }
 
-    private static float Channel(color pixel, int channel) => channel switch
+    private static float LinearChannel(color pixel, int channel, ColorProfile profile)
     {
-        1 => pixel.g,
-        2 => pixel.b,
-        3 => pixel.a,
-        _ => pixel.r,
-    };
+        if (channel == 3) return pixel.a;
+        float value = channel switch { 1 => pixel.g, 2 => pixel.b, _ => pixel.r };
+        return profile == ColorProfile.sRGB ? ToLinear(value) : value;
+    }
 
     private static async Task<StaticTexture2D> GetProcessedColorTexture(Slot assetsSlot, UnityPackage package,
         string guid, Dictionary<string, StaticTexture2D> cache, string label, float? modulationStrength = null)
@@ -1012,14 +1016,10 @@ internal static partial class VrchatMaterialBuilder
         {
             await default(ToBackground);
             Bitmap2D bitmap = DecodeBitmap(asset);
-            bool srgb = IsSrgbTexture(ReadTextureImporter(asset));
             if (modulationStrength is float strength)
-                bitmap = BakeEmissionMultiplier(bitmap, srgb, strength);
+                bitmap = BakeEmissionMultiplier(bitmap, bitmap.Profile == ColorProfile.sRGB, strength);
             else
-            {
-                bitmap.ReinterpretProfile(srgb ? ColorProfile.sRGB : ColorProfile.Linear);
                 MultiplyRgbByAlpha(bitmap);
-            }
             profile = bitmap.Profile;
             uri = await engine.LocalDB.SaveAssetAsync(bitmap);
         }

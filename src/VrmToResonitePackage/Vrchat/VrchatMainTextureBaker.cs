@@ -202,16 +202,16 @@ internal static partial class VrchatMaterialBuilder
             UniLog.Warning($"Bake texture {guid} was not found; using the shader's default white texture.");
             return null;
         }
-        var bitmap = DecodeBitmap(asset);
         var importer = ReadTextureImporter(asset);
-        return new BakeTexture(bitmap, IsSrgbTexture(importer), sampler ?? ReadSampler(importer), channels);
+        var bitmap = DecodeBitmap(asset, importer);
+        return new BakeTexture(bitmap, bitmap.Profile == ColorProfile.sRGB, sampler ?? ReadSampler(importer), channels);
     }
 
     private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
         ? UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"] : null;
 
-    private static bool IsSrgbTexture(YamlNode importer) =>
-        (importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) ?? 1) != 0;
+    private static ColorProfile ReadTextureProfile(YamlNode importer) =>
+        importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) == 0 ? ColorProfile.Linear : ColorProfile.sRGB;
 
     private static BakeSampler ReadSampler(YamlNode importer)
     {
