@@ -342,11 +342,14 @@ internal static partial class VrchatMaterialBuilder
                 : await GenerateShadowRamp(assetsSlot, info);
             material.ShadowSharpness.Value = 0f;
             material.ShadowRim.Value = colorX.White;
-            StaticTexture2D shadowMask = info.IsToonStandard
-                ? null
-                : info.IsLilToon ? await GetLilToonUv0Mask(assetsSlot, package, info, info.ShadowStrengthMaskGuid,
-                    "ShadowStrengthMask", mainSampler.Value, textureCache)
-                : await GetTexture(assetsSlot, package, info.ShadowStrengthMaskGuid, textureCache, "ShadowStrengthMask");
+            StaticTexture2D shadowMask = info switch
+            {
+                // Flat uses red to blend lighting directions and leaves shadow strength at its scalar value.
+                { IsToonStandard: true } or { IsLilToon: true, ShadowMaskType: LilToonShadowMaskType.Flat } => null,
+                { IsLilToon: true } => await GetLilToonUv0Mask(assetsSlot, package, info, info.ShadowStrengthMaskGuid,
+                    "ShadowStrengthMask", mainSampler.Value, textureCache, useAlpha: info.ShadowMaskType == LilToonShadowMaskType.Sdf),
+                _ => await GetTexture(assetsSlot, package, info.ShadowStrengthMaskGuid, textureCache, "ShadowStrengthMask")
+            };
             shadowMask ??= await GetSolidTexture(assetsSlot, textureCache, "__liltoon_white", color.White,
                 "LilToon White");
             material.ShadowRampMask.Target = shadowMask;

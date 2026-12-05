@@ -176,6 +176,20 @@ internal static class MaterialLayerChecks
             return guid;
         }
         string shiftedShadow = MaskMaterial(stripeGuid, stripeGuid, stripeGuid, mainOffset: 0.5f);
+        string ShadowVariant(string parent, int? mode)
+        {
+            string guid = Guid.NewGuid().ToString("N");
+            string property = mode.HasValue ? $"    m_Floats:\n    - _ShadowMaskType: {mode}\n" : "";
+            WriteReflectionMaterial(guid, $"  m_Name: Shadow variant\n  m_Parent: {{fileID: 2100000, guid: {parent}, type: 2}}\n" +
+                $"  m_SavedProperties:\n{property}");
+            return guid;
+        }
+        string normalShadow = MaskMaterial(baseGuid, stripeGuid, stripeGuid, mainOffset: 0.5f, strength: layerGuid);
+        string sdfShadow = ShadowVariant(normalShadow, 2);
+        string inheritedSdf = ShadowVariant(sdfShadow, null);
+        string flatShadow = ShadowVariant(sdfShadow, 1);
+        string resetShadow = ShadowVariant(flatShadow, 0);
+        string identitySdf = ShadowVariant(MaskMaterial(bilinearGuid, stripeGuid, stripeGuid, strength: layerGuid), 2);
         string bakedMainGuid = Guid.NewGuid().ToString("N");
         SaveMaterial(bakedMainGuid, 2, true, mainGuid: stripeGuid);
         string shiftedMetal = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalOffset: 0.25f);
@@ -477,6 +491,20 @@ internal static class MaterialLayerChecks
             bakedMain.WrapModeV.Value == TextureWrapMode.Clamp && bakedMain.URL.Value != mainSampler.URL.Value,
             "A composited main texture retains the source Clamp/Point sampler");
         var shiftedPixels = await ReadLinearTexture((StaticTexture2D)shifted.ShadowRampMask.Target);
+        var normalMask = (StaticTexture2D)(await Build(normalShadow)).ShadowRampMask.Target;
+        var sdfMask = (StaticTexture2D)(await Build(inheritedSdf)).ShadowRampMask.Target;
+        var normalPixels = await ReadLinearTexture(normalMask);
+        var sdfPixels = await ReadLinearTexture(sdfMask);
+        Check(Near(normalPixels.GetPixel(normalPixels.Size.x / 4, 0).r, 1) &&
+            Near(sdfPixels.GetPixel(sdfPixels.Size.x / 4, 0).r, 0) &&
+            Near(sdfPixels.GetPixel(3 * sdfPixels.Size.x / 4, 0).r, 0.5f),
+            "Normal and inherited SDF masks sharing an image use red and linear alpha at the transformed UV");
+        Check((await Build(flatShadow)).ShadowRampMask.Target == sparseMaterial.ShadowRampMask.Target &&
+            (await Build(resetShadow)).ShadowRampMask.Target == normalMask,
+            "Flat shadow keeps full ramp strength and a variant can restore normal mask sampling");
+        var identityPixels = await ReadLinearTexture((StaticTexture2D)(await Build(identitySdf)).ShadowRampMask.Target);
+        Check(identityPixels.Size.x == 2 && Near(identityPixels.GetPixel(0, 0).r, 0.5f) &&
+            Near(identityPixels.GetPixel(1, 0).r, 0), "SDF masks use alpha even with identity UV and bilinear repeat");
         Check(Near(shiftedPixels.GetPixel(shiftedPixels.Size.x / 4, 0).r, 1) &&
             Near(shiftedPixels.GetPixel(3 * shiftedPixels.Size.x / 4, 0).r, 0) &&
             shifted.ShadowRampMaskScale.Value == float2.One && shifted.ShadowRampMaskOffset.Value == float2.Zero,

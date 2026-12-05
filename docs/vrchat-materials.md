@@ -152,7 +152,10 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   UV 変換があるため、元画像の色空間を保ち、Bilinear・Repeat とメインのタイリング・オフセットを設定する。
   同じ画像がメインにも割り当てられていても、それぞれのフィルターとラップを保持する。
   `_ShadowBlurMask` は RGB で各段のぼかしを変える。XiexeToon の単一ランプにはこの個別指定や
-  `_ShadowMaskType` の Flat / SDF モードを直接表す入力がない。
+  `_ShadowMaskType` の Flat / SDF モードの照明方向を直接表す入力がない。
+  Flat（1）では赤が通常の法線と顔向けの照明の混合比を表す。変換後は通常の法線で近似し、
+  白のランプマスクで `_ShadowStrength` を保つ。SDF（2）では左右の距離情報とは独立に
+  アルファが影の強度を表すため、メイン UV で読んだアルファを線形値のままランプマスクの赤に保存する。
 - 通常版 lilToon の第1影と第2影は同じランプで線形色空間で合成する。
   第2影の境界とぼかしには `_Shadow2ndBorder` と `_Shadow2ndBlur` を使い、
   境界色・境界幅と全体の影強度も適用する。MA と同じ横128画素の中心でサンプリングし、

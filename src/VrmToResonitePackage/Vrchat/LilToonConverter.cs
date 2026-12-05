@@ -4,6 +4,8 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
+internal enum LilToonShadowMaskType { Normal, Flat, Sdf }
+
 /// <summary>Engine-independent Unity material properties, normalized for XiexeToon conversion.</summary>
 public sealed class LilToonInfo
 {
@@ -67,6 +69,7 @@ public sealed class LilToonInfo
     public Vec4 ShadowBorderColor { get; set; } = new(1f, 0.1f, 0f, 1f);
     public float ShadowBorderRange { get; set; } = 0.08f;
     public float ShadowStrength { get; set; } = 1f;
+    internal LilToonShadowMaskType ShadowMaskType { get; set; }
     public string ShadowColorTexGuid { get; set; }
     public string ShadowStrengthMaskGuid { get; set; }
     public Vec2 ShadowStrengthMaskScale { get; set; } = Vec2.One;
@@ -327,6 +330,8 @@ public static class LilToonConverter
             ShadowBorderColor = C("_ShadowBorderColor", parent?.ShadowBorderColor ?? new Vec4(1f, 0.1f, 0f, 1f)),
             ShadowBorderRange = F("_ShadowBorderRange", parent?.ShadowBorderRange ?? 0.08f),
             ShadowStrength = F("_ShadowStrength", parent?.ShadowStrength ?? 1f),
+            ShadowMaskType = lite ? LilToonShadowMaskType.Normal :
+                (LilToonShadowMaskType)(int)F("_ShadowMaskType", (int)(parent?.ShadowMaskType ?? LilToonShadowMaskType.Normal)),
             ShadowColorTexGuid = TexOrParent("_ShadowColorTex", parent?.ShadowColorTexGuid),
             ShadowStrengthMaskGuid = TexOrParent("_ShadowStrengthMask", parent?.ShadowStrengthMaskGuid),
             ShadowStrengthMaskScale = TexScale("_ShadowStrengthMask", parent?.ShadowStrengthMaskScale ?? Vec2.One),

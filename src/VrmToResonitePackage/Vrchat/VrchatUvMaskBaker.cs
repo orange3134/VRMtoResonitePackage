@@ -21,17 +21,18 @@ internal static partial class VrchatMaterialBuilder
     }
 
     private static async Task<StaticTexture2D> GetLilToonUv0Mask(Slot assets, UnityPackage package,
-        LilToonInfo info, string guid, string label, BakeSampler targetSampler, Dictionary<string, StaticTexture2D> cache)
+        LilToonInfo info, string guid, string label, BakeSampler targetSampler, Dictionary<string, StaticTexture2D> cache,
+        bool useAlpha = false)
     {
         if (guid == null) return null;
         Vector2 scale = info.MainTexScale, offset = info.MainTexOffset;
-        string key = $"uv0-mask|{guid}|{scale}|{offset}|{targetSampler}";
+        string key = $"uv0-mask|{guid}|{scale}|{offset}|{targetSampler}|{useAlpha}";
         if (cache.TryGetValue(key, out var cached)) return cached;
         var engine = assets.Engine;
         Uri uri = null;
         try
         {
-            if (scale == Vector2.One && offset == Vector2.Zero && !targetSampler.Point &&
+            if (!useAlpha && scale == Vector2.One && offset == Vector2.Zero && !targetSampler.Point &&
                 targetSampler.WrapU <= 0 && targetSampler.WrapV <= 0)
             {
                 return await GetLilToonLinearRepeatMask(assets, package, guid, cache, label);
@@ -67,7 +68,8 @@ internal static partial class VrchatMaterialBuilder
                     for (int x = 0; x < width; x++)
                     {
                         Vector2 uv = new((x + 0.5f) / width, (y + 0.5f) / height);
-                        float r = source.Sample(uv * scale + offset).X;
+                        var sample = source.Sample(uv * scale + offset);
+                        float r = useAlpha ? sample.W : sample.X;
                         output.SetPixel(x, height - 1 - y, new color(r, r, r, 1));
                     }
                 });
