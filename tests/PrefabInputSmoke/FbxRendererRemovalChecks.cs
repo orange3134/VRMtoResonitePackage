@@ -45,6 +45,18 @@ internal static class FbxRendererRemovalChecks
             throw new Exception("Regrowing a variant material array must preserve the prefix and clear newly added slots.");
         Console.WriteLine("PASS: FBX material overrides preserve inherited slots through sparse clears and nested array resizing");
 
+        const string localMaterial = "--- !u!21 &-21\nMaterial:\n  m_Name: Local\n";
+        asset("Assets/FbxRemovalWrapper.prefab", wrapperGuid,
+            Instance(100, modelGuid, "    m_Modifications:\n" + MaterialChange("data[0]", "", "{fileID: -21}")) + localMaterial);
+        string localOverrides = asset("Assets/FbxRemovalOuter.prefab", outerGuid,
+            Instance(200, wrapperGuid, "    m_Modifications:\n" + MaterialChange("data[1]", "", "{fileID: -21}")) +
+            Instance(201, wrapperGuid) + localMaterial);
+        var localSlots = Read(localOverrides).RendererMaterials.OrderBy(r => r.MaterialGuids.Count).ToArray();
+        if (localSlots.Length != 2 || !localSlots[0].MaterialGuids.SequenceEqual(new[] { wrapperGuid + "@-21" }) ||
+            !localSlots[1].MaterialGuids.SequenceEqual(new[] { wrapperGuid + "@-21", outerGuid + "@-21" }))
+            throw new Exception("Each FBX override must resolve the material fileID in its declaring prefab.");
+        Console.WriteLine("PASS: Repeated FBX instances share the embedded material and keep the outer override on its own slot");
+
         long skinId = Id("SkinnedMeshRenderer", ownerPath);
         string WeightChange(string element, int value) =>
             $"    - target: {{fileID: {skinId}, guid: {modelGuid}}}\n      propertyPath: m_BlendShapeWeights.Array.{element}\n      value: {value}\n";

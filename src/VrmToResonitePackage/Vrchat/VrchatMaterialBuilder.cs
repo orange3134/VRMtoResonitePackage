@@ -273,7 +273,7 @@ internal static partial class VrchatMaterialBuilder
         {
             mainSampler.Apply(mainTex);
             material.Color.Value = ToColor(bakePlan.MaterialColorAfterBake(info.Color), ColorProfile.sRGB);
-            material.MainTextureScale.Value = float2.One;
+            material.MainTextureScale.Value = ToFloat2(bakedMain.Scale);
             material.MainTextureOffset.Value = ToFloat2(bakedMain.Offset);
         }
         else
@@ -407,14 +407,14 @@ internal static partial class VrchatMaterialBuilder
             material.EmissionColor.Value = ToColor(emissionTint,
                 info.IsLilToon || info.IsToonStandard ? ColorProfile.Linear : ColorProfile.sRGB);
 
-            var (emission, emissionOffset) = info.IsLilToon
+            var (emission, emissionScaleUv, emissionOffset) = info.IsLilToon
                 ? await BakeEmissionMap(assetsSlot, package, info, bakedMain, textureCache)
                 : default;
             // Mask/main/white fallbacks use UV0, independently of the emission map's selector.
             material.EmissionUV.Value = 0;
             if (emission != null)
             {
-                material.EmissionMapScale.Value = float2.One;
+                material.EmissionMapScale.Value = ToFloat2(emissionScaleUv);
                 material.EmissionMapOffset.Value = ToFloat2(emissionOffset);
             }
             else if (info.EmissionMapGuid != null)
@@ -690,13 +690,19 @@ internal static partial class VrchatMaterialBuilder
         try
         {
             await default(ToBackground);
-            if (forceOpaqueAlpha)
+            if (forceOpaqueAlpha || (!isNormalMap && AlphaUsage(importer) is 0 or 2))
             {
-                var bitmap = DecodeBitmap(asset, importer);
-                bitmap.RemoveAlpha();
-                uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+                try
+                {
+                    var bitmap = DecodeBitmap(asset, importer, forceOpaqueAlpha, out bool changed);
+                    if (changed) uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+                }
+                catch (Exception ex)
+                {
+                    UniLog.Warning($"Could not apply Unity alpha settings to {asset.LogicalPath}: {ex.Message}. Using the source image.");
+                }
             }
-            else
+            if (uri == null)
             {
                 string extension = Path.GetExtension(asset.LogicalPath);
                 if (string.IsNullOrEmpty(extension)) extension = ".png";
@@ -710,12 +716,7 @@ internal static partial class VrchatMaterialBuilder
             UniLog.Warning($"テクスチャの取り込みに失敗しました ({label}, guid {guid}): {ex.Message}");
         }
         await default(ToWorld);
-        if (uri == null)
-        {
-            if (forceOpaqueAlpha)
-                cache[cacheKey] = await GetTexture(assetsSlot, package, guid, cache, label, importer: importer);
-            return cache[cacheKey];
-        }
+        if (uri == null) return null;
         Slot textureSlot = assetsSlot.AddSlot($"{label}: {Path.GetFileNameWithoutExtension(asset.LogicalPath)}");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();
         texture.IsNormalMap.Value = isNormalMap;
@@ -798,8 +799,14 @@ internal static partial class VrchatMaterialBuilder
 
     private static Bitmap2D DecodeBitmap(UnityAsset asset) => DecodeBitmap(asset, ReadTextureImporter(asset));
 
-    private static Bitmap2D DecodeBitmap(UnityAsset asset, YamlNode importer)
+    private static int AlphaUsage(YamlNode importer) => importer?["alphaUsage"]?.AsInt(1) ?? 1;
+
+    private static Bitmap2D DecodeBitmap(UnityAsset asset, YamlNode importer) =>
+        DecodeBitmap(asset, importer, false, out _);
+
+    private static Bitmap2D DecodeBitmap(UnityAsset asset, YamlNode importer, bool forceOpaqueAlpha, out bool alphaChanged)
     {
+        alphaChanged = false;
         if (asset?.HasContent != true || asset.IsRenderTexture)
         {
             return null;
@@ -808,6 +815,28 @@ internal static partial class VrchatMaterialBuilder
         var bitmap = TextureDecoder.Decode(source, Path.GetExtension(asset.LogicalPath), generateMipMaps: false)
             ?? throw new InvalidDataException($"Could not decode texture '{asset.LogicalPath}' ({asset.Guid}).");
         bitmap.ReinterpretProfile(ReadTextureProfile(importer));
+        int alpha = forceOpaqueAlpha ? 0 : AlphaUsage(importer);
+        if (alpha is not (0 or 2)) return bitmap;
+        bool hdr = Renderite.Shared.TextureFormatExtensions.IsHDR(bitmap.Format);
+        if (alpha == 0 && bitmap.SupportsAlpha && (hdr || bitmap.HasTransparentPixels()))
+        {
+            bitmap.RemoveAlpha();
+            alphaChanged = true;
+        }
+        if (alpha == 2)
+        {
+            // Unity averages the encoded RGB channels before sRGB sampling. For byte
+            // textures its importer uses integer division, including for RGB-only input.
+            if (!bitmap.SupportsAlpha)
+                bitmap = bitmap.ConvertTo(hdr ? TextureFormat.RGBAFloat : TextureFormat.RGBA32);
+            bitmap.ForEachPixel(pixel =>
+            {
+                if (hdr) return new color(pixel.rgb, (pixel.r + pixel.g + pixel.b) / 3f);
+                var bytes = (color32)pixel;
+                return new color32(bytes.r, bytes.g, bytes.b, (byte)((bytes.r + bytes.g + bytes.b) / 3));
+            });
+            alphaChanged = true;
+        }
         return bitmap;
     }
 

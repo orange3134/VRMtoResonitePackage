@@ -5,7 +5,10 @@ namespace VrmToResonitePackage.Vrchat;
 
 internal static partial class VrchatMaterialBuilder
 {
-    internal sealed record BakedImage(Elements.Assets.Bitmap2D Pixels, Vector2 Offset);
+    internal sealed record BakedImage(Elements.Assets.Bitmap2D Pixels, Vector2 Offset)
+    {
+        public Vector2 Scale { get; init; } = Vector2.One;
+    }
 
     private sealed class TextureBakeLayout
     {

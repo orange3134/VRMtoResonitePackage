@@ -22,6 +22,11 @@ material variantは `m_Parent` chainをbaseから継承し、子の差分を上�
 Prefab の材質スロット、FBX の明示的な材質リマップ、variant の親は GUID と fileID の組で解決する。
 例えば同じ `.mat` に通常の材質（fileID 2100000）と別の材質が保存されていれば、
 それぞれの設定を使う。同じファイル内の親やテクスチャは、参照元のファイルを基準に解決する。
+Prefab やシーン内に保存した材質もこの規則に従う。FBX インスタンスの材質を上書きする
+ローカル fileID は、その上書きを記述した Prefab 内で探す。内側と外側の Prefab が
+同じ fileID を使っていても、それぞれの材質を選ぶ。
+同じ YAML ファイルの全スロットで文書の fileID 索引を共有する。Prefab の出現ごとに
+識別子を分けた場合も、埋め込み材質のキーには元アセットの GUID を使う。
 FBX `externalObjects` がない場合は、埋め込みmaterial名と `.mat` filename、diffuse texture basenameから
 一意な対応を推定する。prefab rendererの明示overrideが最優先である。
 Prefab側で `m_Materials` 配列を持つRendererは、空配列を含めて保存時のスロット数をその配列に合わせる。
@@ -35,7 +40,10 @@ U・V のラップ方式、フィルターを引き継ぐ。複数のスロッ�
 テクスチャを共有する。法線は専用の Linear テクスチャを使い、影ランプは両軸を Clamp にする。
 
 Toon Standard の金属度・光沢・遮蔽・輪郭幅や Standard の光沢をマスクへ焼き込む場合、
-入力画像ごとに RGB をその色空間から線形値へ変換し、アルファは格納値をそのまま使う。
+入力画像ごとに RGB をその色空間から線形値へ変換する。アルファは TextureImporter の
+`Alpha Source` に従う。`Input Texture Alpha` は元画像の A、`None` は 1、
+`From Gray Scale` は sRGB 変換前の RGB の算術平均を使う。8 ビット入力では端数を切り捨てる。
+例えば RGB が (128, 64, 32) なら A は 74/255 になる。元画像を直接使う材質とベイクで同じ値を使う。
 生成画像と出力の `StaticTexture2D.PreferredProfile` にはともに Linear を指定する。
 たとえば同じ 8 ビット値 128 でも、sRGB の赤から取った金属度は約 0.216、
 アルファから取った光沢は約 0.502 になる。
@@ -255,11 +263,14 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
 - 発光画像・mask・元のmain画像はそれぞれのST、TextureImporterのsRGB/wrap/filter設定を読む。
   `_EmissionBlendMask` のSTはmaterial variantから継承できる。
   出力解像度は各入力の変換後のtexel密度を満たす大きさにし、8192を超える軸や不正なSTは
-  警告してベイクを中止する。成功した場合は UV0・等倍で、ベイク時のグリッドに対応するオフセットを設定する。
-  出力はUV0の1タイルを繰り返すため、発光画像・mask・mainの各軸で周期を検証する。
-  Repeatは整数倍率（負も可）、Mirrorは偶数整数倍率だけを許可する。
-  Clamp/MirrorOnceの変化する軸は周期を持たないため除外する。倍率0または画像が該当軸で一定なら
-  値が変化しないため許可する。小数倍率などで周期を保持できない場合は警告して合成を省略し、
+  警告してベイクを中止する。XiexeToon の発光はメイン画像のサンプラーを使うため、
+  U・V 各軸の出力ラップ方式に合わせて、合成範囲と材質に設定する倍率・オフセットを決める。
+  出力が Clamp なら、各 Clamp 入力の UV が 0〜1 を通る区間（MirrorOnce 入力なら −1〜1）の
+  和集合を覆う範囲に焼く。その外側は端の色を保持する。例えば倍率 0.5、オフセット −0.25 の
+  Clamp マスクは、メッシュ UV の 0.5〜2.5 の間で変化する。
+  出力が Repeat なら、Repeat 入力は整数倍率、Mirror 入力は偶数整数倍率で周期が合う。
+  Mirror 出力は Mirror 入力の折り返し位置、MirrorOnce 出力は原点と端での停止を確認する。
+  倍率 0 または軸に沿って一定の入力は範囲を制限しない。出力ラップで再現できない場合は警告し、
   下記fallbackに戻す。発光画像があれば元画像・ST・UVを保持する。
   例えばRepeatのX倍率0.5はメッシュUVで2単位ごとに繰り返すため、1タイルの画像への変換はしない。
   これは解像度を増やしても解決しない。成功済みmainベイクは既存の1タイル画像とグリッドのオフセットを引き継ぎ、

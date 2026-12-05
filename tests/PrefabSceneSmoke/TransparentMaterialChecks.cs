@@ -44,6 +44,30 @@ internal static class TransparentMaterialChecks
               - {fileID: -21, guid: {{GuidFor(57)}}}
               - {fileID: 2100000, guid: {{GuidFor(57)}}}
               - {fileID: 999, guid: {{GuidFor(57)}}}
+              - {fileID: -421}
+              - {fileID: 422}
+            --- !u!21 &-421
+            Material:
+              m_Name: PrefabChild
+              m_Parent: {fileID: 422}
+              m_ValidKeywords: [_METALLICGLOSSMAP]
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: 428}
+            --- !u!21 &422
+            Material:
+              m_Name: PrefabParent
+              m_Shader: {fileID: 46, guid: 0000000000000000f000000000000000, type: 0}
+              m_SavedProperties:
+                m_Floats:
+                - _GlossMapScale: 0.42
+            --- !u!28 &428
+            Texture2D:
+              m_Width: 1
+              m_Height: 1
+              m_TextureFormat: 4
+              _typelessdata: ff0000ff
             """);
         string model = Path.Combine(folder, "Assets/Body.fbx");
         File.WriteAllBytes(model, []);
@@ -176,6 +200,16 @@ internal static class TransparentMaterialChecks
         Sparse(58, metallicShader + "\n  m_ValidKeywords: [_METALLICGLOSSMAP]", "    - _GlossMapScale: 1",
             sharedMain + Tex("_MetallicGlossMap", 41));
         Sparse(59, standardParent, "    - _Mode: 0", sharedMain);
+        foreach (var (materialId, imageId, usage) in new[] { (60, 62, 0), (61, 63, 2) })
+        {
+            string path = Path.Combine(folder, "Assets", imageId + ".png");
+            if (usage == 0) File.Copy(bandsPath, path);
+            else Check(bands.ConvertTo(TextureFormat.RGB24).Save(path), "RGB-only grayscale alpha fixture saved");
+            File.WriteAllText(path + ".meta", $"guid: {GuidFor(imageId)}\nTextureImporter:\n  alphaUsage: {usage}\n" +
+                "  mipmaps:\n    sRGBTexture: 1\n  textureSettings:\n    filterMode: 1\n    wrapU: 1\n    wrapV: 1\n");
+            Sparse(materialId, metallicShader + "\n  m_ValidKeywords: [_METALLICGLOSSMAP]", "    - _GlossMapScale: 1",
+                Tex("_MainTex", usage == 0 ? imageId : linearImage) + Tex("_MetallicGlossMap", imageId));
+        }
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -214,7 +248,7 @@ internal static class TransparentMaterialChecks
             materials.MaterialGuids.AddRange(Enumerable.Range(36, 5).Select(GuidFor));
             materials.MaterialGuids.AddRange(new[] { 42, 44, 45, 46, 47, 48 }.Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(49, 8).Select(GuidFor));
-            materials.MaterialGuids.AddRange(new[] { 58, 59 }.Select(GuidFor));
+            materials.MaterialGuids.AddRange(Enumerable.Range(58, 4).Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -229,7 +263,7 @@ internal static class TransparentMaterialChecks
             var copy = parsedAvatar.MeshCopies.Single();
             var copied = root.AddSlot("Material copy").AttachComponent<SkinnedMeshRenderer>();
             var placeholder = root.AddSlot("Imported material").AttachComponent<UnlitMaterial>();
-            for (int i = 0; i < 6; i++) copied.Materials.Add(placeholder);
+            for (int i = 0; i < 8; i++) copied.Materials.Add(placeholder);
             await VrchatMaterialBuilder.Apply(root, root.AddSlot("Copy assets"), parsedAvatar, package,
                 new Dictionary<Slot, string> { [copied.Slot] = copy.FbxGuid },
                 new Dictionary<string, Slot> { [copy.Transform.GameObjectKey] = copied.Slot });
@@ -455,6 +489,13 @@ internal static class TransparentMaterialChecks
               custom.ColorMask.Value == ColorMask.None && MathF.Abs(customAo.GetPixel(0, 0).r - 0.5f) < 0.008f,
             "Custom shader fallback still honors its own blending, color writes and red occlusion selection");
         var differingSampler = Material(58);
+        var opaqueMap = await ReadImage((StaticTexture2D)Material(60).MetallicGlossMap.Target);
+        Check(Material(60).MainTexture.Target == Material(60).MetallicGlossMap.Target &&
+              Enumerable.Range(0, opaqueMap.Size.y).All(y => opaqueMap.GetPixel(0, y).a == 1f),
+            "Standard shares the imported image with opaque alpha when the Unity importer discards file alpha");
+        var grayMap = await ReadImage((StaticTexture2D)Material(61).MetallicGlossMap.Target);
+        Check(Math.Abs(grayMap.GetPixel(0, 0).a) < 0.01f && Math.Abs(grayMap.GetPixel(0, grayMap.Size.y - 1).a - 1f / 3) < 0.01f,
+            "Repacking an sRGB metallic map uses the grayscale alpha from the importer before RGB linearization");
         var repacked = (StaticTexture2D)differingSampler.MetallicGlossMap.Target;
         var pixels = await ReadImage(repacked);
         foreach (float v in new[] { 0.2f, 0.4f, 0.7f, 0.95f })
@@ -478,13 +519,17 @@ internal static class TransparentMaterialChecks
 
     private static void CheckCopy(SkinnedMeshRenderer copy)
     {
-        Check(copy.Materials.Count == 5 && copy.Materials[0] == null && copy.Materials[1] is XiexeToonMaterial &&
+        Check(copy.Materials.Count == 7 && copy.Materials[0] == null && copy.Materials[1] is XiexeToonMaterial &&
               copy.Materials[4] == null, "authored material slots keep null and missing references and remove trailing FBX materials");
         Check(copy.Materials[2] is XiexeToonMaterial embedded && embedded.Slot.Name == "Material: Embedded" &&
               embedded.MetallicGlossMap.Target != null && embedded.Glossiness.Value == 0.37f &&
               copy.Materials[3] is XiexeToonMaterial main && main.Slot.Name == "Material: Sparse57" &&
               main.MetallicGlossMap.Target == null && main.Glossiness.Value == 0.27f,
             "A file's primary material and its embedded variant keep distinct slots, inherited values and local texture references");
+        Check(copy.Materials[5] is XiexeToonMaterial child && child.Slot.Name == "Material: PrefabChild" &&
+              child.MetallicGlossMap.Target != null && child.Glossiness.Value == 0.42f &&
+              copy.Materials[6] is XiexeToonMaterial parent && parent.Slot.Name == "Material: PrefabParent",
+            "Prefab-local materials resolve their own parent and Texture2D in both renderer slots");
     }
 
     private static void AssertSelection(XiexeToonMaterial[] materials)

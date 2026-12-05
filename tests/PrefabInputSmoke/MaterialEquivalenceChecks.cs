@@ -105,7 +105,7 @@ internal static class MaterialEquivalenceChecks
             {
                 Vector2 uv = new((i + 0.125f) / 16, (j + 0.375f) / 8);
                 float expected = Sample(pattern, uv * scale + offset, point);
-                float actual = Sample(baked.Pixels, uv + baked.Offset, point);
+                float actual = Sample(baked.Pixels, uv * baked.Scale + baked.Offset, point);
                 if (Math.Abs(expected - actual) > 0.008f)
                     throw new Exception($"Neutral mask changed sample at {uv}: {expected} vs {actual}");
             }

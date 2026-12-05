@@ -189,6 +189,15 @@ internal static class EmissionBakeChecks
               - _EmissionMap:
                   m_Texture: {fileID: 0}
             """, mainBake);
+        string clampBlend = Material("ClampBlend", $$"""
+              m_TexEnvs:
+              - _MainTex:
+                  m_Texture: {fileID: 2800000, guid: {{clamped}}}
+              - _EmissionBlendMask:
+                  m_Texture: {fileID: 2800000, guid: {{clamped}}}
+                  m_Scale: {x: 0.5, y: 1}
+                  m_Offset: {x: -0.25, y: 0}
+            """, baseMaterial);
         File.WriteAllText(prefab, "%YAML 1.1\n");
         File.WriteAllText(prefab + ".meta", "guid: ffffffffffffffffffffffffffffffff\n");
         using var package = UnityPackage.Open(prefab);
@@ -260,6 +269,7 @@ internal static class EmissionBakeChecks
         var failed = await Build(oversized);
         var correctedMain = await Build(mainBake);
         var onlyBakedMain = await Build(clampedBakedMain);
+        var clampMaterial = await Build(clampBlend);
         var sourceMaterial = await Build(fractionalSource);
         var fractionalMaterial = await Build(fractional);
         Check(fractionalMaterial.EmissionMap.Target == sourceMaterial.EmissionMap.Target &&
@@ -277,6 +287,13 @@ internal static class EmissionBakeChecks
         }
         foreach (string wrapped in new[] { mirrored, clamped, mirrorOnce })
             Reject(new LilToonInfo { EmissionBlendMaskGuid = wrapped }, "nonperiodic wrap at scale one is rejected");
+        Reject(new LilToonInfo { MainTexGuid = clamped, EmissionMapGuid = stripes, EmissionBlendMaskGuid = white },
+            "Clamp output cannot preserve a repeating emission image outside the mesh UV tile");
+        Reject(new LilToonInfo { MainTexGuid = mirrored, EmissionBlendMaskGuid = mirrored,
+            EmissionBlendMaskOffset = new Vector2(0.25f, 0) }, "A shifted mirror axis cannot fold at the output mirror boundary");
+        Check(Bake(new LilToonInfo { MainTexGuid = mirrored, EmissionBlendMaskGuid = mirrored }) != null &&
+              Bake(new LilToonInfo { MainTexGuid = mirrorOnce, EmissionBlendMaskGuid = mirrorOnce }) != null,
+            "Aligned Mirror and MirrorOnce output retain both sides of their mask");
         pixels = Bake(new LilToonInfo { EmissionBlendMaskGuid = mirrored, EmissionBlendMaskScale = new Vector2(2, 1) });
         Check(HasBands(pixels, [bands[1], bands[0], bands[0], bands[1]]),
             "even mirror tiling preserves its complete two-image period");
@@ -324,6 +341,16 @@ internal static class EmissionBakeChecks
                 return Bitmap2D.Load(memory, ".webp", false);
             }
             var correctedPixels = Saved(correctedMain);
+            var clampPixels = Saved(clampMaterial);
+            Check(clampMaterial.EmissionMapScale.Value == new float2(0.5f, 1f) &&
+                  clampMaterial.EmissionMapOffset.Value == new float2(-0.25f, 0f) &&
+                  new[] { -2f, 0.75f, 2.25f, 4f }.All(u =>
+                  {
+                      float mapU = u * clampMaterial.EmissionMapScale.Value.x + clampMaterial.EmissionMapOffset.Value.x;
+                      int x = Math.Clamp((int)MathF.Floor(mapU * clampPixels.Size.x), 0, clampPixels.Size.x - 1);
+                      var pixel = clampPixels.GetPixel(x, 0);
+                      return Near(pixel.r, mapU < 0.5f ? 0 : 1) && Near(pixel.g, mapU < 0.5f ? 1 : 0);
+                  }), "Saved emission uses both clamp edge colors and the full transformed mask interval");
             foreach (var savedStripe in new[] { Saved(shifted, mainTexture: true), Saved(shifted) })
                 Check(savedStripe.Size == new int2(2, 1) && Near(savedStripe.GetPixel(0, 0).r, 0) && Near(savedStripe.GetPixel(1, 0).r, 1),
                     "A half-texel shift keeps the black and white extrema in the saved main and derived emission");
@@ -435,7 +462,7 @@ internal static class EmissionBakeChecks
             bool rejected = false;
             try { Bake(candidate); }
             catch (InvalidOperationException error) when (
-                error.Message.Contains("periodic")) { rejected = true; }
+                error.Message.Contains("cannot preserve wrap")) { rejected = true; }
             Check(rejected, message);
         }
         string WrappedTexture(int wrap)

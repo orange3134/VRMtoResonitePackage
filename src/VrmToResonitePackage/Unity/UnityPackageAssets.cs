@@ -3,11 +3,11 @@ namespace VrmToResonitePackage.Unity;
 public sealed partial class UnityPackage
 {
     private readonly Dictionary<string, UnitySerializedAssets> _serializedFiles = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, List<YamlDocument>> _nativeYamlDocuments = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, UnityScene> _yamlByPath = new(StringComparer.OrdinalIgnoreCase);
     private string _nativeAssetDirectory;
 
     private static bool IsNativeContainer(UnityAsset asset) =>
-        asset?.Extension is ".asset" or ".mat" or ".anim" or ".controller";
+        asset?.Extension is ".asset" or ".mat" or ".anim" or ".controller" or ".prefab" or ".unity";
 
     private UnitySerializedAssets SerializedFile(UnityAsset asset)
     {
@@ -24,7 +24,7 @@ public sealed partial class UnityPackage
     {
         var asset = ByGuid(guid);
         var binary = SerializedFile(asset);
-        return binary != null ? binary.Read(id) : asset?.HasContent == true ? RawDocuments(asset).FirstOrDefault(d => d.FileId == id) : null;
+        return binary != null ? binary.Read(id) : asset?.HasContent == true ? ReadYamlScene(asset).Doc(id) : null;
     }
 
     internal UnityScene ReadController(YamlNode reference)
@@ -40,23 +40,27 @@ public sealed partial class UnityPackage
 
     private UnityScene ReadAssetScene(UnityAsset asset)
     {
-        var binary = SerializedFile(asset);
-        var documents = asset.SubAssetId is long id ? new List<YamlDocument> { ReadAssetDocument(asset.SourceGuid, id) } :
-            binary == null ? RawDocuments(asset) : binary.SceneIds.Select(binary.Read).ToList();
-        foreach (var document in documents)
+        UnityScene scene;
+        if (asset.SubAssetId is long id)
+            scene = UnityScene.FromDocuments([ReadAssetDocument(asset.SourceGuid, id)]);
+        else if (SerializedFile(asset) is {} binary)
+            scene = UnityScene.FromDocuments(binary.SceneIds.Select(binary.Read));
+        else
+            scene = ReadYamlScene(asset);
+        foreach (var document in scene.Documents.Values)
             NormalizeAssetReferences(document.Root, asset.SourceGuid ?? asset.Guid, document.ClassId == 21);
-        return UnityScene.FromDocuments(documents);
+        return scene;
     }
 
-    private List<YamlDocument> RawDocuments(UnityAsset asset)
+    private UnityScene ReadYamlScene(UnityAsset asset)
     {
-        if (!_nativeYamlDocuments.TryGetValue(asset.DiskPath, out var documents))
-            _nativeYamlDocuments.Add(asset.DiskPath, documents = UnityYaml.ParseDocuments(ReadText(asset)));
-        return documents;
+        if (!_yamlByPath.TryGetValue(asset.DiskPath, out var scene))
+            _yamlByPath.Add(asset.DiskPath, scene = UnityScene.Parse(ReadText(asset)));
+        return scene;
     }
 
     private int NativeClassId(UnityAsset asset, long id) => SerializedFile(asset)?.ClassId(id) ??
-        RawDocuments(asset).FirstOrDefault(d => d.FileId == id)?.ClassId ?? 0;
+        ReadYamlScene(asset).Doc(id)?.ClassId ?? 0;
 
     internal string MaterialGuid(YamlNode reference, string owner = null)
     {
@@ -69,7 +73,7 @@ public sealed partial class UnityPackage
         if (!IsNativeContainer(asset) || !asset.HasContent) return guid;
         if (NativeClassId(asset, id) != 21) return null;
         // Keep the ordinary .mat path usable in material selections; only subassets need a composite key.
-        return asset.Extension == ".mat" && id == 2100000 ? guid : $"{guid}@{id}";
+        return asset.Extension == ".mat" && id == 2100000 ? guid : $"{asset.SourceGuid ?? guid}@{id}";
     }
 
     // Existing material/texture caches use string keys. Include fileID for native subassets;

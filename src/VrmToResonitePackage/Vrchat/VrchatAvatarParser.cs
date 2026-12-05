@@ -2323,7 +2323,7 @@ public static partial class VrchatAvatarParser
                         renderer.ResizeMaterialSlots(materials.Seq.Count);
                     for (int index = 0; index < materials.Seq.Count; index++)
                     {
-                        renderer.SetMaterialSlot(index, materials.Seq[index], package);
+                        renderer.SetMaterialSlot(index, materials.Seq[index], package, sceneGuid);
                         if (!string.IsNullOrEmpty(renderer.MaterialGuids[index]))
                         {
                             materialAssignments++;
@@ -2423,7 +2423,7 @@ public static partial class VrchatAvatarParser
             {
                 if (arrayIndex is int slot)
                 {
-                    renderer.SetMaterialSlot(slot, modification["objectReference"], package);
+                    renderer.SetMaterialSlot(slot, modification["objectReference"], package, entry.DeclaringGuid);
                     if (!string.IsNullOrEmpty(renderer.MaterialGuids[slot])) materialAssignments++;
                 }
                 else renderer.ResizeMaterialSlots(length);
