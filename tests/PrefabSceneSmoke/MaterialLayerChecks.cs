@@ -257,6 +257,11 @@ internal static class MaterialLayerChecks
             glossScale: 0f, glossOffset: 0.625f);
         string fractionalPair = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: 0.5f, glossScale: -0.75f);
         string longPeriod = MaskMaterial(baseGuid, stripeGuid, stripeGuid, metalScale: 0.5f, glossScale: 0.5f + 1f / 4096);
+        string constantRed = Guid.NewGuid().ToString("N");
+        Save("ConstantRed", constantRed, new color(1, 0, 1, 0.5f), new color(1, 1, 0, 1));
+        string constantGloss = MaskMaterial(baseGuid, stripeGuid, constantRed, metalScale: 0.5f, glossScale: 1f + 1f / 4096);
+        string constantMetal = MaskMaterial(baseGuid, constantRed, stripeGuid, metalScale: 1f + 1f / 4096,
+            glossScale: -0.5f, glossOffset: 0.25f);
         string outlineGuid = Guid.NewGuid().ToString("N"), tiledOutlineGuid = Guid.NewGuid().ToString("N");
         WriteReflectionMaterial(outlineGuid, $$"""
               m_Name: Outline mask
@@ -451,6 +456,8 @@ internal static class MaterialLayerChecks
         await CheckPointMasks(clampedPair, u => u < -1.5f ? 0f : 1f, u => u > 2 ? 0f : 1f);
         await CheckPointMasks(fixedGloss, u => PointStripe(u * -0.5f + 0.25f), _ => 1f);
         await CheckPointMasks(fractionalPair, u => PointStripe(u * 0.5f), u => PointStripe(u * -0.75f));
+        await CheckPointMasks(constantGloss, u => PointStripe(u * 0.5f), _ => 1f);
+        await CheckPointMasks(constantMetal, _ => 1f, u => PointStripe(u * -0.5f + 0.25f));
         Check((await ReadPacked(await Build(longPeriod))).Size.x <= 64, "A long common repeat period keeps the packed mask bounded");
         var shifted = await Build(shiftedShadow);
         var embedded = await Build(inlinePixels);

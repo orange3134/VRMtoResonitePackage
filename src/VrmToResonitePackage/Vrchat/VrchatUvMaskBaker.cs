@@ -39,7 +39,7 @@ internal static partial class VrchatMaterialBuilder
             }
             await default(ToBackground);
             // lilToon samples uvMain; these Xiexe slots sample untransformed UV0.
-            var source = ReadBakeTexture(package, guid, sampler: LinearRepeatSampler);
+            var source = ReadBakeTexture(package, guid, LinearRepeatSampler, useAlpha ? BakeChannels.Alpha : BakeChannels.Red);
             if (source != null)
             {
                 var layout = new TextureBakeLayout();
@@ -51,8 +51,7 @@ internal static partial class VrchatMaterialBuilder
                     for (int x = 0; x < grid.Width; x++)
                     {
                         var uv = grid.SourceUV(x, y);
-                        var sample = source.Sample(uv * scale + offset);
-                        float r = useAlpha ? sample.W : sample.X;
+                        float r = source.Sample(uv * scale + offset).X;
                         output.SetPixel(x, grid.Height - 1 - y, new color(r, r, r, 1));
                     }
                 });

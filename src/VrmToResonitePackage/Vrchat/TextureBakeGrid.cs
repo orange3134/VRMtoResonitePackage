@@ -23,16 +23,16 @@ internal static partial class VrchatMaterialBuilder
                 bool swap = quarter % 2 != 0;
                 if (quarter is 2 or 3) { scale.X = -scale.X; offset.X = 1 - offset.X; }
                 if (quarter is 1 or 2) { scale.Y = -scale.Y; offset.Y = 1 - offset.Y; }
-                u.Include(swap ? texture.Height : texture.Width, scale.X, offset.X, sampler.Point,
-                    swap ? sampler.WrapV : sampler.WrapU, swap ? texture.VariesV : texture.VariesU);
-                v.Include(swap ? texture.Width : texture.Height, scale.Y, offset.Y, sampler.Point,
-                    swap ? sampler.WrapU : sampler.WrapV, swap ? texture.VariesU : texture.VariesV);
+                u.Include(swap ? texture.VaryingHeight : texture.VaryingWidth, scale.X, offset.X, sampler.Point,
+                    swap ? sampler.WrapV : sampler.WrapU);
+                v.Include(swap ? texture.VaryingWidth : texture.VaryingHeight, scale.Y, offset.Y, sampler.Point,
+                    swap ? sampler.WrapU : sampler.WrapV);
                 return;
             }
             if (!float.IsFinite(offset.X) || !float.IsFinite(offset.Y))
                 throw new InvalidOperationException("Nonfinite layer offset.");
             double sin = Math.Abs(Math.Sin(angle)), cos = Math.Abs(Math.Cos(angle));
-            double width = texture.VariesU ? texture.Width : 0, height = texture.VariesV ? texture.Height : 0;
+            double width = texture.VaryingWidth, height = texture.VaryingHeight;
             u.IncludeProjection(Math.Abs((double)scale.X) * (width * cos + height * sin));
             v.IncludeProjection(Math.Abs((double)scale.Y) * (width * sin + height * cos));
         }
@@ -65,11 +65,11 @@ internal sealed class TextureBakeAxis
         public double Phase(int n) => n * (Center / Pixels - Offset) / Scale - Center;
     }
 
-    public void Include(int pixels, float scale, float offset, bool point, int wrap, bool varies)
+    public void Include(int pixels, float scale, float offset, bool point, int wrap)
     {
         if (!float.IsFinite(scale) || !float.IsFinite(offset))
             throw new InvalidOperationException("Nonfinite texture transform.");
-        if (!varies || pixels <= 1 || scale == 0) return;
+        if (pixels <= 1 || scale == 0) return;
         var input = new Input(pixels, scale, offset, point ? 0 : 0.5);
         density = Math.Max(density, input.Density);
         inputs.Add(input);

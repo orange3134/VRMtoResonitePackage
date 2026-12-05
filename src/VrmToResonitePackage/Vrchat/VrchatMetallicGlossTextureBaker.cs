@@ -26,8 +26,9 @@ internal static partial class VrchatMaterialBuilder
 
         var engine = assets.Engine;
         await default(ToBackground);
-        var metallic = ReadOptionalBakeTexture(package, metalGuid, info.Name, "metallic mask", sampler);
-        var gloss = glossGuid == metalGuid ? metallic : ReadOptionalBakeTexture(package, glossGuid, info.Name, "gloss mask", sampler);
+        var metallic = ReadOptionalBakeTexture(package, metalGuid, info.Name, "metallic mask", sampler, BakeChannels.Red);
+        var gloss = glossGuid == metalGuid ? metallic
+            : ReadOptionalBakeTexture(package, glossGuid, info.Name, "gloss mask", sampler, BakeChannels.Red);
         if (metallic == null && gloss == null)
         {
             await default(ToWorld);
@@ -75,10 +76,10 @@ internal static partial class VrchatMaterialBuilder
             }
             return (1, 0, metalScale, glossScale);
         }
-        var u = SplitAxis(metallic?.Width ?? 0, info.MetallicMapScale.X, info.MetallicMapOffset.X,
-            gloss?.Width ?? 0, info.GlossMapScale.X, info.GlossMapOffset.X, sampler.WrapU);
-        var v = SplitAxis(metallic?.Height ?? 0, info.MetallicMapScale.Y, info.MetallicMapOffset.Y,
-            gloss?.Height ?? 0, info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV);
+        var u = SplitAxis(metallic?.VaryingWidth ?? 0, info.MetallicMapScale.X, info.MetallicMapOffset.X,
+            gloss?.VaryingWidth ?? 0, info.GlossMapScale.X, info.GlossMapOffset.X, sampler.WrapU);
+        var v = SplitAxis(metallic?.VaryingHeight ?? 0, info.MetallicMapScale.Y, info.MetallicMapOffset.Y,
+            gloss?.VaryingHeight ?? 0, info.GlossMapScale.Y, info.GlossMapOffset.Y, sampler.WrapV);
         Vector2 maskScale = new(u.Scale, v.Scale);
         Vector2 maskOffset = new(u.Offset, v.Offset);
         Vector2 metalScale = new(u.MetalScale, v.MetalScale);

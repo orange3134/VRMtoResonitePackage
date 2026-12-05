@@ -111,8 +111,8 @@ internal static partial class VrchatMaterialBuilder
                 throw new InvalidOperationException($"Emission bake {input} has a nonfinite texture transform");
             // The output repeats every mesh-UV unit, including outside [0,1]. Each
             // input must have that period too; more pixels cannot fix a different domain.
-            if (!RepeatsPerTile(texture.VariesU, scale.X, texture.Sampler.WrapU) ||
-                !RepeatsPerTile(texture.VariesV, scale.Y, texture.Sampler.WrapV))
+            if (!RepeatsPerTile(texture.VaryingWidth > 0, scale.X, texture.Sampler.WrapU) ||
+                !RepeatsPerTile(texture.VaryingHeight > 0, scale.Y, texture.Sampler.WrapV))
                 throw new InvalidOperationException($"Emission bake {input} is not periodic over one UV0 tile " +
                     $"(scale={scale}, wrapU={texture.Sampler.WrapU}, wrapV={texture.Sampler.WrapV})");
             layout.Include(texture, scale, offset);

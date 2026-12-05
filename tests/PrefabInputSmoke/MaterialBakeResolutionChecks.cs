@@ -47,6 +47,7 @@ internal static class MaterialBakeResolutionChecks
         string pointMask = Texture("PointMask", new color(0, 0, 0, 1), new color(1, 1, 1, 1), false, 1, 0);
         string grayLinear = Texture("GrayLinear", new color(0.3f, 0.3f, 0.3f, 1), new color(0.3f, 0.3f, 0.3f, 1), false, 1, 0);
         string graySrgb = Texture("GraySrgb", new color(0.3f, 0.3f, 0.3f, 1), new color(0.3f, 0.3f, 0.3f, 1), true, 1, 0);
+        string redMask = Texture("ConstantRed", new color(0.3f, 0, 1, 0.5f), new color(0.3f, 1, 0, 1), false, 0, 0);
         using var package = UnityPackage.Open(prefab);
         Bitmap2D Bake(LilToonInfo info) => VrchatMaterialBuilder.CompositeMainLayers(package, info,
             LilToonMainTextureBakePlan.Create(info))?.Pixels;
@@ -176,6 +177,11 @@ internal static class MaterialBakeResolutionChecks
         baked = Bake(tiled);
         Check(baked.Size == new int2(2, 1) && baked.GetPixel(0, 0).r < 0.01f && baked.GetPixel(1, 0).r > 0.99f,
             "Identity transforms preserve original resolution and pixels");
+        var maskedStripe = Bake(new LilToonInfo { MainTexGuid = stripeGuid, AlphaMode = "transparent",
+            AlphaMaskGuid = redMask, AlphaMaskMode = 1, AlphaMaskTexScale = new Vector2(5000) });
+        Check(maskedStripe.Size == new int2(2, 1) && maskedStripe.GetPixel(0, 0).r == 0 &&
+            maskedStripe.GetPixel(1, 0).r == 1 && Math.Abs(maskedStripe.GetPixel(1, 0).a - 0.3f) < 0.01f,
+            "A tiled alpha mask with constant red preserves the main image and applies its red value");
         foreach (float scale in new[] { 5000f, float.PositiveInfinity, float.NaN })
         {
             tiled.MainTexScale = new Vector2(scale, 1);

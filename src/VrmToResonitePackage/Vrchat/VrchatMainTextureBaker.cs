@@ -49,16 +49,16 @@ internal static partial class VrchatMaterialBuilder
         // lilToon shares sampler_MainTex with these masks, but each texture retains
         // its own sRGB decode. A missing main texture uses the default sampler.
         var mainSampler = main?.Sampler ?? default;
-        BakeTexture Optional(string guid, string role, BakeSampler? sampler = null) =>
-            ReadOptionalBakeTexture(package, guid, info.Name, role, sampler);
-        var alphaMask = plan.Alpha ? Optional(info.AlphaMaskGuid, "alpha mask", mainSampler) : null;
+        BakeTexture Mask(string guid, string role) =>
+            ReadOptionalBakeTexture(package, guid, info.Name, role, mainSampler, BakeChannels.Red);
+        var alphaMask = plan.Alpha ? Mask(info.AlphaMaskGuid, "alpha mask") : null;
         if (!plan.Color && alphaMask == null) return null;
-        var adjustMask = plan.Main ? Optional(info.MainColorAdjustMaskGuid, "color adjustment mask", mainSampler) : null;
+        var adjustMask = plan.Main ? Mask(info.MainColorAdjustMaskGuid, "color adjustment mask") : null;
         var gradation = plan.Main && info.MainGradationStrength != 0
-            ? Optional(info.MainGradationTexGuid, "gradation texture", new BakeSampler(1, 1)) : null;
+            ? ReadOptionalBakeTexture(package, info.MainGradationTexGuid, info.Name, "gradation texture", new BakeSampler(1, 1)) : null;
         var inputs = layers.Select(layer => (layer,
-            texture: Optional(layer.TextureGuid, "layer texture"),
-            mask: Optional(layer.MaskGuid, "layer blend mask", mainSampler))).ToArray();
+            texture: ReadOptionalBakeTexture(package, layer.TextureGuid, info.Name, "layer texture", null),
+            mask: Mask(layer.MaskGuid, "layer blend mask"))).ToArray();
         var layout = new TextureBakeLayout();
         layout.Include(main, info.MainTexScale, info.MainTexOffset);
         layout.Include(adjustMask, info.MainTexScale, info.MainTexOffset);
@@ -181,9 +181,9 @@ internal static partial class VrchatMaterialBuilder
     }
 
     private static BakeTexture ReadOptionalBakeTexture(UnityPackage package, string guid, string materialName,
-        string role, BakeSampler? sampler)
+        string role, BakeSampler? sampler, BakeChannels channels = BakeChannels.Rgba)
     {
-        try { return ReadBakeTexture(package, guid, sampler); }
+        try { return ReadBakeTexture(package, guid, sampler, channels); }
         catch (Exception ex)
         {
             UniLog.Warning($"Could not read {role} {guid} on {materialName}: {ex.Message}");
@@ -191,7 +191,8 @@ internal static partial class VrchatMaterialBuilder
         }
     }
 
-    private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, BakeSampler? sampler = null)
+    private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, BakeSampler? sampler = null,
+        BakeChannels channels = BakeChannels.Rgba)
     {
         if (string.IsNullOrEmpty(guid)) return null; // Shader's default white texture.
         var asset = package.ByGuid(guid);
@@ -203,7 +204,7 @@ internal static partial class VrchatMaterialBuilder
         }
         var bitmap = DecodeBitmap(asset);
         var importer = ReadTextureImporter(asset);
-        return new BakeTexture(bitmap, IsSrgbTexture(importer), sampler ?? ReadSampler(importer));
+        return new BakeTexture(bitmap, IsSrgbTexture(importer), sampler ?? ReadSampler(importer), channels);
     }
 
     private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
@@ -241,6 +242,8 @@ internal static partial class VrchatMaterialBuilder
         }
     }
 
+    private enum BakeChannels { Rgba, Red, Alpha }
+
     private sealed class BakeTexture
     {
         public int Width { get; }
@@ -248,12 +251,11 @@ internal static partial class VrchatMaterialBuilder
         private readonly Vector4[] _pixels;
         public BakeSampler Sampler { get; }
         public bool SourceIsSrgb { get; }
-        // Uniform rows/columns have no knots to align, even when their importer specifies an offset.
-        public bool VariesU => Width > 1 && Enumerable.Range(0, Height)
-            .Any(y => _pixels.AsSpan(y * Width, Width).ContainsAnyExcept(_pixels[y * Width]));
-        public bool VariesV => Height > 1 && !_pixels.AsSpan(Width).SequenceEqual(_pixels.AsSpan(0, _pixels.Length - Width));
+        // A constant axis contributes zero texels to period and grid calculations.
+        public int VaryingWidth { get; }
+        public int VaryingHeight { get; }
 
-        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler)
+        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler, BakeChannels channels = BakeChannels.Rgba)
         {
             Width = bitmap.Size.x; Height = bitmap.Size.y;
             Sampler = sampler;
@@ -266,10 +268,19 @@ internal static partial class VrchatMaterialBuilder
                 for (int x = 0; x < Width; x++)
                 {
                     var c = bitmap.GetPixel(x, sourceRow);
-                    var pixel = new Vector4(c.r, c.g, c.b, c.a);
-                    _pixels[y * Width + x] = srgb ? LinearColor(pixel) : pixel;
+                    var rgba = new Vector4(c.r, c.g, c.b, c.a);
+                    _pixels[y * Width + x] = channels switch
+                    {
+                        BakeChannels.Red => new Vector4(srgb ? ToLinear(c.r) : c.r),
+                        BakeChannels.Alpha => new Vector4(c.a),
+                        _ => srgb ? LinearColor(rgba) : rgba
+                    };
                 }
             });
+            VaryingWidth = Width > 1 && Enumerable.Range(0, Height)
+                .Any(y => _pixels.AsSpan(y * Width, Width).ContainsAnyExcept(_pixels[y * Width])) ? Width : 0;
+            VaryingHeight = Height > 1 && !_pixels.AsSpan(Width).SequenceEqual(_pixels.AsSpan(0, _pixels.Length - Width))
+                ? Height : 0;
         }
 
         public Vector4 Sample(Vector2 uv)
