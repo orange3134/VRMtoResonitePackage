@@ -72,6 +72,9 @@ Resonite DLLを `ResonitePath` に指定して再ビルドする。配布版も�
 
 ## 実行と検証
 
+- 修正後の手動検証と単体アバターテストは `dotnet build src/VrmToResonitePackage -c Release -o .tmp_verify/test-build`
+  で同じ場所にビルドし、毎回 `.tmp_verify/test-build/ResoPon.exe` を実行する。ケース名や日時は結果の保存先に使う。
+  直接起動時はこの EXE の絶対パスに揃え、実行中のテストが終わってから再ビルドする。
 - テストアバターを追加するときは、全形式（`.prefab`・`.unitypackage`・`.vrm`）で、
   同じ入力・選択アバターの解析情報を必ず Unity Editor で取得する。採取結果の保存先を
   `.local/avatar-tests.json` の該当ケースに記録して登録完了とする。採取できない場合は

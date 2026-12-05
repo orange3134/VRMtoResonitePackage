@@ -4,15 +4,21 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
+internal enum LilToonShadowMaskType { Normal, Flat, Sdf }
+
 /// <summary>Engine-independent Unity material properties, normalized for XiexeToon conversion.</summary>
 public sealed class LilToonInfo
 {
     public string Name { get; set; }
     public bool IsLilToon { get; set; } = true;
+    internal (string Guid, long FileId) ShaderReference { get; set; }
+    internal string LilToonShaderName { get; set; }
+    public bool IsLilToonLite { get; set; }
     public bool IsToonStandard { get; set; }
     public bool IsMobileToonLit { get; set; }
     public bool IsUnityChanToon2 { get; set; }
     public bool IsUts2NoOutlineTransparent { get; set; }
+    internal bool IsBuiltInStandard { get; set; }
     public bool UsesStandardKeywords { get; set; }
     public bool UsesUrpKeywords { get; set; }
     public bool IsFakeShadow { get; set; }
@@ -43,6 +49,8 @@ public sealed class LilToonInfo
     public string AlphaMode { get; set; } = "opaque";
     public int? SrcBlend { get; set; }
     public int? DstBlend { get; set; }
+    internal bool? AlphaToMask { get; set; }
+    internal string ReplaceBlendMode { get; set; }
     public float Cutoff { get; set; } = 0.5f;
     public bool ZWrite { get; set; } = true;
     public int RenderQueue { get; set; } = -1;
@@ -51,10 +59,18 @@ public sealed class LilToonInfo
 
     public bool UseShadow { get; set; }
     public string ShadowRampGuid { get; set; }
-    public Vec4 ShadowColor { get; set; } = new(1f, 1f, 1f, 1f);
+    internal static readonly Vec4 DefaultShadowColor = new(0.82f, 0.76f, 0.85f, 1f);
+    internal static readonly Vec4 DefaultShadow2ndColor = new(0.68f, 0.66f, 0.79f, 1f);
+    public Vec4 ShadowColor { get; set; } = Vec4.One;
     public float ShadowBorder { get; set; } = 0.5f;
     public float ShadowBlur { get; set; } = 0.1f;
+    public Vec4 Shadow2ndColor { get; set; } = DefaultShadow2ndColor;
+    public float Shadow2ndBorder { get; set; } = 0.15f;
+    public float Shadow2ndBlur { get; set; } = 0.1f;
+    public Vec4 ShadowBorderColor { get; set; } = new(1f, 0.1f, 0f, 1f);
+    public float ShadowBorderRange { get; set; } = 0.08f;
     public float ShadowStrength { get; set; } = 1f;
+    internal LilToonShadowMaskType ShadowMaskType { get; set; }
     public string ShadowColorTexGuid { get; set; }
     public string ShadowStrengthMaskGuid { get; set; }
     public Vec2 ShadowStrengthMaskScale { get; set; } = Vec2.One;
@@ -140,17 +156,34 @@ public sealed class LilToonInfo
     public int OutlineMaskChannel { get; set; }
 
     public int ColorMask { get; set; } = 15;
+
+    // For maps sampled at lilToon's uvMain. Other converters supply transforms on mesh UVs.
+    internal (Vec2 Scale, Vec2 Offset) MapFromMainUv(Vec2 scale, Vec2 offset) =>
+        IsLilToon ? (MainTexScale * scale, MainTexOffset * scale + offset) : (scale, offset);
 }
 
 /// <summary>
 /// Parses a liltoon .mat (Unity YAML) into <see cref="LilToonInfo"/>. liltoon ships many shader
-/// variants (different guids per render mode), so a material is recognized by its characteristic
-/// property set rather than its shader guid.
+/// variants. Use the shader declaration when available and recognize characteristic saved properties
+/// in packages that omit the shader.
 /// </summary>
 public static class LilToonConverter
 {
-    public static bool IsLilToon(YamlDocument material)
+    public static bool IsLilToon(YamlDocument material) =>
+        IsLilToon(material, LilToonShaders.NameForGuid(material?.Root?["m_Shader"]?.Guid));
+
+    internal static bool IsLilToon(YamlDocument material, string shaderName)
     {
+        if (shaderName == "lilToon" || shaderName?.StartsWith("Hidden/lilToon", StringComparison.Ordinal) == true ||
+            shaderName?.StartsWith("_lil/lilToon", StringComparison.Ordinal) == true ||
+            shaderName?.StartsWith("_lil/[Optional] lilToon", StringComparison.Ordinal) == true)
+            return true;
+        // Unity retains unused saved properties after switching shaders.
+        if (MobileToonLitConverter.IsMobileToonLit(material, shaderName) ||
+            ToonStandardConverter.IsToonStandard(material, shaderName) ||
+            material?.Root?["m_Shader"]?.Guid == "0000000000000000f000000000000000" ||
+            ShaderPropertyFallbackConverter.IsUnityChanShader(shaderName, material?.Root?["m_Shader"]?.Guid))
+            return false;
         YamlNode floats = FlattenProps(material?.Root?["m_SavedProperties"]?["m_Floats"]);
         // _lilToonVersion is serialized even by minimal special variants such as FakeShadow,
         // which omit the regular lighting properties. The other properties keep compatibility
@@ -161,8 +194,15 @@ public static class LilToonConverter
 
     public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent = null,
         bool isOutlineShader = false, bool isFakeShadowShader = false)
+        => Parse(material, parent, isOutlineShader, isFakeShadowShader,
+            LilToonShaders.NameForGuid(material.Root?["m_Shader"]?.Guid));
+
+    internal static LilToonInfo Parse(YamlDocument material, LilToonInfo parent,
+        bool isOutlineShader, bool isFakeShadowShader, string shaderName)
     {
         YamlNode root = material.Root;
+        if (root?["m_Shader"]?.Guid == null) shaderName ??= parent?.LilToonShaderName;
+        var defaults = LilToonShaders.DefaultsForName(shaderName);
         YamlNode props = root?["m_SavedProperties"];
         YamlNode floats = FlattenProps(props?["m_Floats"]);
         YamlNode colors = FlattenProps(props?["m_Colors"]);
@@ -222,23 +262,36 @@ public static class LilToonConverter
             };
         }
 
-        // Material Variants often serialize only the overridden outline values and omit
-        // _UseOutline. Treat those overrides as enabling the feature, while preserving an
-        // explicitly serialized _UseOutline value. lilToon's dedicated Outline shaders enable
-        // it independently of _UseOutline, matching Resonite.UnitySDK's converter.
+        // Regular shaders also declare outline properties. Use those as evidence only
+        // when the actual shader defaults are unknown.
         bool hasOutlineProperties = floats?["_OutlineWidth"] != null ||
             floats?["_OutlineEnableLighting"] != null || floats?["_OutlineLitApplyTex"] != null ||
             colors?["_OutlineColor"] != null || texEnvs?["_OutlineWidthMask"] != null;
-        bool useOutline = isOutlineShader || (floats?["_UseOutline"] != null
-            ? B("_UseOutline")
-            : hasOutlineProperties || parent?.UseOutline == true);
+        bool outlineShader = isOutlineShader || shaderName?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
+        bool useOutline = outlineShader || B("_UseOutline",
+            parent?.UseOutline == true || (defaults == null && hasOutlineProperties));
 
         int customRenderQueue = root?["m_CustomRenderQueue"]?.AsInt(-1) ?? -1;
+        string replaceBlendMode = defaults?.ReplaceBlendMode;
+        if (shaderName is "_lil/lilToonMulti" or "Hidden/lilToonMultiOutline")
+        {
+            // Both the Cutout and Transparent fragment variants discard pixels below the cutoff.
+            bool clipsAlpha = ShaderPropertyFallbackConverter.HasAnyKeyword(root, "UNITY_UI_ALPHACLIP", "UNITY_UI_CLIP_RECT")
+                ?? (floats?["_TransparentMode"] != null ? F("_TransparentMode") is 1 or 2 or 4 or 5
+                    : parent?.ReplaceBlendMode == "cutout");
+            replaceBlendMode = clipsAlpha ? "cutout" : "opaque";
+        }
 
+        bool lite = shaderName?.Contains("lilToonLite", StringComparison.OrdinalIgnoreCase)
+            ?? (parent?.IsLilToonLite ?? HasTex("_TriMask"));
+        Vec4 defaultOutlineColor = defaults == null ? new Vec4(0, 0, 0, 1) :
+            lite ? new Vec4(0.8f, 0.85f, 0.9f, 1) : new Vec4(0.6f, 0.56f, 0.73f, 1);
         var info = new LilToonInfo
         {
             Name = root?["m_Name"]?.AsString(),
-            IsFakeShadow = isFakeShadowShader || parent?.IsFakeShadow == true,
+            IsLilToonLite = lite,
+            LilToonShaderName = shaderName,
+            IsFakeShadow = isFakeShadowShader || shaderName == "_lil/[Optional] lilToonFakeShadow" || parent?.IsFakeShadow == true,
             Color = C("_Color", parent?.Color ?? new Vec4(1f, 1f, 1f, 1f)),
             MainTexGuid = TexAnyOrParent(parent?.MainTexGuid, "_MainTex", "_BaseMap", "_BaseColorMap"),
             Main2nd = Layer("2nd", parent?.Main2nd),
@@ -255,23 +308,33 @@ public static class LilToonConverter
             AlphaMaskValue = F("_AlphaMaskValue", parent?.AlphaMaskValue ?? 0f),
             AlphaMaskTexScale = TexScale("_AlphaMask", parent?.AlphaMaskTexScale ?? Vec2.One),
             AlphaMaskTexOffset = TexOffset("_AlphaMask", parent?.AlphaMaskTexOffset ?? Vec2.Zero),
-            NormalMapGuid = B("_UseBumpMap", parent?.NormalMapGuid != null)
-                ? TexOrParent("_BumpMap", parent?.NormalMapGuid)
-                : null,
+            UseNormalMap = B("_UseBumpMap", parent?.UseNormalMap ?? false),
+            NormalMapGuid = TexOrParent("_BumpMap", parent?.NormalMapGuid),
             NormalMapScale = TexScale("_BumpMap", parent?.NormalMapScale ?? Vec2.One),
             NormalMapOffset = TexOffset("_BumpMap", parent?.NormalMapOffset ?? Vec2.Zero),
             NormalScale = F("_BumpScale", parent?.NormalScale ?? 1f),
-            Cull = (int)F("_Cull", parent?.Cull ?? 2f),
+            Cull = (int)F("_Cull", parent?.Cull ?? defaults?.Cull ?? 2),
             Cutoff = F("_Cutoff", parent?.Cutoff ?? 0.5f),
-            ZWrite = F("_ZWrite", parent?.ZWrite == false ? 0f : 1f) >= 0.5f,
-            RenderQueue = customRenderQueue >= 0 ? customRenderQueue : parent?.RenderQueue ?? -1,
+            ZWrite = B("_ZWrite", parent?.ZWrite ?? defaults?.ZWrite ?? true),
+            RenderQueue = customRenderQueue >= 0 ? customRenderQueue : parent?.RenderQueue ?? defaults?.Queue ?? -1,
+            SrcBlend = floats?["_SrcBlend"] != null ? (int)F("_SrcBlend") : parent?.SrcBlend ?? defaults?.SrcBlend,
+            DstBlend = floats?["_DstBlend"] != null ? (int)F("_DstBlend") : parent?.DstBlend ?? defaults?.DstBlend,
+            AlphaToMask = floats?["_AlphaToMask"] != null ? B("_AlphaToMask") : parent?.AlphaToMask ?? defaults?.AlphaToMask,
+            ReplaceBlendMode = replaceBlendMode,
             ColorMask = (int)F("_ColorMask", parent?.ColorMask ?? 15f),
 
             UseShadow = B("_UseShadow", parent?.UseShadow ?? false),
-            ShadowColor = C("_ShadowColor", parent?.ShadowColor ?? new Vec4(1f, 1f, 1f, 1f)),
+            ShadowColor = C("_ShadowColor", parent?.ShadowColor ?? (lite ? Vec4.One : LilToonInfo.DefaultShadowColor)),
             ShadowBorder = F("_ShadowBorder", parent?.ShadowBorder ?? 0.5f),
             ShadowBlur = F("_ShadowBlur", parent?.ShadowBlur ?? 0.1f),
+            Shadow2ndColor = C("_Shadow2ndColor", parent?.Shadow2ndColor ?? (lite ? Vec4.Zero : LilToonInfo.DefaultShadow2ndColor)),
+            Shadow2ndBorder = F("_Shadow2ndBorder", parent?.Shadow2ndBorder ?? 0.15f),
+            Shadow2ndBlur = F("_Shadow2ndBlur", parent?.Shadow2ndBlur ?? 0.1f),
+            ShadowBorderColor = C("_ShadowBorderColor", parent?.ShadowBorderColor ?? new Vec4(1f, 0.1f, 0f, 1f)),
+            ShadowBorderRange = F("_ShadowBorderRange", parent?.ShadowBorderRange ?? 0.08f),
             ShadowStrength = F("_ShadowStrength", parent?.ShadowStrength ?? 1f),
+            ShadowMaskType = lite ? LilToonShadowMaskType.Normal :
+                (LilToonShadowMaskType)(int)F("_ShadowMaskType", (int)(parent?.ShadowMaskType ?? LilToonShadowMaskType.Normal)),
             ShadowColorTexGuid = TexOrParent("_ShadowColorTex", parent?.ShadowColorTexGuid),
             ShadowStrengthMaskGuid = TexOrParent("_ShadowStrengthMask", parent?.ShadowStrengthMaskGuid),
             ShadowStrengthMaskScale = TexScale("_ShadowStrengthMask", parent?.ShadowStrengthMaskScale ?? Vec2.One),
@@ -281,9 +344,9 @@ public static class LilToonConverter
             ShadowBorderMaskOffset = TexOffset("_ShadowBorderMask", parent?.ShadowBorderMaskOffset ?? Vec2.Zero),
 
             UseOutline = useOutline,
-            OutlineWidth = F("_OutlineWidth", parent?.OutlineWidth ?? 0.08f),
-            OutlineColor = C("_OutlineColor", parent?.OutlineColor ?? new Vec4(0f, 0f, 0f, 1f)),
-            OutlineLit = B("_OutlineEnableLighting", parent?.OutlineLit ?? true),
+            OutlineWidth = F("_OutlineWidth", parent?.OutlineWidth ?? (defaults != null && lite ? 0.05f : 0.08f)),
+            OutlineColor = C("_OutlineColor", parent?.OutlineColor ?? defaultOutlineColor),
+            OutlineLit = F("_OutlineEnableLighting", parent?.OutlineLit == false ? 0f : 1f) > 0,
             OutlineAlbedoTint = B("_OutlineLitApplyTex", parent?.OutlineAlbedoTint ?? false),
             OutlineMaskGuid = TexOrParent("_OutlineWidthMask", parent?.OutlineMaskGuid),
             OutlineDeleteMesh = B("_OutlineDeleteMesh", parent?.OutlineDeleteMesh ?? false),
@@ -293,18 +356,14 @@ public static class LilToonConverter
             MatcapColor = C("_MatCapColor", parent?.MatcapColor ?? new Vec4(1f, 1f, 1f, 1f)),
             MatcapBlend = F("_MatCapBlend", parent?.MatcapBlend ?? 1f),
             MatcapBlendMode = (int)F("_MatCapBlendMode", parent?.MatcapBlendMode ?? 1f),
-            MatcapGuid = B("_UseMatCap", parent?.MatcapGuid != null)
-                ? TexAnyOrParent(parent?.MatcapGuid, "_MatCapTex", "_MatCap")
-                : null,
+            MatcapGuid = TexAnyOrParent(parent?.MatcapGuid, "_MatCapTex", "_MatCap"),
             MatcapBlendMaskGuid = TexOrParent("_MatCapBlendMask", parent?.MatcapBlendMaskGuid),
 
             UseEmission = B("_UseEmission", parent?.UseEmission ?? false),
             EmissionColor = C("_EmissionColor", parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f)),
             EmissionBlend = F("_EmissionBlend", parent?.EmissionBlend ?? 1f),
             EmissionFluorescence = F("_EmissionFluorescence", parent?.EmissionFluorescence ?? 0f),
-            EmissionMapGuid = B("_UseEmission", parent?.EmissionMapGuid != null)
-                ? TexOrParent("_EmissionMap", parent?.EmissionMapGuid)
-                : null,
+            EmissionMapGuid = TexOrParent("_EmissionMap", parent?.EmissionMapGuid),
             EmissionMapScale = TexScale("_EmissionMap", parent?.EmissionMapScale ?? Vec2.One),
             EmissionMapOffset = TexOffset("_EmissionMap", parent?.EmissionMapOffset ?? Vec2.Zero),
             EmissionMapUVMode = (int)F("_EmissionMap_UVMode", parent?.EmissionMapUVMode ?? 0),
@@ -315,41 +374,48 @@ public static class LilToonConverter
 
             UseReflection = B("_UseReflection", parent?.UseReflection ?? false),
             Metallic = F("_Metallic", parent?.Metallic ?? 0f),
-            Reflectance = F("_Reflectance", parent?.Reflectance ?? 0f),
-            ApplySpecular = B("_ApplySpecular", parent?.ApplySpecular ?? false),
+            MetallicMapGuid = TexOrParent("_MetallicGlossMap", parent?.MetallicMapGuid),
+            MetallicMapScale = TexScale("_MetallicGlossMap", parent?.MetallicMapScale ?? Vec2.One),
+            MetallicMapOffset = TexOffset("_MetallicGlossMap", parent?.MetallicMapOffset ?? Vec2.Zero),
+            GlossMapGuid = TexOrParent("_SmoothnessTex", parent?.GlossMapGuid),
+            GlossMapScale = TexScale("_SmoothnessTex", parent?.GlossMapScale ?? Vec2.One),
+            GlossMapOffset = TexOffset("_SmoothnessTex", parent?.GlossMapOffset ?? Vec2.Zero),
+            GlossMapChannel = 0,
+            Reflectance = F("_Reflectance", parent?.Reflectance ?? (lite ? 0f : 0.04f)),
+            ApplySpecular = B("_ApplySpecular", parent?.ApplySpecular ?? !lite),
             ApplyReflection = B("_ApplyReflection", parent?.ApplyReflection ?? false),
-            SpecularToon = B("_SpecularToon", parent?.SpecularToon ?? false),
-            Smoothness = F("_Smoothness", parent?.Smoothness ?? 0f),
+            SpecularToon = B("_SpecularToon", parent?.SpecularToon ?? !lite),
+            Smoothness = F("_Smoothness", parent?.Smoothness ?? (lite ? 0f : 1f)),
             SpecularBorder = F("_SpecularBorder", parent?.SpecularBorder ?? 0.5f),
         };
 
-        info.AlphaMode = DetermineAlphaMode(info, F("_AlphaToMask"), (int)F("_SrcBlend", -1f),
-            (int)F("_DstBlend", -1f), customRenderQueue >= 0, parent?.AlphaMode);
+        info.AlphaMode = DetermineAlphaMode(info, customRenderQueue >= 0, parent?.AlphaMode);
         return info;
     }
 
-    private static string DetermineAlphaMode(LilToonInfo info, float alphaToMask, int srcBlend, int dstBlend,
-        bool renderQueueSpecified, string parentAlphaMode)
+    private static string DetermineAlphaMode(LilToonInfo info, bool renderQueueSpecified, string parentAlphaMode)
     {
         // UnityEngine.Rendering.BlendMode: Zero=0, One=1, DstColor=2, OneMinusSrcAlpha=10.
-        if (dstBlend == 0)
+        if (info.DstBlend == 0)
         {
-            return alphaToMask >= 0.5f ? "cutout" : "opaque";
+            if (info.SrcBlend == 2) return "multiply";
+            if (info.SrcBlend == 1 && info.ReplaceBlendMode != null) return info.ReplaceBlendMode;
+            return info.AlphaToMask == true ? "cutout" : "opaque";
         }
-        if (dstBlend == 1)
+        if (info.DstBlend == 1)
         {
-            return srcBlend == 2 ? "multiply" : "additive";
+            return info.SrcBlend == 2 ? "multiply" : "additive";
         }
-        if (dstBlend == 10)
+        if (info.DstBlend == 10)
         {
-            if (srcBlend == 2)
+            if (info.SrcBlend == 2)
             {
                 return "multiply";
             }
             // lilToon transparent passes premultiply internally. The source texture remains straight alpha.
             return "transparent";
         }
-        if (alphaToMask >= 0.5f || info.RenderQueue == 2450)
+        if (info.AlphaToMask == true || info.RenderQueue == 2450)
         {
             return "cutout";
         }

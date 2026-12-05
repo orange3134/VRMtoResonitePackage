@@ -23,6 +23,13 @@ internal static class MaterialBakeResolutionChecks
         stripe.SetPixel(1, 0, new color(1, 1, 1, 1));
         if (!stripe.Save(imagePath)) throw new Exception("Could not save stripe fixture");
         File.WriteAllText(imagePath + ".meta", $"guid: {stripeGuid}\nTextureImporter:\n  textureSettings:\n    filterMode: 0\n");
+        string rowGuid = Guid.NewGuid().ToString("N");
+        string rowPath = Path.Combine(folder, "Assets/Rows.png");
+        var rows = new Bitmap2D(1, 4, TextureFormat.RGBA32, false, ColorProfile.sRGB);
+        color[] bands = { new(1, 0, 0, 1), new(0, 1, 0, 1), new(0, 0, 1, 1), color.White };
+        for (int row = 0; row < bands.Length; row++) rows.SetPixel(0, row, bands[row]);
+        if (!rows.Save(rowPath)) throw new Exception("Could not save row fixture");
+        File.WriteAllText(rowPath + ".meta", $"guid: {rowGuid}\n");
         string Texture(string name, color left, color right, bool srgb, int wrap, int filter)
         {
             string guid = Guid.NewGuid().ToString("N");
@@ -40,17 +47,81 @@ internal static class MaterialBakeResolutionChecks
         string pointMask = Texture("PointMask", new color(0, 0, 0, 1), new color(1, 1, 1, 1), false, 1, 0);
         string grayLinear = Texture("GrayLinear", new color(0.3f, 0.3f, 0.3f, 1), new color(0.3f, 0.3f, 0.3f, 1), false, 1, 0);
         string graySrgb = Texture("GraySrgb", new color(0.3f, 0.3f, 0.3f, 1), new color(0.3f, 0.3f, 0.3f, 1), true, 1, 0);
+        string redMask = Texture("ConstantRed", new color(0.3f, 0, 1, 0.5f), new color(0.3f, 1, 0, 1), false, 0, 0);
         using var package = UnityPackage.Open(prefab);
-        var method = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder")!
-            .GetMethod("CompositeMainLayers", BindingFlags.Static | BindingFlags.NonPublic)!;
-        Bitmap2D Bake(LilToonInfo info) => (Bitmap2D)method.Invoke(null,
-            new object[] { package, info, LilToonMainTextureBakePlan.Create(info) })!;
+        Bitmap2D Bake(LilToonInfo info) => VrchatMaterialBuilder.CompositeMainLayers(package, info,
+            LilToonMainTextureBakePlan.Create(info))?.Pixels;
         var failures = new List<string>();
         void Check(bool passed, string message)
         {
             Console.WriteLine((passed ? "PASS: " : "FAIL: ") + message);
             if (!passed) failures.Add(message);
         }
+        // Distinct primaries make the alpha mix and the sRGB transfer independently observable.
+        var shadow = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_Floats:
+                - _UseShadow: 1
+                - _ShadowBorder: 0.75
+                - _ShadowBlur: 0
+                - _Shadow2ndBorder: 0.25
+                - _Shadow2ndBlur: 0.5
+                - _ShadowStrength: 1
+                m_Colors:
+                - _ShadowColor: {r: 1, g: 0, b: 0, a: 1}
+                - _Shadow2ndColor: {r: 0, g: 0, b: 1, a: 0.5}
+                - _ShadowBorderColor: {r: 0, g: 0, b: 0, a: 1}
+            """).Single());
+        color dark = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0f);
+        color middle = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.25f);
+        color first = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.5f);
+        color light = VrchatMaterialBuilder.SampleLilToonShadow(shadow, 0.75f);
+        Check(Math.Abs(dark.r - 0.5f) < 0.0001f && Math.Abs(dark.b - dark.r) < 0.0001f &&
+            Math.Abs(middle.r - 0.75f) < 0.0001f && Math.Abs(middle.b - 0.25f) < 0.0001f &&
+            first.r > 0.999f && first.b == 0f && light.g > 0.999f,
+            "Second shadow uses its own opacity and blur in linear light; zero first blur makes a hard edge");
+        var shadowRamp = VrchatMaterialBuilder.BakeShadowRamp(shadow);
+        int shadowColumn = shadowRamp.Size.x / 2;
+        float MaskedGreen(int row) => shadowRamp.GetPixel(shadowColumn, row).g;
+        // R=128/255 blends black with white in linear light, giving sRGB byte 187.
+        Check(MaskedGreen(0) == 0f && Math.Abs(MaskedGreen(127) - 187 / 255f) < 0.001f &&
+            MaskedGreen(shadowRamp.Size.y - 1) == 1f,
+            "White, gray and black mask values select full, partial and neutral shading from top to bottom");
+        var shadowVariant = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_Floats:
+                - _Shadow2ndBlur: 0
+                - _ShadowStrength: 0
+            """).Single(), shadow);
+        Check(shadowVariant.Shadow2ndColor == shadow.Shadow2ndColor && shadowVariant.Shadow2ndBorder == 0.25f &&
+            shadowVariant.Shadow2ndBlur == 0f && VrchatMaterialBuilder.SampleLilToonShadow(shadowVariant, 0f).g > 0.999f,
+            "Material variants inherit the second shadow and honor explicit zero blur and shadow strength");
+        var clearShadow = LilToonConverter.Parse(UnityYaml.ParseDocuments("""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_Colors:
+                - _Shadow2ndColor: {r: 0, g: 1, b: 0, a: 0}
+            """).Single(), shadow);
+        Check(clearShadow.Shadow2ndColor.W == 0f && shadow.Shadow2ndColor.W == 0.5f,
+            "A variant can disable its inherited second shadow without changing the parent");
+        clearShadow.ShadowStrength = 0.5f;
+        var disabled = VrchatMaterialBuilder.BakeShadowRamp(clearShadow);
+        clearShadow.Shadow2ndColor = clearShadow.ShadowColor with { W = 0.0001f };
+        var barelyEnabled = VrchatMaterialBuilder.BakeShadowRamp(clearShadow);
+        Check(disabled.Size == barelyEnabled.Size && Math.Abs(disabled.GetPixel(0, 0).g - 188 / 255f) < 0.001f &&
+            Enumerable.Range(0, disabled.Size.x).All(x => disabled.GetPixel(x, 0) == barelyEnabled.GetPixel(x, 0)),
+            "Enabling an identical second tint keeps the entire first-shadow ramp");
+        var minimal = UnityYaml.ParseDocuments("--- !u!21 &2100000\nMaterial:\n  m_SavedProperties:\n    m_Floats:\n    - _UseShadow: 1\n").Single();
+        var defaults = LilToonConverter.Parse(minimal);
+        var lite = LilToonConverter.Parse(minimal, null, false, false, "Hidden/lilToonLite");
+        Check(defaults.Shadow2ndColor == new Vector4(0.68f, 0.66f, 0.79f, 1f) &&
+            defaults.ShadowColor == new Vector4(0.82f, 0.76f, 0.85f, 1f) && lite.Shadow2ndColor.W == 0f,
+            "Omitted colors use the regular lilToon shader defaults only for the regular shader");
         var tiled = new LilToonInfo { MainTexGuid = stripeGuid, MainTexScale = new Vector2(2, 1),
             Main2nd = new() { Enabled = true, Color = Vector4.Zero } };
         var baked = Bake(tiled);
@@ -71,10 +142,19 @@ internal static class MaterialBakeResolutionChecks
             layer.TextureGuid = stripeGuid;
             layer.Angle = MathF.PI / 2;
             baked = Bake(rotated);
-            Check(baked.Size.y >= 2 && baked.GetPixel(0, 0).r > 0.99f &&
-                baked.GetPixel(0, baked.Size.y - 1).r < 0.01f,
-                $"Rotated rectangular {(third ? "3rd" : "2nd")} layer retains detail on the vertical axis (size {baked.Size})");
+            Check(baked.Size.y >= 2 && baked.GetPixel(0, 0).r < 0.01f &&
+                baked.GetPixel(0, baked.Size.y - 1).r > 0.99f,
+                $"A +90 degree {(third ? "3rd" : "2nd")} layer samples left (black) at the top and right (white) at the bottom");
         }
+        var shifted = new LilToonInfo { MainTexGuid = rowGuid, MainTexOffset = new Vector2(0, 0.25f),
+            AlphaMaskGuid = rowGuid, AlphaMaskMode = 1, AlphaMaskTexOffset = new Vector2(0, -0.25f) };
+        baked = Bake(shifted);
+        Check(baked.Size == new int2(1, 4) && Enumerable.Range(0, 4).All(row =>
+        {
+            var expected = bands[(row + 3) % 4];
+            return baked.GetPixel(0, row) == new color(expected.r, expected.g, expected.b, bands[row].r);
+        }),
+            "Positive V wraps the bottom color to the top; the opposite alpha mask offset restores the unshifted alpha pattern");
         var masked = new LilToonInfo { MainTexScale = new Vector2(2, 1),
             Main2nd = new() { Enabled = true, Color = new Vector4(0, 0, 0, 1), MaskGuid = stripeGuid,
                 Scale = new Vector2(100, 100) } };
@@ -97,12 +177,17 @@ internal static class MaterialBakeResolutionChecks
         baked = Bake(tiled);
         Check(baked.Size == new int2(2, 1) && baked.GetPixel(0, 0).r < 0.01f && baked.GetPixel(1, 0).r > 0.99f,
             "Identity transforms preserve original resolution and pixels");
+        var maskedStripe = Bake(new LilToonInfo { MainTexGuid = stripeGuid, AlphaMode = "transparent",
+            AlphaMaskGuid = redMask, AlphaMaskMode = 1, AlphaMaskTexScale = new Vector2(5000) });
+        Check(maskedStripe.Size == new int2(2, 1) && maskedStripe.GetPixel(0, 0).r == 0 &&
+            maskedStripe.GetPixel(1, 0).r == 1 && Math.Abs(maskedStripe.GetPixel(1, 0).a - 0.3f) < 0.01f,
+            "A tiled alpha mask with constant red preserves the main image and applies its red value");
         foreach (float scale in new[] { 5000f, float.PositiveInfinity, float.NaN })
         {
             tiled.MainTexScale = new Vector2(scale, 1);
             bool rejected = false;
             try { Bake(tiled); }
-            catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+            catch (InvalidOperationException)
             {
                 rejected = true;
             }
@@ -148,9 +233,10 @@ internal static class MaterialBakeResolutionChecks
                 var filtered = Masked(point ? mainPoint : mainLinear, point ? clampedMask : pointMask);
                 filtered.MainTexOffset = new Vector2(0.125f, 0);
                 float maskValue = point ? 0 : 0.25f;
-                float expected = kind == "alpha" ? maskValue :
-                    1.055f * MathF.Pow(1 - maskValue, 1 / 2.4f) - 0.055f;
-                float actual = Value(Bake(filtered).GetPixel(0, 0));
+                float expected = kind == "alpha" ? maskValue : 1 - maskValue;
+                var result = VrchatMaterialBuilder.CompositeMainLayers(package, filtered, LilToonMainTextureBakePlan.Create(filtered));
+                float actual = MaterialEquivalenceChecks.Sample(result.Pixels,
+                    new Vector2(0.125f, 0.875f) + result.Offset, point, alpha: kind == "alpha");
                 Check(Math.Abs(actual - expected) < 0.01f,
                     $"{kind} mask inherits main {(point ? "Point" : "Bilinear")} filtering (expected {expected}, got {actual})");
             }
@@ -171,7 +257,7 @@ internal static class MaterialBakeResolutionChecks
             "Dynamic second layer is reported and does not prevent the static third layer");
         Check(LilToonMainTextureBakePlan.Create(dynamicLayer, guid => guid != dynamicGuid, Dynamic).Main2nd,
             "Missing RenderTexture retains Unity's null/white fallback instead of becoming a dynamic stage");
-        var staticThird = (Bitmap2D)method.Invoke(null, new object[] { package, dynamicLayer, dynamicPlan })!;
+        var staticThird = VrchatMaterialBuilder.CompositeMainLayers(package, dynamicLayer, dynamicPlan).Pixels;
         Check(Math.Abs(staticThird.GetPixel(0, 0).r - 0.3f) < 0.01f,
             "Remaining static layer is actually baked without decoding the RenderTexture");
         Check(!LilToonMainTextureBakePlan.Create(new LilToonInfo {
@@ -186,7 +272,8 @@ internal static class MaterialBakeResolutionChecks
             "Dynamic masks omit only their dependent stages");
         string invalidPath = Path.Combine(folder, "Assets/Invalid.png");
         File.WriteAllText(invalidPath, "not a PNG");
-        var decode = typeof(VrchatMaterialBuilder).GetMethod("DecodeBitmap", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var decode = typeof(VrchatMaterialBuilder).GetMethod("DecodeBitmap", BindingFlags.Static | BindingFlags.NonPublic,
+            types: [typeof(UnityAsset)])!;
         try
         {
             decode.Invoke(null, new object[] { new UnityAsset { Guid = "invalid", LogicalPath = "Assets/Invalid.png", DiskPath = invalidPath } });

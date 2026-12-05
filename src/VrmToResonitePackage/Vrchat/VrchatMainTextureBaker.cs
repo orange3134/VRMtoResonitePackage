@@ -10,19 +10,19 @@ namespace VrmToResonitePackage.Vrchat;
 
 internal static partial class VrchatMaterialBuilder
 {
-    private static async Task<(StaticTexture2D Texture, Bitmap2D Pixels)> BakeMainLayers(Slot assets, UnityPackage package, LilToonInfo info,
+    internal static async Task<(StaticTexture2D Texture, BakedImage Image)> BakeMainLayers(Slot assets, UnityPackage package, LilToonInfo info,
         LilToonMainTextureBakePlan plan)
     {
         foreach (string warning in plan.Warnings) UniLog.Warning($"Main texture bake on {info.Name}: {warning}");
         if (!plan.Required) return default;
         var engine = assets.Engine;
         Uri uri = null;
-        Bitmap2D bitmap = null;
+        BakedImage image = null;
         try
         {
             await default(ToBackground);
-            bitmap = CompositeMainLayers(package, info, plan);
-            uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+            image = CompositeMainLayers(package, info, plan);
+            if (image != null) uri = await engine.LocalDB.SaveAssetAsync(image.Pixels);
         }
         catch (Exception ex)
         {
@@ -32,16 +32,14 @@ internal static partial class VrchatMaterialBuilder
         if (uri == null) return default;
         var texture = assets.AddSlot($"MainTex Baked: {info.Name}").AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
-        UniLog.Log($"Baked main texture on {info.Name}: main={plan.Main}, 2nd={plan.Main2nd}, " +
-            $"3rd={plan.Main3rd}, alpha={plan.Alpha}, colorBaked={plan.Color}.");
         // Reuse exactly the successful main bake for emission, without another bake or asset readback.
-        return (texture, bitmap);
+        return (texture, image);
     }
 
     // Like lilToon's baker, composite main -> 2nd -> 3rd in linear light. Bake
     // the material tint once and retain main alpha unless a layer explicitly changes it.
-    // Output covers one UV0 tile; transforms are included, so its consumer uses identity ST.
-    private static Bitmap2D CompositeMainLayers(UnityPackage package, LilToonInfo info,
+    // Store the sample grid offset alongside the baked pixels for every consumer.
+    internal static BakedImage CompositeMainLayers(UnityPackage package, LilToonInfo info,
         LilToonMainTextureBakePlan plan)
     {
         var layers = new List<LilToonMainLayer>();
@@ -51,51 +49,36 @@ internal static partial class VrchatMaterialBuilder
         // lilToon shares sampler_MainTex with these masks, but each texture retains
         // its own sRGB decode. A missing main texture uses the default sampler.
         var mainSampler = main?.Sampler ?? default;
-        var alphaMask = plan.Alpha ? ReadBakeTexture(package, info.AlphaMaskGuid, sampler: mainSampler) : null;
-        var adjustMask = plan.Main ? ReadBakeTexture(package, info.MainColorAdjustMaskGuid, sampler: mainSampler) : null;
+        BakeTexture Mask(string guid, string role) =>
+            ReadOptionalBakeTexture(package, guid, info.Name, role, mainSampler, BakeChannels.Red);
+        var alphaMask = plan.Alpha ? Mask(info.AlphaMaskGuid, "alpha mask") : null;
+        if (!plan.Color && alphaMask == null) return null;
+        var adjustMask = plan.Main ? Mask(info.MainColorAdjustMaskGuid, "color adjustment mask") : null;
         var gradation = plan.Main && info.MainGradationStrength != 0
-            ? ReadBakeTexture(package, info.MainGradationTexGuid, linearClamp: true) : null;
+            ? ReadOptionalBakeTexture(package, info.MainGradationTexGuid, info.Name, "gradation texture", new BakeSampler(1, 1)) : null;
         var inputs = layers.Select(layer => (layer,
-            texture: ReadBakeTexture(package, layer.TextureGuid),
-            mask: ReadBakeTexture(package, layer.MaskGuid, sampler: mainSampler))).ToArray();
-        double requiredWidth = 1, requiredHeight = 1;
-        IncludeDensity(main, info.MainTexScale);
-        IncludeDensity(adjustMask, info.MainTexScale);
-        IncludeDensity(alphaMask, info.MainTexScale * info.AlphaMaskTexScale);
+            texture: ReadOptionalBakeTexture(package, layer.TextureGuid, info.Name, "layer texture", null),
+            mask: Mask(layer.MaskGuid, "layer blend mask"))).ToArray();
+        var layout = new TextureBakeLayout();
+        layout.Include(main, info.MainTexScale, info.MainTexOffset);
+        layout.Include(adjustMask, info.MainTexScale, info.MainTexOffset);
+        var alphaUv = info.MapFromMainUv(info.AlphaMaskTexScale, info.AlphaMaskTexOffset);
+        layout.Include(alphaMask, alphaUv.Scale, alphaUv.Offset);
         foreach (var input in inputs)
         {
-            IncludeDensity(input.texture, input.layer.Scale, input.layer.Angle);
-            IncludeDensity(input.mask, info.MainTexScale);
+            layout.Include(input.texture, input.layer.Scale, input.layer.Offset, input.layer.Angle);
+            layout.Include(input.mask, info.MainTexScale, info.MainTexOffset);
         }
-        // Never silently clamp density: the caller retains the original texture,
-        // tint and ST when a bake fails. Bound allocation before converting to int.
-        const int maxDimension = 8192;
-        if (!double.IsFinite(requiredWidth) || !double.IsFinite(requiredHeight) ||
-            requiredWidth > maxDimension || requiredHeight > maxDimension)
-            throw new InvalidOperationException($"Transformed main texture bake requires {requiredWidth}x{requiredHeight} " +
-                $"texels, exceeding the {maxDimension} per-axis limit; retaining the original main texture and transform.");
-        int width = (int)Math.Ceiling(requiredWidth), height = (int)Math.Ceiling(requiredHeight);
-
-        void IncludeDensity(BakeTexture texture, Vector2 scale, float angle = 0)
-        {
-            if (texture == null) return;
-            // Sampling applies scale, then rotation. Project both source texel axes
-            // onto each output UV axis; summing magnitudes also covers oblique detail.
-            double sin = Math.Abs(Math.Sin(angle)), cos = Math.Abs(Math.Cos(angle));
-            requiredWidth = Math.Max(requiredWidth,
-                Math.Abs((double)scale.X) * (texture.Width * cos + texture.Height * sin));
-            requiredHeight = Math.Max(requiredHeight,
-                Math.Abs((double)scale.Y) * (texture.Width * sin + texture.Height * cos));
-        }
-        var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
+        var grid = layout.Resolve("main texture bake", mainSampler);
+        var output = new Bitmap2D(grid.Width, grid.Height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
         // Tint alpha precedes every mask mode, even when RGB remains on the material.
         Vector4 tint = plan.Color ? LinearColor(info.Color) : new Vector4(1, 1, 1, info.Color.W);
         var tints = inputs.Select(i => LinearColor(i.layer.Color)).ToArray();
-        Parallel.For(0, height, y =>
+        Parallel.For(0, grid.Height, y =>
         {
-            for (int x = 0; x < width; x++)
+            for (int x = 0; x < grid.Width; x++)
             {
-                var uv = new Vector2((x + 0.5f) / width, (y + 0.5f) / height);
+                var uv = grid.SourceUV(x, y);
                 Vector2 mainUv = uv * info.MainTexScale + info.MainTexOffset;
                 Vector4 pixel = main?.Sample(mainUv) ?? Vector4.One;
                 if (plan.Main)
@@ -152,17 +135,19 @@ internal static partial class VrchatMaterialBuilder
                 }
                 // SDK uses a separate alpha pass after the color bake, including when
                 // neither 2nd nor 3rd is eligible. Do not multiply RGB/tint again here.
-                if (plan.Alpha)
+                if (alphaMask != null)
                 {
                     float mask = alphaMask.Sample(mainUv * info.AlphaMaskTexScale + info.AlphaMaskTexOffset).X;
                     mask = Math.Clamp(mask * info.AlphaMaskScale + info.AlphaMaskValue, 0f, 1f);
                     pixel.W = ApplyAlphaMask(pixel.W, mask, info.AlphaMaskMode);
                 }
                 var result = new color(ToSrgb(pixel.X), ToSrgb(pixel.Y), ToSrgb(pixel.Z), pixel.W);
-                output.SetPixel(x, y, in result);
+                output.SetPixel(x, grid.Height - 1 - y, in result);
             }
         });
-        return output;
+        UniLog.Log($"Composited main texture on {info.Name}: main={plan.Main}, 2nd={plan.Main2nd}, " +
+            $"3rd={plan.Main3rd}, alpha={alphaMask != null}, colorBaked={plan.Color}.");
+        return new(output, grid.Offset);
     }
 
     private static float ApplyAlphaMask(float alpha, float mask, int mode) => mode switch
@@ -195,55 +180,122 @@ internal static partial class VrchatMaterialBuilder
         return new Vector3(Channel(1f), Channel(2f / 3f), Channel(1f / 3f));
     }
 
-    private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, bool linearClamp = false,
-        BakeSampler? sampler = null)
+    private static BakeTexture ReadOptionalBakeTexture(UnityPackage package, string guid, string materialName,
+        string role, BakeSampler? sampler, BakeChannels channels = BakeChannels.Rgba)
     {
-        if (string.IsNullOrEmpty(guid)) return null; // Shader's default white texture.
+        try { return ReadBakeTexture(package, guid, sampler, channels); }
+        catch (Exception ex)
+        {
+            UniLog.Warning($"Could not read {role} {guid} on {materialName}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static BakeTexture ReadBakeTexture(UnityPackage package, string guid, BakeSampler? sampler = null,
+        BakeChannels channels = BakeChannels.Rgba)
+    {
+        var (bitmap, sampling) = ReadBakeImage(package, guid, sampler);
+        return bitmap == null ? null : new BakeTexture(bitmap, bitmap.Profile == ColorProfile.sRGB, sampling, channels);
+    }
+
+    private static (Bitmap2D Pixels, BakeSampler Sampler) ReadBakeImage(UnityPackage package, string guid, BakeSampler? sampler)
+    {
+        if (string.IsNullOrEmpty(guid)) return default; // Shader's default white texture.
         var asset = package.ByGuid(guid);
-        if (asset?.IsRenderTexture == true) return null;
+        if (asset?.IsRenderTexture == true) return default;
         if (asset?.HasContent != true)
         {
             UniLog.Warning($"Bake texture {guid} was not found; using the shader's default white texture.");
-            return null;
+            return default;
         }
-        var bitmap = DecodeBitmap(asset);
-        var importer = asset.MetaPath != null && File.Exists(asset.MetaPath)
-            ? UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"] : null;
-        bool srgb = (importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) ?? 1) != 0;
+        var importer = ReadTextureImporter(asset);
+        var bitmap = DecodeBitmap(asset, importer);
+        return (bitmap, sampler ?? ReadSampler(importer));
+    }
+
+    private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
+        ? UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"] : null;
+
+    private static ColorProfile ReadTextureProfile(YamlNode importer) =>
+        importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) == 0 ? ColorProfile.Linear : ColorProfile.sRGB;
+
+    private static BakeSampler ReadSampler(YamlNode importer)
+    {
         var settings = importer?["textureSettings"];
-        return new BakeTexture(bitmap, srgb, sampler ?? new BakeSampler(
-            linearClamp ? 1 : settings?["wrapU"]?.AsInt() ?? 0,
-            linearClamp ? 1 : settings?["wrapV"]?.AsInt() ?? 0,
-            !linearClamp && settings?["filterMode"]?.AsInt(1) == 0));
+        int wrap = settings?["wrapMode"]?.AsInt() ?? 0;
+        var filter = settings?["filterMode"]?.AsInt(1) switch
+        {
+            0 => Renderite.Shared.TextureFilterMode.Point,
+            2 => Renderite.Shared.TextureFilterMode.Trilinear,
+            _ => Renderite.Shared.TextureFilterMode.Bilinear
+        };
+        return new BakeSampler(Math.Clamp(settings?["wrapU"]?.AsInt() ?? wrap, 0, 3),
+            Math.Clamp(settings?["wrapV"]?.AsInt() ?? wrap, 0, 3), filter);
     }
 
     private static Vector4 LinearColor(Vector4 c) => new(ToLinear(c.X), ToLinear(c.Y), ToLinear(c.Z), c.W);
     private static float ToLinear(float c) => c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
     private static float ToSrgb(float c) => c <= 0.0031308f ? c * 12.92f : 1.055f * MathF.Pow(c, 1f / 2.4f) - 0.055f;
 
-    private readonly record struct BakeSampler(int WrapU, int WrapV, bool Point);
+    private readonly record struct BakeSampler(int WrapU, int WrapV, Renderite.Shared.TextureFilterMode? Filter = null)
+    {
+        public bool Point => Filter == Renderite.Shared.TextureFilterMode.Point;
+
+        public void Apply(StaticTexture2D texture)
+        {
+            texture.WrapModeU.Value = (Renderite.Shared.TextureWrapMode)Math.Clamp(WrapU, 0, 3);
+            texture.WrapModeV.Value = (Renderite.Shared.TextureWrapMode)Math.Clamp(WrapV, 0, 3);
+            texture.FilterMode.Value = Filter ?? Renderite.Shared.TextureFilterMode.Bilinear;
+        }
+    }
+
+    private enum BakeChannels { Red = 0, Green = 1, Blue = 2, Alpha = 3, Rgba }
 
     private sealed class BakeTexture
     {
         public int Width { get; }
         public int Height { get; }
         private readonly Vector4[] _pixels;
+        private readonly float[] _mask;
         public BakeSampler Sampler { get; }
+        public bool SourceIsSrgb { get; }
+        // A constant axis contributes zero texels to period and grid calculations.
+        public int VaryingWidth { get; }
+        public int VaryingHeight { get; }
 
-        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler)
+        public BakeTexture(Bitmap2D bitmap, bool srgb, BakeSampler sampler, BakeChannels channels = BakeChannels.Rgba)
         {
             Width = bitmap.Size.x; Height = bitmap.Size.y;
             Sampler = sampler;
-            _pixels = new Vector4[Width * Height];
+            SourceIsSrgb = srgb;
+            if (channels == BakeChannels.Rgba) _pixels = new Vector4[Width * Height];
+            else _mask = new float[Width * Height];
             Parallel.For(0, Height, y =>
             {
+                // Unity UVs start at the bottom left. Bitmap2D stores row zero at the top.
+                int sourceRow = Height - 1 - y;
                 for (int x = 0; x < Width; x++)
                 {
-                    var c = bitmap.GetPixel(x, y);
-                    var pixel = new Vector4(c.r, c.g, c.b, c.a);
-                    _pixels[y * Width + x] = srgb ? LinearColor(pixel) : pixel;
+                    var c = bitmap.GetPixel(x, sourceRow);
+                    int index = y * Width + x;
+                    if (_mask != null)
+                        _mask[index] = LinearChannel(c, (int)channels, srgb ? ColorProfile.sRGB : ColorProfile.Linear);
+                    else
+                    {
+                        var rgba = new Vector4(c.r, c.g, c.b, c.a);
+                        _pixels[index] = srgb ? LinearColor(rgba) : rgba;
+                    }
                 }
             });
+            (VaryingWidth, VaryingHeight) = _mask != null ? VaryingSize(_mask) : VaryingSize(_pixels);
+        }
+
+        private (int, int) VaryingSize<T>(T[] pixels) where T : IEquatable<T>
+        {
+            bool variesX = Width > 1 && Enumerable.Range(0, Height)
+                .Any(y => pixels.AsSpan(y * Width, Width).ContainsAnyExcept(pixels[y * Width]));
+            bool variesY = Height > 1 && !pixels.AsSpan(Width).SequenceEqual(pixels.AsSpan(0, pixels.Length - Width));
+            return (variesX ? Width : 0, variesY ? Height : 0);
         }
 
         public Vector4 Sample(Vector2 uv)
@@ -255,7 +307,11 @@ internal static partial class VrchatMaterialBuilder
                 Vector4.Lerp(Pixel(ix, iy + 1), Pixel(ix + 1, iy + 1), x - ix), y - iy);
         }
 
-        private Vector4 Pixel(int x, int y) => _pixels[Wrap(y, Height, Sampler.WrapV) * Width + Wrap(x, Width, Sampler.WrapU)];
+        private Vector4 Pixel(int x, int y)
+        {
+            int index = Wrap(y, Height, Sampler.WrapV) * Width + Wrap(x, Width, Sampler.WrapU);
+            return _mask == null ? _pixels[index] : new Vector4(_mask[index]);
+        }
         private static int Wrap(int i, int size, int mode)
         {
             if (mode == 1) return Math.Clamp(i, 0, size - 1); // Clamp

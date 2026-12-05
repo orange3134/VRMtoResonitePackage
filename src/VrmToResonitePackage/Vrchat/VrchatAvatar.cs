@@ -429,14 +429,15 @@ public sealed class VrchatRendererMaterials
         HasMaterialSlotCount = true;
     }
 
-    internal void SetMaterialSlot(int index, YamlNode reference)
+    internal void SetMaterialSlot(int index, YamlNode reference, UnityPackage package, string declaringGuid)
     {
         if ((uint)index >= UnityPropertyOverrides.MaxArrayLength)
             throw new InvalidDataException($"Invalid prefab material slot index: {index}");
         if (HasMaterialSlotCount && index >= MaterialGuids.Count) ResizeMaterialSlots(index + 1);
         while (MaterialGuids.Count <= index) MaterialGuids.Add(null);
-        bool cleared = reference?.FileID == 0 || (reference?.FileID == null && string.IsNullOrEmpty(reference?.Guid));
-        MaterialGuids[index] = cleared ? null : reference.Guid;
+        string guid = package.MaterialGuid(reference, declaringGuid);
+        bool cleared = guid == null && (reference?.FileID is null or 0 || reference.Guid != null);
+        MaterialGuids[index] = guid;
         if (cleared) ClearedMaterialSlots.Add(index);
         else ClearedMaterialSlots.Remove(index);
     }

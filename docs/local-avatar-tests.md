@@ -58,8 +58,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 `--output` や解析モードのフラグはスクリプト側で管理するため登録しない。
 非標準の Resonite インストールには実行前に `RESONITE_PATH` を設定する。
 
-スクリプトは現在のソースを実行ごとの専用ディレクトリへ Release ビルドしてから実行する。既にビルド済みの場合に限り
-`-SkipBuild` を使える。既定の Convert は通常のアバター変換後、出力パッケージを `--inspect` で
+スクリプトは現在のソースを Release ビルドし、毎回 `.tmp_verify/test-build/ResoPon.exe` を起動する。
+手動検証でも `dotnet build src/VrmToResonitePackage -c Release -o .tmp_verify/test-build` で同じ EXE を更新する。
+`-SkipBuild` はこの場所にある直前のビルドを再利用する。既定の Convert は通常のアバター変換後、出力パッケージを `--inspect` で
 再読込する。Dump は Prefab / unitypackage を `--vrchat-dump`、VRM を `--assimp-dump` で解析する。
 入力と同じ場所には出力しない。
 
@@ -111,10 +112,9 @@ Unity参照の照合時には、登録引数で本番パーサが選ぶPrefabの
 Unity参照との一致も[採取対象のフィールド](unity-reference-tests.md#比較する範囲v1)に限られ、
 実変換・inspect・クライアントでの外観と動作は別途検証する。
 
-`-SkipBuild` で同じDLLを使う並行変換も、実行ごとに別の `Logs/convert_*.log` を生成する。
-標準出力の `RESOPON_LOG:` でその実行のログを特定できる。`-o` でビルド出力先を分けても
-`obj/Release` は共有されるため、ビルド工程は順番に実行して中間DLLのロック競合を避ける。
-また、実行中のDLLへビルド出力を上書きしない。
+`-SkipBuild` 同士の並行変換では、同じ EXE から実行ごとに別の `Logs/convert_*.log` を生成する。
+標準出力の `RESOPON_LOG:` でその実行のログを特定できる。ビルドを伴う単体テストは固定の出力先を
+検証終了まで排他利用する。手動ビルドも実行中のテストが終了してから行う。
 
 ## 登録アバターをすべて変換して一か所へ集約する
 

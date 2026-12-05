@@ -186,6 +186,14 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 - `tests/ExpressionSmoke/GeneratedAvatarChecks.cs` で装着・解除・親階層の変更、頭追従、
   mesh 読み込み前後、パッケージ保存・inspect・再インポート後の動作を検証する。
 
+読み込み表示が消えない場合、`Mesh loaded check` の文字列を選ぶドライバーの `State` と、
+`LoadingStandin` の `IsActive` をワールドで確認する。Resonite 2026.11.30.1384 の
+`MeshRenderer.IsLoaded` はメッシュと各材質の読み込み状態を調べ、材質側もアセット参照を調べる。
+クライアントログに `Could not gather asset variant` があれば、その URI を同セッションの
+`StaticTexture2D.URL` と照合し、材質のテクスチャ参照と監視対象 Renderer の `Materials` をたどる。
+Plum (Sailor) では鞄の飾り `JK_Hanging` の金属マスクで圧縮バリアントの取得失敗を確認した。
+保存パッケージから元画像を読み出せても、クライアントでのバリアント取得は別途確認が必要になる。
+
 ## 手のコライダーとレーザー原点
 
 `VRIKAvatar.Setup` はインポートした `Rig` の末端ボーンから手の `BoxCollider` を生成する。

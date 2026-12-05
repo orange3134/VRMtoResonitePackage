@@ -112,6 +112,10 @@ SOFTWARE.
 VrchatMainTextureBaker adapts lilToon color correction, gradation, alpha-mask
 and layer-blending behavior for CPU texture baking, including logic from
 Assets/lilToon/Shader/Includes/lil_common_functions.hlsl.
+VrchatMaterialBuilder adapts the two-shadow color ramp from lilToon 2.4.1
+(Shader/ltspass_bakeramp.shader) for XiexeToon materials.
+LilToonShaders records the names, GUIDs and render defaults of the material
+shaders in Assets/lilToon/Shader from the same version.
 The lilToon Unity package and its textures are not bundled.
 
 Project: https://github.com/lilxyzw/lilToon
@@ -121,6 +125,7 @@ License file: LICENSE
 MIT License
 
 Copyright (c) 2020-2024 lilxyzw
+Copyright (c) 2020-present lilxyzw (lilToon 2.4.1)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

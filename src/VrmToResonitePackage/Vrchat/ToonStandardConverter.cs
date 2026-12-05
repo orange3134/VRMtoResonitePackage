@@ -49,14 +49,13 @@ internal static class ToonStandardConverter
             ShaderPropertyFallbackConverter.HasKeyword(root, keyword) ?? fallback;
 
         string rampGuid = TexOrParent("_Ramp", parent?.ShadowRampGuid);
-        bool useNormalMap = Feature("USE_NORMAL_MAP",
+        bool useNormalMap = Feature("USE_NORMAL_MAPS",
             parent?.UseNormalMap ?? Tex("_BumpMap") != null);
         bool useSpecular = Feature("USE_SPECULAR", parent?.UseReflection ?? false);
         bool useMatcap = Feature("USE_MATCAP", parent?.UseMatcap ?? false);
         bool useOcclusion = Feature("USE_OCCLUSION_MAP",
             parent?.UseOcclusionMap ?? Tex("_OcclusionMap") != null);
         bool useRim = Feature("USE_RIMLIGHT", parent?.UseRim ?? false);
-        bool useEmission = Feature("USE_EMISSION", parent?.UseEmission ?? false);
         float parentMatcapType = parent == null || parent.MatcapBlendMode == 1 ? 0f : 1f;
         int matcapType = (int)F("_MatcapType", parentMatcapType);
         string matcapMaskGuid = TexOrParent("_MatcapMask", parent?.MatcapBlendMaskGuid);
@@ -67,32 +66,6 @@ internal static class ToonStandardConverter
         Vec2 metallicMapOffset = TexOffset("_MetallicMap", parent?.MetallicMapOffset ?? Vec2.Zero);
         Vec2 glossMapScale = TexScale("_GlossMap", parent?.GlossMapScale ?? Vec2.One);
         Vec2 glossMapOffset = TexOffset("_GlossMap", parent?.GlossMapOffset ?? Vec2.Zero);
-        Vec2 metallicGlossMapScale;
-        Vec2 metallicGlossMapOffset;
-        if (metallicMapGuid != null && glossMapGuid != null &&
-            (!NearlyEqual(metallicMapScale, glossMapScale) ||
-             !NearlyEqual(metallicMapOffset, glossMapOffset)))
-        {
-            // XiexeToon has one transform for the packed texture. Bake both source transforms
-            // into the generated channels in the material's base UV space.
-            metallicGlossMapScale = Vec2.One;
-            metallicGlossMapOffset = Vec2.Zero;
-        }
-        else if (metallicMapGuid != null)
-        {
-            metallicGlossMapScale = metallicMapScale;
-            metallicGlossMapOffset = metallicMapOffset;
-        }
-        else if (glossMapGuid != null)
-        {
-            metallicGlossMapScale = glossMapScale;
-            metallicGlossMapOffset = glossMapOffset;
-        }
-        else
-        {
-            metallicGlossMapScale = Vec2.One;
-            metallicGlossMapOffset = Vec2.Zero;
-        }
 
         Vec4 emissionColor = C("_EmissionColor", parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f));
         float emissionStrength = F("_EmissionStrength", parent?.EmissionStrength ?? 1f);
@@ -137,10 +110,8 @@ internal static class ToonStandardConverter
             GlossMapChannel = (int)F("_GlossMapChannel", parent?.GlossMapChannel ?? 3f),
             GlossMapScale = glossMapScale,
             GlossMapOffset = glossMapOffset,
-            MetallicGlossMapScale = metallicGlossMapScale,
-            MetallicGlossMapOffset = metallicGlossMapOffset,
 
-            UseMatcap = useMatcap && matcapType == 0 && matcapMaskGuid == null,
+            UseMatcap = useMatcap,
             MatcapGuid = TexOrParent("_Matcap", parent?.MatcapGuid),
             MatcapBlend = F("_MatcapStrength", parent?.MatcapBlend ?? 1f),
             MatcapColor = Vec4.One,
@@ -154,10 +125,12 @@ internal static class ToonStandardConverter
             RimSharpness = F("_RimSharpness", parent?.RimSharpness ?? 0.1f),
             RimAlbedoTint = F("_RimAlbedoTint", parent?.RimAlbedoTint ?? 0f),
 
-            UseEmission = useEmission && (emissionMapGuid != null || HasVisibleRgb(emissionColor)),
+            // Both shader variants evaluate emission unconditionally in the base pass.
+            UseEmission = emissionStrength > 0f && HasVisibleRgb(emissionColor),
             EmissionColor = emissionColor,
             EmissionStrength = emissionStrength,
             EmissionMapGuid = emissionMapGuid,
+            EmissionMapUVMode = (int)F("_EmissionUV", parent?.EmissionMapUVMode ?? 0),
             EmissionMapScale = TexScale("_EmissionMap", parent?.EmissionMapScale ?? Vec2.One),
             EmissionMapOffset = TexOffset("_EmissionMap", parent?.EmissionMapOffset ?? Vec2.Zero),
 
@@ -181,7 +154,4 @@ internal static class ToonStandardConverter
 
     private static bool HasVisibleRgb(Vec4 color)
         => color.X != 0f || color.Y != 0f || color.Z != 0f;
-
-    private static bool NearlyEqual(Vec2 left, Vec2 right)
-        => MathF.Abs(left.X - right.X) < 1e-6f && MathF.Abs(left.Y - right.Y) < 1e-6f;
 }

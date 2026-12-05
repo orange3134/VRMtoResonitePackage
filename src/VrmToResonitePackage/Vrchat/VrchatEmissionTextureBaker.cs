@@ -5,117 +5,200 @@ using FrooxEngine;
 using VrmToResonitePackage.Unity;
 using ColorProfile = Renderite.Shared.ColorProfile;
 using TextureFormat = Renderite.Shared.TextureFormat;
+using TextureWrapMode = Renderite.Shared.TextureWrapMode;
 
 namespace VrmToResonitePackage.Vrchat;
 
 internal static partial class VrchatMaterialBuilder
 {
-    private static async Task<StaticTexture2D> BakeEmissionMap(Slot assets, UnityPackage package,
-        LilToonInfo info, Bitmap2D bakedMain)
+    private static async Task<(StaticTexture2D Texture, Vector2 Scale, Vector2 Offset)> BakeEmissionMap(Slot assets, UnityPackage package,
+        LilToonInfo info, BakedImage bakedMain, Dictionary<string, StaticTexture2D> textureCache)
     {
         bool Exists(string guid) => package.ByGuid(guid) is { IsRenderTexture: false, HasContent: true };
         bool hasMask = Exists(info.EmissionBlendMaskGuid);
         bool usesMain = info.EmissionMainStrength > 0 && (bakedMain != null || Exists(info.MainTexGuid));
         // A map alone already supports its own ST and UV selection; keep the cached source texture.
-        if (!hasMask && !usesMain) return null;
-        if (Exists(info.EmissionMapGuid) && info.EmissionMapUVMode != 0)
+        if (!hasMask && !usesMain) return default;
+        // A usable non-UV0 map wins. Import it once into the same cache used by the direct assignment.
+        if (info.EmissionMapUVMode != 0 && Exists(info.EmissionMapGuid) &&
+            await GetProcessedColorTexture(assets, package, info.EmissionMapGuid, textureCache, "EmissionMap") != null)
         {
             UniLog.Warning($"Emission bake on {info.Name} skipped: UV mode {info.EmissionMapUVMode} " +
                 "cannot be combined with UV0 mask/main textures. Retaining the emission map and transform.");
-            return null;
+            return default;
         }
 
         var engine = assets.Engine;
         Uri uri = null;
+        BakedImage image = null;
         try
         {
             await default(ToBackground);
-            var bitmap = CompositeEmissionMap(package, info, bakedMain);
-            uri = await engine.LocalDB.SaveAssetAsync(bitmap);
+            image = CompositeEmissionMap(package, info, bakedMain);
+            if (image != null) uri = await engine.LocalDB.SaveAssetAsync(image.Pixels);
         }
         catch (Exception ex)
         {
             UniLog.Warning($"Failed to bake emission on {info.Name}: {ex.Message}. Retaining the emission fallback.");
         }
         await default(ToWorld);
-        if (uri == null) return null;
+        if (uri == null) return default;
         var texture = assets.AddSlot($"EmissionMap Baked: {info.Name}").AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
-        texture.PreferredProfile.Value = ColorProfile.sRGB;
-        UniLog.Log($"Baked emission on {info.Name}: mask={hasMask}, main={usesMain}, bakedMain={bakedMain != null}.");
-        return texture;
+        texture.PreferredProfile.Value = image.Pixels.Profile;
+        UniLog.Log($"Baked emission on {info.Name}.");
+        return (texture, image.Scale, image.Offset);
     }
 
-    private static Bitmap2D CompositeEmissionMap(UnityPackage package, LilToonInfo info, Bitmap2D bakedMain)
+    internal static BakedImage CompositeEmissionMap(UnityPackage package, LilToonInfo info, BakedImage bakedMain)
     {
-        var emission = ReadBakeTexture(package, info.EmissionMapGuid);
-        var mask = ReadBakeTexture(package, info.EmissionBlendMaskGuid);
+        var mainSampler = ReadSampler(ReadTextureImporter(package.ByGuid(info.MainTexGuid)));
+        var emission = info.EmissionMapUVMode == 0
+            ? ReadOptionalBakeTexture(package, info.EmissionMapGuid, info.Name, "emission map", null) : null;
+        // lilToon samples the blend mask with sampler_MainTex, including its filter and per-axis wrap.
+        var mask = ReadOptionalBakeTexture(package, info.EmissionBlendMaskGuid, info.Name, "emission blend mask", mainSampler);
         float strength = Math.Clamp(info.EmissionMainStrength, 0f, 1f);
-        var main = strength > 0
-            ? bakedMain != null ? new BakeTexture(bakedMain, srgb: true, default) : ReadBakeTexture(package, info.MainTexGuid)
-            : null;
-        Vector2 mainScale = bakedMain != null ? Vector2.One : info.MainTexScale;
-        Vector2 mainOffset = bakedMain != null ? Vector2.Zero : info.MainTexOffset;
-        double requiredWidth = 1, requiredHeight = 1;
-        Include(emission, info.EmissionMapScale, info.EmissionMapOffset, "emission map");
-        Include(mask, info.EmissionBlendMaskScale, info.EmissionBlendMaskOffset, "blend mask");
-        Include(main, mainScale, mainOffset, "main image");
-        const int maxDimension = 8192;
-        if (!double.IsFinite(requiredWidth) || !double.IsFinite(requiredHeight) ||
-            requiredWidth > maxDimension || requiredHeight > maxDimension)
-            throw new InvalidOperationException($"Transformed emission bake requires {requiredWidth}x{requiredHeight} " +
-                $"texels, exceeding the {maxDimension} per-axis limit");
-        int width = (int)Math.Ceiling(requiredWidth), height = (int)Math.Ceiling(requiredHeight);
-        var output = new Bitmap2D(width, height, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
-        Parallel.For(0, height, y =>
+        // Preserve the grid of a lone baked main, including a shifted origin.
+        if (strength > 0 && bakedMain != null && emission == null && mask == null)
+            return bakedMain with { Pixels = BakeEmissionMultiplier(bakedMain.Pixels, srgb: true, strength) };
+        BakeTexture main = null;
+        if (strength > 0)
         {
-            for (int x = 0; x < width; x++)
+            main = bakedMain == null
+                ? ReadOptionalBakeTexture(package, info.MainTexGuid, info.Name, "emission main texture", mainSampler)
+                : new BakeTexture(bakedMain.Pixels, srgb: true, mainSampler);
+        }
+        if (mask == null && main == null) return null;
+        Vector2 mainScale = bakedMain?.Scale ?? info.MainTexScale;
+        Vector2 mainOffset = bakedMain?.Offset ?? info.MainTexOffset;
+        (BakeTexture Image, Vector2 Scale, Vector2 Offset)[] inputs = [
+            (emission, info.EmissionMapScale, info.EmissionMapOffset),
+            (mask, info.EmissionBlendMaskScale, info.EmissionBlendMaskOffset), (main, mainScale, mainOffset)];
+        var u = OutputAxis(0, (TextureWrapMode)mainSampler.WrapU);
+        var v = OutputAxis(1, (TextureWrapMode)mainSampler.WrapV);
+        var outputScale = new Vector2(u.Scale, v.Scale);
+        var outputOffset = new Vector2(u.Offset, v.Offset);
+        var layout = new TextureBakeLayout();
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            var (image, scale, offset) = inputs[i];
+            scale /= outputScale;
+            offset -= outputOffset * scale;
+            inputs[i] = (image, scale, offset);
+            layout.Include(image, scale, offset);
+        }
+        var emissionUv = inputs[0];
+        var maskUv = inputs[1];
+        var mainUv = inputs[2];
+        var grid = layout.Resolve("emission bake", mainSampler);
+        bool srgb = emission?.SourceIsSrgb ?? true;
+        var output = new Bitmap2D(grid.Width, grid.Height, TextureFormat.RGBA32, mipmaps: false,
+            srgb ? ColorProfile.sRGB : ColorProfile.Linear);
+        Parallel.For(0, grid.Height, y =>
+        {
+            for (int x = 0; x < grid.Width; x++)
             {
-                var uv = new Vector2((x + 0.5f) / width, (y + 0.5f) / height);
-                var source = emission?.Sample(uv * info.EmissionMapScale + info.EmissionMapOffset) ?? Vector4.One;
+                var uv = grid.SourceUV(x, y);
+                var source = emission?.Sample(uv * emissionUv.Scale + emissionUv.Offset) ?? Vector4.One;
                 var rgb = new Vector3(source.X, source.Y, source.Z);
                 // Match the SDK's Multiply layers: layer alpha is the blend weight,
                 // and only the base emission map contributes output alpha.
                 if (mask != null)
                 {
-                    var value = mask.Sample(uv * info.EmissionBlendMaskScale + info.EmissionBlendMaskOffset);
-                    rgb *= Vector3.Lerp(Vector3.One, new Vector3(value.X, value.Y, value.Z), value.W);
+                    var value = mask.Sample(uv * maskUv.Scale + maskUv.Offset);
+                    rgb *= EmissionMultiplier(value, 1f);
                 }
                 if (main != null)
                 {
-                    var value = main.Sample(uv * mainScale + mainOffset);
-                    rgb *= Vector3.Lerp(Vector3.One, new Vector3(value.X, value.Y, value.Z), strength * value.W);
+                    var value = main.Sample(uv * mainUv.Scale + mainUv.Offset);
+                    rgb *= EmissionMultiplier(value, strength);
                 }
-                // The SDK applies Opacify after its sRGB bake. Match the existing
-                // GetRgbTimesAlphaTexture path exactly once; emission tint stays on the material.
-                var pixel = new color(ToSrgb(rgb.X) * source.W, ToSrgb(rgb.Y) * source.W,
-                    ToSrgb(rgb.Z) * source.W, source.W);
-                output.SetPixel(x, y, in pixel);
+                // Match the direct map's RGB-times-alpha operation in its own encoding.
+                if (srgb) rgb = new Vector3(ToSrgb(rgb.X), ToSrgb(rgb.Y), ToSrgb(rgb.Z));
+                var pixel = new color(rgb.X * source.W, rgb.Y * source.W, rgb.Z * source.W, source.W);
+                output.SetPixel(x, grid.Height - 1 - y, in pixel);
+            }
+        });
+        return new(output, outputOffset + grid.Offset) { Scale = outputScale };
+
+        (float Scale, float Offset) OutputAxis(int axis, TextureWrapMode outputWrap)
+        {
+            var varying = new List<(TextureWrapMode Wrap, float Scale, float Offset, int Pixels)>(inputs.Length);
+            foreach (var (image, tiling, shift) in inputs)
+            {
+                if (image == null) continue;
+                float scale = tiling[axis], offset = shift[axis];
+                if (!float.IsFinite(scale) || !float.IsFinite(offset))
+                    throw new InvalidOperationException("Emission bake has a nonfinite texture transform");
+                int pixels = axis == 0 ? image.VaryingWidth : image.VaryingHeight;
+                if (scale == 0 || pixels == 0) continue;
+                var wrap = (TextureWrapMode)(axis == 0 ? image.Sampler.WrapU : image.Sampler.WrapV);
+                varying.Add((wrap, scale, offset, pixels));
+            }
+            if (varying.Count == 0) return (1f, 0f);
+
+            if (outputWrap == TextureWrapMode.Clamp && varying.All(v => v.Wrap is TextureWrapMode.Clamp or TextureWrapMode.MirrorOnce))
+            {
+                // Clamp holds the edge colors outside the union of the inputs' varying intervals.
+                double start = double.PositiveInfinity, end = double.NegativeInfinity;
+                foreach (var (wrap, scale, offset, _) in varying)
+                {
+                    double a = ((wrap == TextureWrapMode.MirrorOnce ? -1d : 0d) - offset) / scale;
+                    double b = (1d - offset) / scale;
+                    start = Math.Min(start, Math.Min(a, b));
+                    end = Math.Max(end, Math.Max(a, b));
+                }
+                float resultScale = (float)(1d / (end - start)), resultOffset = (float)(-start / (end - start));
+                if (!float.IsFinite(resultScale) || resultScale <= 0 || !float.IsFinite(resultOffset))
+                    throw new InvalidOperationException("Emission clamp interval exceeds UV precision");
+                return (resultScale, resultOffset);
+            }
+
+            var first = varying[0];
+            bool sharedTransform = varying.All(v => v.Wrap == outputWrap && v.Scale == first.Scale && v.Offset == first.Offset);
+            if (outputWrap == TextureWrapMode.Repeat && varying.All(v => v.Wrap is TextureWrapMode.Repeat or TextureWrapMode.Mirror))
+            {
+                double frequency = 0, density = 0;
+                foreach (var (wrap, scale, _, pixels) in varying)
+                {
+                    // One Mirror cycle spans two input tiles.
+                    frequency = TextureBakeAxis.CommonFrequency(frequency, wrap == TextureWrapMode.Mirror ? scale * 0.5d : scale);
+                    density = Math.Max(density, pixels * Math.Abs((double)scale));
+                }
+                if (frequency == Math.Truncate(frequency) && density <= TextureBakeAxis.Limit) return (1f, 0f);
+                if (sharedTransform) return (first.Scale, first.Offset);
+                if ((float)frequency > 0 && density / frequency <= Math.Min(TextureBakeAxis.Limit, Math.Max(64, density * 4)))
+                    return ((float)frequency, 0f);
+                throw new InvalidOperationException($"Emission repeat period exceeds the bake budget or UV precision on axis {axis}");
+            }
+
+            if (sharedTransform) return (first.Scale, first.Offset);
+            if (outputWrap == TextureWrapMode.Mirror && varying.All(v => v.Wrap == outputWrap &&
+                v.Scale == MathF.Truncate(v.Scale) && v.Offset == MathF.Truncate(v.Offset))) return (1f, 0f);
+            if (outputWrap == TextureWrapMode.MirrorOnce && varying.All(v => v.Wrap == outputWrap &&
+                v.Offset == 0 && Math.Abs(v.Scale) >= 1)) return (1f, 0f);
+            throw new InvalidOperationException($"Emission bake cannot preserve wrap on axis {axis} with output {outputWrap}");
+        }
+    }
+
+    private static Vector3 EmissionMultiplier(Vector4 value, float strength) =>
+        Vector3.Lerp(Vector3.One, new Vector3(value.X, value.Y, value.Z), strength * value.W);
+
+    // A lone mask or main image can keep its own ST on the material, even when
+    // its tiling cannot be baked into one repeating UV0 tile.
+    private static Bitmap2D BakeEmissionMultiplier(Bitmap2D input, bool srgb, float strength)
+    {
+        var output = new Bitmap2D(input.Size.x, input.Size.y, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
+        Parallel.For(0, input.Size.y, y =>
+        {
+            for (int x = 0; x < input.Size.x; x++)
+            {
+                var p = input.GetPixel(x, y);
+                var value = new Vector4(p.r, p.g, p.b, p.a);
+                var rgb = EmissionMultiplier(srgb ? LinearColor(value) : value, strength);
+                output.SetPixel(x, y, new color(ToSrgb(rgb.X), ToSrgb(rgb.Y), ToSrgb(rgb.Z), 1));
             }
         });
         return output;
-
-        void Include(BakeTexture texture, Vector2 scale, Vector2 offset, string input)
-        {
-            if (texture == null) return;
-            if (!float.IsFinite(scale.X) || !float.IsFinite(scale.Y) ||
-                !float.IsFinite(offset.X) || !float.IsFinite(offset.Y))
-                throw new InvalidOperationException($"Emission bake {input} has a nonfinite texture transform");
-            // The output repeats every mesh-UV unit, including outside [0,1]. Each
-            // input must have that period too; more pixels cannot fix a different domain.
-            if (!RepeatsPerTile(texture.Width, scale.X, texture.Sampler.WrapU) ||
-                !RepeatsPerTile(texture.Height, scale.Y, texture.Sampler.WrapV))
-                throw new InvalidOperationException($"Emission bake {input} is not periodic over one UV0 tile " +
-                    $"(scale={scale}, wrapU={texture.Sampler.WrapU}, wrapV={texture.Sampler.WrapV})");
-            requiredWidth = Math.Max(requiredWidth, Math.Abs((double)scale.X) * texture.Width);
-            requiredHeight = Math.Max(requiredHeight, Math.Abs((double)scale.Y) * texture.Height);
-        }
-
-        static bool RepeatsPerTile(int size, float scale, int wrap) => size == 1 || scale == 0 || wrap switch
-        {
-            1 or 3 => false, // Clamp / MirrorOnce are not periodic for a varying axis.
-            2 => scale % 2 == 0, // Mirror needs a full forward + reverse cycle.
-            _ => scale == MathF.Truncate(scale), // Repeat, including the default sampler.
-        };
     }
 }

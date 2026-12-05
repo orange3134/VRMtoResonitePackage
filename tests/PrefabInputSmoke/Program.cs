@@ -48,6 +48,7 @@ static void Run()
     CheckUnityChanMainTexture();
     VrmToResonitePackage.ResoniteLocator.InstallAssemblyResolver(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite");
+    MaterialEquivalenceChecks.Run();
     MaterialBakeResolutionChecks.Run();
     System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite",
@@ -100,7 +101,8 @@ MonoBehaviour:
     HumanoidSkeletonMappingChecks.CheckParser(Asset);
     ExpressionAnimationRootChecks.Run(Asset);
     Asset("Assets/Other.prefab", otherGuid, Avatar("Other"));
-    Asset("Library/PackageCache/com.example.materials@123/Surface.mat", materialGuid, "Material:\n  m_Name: Surface\n");
+    Asset("Library/PackageCache/com.example.materials@123/Surface.mat", materialGuid,
+        "--- !u!21 &2100000\nMaterial:\n  m_Name: Surface\n");
     Asset("Library/PackageCache/com.example.materials@stale/Surface.mat", materialGuid, "STALE");
     string embeddedGuid = "abababababababababababababababab";
     Asset("Packages/com.example.embedded/Embedded.mat", embeddedGuid, "Material:\n");
@@ -285,12 +287,42 @@ AnimatorState:
     ExpectInvalid(() => UnityPackage.Open(outside));
 
     string archive = Path.Combine(root, "avatar.unitypackage");
+    string embeddedMat = Guid.NewGuid().ToString("N"), sharedMat = Guid.NewGuid().ToString("N");
+    string missingTexture = Guid.NewGuid().ToString("N");
     using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
     using (var writer = new TarWriter(gzip))
     {
         Entry(selectedGuid + "/pathname", "Assets/Selected.prefab");
         Entry(selectedGuid + "/asset", Avatar("Selected"));
         Entry(selectedGuid + "/asset.meta", "guid: " + selectedGuid);
+        Entry(embeddedMat + "/pathname", "Assets/Embedded.mat");
+        Entry(embeddedMat + "/asset", """
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: -28}
+            --- !u!28 &-28
+            Texture2D:
+              m_Width: 1
+              m_Height: 1
+              m_TextureFormat: 4
+              _typelessdata: 400000ff
+            """);
+        Entry(sharedMat + "/pathname", "Assets/Shared.mat");
+        Entry(sharedMat + "/asset", $$"""
+            --- !u!21 &2100000
+            Material:
+              m_SavedProperties:
+                m_TexEnvs:
+                - _MetallicGlossMap:
+                    m_Texture: {fileID: -28, guid: {{embeddedMat}}}
+                - _SmoothnessTex:
+                    m_Texture: {fileID: 28, guid: {{missingTexture}}}
+            """);
+        Entry(missingTexture + "/pathname", "Assets/MissingTexture.asset");
+        Entry(missingTexture + "/asset.meta", "guid: " + missingTexture);
         foreach (var (guid, name) in new[] { (new string('e', 32), "selected"), (new string('f', 32), "Selected") })
         {
             Entry(guid + "/pathname", $"Assets/Variants/{guid}.prefab");
@@ -307,6 +339,13 @@ AnimatorState:
     using (UnityPackage package = UnityPackage.Open(archive))
     {
         Check(package.InputPrefab == null, "Unitypackage remains unscoped");
+        string MetallicMap(string guid) =>
+            LilToonConverter.Parse(package.ReadScene(package.ByGuid(guid)).Doc(2100000)).MetallicMapGuid;
+        string embeddedMap = MetallicMap(embeddedMat);
+        string sharedMap = MetallicMap(sharedMat);
+        Check(embeddedMap == embeddedMat + "@-28" && sharedMap == embeddedMap &&
+            package.ByGuid(sharedMap) is { HasContent: true, Extension: ".png" },
+            "A .mat's embedded texture resolves to the same PNG locally and from another material with a missing gloss asset");
         var choices = VrchatAvatarParser.ListAvatars(package);
         Check(choices.Count == 3, "Same-named and case-only avatar variants remain selectable");
         Check(VrchatAvatarParser.SelectAvatar(package, "selected").SourceGuid == new string('e', 32)
@@ -2349,7 +2388,7 @@ static void CheckUnityChanMainTexture()
         "    - _MainTex:\n        m_Texture: {fileID: 0}\n"), parent);
     Check(cleared.MainTexGuid == null, "Clearing UTS2 _MainTex ignores the populated hidden _BaseMap");
     var byName = ShaderPropertyFallbackConverter.Parse(Material(textures + hidden + main),
-        shaderSource: "Shader \"UnityChanToonShader/Example\" {}");
+        shaderSource: "/*\nShader \"Example/Unused\"\n*/\nShader\t\"UnityChanToonShader/Example\" {}");
     var otherShader = ShaderPropertyFallbackConverter.Parse(Material(version + textures + hidden + main),
         shaderSource: "Shader \"Example/Other\" {}");
     Check(byName.MainTexGuid == "main" && otherShader.MainTexGuid == "hidden",
@@ -2357,7 +2396,8 @@ static void CheckUnityChanMainTexture()
     const string legacy = "    m_Floats:\n    - _Mode: 0\n    - _SrcBlend: 1\n    - _DstBlend: 0\n    - _ZWrite: 1\n";
     var cheek = UnityYaml.ParseDocuments("--- !u!21 &1\nMaterial:\n" +
         "  m_Shader: {fileID: 4800000, guid: 97b7edb5fc0f5744c9b264c2224a0b1e}\n" +
-        "  m_SavedProperties:\n" + legacy).Single();
+        "  m_SavedProperties:\n" + legacy + "    - _lilToonVersion: 44\n").Single();
+    Check(!LilToonConverter.IsLilToon(cheek), "External UTS2 shader identity overrides a stale lilToon marker");
     var external = ShaderPropertyFallbackConverter.Parse(cheek);
     var inherited = ShaderPropertyFallbackConverter.Parse(Material(legacy), external);
     Check(new[] { external, inherited }.All(m => m.AlphaMode == "transparent" && m.RenderQueue == 3000 && !m.ZWrite),
