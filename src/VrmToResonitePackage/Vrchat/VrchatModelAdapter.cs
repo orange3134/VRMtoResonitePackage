@@ -139,15 +139,16 @@ public static class VrchatModelAdapter
                 {
                     continue;
                 }
-                var signature = (node, collider.Offset, collider.CapsuleAxis, collider.Radius);
+                var (center, axis) = collider.Geometry();
+                var signature = (node, center, axis, collider.Radius);
                 if (!colliderIndices.TryGetValue(signature, out int colliderIndex))
                 {
                     colliderIndex = model.SpringColliders.Count;
                     model.SpringColliders.Add(new VrmSpringCollider
                     {
                         NodeIndex = node,
-                        Offset = collider.Offset,
-                        CapsuleAxis = collider.CapsuleAxis,
+                        Offset = center,
+                        CapsuleAxis = axis,
                         Radius = MathX.Max(0.001f, collider.Radius),
                     });
                     colliderIndices[signature] = colliderIndex;

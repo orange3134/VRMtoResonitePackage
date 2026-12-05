@@ -569,24 +569,19 @@ internal static class Converter
                 var faceInitialValues = faceResolver.ApplyBaseExpressionDefaults(avatar.BaseExpressionInitialValues);
                 foreach (var entry in avatar.BlinkInitialValues) faceInitialValues[entry.Key] = entry.Value;
                 faceResolver.ApplyInitialOverrides(avatar.BlinkInitialValues, updateBaseline: true);
+                var metersPerUnit = model.SpringChains.Count > 0 || avatar.ModularBoneProxies.Any(p => p.MatchScale)
+                    ? Vrchat.VrchatSceneSetup.CaptureTransformUnits(root, avatar, importedMeshSources, authoredObjects) : null;
                 await Vrchat.VrchatSceneSetup.ApplyModularAvatar(root, avatar, physicsNodes,
                     target => Vrchat.VrchatSceneSetup.ResolveImportedTarget(target, importedMeshSources,
-                        importedNodePaths, prefabSlots), descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins);
+                        importedNodePaths, prefabSlots), descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins, metersPerUnit);
                 profile?.Mark("scene-and-modular-avatar");
-
-                float MetersPerBoneUnit(Slot bone)
-                {
-                    for (Slot slot = bone; slot != null && slot != root; slot = slot.Parent)
-                        if (importedMeshSources.TryGetValue(slot, out string guid)) return avatar.ImportScaleFor(guid);
-                    return 1f;
-                }
+                var attachSpringBones = SpringBoneSetup.Prepare(root, model, physicsNodes, metersPerUnit);
 
                 if (options.NoAvatar)
                 {
                     await Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources, authoredObjects, importedNodePaths,
                         options.TransparentCutoutMaterials);
                     profile?.Mark("materials");
-                    SpringBoneSetup.Apply(root, model, physicsNodes, MetersPerBoneUnit);
                 }
                 else
                 {
@@ -612,8 +607,8 @@ internal static class Converter
                     profile?.Mark("materials");
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, model, physicsNodes);
                     profile?.Mark("first-person");
-                    SpringBoneSetup.Apply(root, model, physicsNodes, MetersPerBoneUnit);
                 }
+                attachSpringBones();
 
                 // Reflect prefab-authored scene state (inactive GameObjects, initial blendshape weights).
                 Vrchat.VrchatSceneSetup.Apply(root, avatar, importedMeshSources, authoredObjects, importedNodePaths, prefabSlots, importedFbxRoots);

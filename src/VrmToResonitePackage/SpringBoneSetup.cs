@@ -21,12 +21,15 @@ internal static class SpringBoneSetup
 
     public static void Apply(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
         Func<Slot, float> metersPerUnit = null)
+        => Prepare(root, vrm, resolvedNodes, metersPerUnit)();
+
+    // VRChat avatar setup inserts eye pivots, anchors and other slots under the rig.
+    // Capture the prefab topology now, then attach drivers after the rig is ready.
+    internal static Action Prepare(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
+        Func<Slot, float> metersPerUnit = null)
     {
-        if (vrm.SpringChains.Count == 0)
-        {
-            return;
-        }
-        new Converter(root, resolvedNodes, metersPerUnit).Run(vrm);
+        if (vrm.SpringChains.Count == 0) return () => { };
+        return new Converter(root, resolvedNodes, metersPerUnit).Prepare(vrm);
     }
 
     /// <summary>
@@ -53,10 +56,9 @@ internal static class SpringBoneSetup
             _slotsByName = SlotIndex.Build(root);
         }
 
-        public void Run(VrmModel vrm)
+        public Action Prepare(VrmModel vrm)
         {
-            var chains = new List<(DynamicBoneChain Chain, VrmSpringChain Source)>();
-            var controllers = new HashSet<Slot>();
+            var chains = new List<(Slot Root, VrmSpringChain Source, Dictionary<Slot, int> Depths)>();
             foreach (VrmSpringChain chain in vrm.SpringChains)
             {
                 Predicate<Slot> include = null;
@@ -77,10 +79,6 @@ internal static class SpringBoneSetup
                         .Where(slot => slot != null).SelectMany(slot => slot.GetAllChildren().Prepend(slot)).ToHashSet();
                     include = slot => !excluded.Contains(slot);
                 }
-                // Generated controllers are neither simulated bones nor authored branches.
-                bool IsSourceBone(Slot slot) => !controllers.Contains(slot) && (include == null || include(slot));
-                bool ShouldSimulate(Slot slot) => IsSourceBone(slot) &&
-                    (!chain.IgnoreMultiChild || slot.Children.Count(IsSourceBone) <= 1);
                 foreach (int rootNode in chain.RootNodes)
                 {
                     Slot boneRoot = ResolveNode(vrm, rootNode);
@@ -89,30 +87,42 @@ internal static class SpringBoneSetup
                         UniLog.Warning($"揺れものボーンのノードが見つかりません: {vrm.GetNodeName(rootNode) ?? rootNode.ToString()}");
                         continue;
                     }
-                    Slot controller = boneRoot.AddSlot("Dynamic Bone");
-                    controllers.Add(controller);
-                    // The Inspector lists components in attachment order.
-                    controller.AttachComponent<ValueField<string>>();
-                    DynamicBoneChain dynamicChain = controller.AttachComponent<DynamicBoneChain>();
-                    dynamicChain.SetupFromChildren(boneRoot, false, ShouldSimulate);
-                    if (dynamicChain.Bones.Count == 0)
-                    {
-                        controller.Destroy();
-                        continue;
-                    }
+                    var depths = new Dictionary<Slot, int>();
+                    Visit(boneRoot, 0);
+                    chains.Add((boneRoot, chain, depths));
 
-                    if (vrm.Source == ModelSource.VrchatFbx)
-                        SetPhysBoneRadii(dynamicChain, boneRoot, chain);
-                    else
-                        dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, chain.HitRadius);
-                    chains.Add((dynamicChain, chain));
+                    void Visit(Slot slot, int depth)
+                    {
+                        if ((include == null || include(slot)) && (!chain.IgnoreMultiChild ||
+                            slot.Children.Count(child => include == null || include(child)) <= 1))
+                            depths.Add(slot, depth);
+                        foreach (Slot child in slot.Children) Visit(child, depth + 1);
+                    }
                 }
             }
+            return () => Attach(vrm, chains);
+        }
 
-            // A collider can live under another chain. Finish collecting every bone
-            // before creating any collider slots or template controls in those subtrees.
-            foreach (var (dynamicChain, source) in chains)
+        private void Attach(VrmModel vrm, List<(Slot Root, VrmSpringChain Source, Dictionary<Slot, int> Depths)> chains)
+        {
+            int count = 0;
+            foreach (var (root, source, depths) in chains)
             {
+                if (root.IsDestroyed || depths.Count == 0) continue;
+                Slot controller = root.AddSlot("Dynamic Bone");
+                // The Inspector lists components in attachment order.
+                controller.AttachComponent<ValueField<string>>();
+                var dynamicChain = controller.AttachComponent<DynamicBoneChain>();
+                dynamicChain.SetupFromChildren(root, false, depths.ContainsKey);
+                if (dynamicChain.Bones.Count == 0)
+                {
+                    controller.Destroy();
+                    continue;
+                }
+                if (vrm.Source == ModelSource.VrchatFbx)
+                    SetPhysBoneRadii(dynamicChain, depths, source);
+                else
+                    dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, source.HitRadius);
                 foreach (int colliderIndex in source.ColliderIndices.Distinct())
                 {
                     foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
@@ -124,18 +134,19 @@ internal static class SpringBoneSetup
                 EnsureSettingsRoots();
                 GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot.Parent), vrm.Source);
                 dynamicChain.Slot.Tag = DynBoneControllerTag;
+                count++;
             }
-            UniLog.Log($"揺れものを {chains.Count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+            UniLog.Log($"揺れものを {count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
         }
 
-        private void SetPhysBoneRadii(DynamicBoneChain db, Slot root, VrmSpringChain chain)
+        private void SetPhysBoneRadii(DynamicBoneChain db, IReadOnlyDictionary<Slot, int> sourceDepths, VrmSpringChain chain)
         {
             // FrooxEngine multiplies BaseBoneRadius by the first simulated bone's scale.
             float radius = chain.HitRadius / (_metersPerUnit?.Invoke(db.Bones[0].BoneSlot.Target) ?? 1f);
             db.BaseBoneRadius.Value = radius;
             if (chain.RadiusCurve == null) return;
 
-            var depths = db.Bones.Select(bone => bone.BoneSlot.Target.ComputeHierarchyDepth(root)).ToArray();
+            var depths = db.Bones.Select(bone => sourceDepths[bone.BoneSlot.Target]).ToArray();
             int maxDepth = Math.Max(1, depths.Max());
             var factors = depths.Select(depth => Math.Max(0f, chain.RadiusCurve.Sample((float)depth / maxDepth))).ToArray();
             float peak = factors.Max();

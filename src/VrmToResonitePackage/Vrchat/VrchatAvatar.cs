@@ -385,17 +385,37 @@ public sealed class VrchatPhysBone
 
 public sealed class VrchatPhysBoneCollider
 {
+    private (Vec3 Center, Vec3 Axis, Vec3 Start, Vec3? End, float Radius)? authoredCapsule;
     /// <summary>The explicit rootTransform or the collider's own transform.</summary>
     public string AttachBoneName { get; set; }
     public VrchatBoneTarget AttachBoneTarget { get; set; }
 
-    /// <summary>Collider centre in the attach bone's local space.</summary>
+    /// <summary>Sphere centre or first capsule endpoint in the attach bone's local space.</summary>
     public Vec3 Offset { get; set; }
 
-    /// <summary>Full oriented height of a capsule in the attach bone's local space.</summary>
-    internal Vec3 CapsuleAxis { get; set; }
+    /// <summary>Second capsule endpoint, or null for a sphere.</summary>
+    public Vec3? Tail { get; set; }
 
     public float Radius { get; set; }
+
+    internal void SetCapsule(Vec3 center, Vec3 direction, float height)
+    {
+        // Keep the public endpoint representation. For conversion use the authored
+        // height directly, including short capsules and offsets subject to rounding.
+        float halfSpan = Math.Max(0f, height * .5f - Radius);
+        Offset = center - direction * halfSpan;
+        Tail = halfSpan > 0 ? center + direction * halfSpan : null;
+        authoredCapsule = (center, direction * height, Offset, Tail, Radius);
+    }
+
+    internal (Vec3 Center, Vec3 Axis) Geometry()
+    {
+        if (authoredCapsule is { } shape && (Offset, Tail, Radius) == (shape.Start, shape.End, shape.Radius))
+            return (shape.Center, shape.Axis);
+        if (Tail is not { } end || end == Offset) return (Offset, Vec3.Zero);
+        Vec3 span = end - Offset;
+        return (Offset + span * .5f, span + Vec3.Normalize(span) * (2f * Radius));
+    }
 }
 
 public sealed class VrchatRendererMaterials

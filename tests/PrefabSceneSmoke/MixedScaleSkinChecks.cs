@@ -96,9 +96,7 @@ internal static class MixedScaleSkinChecks
             var avatar = new VrchatAvatar();
             avatar.ModularMergeArmatures.Add(new() { SourceName = "Source", TargetName = "Target" });
             avatar.ModularMergeArmatures.Add(new() { SourceName = "Target", TargetName = "Final" });
-            var method = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatSceneSetup")!
-                .GetMethod("ApplyModularAvatar", BindingFlags.Public | BindingFlags.Static)!;
-            await (Task)method.Invoke(null, new object[] { root, avatar, null, null, null, null })!;
+            await VrchatSceneSetup.ApplyModularAvatar(root, avatar);
             Check(source.IsDestroyed && target.IsDestroyed && renderer.Bones[0] == finalHip &&
                   renderer.Bones[1] == finalChest && renderer.Bones[2] == helper,
                 "Successive merges retain the surviving skin and helper identities");

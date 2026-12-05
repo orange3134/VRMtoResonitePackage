@@ -3422,8 +3422,9 @@ public static partial class VrchatAvatarParser
             AttachBoneTarget = attachTarget,
             Radius = MathX.Max(0.001f, radius),
             Offset = position,
-            CapsuleAxis = shapeType == 1 ? Vec3.Transform(Vec3.UnitY * height, rotation) : Vec3.Zero,
         };
+        if (shapeType == 1)
+            collider.SetCapsule(position, Vec3.Transform(Vec3.UnitY, rotation), height);
         return collider;
     }
 

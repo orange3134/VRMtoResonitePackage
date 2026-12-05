@@ -158,7 +158,7 @@ internal static class PackageInspector
             string tag = ExtractField<string>(slot.TryGetNode("Tag"));
             var componentTypes = ComponentTypeNames(slot, typeNames);
 
-            if (name == "VRM Collider")
+            if (componentTypes.Contains("[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider"))
             {
                 colliderSlots.Add((parentName, ExtractFloats(slot.TryGetNode("Position"))));
             }

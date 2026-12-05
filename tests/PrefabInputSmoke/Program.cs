@@ -48,6 +48,7 @@ static void Run()
     CheckUnityChanMainTexture();
     VrmToResonitePackage.ResoniteLocator.InstallAssemblyResolver(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite");
+    CheckCapsuleEndpoints();
     MaterialEquivalenceChecks.Run();
     MaterialBakeResolutionChecks.Run();
     System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(
@@ -2373,6 +2374,26 @@ static VrchatAvatar ReadFilter(string path)
         new[] { typeof(UnityPackage), typeof(string), typeof(VrchatAvatar) })!
         .Invoke(null, new object[] { package, package.InputPrefab.Guid, avatar });
     return avatar;
+}
+
+static void CheckCapsuleEndpoints()
+{
+    var avatar = new VrchatAvatar();
+    var bone = new VrchatPhysBone { RootBoneName = "Fixture" };
+    avatar.PhysBones.Add(bone);
+    var capsule = new VrchatPhysBoneCollider { AttachBoneName = "Fixture", Radius = .25f };
+    bone.Colliders.Add(capsule);
+    var up = System.Numerics.Vector3.UnitY;
+    capsule.SetCapsule(up, up, 1.5f);
+    Check(capsule.Offset == up * .5f && capsule.Tail == up * 1.5f, "Capsule exposes both public endpoints");
+    capsule.Tail = up * 2;
+    var edited = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    Check(edited.Offset == up * 1.25f && edited.CapsuleAxis == up * 2, "Endpoint edits reach capsule conversion");
+    capsule.SetCapsule(up, up, .375f);
+    capsule.Offset = up;
+    var shortCapsule = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    Check(capsule.Tail == null && shortCapsule.Offset == up && shortCapsule.CapsuleAxis == up * .375f,
+        "Short capsules retain their authored height");
 }
 
 static void CheckUnityChanMainTexture()
