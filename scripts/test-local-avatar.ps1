@@ -46,37 +46,45 @@ function Invoke-Logged([string]$File, [string[]]$CommandArguments, [string]$LogN
     $savedPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $File @CommandArguments > $logPath 2>&1
+        # A pipeline also makes Windows PowerShell wait for the GUI executable.
+        & $File @CommandArguments 2>&1 | Out-File -LiteralPath $logPath
         $code = $LASTEXITCODE
     } finally { $ErrorActionPreference = $savedPreference }
     $result.commands += [ordered]@{ file = $File; arguments = $CommandArguments; log = $logPath; exitCode = $code }
     if ($code -ne 0) { throw "$LogName failed with exit code $code. See $logPath" }
 }
 $oldNoPause = $env:RESOPON_NOPAUSE
+$buildDirectory = Join-Path $repoRoot '.tmp_verify/test-build'
+$exe = Join-Path $buildDirectory 'ResoPon.exe'
+$buildLock = $null
 Push-Location $repoRoot
 try {
     $result.gitHead = git rev-parse HEAD
     $result.hasUncommittedChanges = [bool](git status --porcelain --untracked-files=normal)
     $env:RESOPON_NOPAUSE = '1'
-    $dll = Join-Path $repoRoot 'src/VrmToResonitePackage/bin/Release/ResoPon.dll'
+    # Keep the build used for conversion, hashing and inspection consistent.
+    # Multiple runs may share an existing build when all specify -SkipBuild.
+    New-Item -ItemType Directory -Force -Path $buildDirectory | Out-Null
+    $share = if ($SkipBuild) { [IO.FileShare]::Read } else { [IO.FileShare]::None }
+    $buildLock = [IO.File]::Open((Join-Path $buildDirectory 'test.lock'),
+        [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Read, $share)
     if (!$SkipBuild) {
-        $buildDirectory = Join-Path $runDirectory 'build'
         Invoke-Logged 'dotnet' @('build', 'src/VrmToResonitePackage', '-c', 'Release', '-o', $buildDirectory) 'build.log'
-        $dll = Join-Path $buildDirectory 'ResoPon.dll'
     }
-    if (!(Test-Path -LiteralPath $dll)) { throw "Build not found: $dll" }
+    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Build not found: $exe. Run without -SkipBuild first." }
+    $dll = Join-Path $buildDirectory 'ResoPon.dll'
     $result.converterSha256 = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
     $extra = @($case.arguments | Where-Object { $null -ne $_ })
     if ($Mode -eq 'Dump') {
         $flag = if ([IO.Path]::GetExtension($case.inputPath) -eq '.vrm') { '--assimp-dump' } else { '--vrchat-dump' }
-        Invoke-Logged 'dotnet' (@($dll, $flag, $case.inputPath) + $extra) 'dump.log'
+        Invoke-Logged $exe (@($flag, $case.inputPath) + $extra) 'dump.log'
     } else {
         $outputDirectory = Join-Path $runDirectory 'output'
-        Invoke-Logged 'dotnet' (@($dll, $case.inputPath) + $extra + @('--output', $outputDirectory)) 'convert.log'
+        Invoke-Logged $exe (@($case.inputPath) + $extra + @('--output', $outputDirectory)) 'convert.log'
         $packages = @(Get-ChildItem -LiteralPath $outputDirectory -Filter '*.resonitepackage' -File)
         if ($packages.Count -ne 1) { throw "Expected one output package, found $($packages.Count)." }
         $result.outputPackage = $packages[0].FullName
-        Invoke-Logged 'dotnet' @($dll, '--inspect', $packages[0].FullName) 'inspect.log'
+        Invoke-Logged $exe @('--inspect', $packages[0].FullName) 'inspect.log'
     }
     $result.status = 'passed'
 } catch {
@@ -84,6 +92,7 @@ try {
     $result.error = $_.Exception.Message
     Write-Host $result.error
 } finally {
+    if ($buildLock) { $buildLock.Dispose() }
     $env:RESOPON_NOPAUSE = $oldNoPause
     Pop-Location
     $result.finishedUtc = [DateTime]::UtcNow.ToString('o')
