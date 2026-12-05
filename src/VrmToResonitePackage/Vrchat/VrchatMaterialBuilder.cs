@@ -279,7 +279,7 @@ internal static partial class VrchatMaterialBuilder
         else
         {
             mainTex = await GetTexture(assetsSlot, package, info.MainTexGuid, textureCache, "MainTex",
-                preferredProfile: ReadTextureProfile(mainImporter), sampler: mainSampler);
+                importer: mainImporter);
         }
         if (mainTex != null)
         {
@@ -311,12 +311,8 @@ internal static partial class VrchatMaterialBuilder
             else if (info.IsToonStandard || info.SmoothnessFromAlbedoAlpha || info.GlossMapGuid != null)
                 packed = await GetMetallicGlossTexture(assetsSlot, package, info, metallicGlossCache);
             else
-            {
-                string guid = info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null;
-                var importer = ReadTextureImporter(package.ByGuid(guid));
-                packed = new MetallicGlossResult(await GetTexture(assetsSlot, package, guid, textureCache,
-                    "MetallicGlossMap", preferredProfile: ReadTextureProfile(importer)), null);
-            }
+                packed = new MetallicGlossResult(await GetTexture(assetsSlot, package,
+                    info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null, textureCache, "MetallicGlossMap"), null);
             material.Reflectivity.Value = MathX.Clamp01(packed.SpecularReflectance ?? info.Reflectance);
             StaticTexture2D metallicGloss = packed.Texture;
             if (metallicGloss != null)
@@ -354,8 +350,7 @@ internal static partial class VrchatMaterialBuilder
                     "ShadowStrengthMask", mainSampler, textureCache, useAlpha: info.ShadowMaskType == LilToonShadowMaskType.Sdf),
                 _ => await GetTexture(assetsSlot, package, info.ShadowStrengthMaskGuid, textureCache, "ShadowStrengthMask")
             };
-            shadowMask ??= await GetSolidTexture(assetsSlot, textureCache, "__liltoon_white", color.White,
-                "LilToon White");
+            shadowMask ??= await GetWhiteTexture(assetsSlot, textureCache);
             material.ShadowRampMask.Target = shadowMask;
             material.ShadowRampMaskScale.Value = info.IsLilToon ? float2.One : ToFloat2(info.ShadowStrengthMaskScale);
             material.ShadowRampMaskOffset.Value = info.IsLilToon ? float2.Zero : ToFloat2(info.ShadowStrengthMaskOffset);
@@ -412,10 +407,11 @@ internal static partial class VrchatMaterialBuilder
                 ? MathX.Clamp01(info.EmissionBlend) * info.EmissionColor.W *
                   MathX.Lerp(1f, 0.375f, MathX.Clamp01(info.EmissionFluorescence))
                 : info.IsToonStandard ? info.EmissionStrength : 1f;
-            Vec4 emissionColor = new(info.EmissionColor.X * emissionScale, info.EmissionColor.Y * emissionScale,
-                info.EmissionColor.Z * emissionScale, info.EmissionColor.W);
-            material.EmissionColor.Value = ToColor(emissionColor,
-                info.IsLilToon ? ColorProfile.Linear : ColorProfile.sRGB);
+            var emissionColor = info.IsToonStandard ? LinearColor(info.EmissionColor) : info.EmissionColor;
+            var emissionTint = new Vec4(emissionColor.X * emissionScale, emissionColor.Y * emissionScale,
+                emissionColor.Z * emissionScale, emissionColor.W);
+            material.EmissionColor.Value = ToColor(emissionTint,
+                info.IsLilToon || info.IsToonStandard ? ColorProfile.Linear : ColorProfile.sRGB);
 
             var (emission, emissionOffset) = info.IsLilToon
                 ? await BakeEmissionMap(assetsSlot, package, info, bakedMain, textureCache)
@@ -464,8 +460,7 @@ internal static partial class VrchatMaterialBuilder
             }
             if (emission == null)
             {
-                emission = await GetSolidTexture(assetsSlot, textureCache, "__liltoon_white", color.White,
-                    "LilToon White");
+                emission = await GetWhiteTexture(assetsSlot, textureCache);
                 material.EmissionMapScale.Value = float2.One;
                 material.EmissionMapOffset.Value = float2.Zero;
             }
@@ -501,15 +496,18 @@ internal static partial class VrchatMaterialBuilder
         // --- Matcap ---
         if (info.UseMatcap && info.MatcapBlendMode == 1 && info.MatcapBlendMaskGuid == null)
         {
-            StaticTexture2D matcap = await GetProcessedColorTexture(assetsSlot, package, info.MatcapGuid,
-                textureCache, "Matcap");
+            StaticTexture2D matcap = info.IsToonStandard
+                ? await GetTexture(assetsSlot, package, info.MatcapGuid, textureCache, "Matcap")
+                : await GetProcessedColorTexture(assetsSlot, package, info.MatcapGuid, textureCache, "Matcap");
+            if (info.IsToonStandard && info.MatcapGuid == null)
+                matcap = await GetWhiteTexture(assetsSlot, textureCache);
             if (matcap != null)
             {
                 material.Matcap.Target = matcap;
                 float matcapScale = info.MatcapBlend * info.MatcapColor.W;
                 Vec4 tint = new(info.MatcapColor.X * matcapScale, info.MatcapColor.Y * matcapScale,
                     info.MatcapColor.Z * matcapScale, info.MatcapColor.W);
-                material.MatcapTint.Value = ToColor(tint, ColorProfile.sRGB);
+                material.MatcapTint.Value = ToColor(tint, info.IsToonStandard ? ColorProfile.Linear : ColorProfile.sRGB);
             }
         }
 
@@ -666,32 +664,24 @@ internal static partial class VrchatMaterialBuilder
 
     private static async Task<StaticTexture2D> GetTexture(Slot assetsSlot, UnityPackage package, string guid,
         Dictionary<string, StaticTexture2D> cache, string label, TextureWrapMode? wrapMode = null,
-        ColorProfile? preferredProfile = null, bool isNormalMap = false, BakeSampler? sampler = null)
+        bool isNormalMap = false, BakeSampler? sampler = null, YamlNode importer = null)
     {
         if (string.IsNullOrEmpty(guid))
         {
             return null;
         }
-        string cacheKey = guid;
-        if (sampler.HasValue) cacheKey += $"|sampler-{sampler}";
+        UnityAsset asset = package.ByGuid(guid);
+        importer ??= ReadTextureImporter(asset);
+        var sampling = sampler ?? ReadSampler(importer);
         if (wrapMode.HasValue)
-        {
-            cacheKey += $"|wrap-{wrapMode.Value}";
-        }
-        if (preferredProfile.HasValue)
-        {
-            cacheKey += $"|profile-{preferredProfile.Value}";
-        }
-        if (isNormalMap)
-        {
-            cacheKey += "|normal-map";
-        }
+            sampling = sampling with { WrapU = (int)wrapMode.Value, WrapV = (int)wrapMode.Value };
+        var profile = isNormalMap ? ColorProfile.Linear : ReadTextureProfile(importer);
+        string cacheKey = $"{guid}|raw|{sampling}|{profile}|{isNormalMap}";
         if (cache.TryGetValue(cacheKey, out StaticTexture2D cached))
         {
             return cached;
         }
         cache[cacheKey] = null;
-        UnityAsset asset = package.ByGuid(guid);
         if (asset?.IsRenderTexture == true) return null;
         if (asset?.HasContent != true)
         {
@@ -725,15 +715,8 @@ internal static partial class VrchatMaterialBuilder
         Slot textureSlot = assetsSlot.AddSlot($"{label}: {Path.GetFileNameWithoutExtension(asset.LogicalPath)}");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();
         texture.IsNormalMap.Value = isNormalMap;
-        sampler?.Apply(texture);
-        if (preferredProfile.HasValue)
-        {
-            texture.PreferredProfile.Value = preferredProfile.Value;
-        }
-        if (wrapMode.HasValue)
-        {
-            texture.WrapMode = wrapMode.Value;
-        }
+        sampling.Apply(texture);
+        texture.PreferredProfile.Value = profile;
         texture.URL.Value = uri;
         cache[cacheKey] = texture;
         return texture;
@@ -766,10 +749,13 @@ internal static partial class VrchatMaterialBuilder
 
         Engine engine = assetsSlot.Engine;
         Uri uri = null;
+        BakeSampler sampler = default;
         try
         {
             await default(ToBackground);
-            Bitmap2D bitmap = DecodeBitmap(asset);
+            var importer = ReadTextureImporter(asset);
+            sampler = ReadSampler(importer);
+            Bitmap2D bitmap = DecodeBitmap(asset, importer);
             var output = new Bitmap2D(bitmap.Size.x, bitmap.Size.y, TextureFormat.RGBA32,
                 mipmaps: false, ColorProfile.Linear);
             for (int y = 0; y < bitmap.Size.y; y++)
@@ -797,6 +783,7 @@ internal static partial class VrchatMaterialBuilder
         Slot textureSlot = assetsSlot.AddSlot($"{label}: {Path.GetFileNameWithoutExtension(asset.LogicalPath)}");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();
         texture.PreferredProfile.Value = ColorProfile.Linear;
+        sampler.Apply(texture);
         texture.URL.Value = uri;
         cache[cacheKey] = texture;
         return texture;
@@ -1054,9 +1041,9 @@ internal static partial class VrchatMaterialBuilder
         }
     }
 
-    private static async Task<StaticTexture2D> GetSolidTexture(Slot assetsSlot,
-        Dictionary<string, StaticTexture2D> cache, string key, color pixel, string name)
+    private static async Task<StaticTexture2D> GetWhiteTexture(Slot assetsSlot, Dictionary<string, StaticTexture2D> cache)
     {
+        const string key = "__liltoon_white";
         if (cache.TryGetValue(key, out StaticTexture2D cached))
         {
             return cached;
@@ -1065,11 +1052,11 @@ internal static partial class VrchatMaterialBuilder
         Engine engine = assetsSlot.Engine;
         await default(ToBackground);
         var bitmap = new Bitmap2D(1, 1, TextureFormat.RGBA32, mipmaps: false, ColorProfile.sRGB);
-        bitmap.SetPixel(0, 0, in pixel);
+        bitmap.SetPixel(0, 0, color.White);
         Uri uri = await engine.LocalDB.SaveAssetAsync(bitmap);
         await default(ToWorld);
 
-        Slot textureSlot = assetsSlot.AddSlot(name);
+        Slot textureSlot = assetsSlot.AddSlot("LilToon White");
         StaticTexture2D texture = textureSlot.AttachComponent<StaticTexture2D>();
         texture.URL.Value = uri;
         texture.Uncompressed.Value = true;

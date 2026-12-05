@@ -49,14 +49,13 @@ internal static class ToonStandardConverter
             ShaderPropertyFallbackConverter.HasKeyword(root, keyword) ?? fallback;
 
         string rampGuid = TexOrParent("_Ramp", parent?.ShadowRampGuid);
-        bool useNormalMap = Feature("USE_NORMAL_MAP",
+        bool useNormalMap = Feature("USE_NORMAL_MAPS",
             parent?.UseNormalMap ?? Tex("_BumpMap") != null);
         bool useSpecular = Feature("USE_SPECULAR", parent?.UseReflection ?? false);
         bool useMatcap = Feature("USE_MATCAP", parent?.UseMatcap ?? false);
         bool useOcclusion = Feature("USE_OCCLUSION_MAP",
             parent?.UseOcclusionMap ?? Tex("_OcclusionMap") != null);
         bool useRim = Feature("USE_RIMLIGHT", parent?.UseRim ?? false);
-        bool useEmission = Feature("USE_EMISSION", parent?.UseEmission ?? false);
         float parentMatcapType = parent == null || parent.MatcapBlendMode == 1 ? 0f : 1f;
         int matcapType = (int)F("_MatcapType", parentMatcapType);
         string matcapMaskGuid = TexOrParent("_MatcapMask", parent?.MatcapBlendMaskGuid);
@@ -140,7 +139,7 @@ internal static class ToonStandardConverter
             MetallicGlossMapScale = metallicGlossMapScale,
             MetallicGlossMapOffset = metallicGlossMapOffset,
 
-            UseMatcap = useMatcap && matcapType == 0 && matcapMaskGuid == null,
+            UseMatcap = useMatcap,
             MatcapGuid = TexOrParent("_Matcap", parent?.MatcapGuid),
             MatcapBlend = F("_MatcapStrength", parent?.MatcapBlend ?? 1f),
             MatcapColor = Vec4.One,
@@ -154,10 +153,12 @@ internal static class ToonStandardConverter
             RimSharpness = F("_RimSharpness", parent?.RimSharpness ?? 0.1f),
             RimAlbedoTint = F("_RimAlbedoTint", parent?.RimAlbedoTint ?? 0f),
 
-            UseEmission = useEmission && (emissionMapGuid != null || HasVisibleRgb(emissionColor)),
+            // Both shader variants evaluate emission unconditionally in the base pass.
+            UseEmission = emissionStrength > 0f && HasVisibleRgb(emissionColor),
             EmissionColor = emissionColor,
             EmissionStrength = emissionStrength,
             EmissionMapGuid = emissionMapGuid,
+            EmissionMapUVMode = (int)F("_EmissionUV", parent?.EmissionMapUVMode ?? 0),
             EmissionMapScale = TexScale("_EmissionMap", parent?.EmissionMapScale ?? Vec2.One),
             EmissionMapOffset = TexOffset("_EmissionMap", parent?.EmissionMapOffset ?? Vec2.Zero),
 

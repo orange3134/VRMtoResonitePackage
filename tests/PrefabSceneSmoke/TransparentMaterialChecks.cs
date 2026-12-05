@@ -68,8 +68,11 @@ internal static class TransparentMaterialChecks
         const string stale = "    - _lilToonVersion: 44\n    - _UseReflection: 1\n    - _Metallic: 1";
         Sparse(13, "m_Shader: {fileID: 4800000, guid: affc81f3d164d734d8f13053effb1c5c}", stale, sharedMain);
         Sparse(14, "m_Shader: {fileID: 4800000, guid: e765db0afa7ecfc44ade2e4e2491f65a}\n" +
-            "  m_ValidKeywords:\n  - USE_SPECULAR\n  - USE_OCCLUSION_MAP", stale,
-            sharedMain + Tex("_MetallicMap", linearImage) + Tex("_GlossMap", srgbImage) + Tex("_OcclusionMap", srgbImage));
+            "  m_ValidKeywords:\n  - USE_SPECULAR\n  - USE_OCCLUSION_MAP\n  - USE_NORMAL_MAPS\n  - USE_MATCAP",
+            stale + "\n    - _EmissionStrength: 0.5\n    - _MatcapStrength: 0.5\n    m_Ints:\n    - _EmissionUV: 1\n" +
+            "    m_Colors:\n    - _EmissionColor: {r: 0.5, g: 0.5, b: 0.5, a: 1}",
+            sharedMain + Tex("_MetallicMap", linearImage) + Tex("_GlossMap", srgbImage) + Tex("_OcclusionMap", srgbImage) +
+            Tex("_BumpMap", linearImage) + Tex("_EmissionMap", linearImage) + Tex("_Matcap", linearImage) + Tex("_Ramp", linearImage));
         Sparse(15, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(13)}}}", stale);
         string shader = Path.Combine(folder, "Assets", "OldOutline.shader");
         File.WriteAllText(shader, "/* Shader \"Hidden/lilToonOutline\" used previously */\n// Current shader\n" +
@@ -96,6 +99,12 @@ internal static class TransparentMaterialChecks
         Sparse(32, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(17)}}}", "    - _OutlineWidth: 0.3");
         Sparse(33, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(31)}}}", "    - _OutlineEnableLighting: 0\n    - _OutlineWidth: 0.03");
         Sparse(36, standard + "\n  m_ValidKeywords:\n  - _SPECGLOSSMAP", "    - _Mode: 0", Tex("_SpecGlossMap", srgbImage));
+        Sparse(37, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(14)}}}", "    - _MatcapType: 1\n    - _EmissionStrength: 0");
+        Sparse(38, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(37)}}}", "    - _MatcapType: 0\n    - _EmissionStrength: 1",
+            "    - _EmissionMap:\n        m_Texture: {fileID: 0}\n");
+        Sparse(39, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(14)}}}\n  m_ValidKeywords: []", "    - _BumpScale: 1");
+        Sparse(40, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(38)}}}", "    - _MatcapStrength: 0.3",
+            "    - _Matcap:\n        m_Texture: {fileID: 0}\n");
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -131,7 +140,7 @@ internal static class TransparentMaterialChecks
             materials.MaterialGuids.AddRange(new[] { 13, 14, 15, 17 }.Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(19, 11).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(31, 3).Select(GuidFor));
-            materials.MaterialGuids.Add(GuidFor(36));
+            materials.MaterialGuids.AddRange(Enumerable.Range(36, 5).Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -250,6 +259,24 @@ internal static class TransparentMaterialChecks
         Check(Material(20).MetallicGlossMap.Target is StaticTexture2D raw && raw.PreferredProfile.Value == ColorProfile.sRGB &&
               MathF.Abs(Material(36).Reflectivity.Value - 0.521f) < 0.008f,
             "Standard direct metallic and baked specular reflectance both use the source RGB profile");
+        Check(toon.NormalMap.Target is StaticTexture2D normal && normal != main && normal.IsNormalMap.Value &&
+              normal.URL.Value == main.URL.Value && Material(37).NormalMap.Target == normal && Material(39).NormalMap.Target == null,
+            "Toon Standard's normal keyword enables a separate normal provider and an explicit empty keyword list disables it");
+        var emission = toon.EmissionColor.Value;
+        Check(toon.EmissionMap.Target == main && toon.EmissionUV.Value == 1 && Material(39).EmissionMap.Target == main &&
+              emission.profile == ColorProfile.Linear && MathF.Abs(emission.r - 0.107f) < 0.001f &&
+              Material(37).EmissionMap.Target == null && Material(38).EmissionMap.Target is StaticTexture2D white &&
+              white.Slot.Name.Contains("White") && Material(38).EmissionUV.Value == 0,
+            "Toon Standard emission uses its image profile, UV1 and linear strength, including keyword-free and color-only variants");
+        Check(toon.Matcap.Target == main && toon.MatcapTint.Value == new colorX(0.5f, 0.5f, 0.5f, 1, ColorProfile.Linear) &&
+              Material(37).Matcap.Target == null && Material(38).Matcap.Target == main &&
+              Material(40).Matcap.Target != null && Material(40).Matcap.Target == Material(38).EmissionMap.Target,
+            "Additive Toon Standard MatCap retains the source RGB regardless of alpha and can be restored by a variant");
+        Check(toon.ShadowRamp.Target is StaticTexture2D ramp && ramp != main && ramp.PreferredProfile.Value == ColorProfile.Linear &&
+              ramp.WrapModeU.Value == TextureWrapMode.Clamp && ramp.WrapModeV.Value == TextureWrapMode.Clamp &&
+              ramp.FilterMode.Value == TextureFilterMode.Point && ao.WrapModeU.Value == TextureWrapMode.Clamp &&
+              ao.WrapModeV.Value == TextureWrapMode.Mirror && ao.FilterMode.Value == TextureFilterMode.Point,
+            "Ramp and extracted occlusion preserve filtering and their respective wrap settings");
 
         async Task<color> ReadPixel(StaticTexture2D texture)
         {

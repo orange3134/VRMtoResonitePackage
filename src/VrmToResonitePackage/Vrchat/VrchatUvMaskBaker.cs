@@ -15,9 +15,7 @@ internal static partial class VrchatMaterialBuilder
     private static Task<StaticTexture2D> GetLilToonLinearRepeatMask(Slot assets, UnityPackage package,
         string guid, Dictionary<string, StaticTexture2D> cache, string label)
     {
-        var importer = ReadTextureImporter(package.ByGuid(guid));
-        return GetTexture(assets, package, guid, cache, label, sampler: LinearRepeatSampler,
-            preferredProfile: ReadTextureProfile(importer));
+        return GetTexture(assets, package, guid, cache, label, sampler: LinearRepeatSampler);
     }
 
     private static async Task<StaticTexture2D> GetLilToonUv0Mask(Slot assets, UnityPackage package,
