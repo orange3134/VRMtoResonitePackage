@@ -385,7 +385,7 @@ public sealed class VrchatPhysBone
 
 public sealed class VrchatPhysBoneCollider
 {
-    private (Vec3 Center, Vec3 Axis, Vec3 Start, Vec3? End, float Radius)? authoredCapsule;
+    private (Vec3 Center, Vec3 Direction, float Height, Vec3 Start, Vec3? End, float Radius)? authoredCapsule;
     /// <summary>The explicit rootTransform or the collider's own transform.</summary>
     public string AttachBoneName { get; set; }
     public VrchatBoneTarget AttachBoneTarget { get; set; }
@@ -405,16 +405,16 @@ public sealed class VrchatPhysBoneCollider
         float halfSpan = Math.Max(0f, height * .5f - Radius);
         Offset = center - direction * halfSpan;
         Tail = halfSpan > 0 ? center + direction * halfSpan : null;
-        authoredCapsule = (center, direction * height, Offset, Tail, Radius);
+        authoredCapsule = (center, direction, height, Offset, Tail, Radius);
     }
 
-    internal (Vec3 Center, Vec3 Axis) Geometry()
+    internal (Vec3 Center, Vec3 Direction, float Height) Geometry()
     {
-        if (authoredCapsule is { } shape && (Offset, Tail, Radius) == (shape.Start, shape.End, shape.Radius))
-            return (shape.Center, shape.Axis);
-        if (Tail is not { } end || end == Offset) return (Offset, Vec3.Zero);
+        if (authoredCapsule is { Height: > 0f } shape && (Offset, Tail, Radius) == (shape.Start, shape.End, shape.Radius))
+            return (shape.Center, shape.Direction, shape.Height);
+        if (Tail is not { } end || end == Offset) return (Offset, Vec3.Zero, 0f);
         Vec3 span = end - Offset;
-        return (Offset + span * .5f, span + Vec3.Normalize(span) * (2f * Radius));
+        return (Offset + span * .5f, Vec3.Normalize(span), span.Length() + 2f * Radius);
     }
 }
 

@@ -2388,11 +2388,12 @@ static void CheckCapsuleEndpoints()
     Check(capsule.Offset == up * .5f && capsule.Tail == up * 1.5f, "Capsule exposes both public endpoints");
     capsule.Tail = up * 2;
     var edited = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
-    Check(edited.Offset == up * 1.25f && edited.CapsuleAxis == up * 2, "Endpoint edits reach capsule conversion");
+    Check(edited.Offset == up * 1.25f && edited.CapsuleDirection == up && edited.CapsuleHeight == 2f,
+        "Endpoint edits reach capsule conversion");
     capsule.SetCapsule(up, up, .375f);
     capsule.Offset = up;
     var shortCapsule = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
-    Check(capsule.Tail == null && shortCapsule.Offset == up && shortCapsule.CapsuleAxis == up * .375f,
+    Check(capsule.Tail == null && shortCapsule.Offset == up && shortCapsule.CapsuleDirection == up && shortCapsule.CapsuleHeight == .375f,
         "Short capsules retain their authored height");
 }
 

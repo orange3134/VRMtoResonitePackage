@@ -28,30 +28,43 @@ internal static class SpringBoneChecks
         var skirt = Child(avatar, "Skirt");
         var left = Child(skirt, "Left");
         var tipLeft = Child(left, "Tip left");
+        // These authored bones have zero length, so FrooxEngine skips them during setup.
+        tipLeft.AddSlot("Coincident end").AddSlot("Coincident tip");
         var right = Child(skirt, "Right");
         var curve = new VrmToResonitePackage.Expressions.ExpressionCurve();
         curve.Keys.Add(new(0f, 0f, 1f, 1f));
         curve.Keys.Add(new(1f, 1f, 1f, 1f));
-        var physBone = new VrmModel { Source = ModelSource.VrchatFbx };
-        physBone.NodeNames.AddRange(["Skirt", "Left"]);
-        physBone.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, IgnoreMultiChild = true,
-            HitRadius = .02f, RadiusCurve = curve, ColliderIndices = { 0 } });
-        physBone.SpringColliders.Add(new VrmSpringCollider { NodeIndex = 1, Radius = .025f,
-            Offset = new(.03f, 0, 0), CapsuleAxis = new(0, .1f, 0) });
+        var source = new VrchatAvatar();
+        var pbSkirt = new VrchatPhysBone { RootBoneName = skirt.Name, IgnoreMultiChild = true, Radius = .02f, RadiusCurve = curve };
+        source.PhysBones.Add(pbSkirt);
+        var capsule = new VrchatPhysBoneCollider { AttachBoneName = left.Name, Radius = .03125f };
+        var center = new System.Numerics.Vector3(.03f, 0, 0);
+        var direction = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitY,
+            new System.Numerics.Quaternion(0, 0, .06975647f, .9975641f)); // 8 degrees around Z
+        capsule.SetCapsule(center, direction, .125f);
+        pbSkirt.Colliders.Add(capsule);
+        var physBone = VrchatModelAdapter.ToVrmModel(source);
         var attach = SpringBoneSetup.Prepare(avatar, physBone, metersPerUnit: _ => .01f);
         Child(left, "Generated anchor");
         var pivot = left.AddSlot("Generated pivot");
         tipLeft.SetParent(pivot, true);
         attach();
         var skirtChain = Expect(skirt, left, tipLeft, right);
-        if (skirtChain.BaseBoneRadius.Value != 2f || skirtChain.Damping.Value != 50f ||
-            skirtChain.Elasticity.Value != 600f ||
-            !skirtChain.Bones.Select(b => b.RadiusModifier.Value).SequenceEqual([.5f, 1f, .5f]))
-            throw new Exception("Incorrect skirt motion or FBX-unit PhysBone radii");
+        if (skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f)
+            throw new Exception("Incorrect skirt motion");
+        var modifiers = skirtChain.Bones.Select(b => b.RadiusModifier.Value).ToArray();
+        if (skirtChain.BaseBoneRadius.Value != 2f || !modifiers.SequenceEqual([.25f, .5f, .25f]))
+            throw new Exception($"Incorrect PhysBone radii with omitted tips: base {skirtChain.BaseBoneRadius.Value}, modifiers {string.Join(", ", modifiers)}");
         var spheres = skirtChain.StaticColliders.Cast<DynamicBoneSphereCollider>().ToArray();
-        if (spheres.Length != 4 || spheres.Any(c => c.Radius.Value != 2.5f || c.Slot.LocalPosition.x != 3f) ||
-            !spheres.Select(c => c.Slot.LocalPosition.y).SequenceEqual([0f, -2.5f, 0f, 2.5f]))
-            throw new Exception("Incorrect PhysBone capsule sphere positions or radii");
+        float[] offsets = [0f, -.03125f, 0f, .03125f];
+        if (spheres.Length != offsets.Length)
+            throw new Exception($"Expected four spheres for the rotated PhysBone capsule, found {spheres.Length}");
+        for (int i = 0; i < spheres.Length; i++)
+        {
+            var expected = (float3)((center + direction * offsets[i]) / .01f);
+            if (spheres[i].Radius.Value != 3.125f || MathX.Distance(spheres[i].Slot.LocalPosition, expected) > .0001f)
+                throw new Exception("Incorrect PhysBone capsule sphere position or radius");
+        }
 
         var decoy = Child(avatar, "Accessory");
         Child(decoy, "Collider");

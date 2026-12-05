@@ -89,6 +89,8 @@ SHA-256 は `30a0bc21f298c2e75427245468405849b6c7ea67eb9ced14ecbc5dc1ef3eabb3`�
 PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプセルの球配置は
 modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
 `Editor/SerializeAvatar/Dynamics.cs` と `Puppeteer/conversion/Dynamics.cs` を参照した。
+半径カーブの最大深度を求める対象と、回転前の全高からカプセルの球数を決める仕様も
+同じ2ファイルで確認した。これらの境界値の処理と回帰テストは ResoPon で独自に実装した。
 NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設定項目の対応を確認した。
 カーブ評価は既存の ResoPon の補間処理を再利用する。ユーザーの Plum prefab とワールドの値は
 ローカル比較に使用し、配布物とコミットにはアバターデータを含めない。

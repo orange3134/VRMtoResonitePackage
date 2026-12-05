@@ -146,13 +146,17 @@ internal static class SpringBoneSetup
             db.BaseBoneRadius.Value = radius;
             if (chain.RadiusCurve == null) return;
 
-            var depths = db.Bones.Select(bone => sourceDepths[bone.BoneSlot.Target]).ToArray();
-            int maxDepth = Math.Max(1, depths.Max());
-            var factors = depths.Select(depth => Math.Max(0f, chain.RadiusCurve.Sample((float)depth / maxDepth))).ToArray();
-            float peak = factors.Max();
+            // SetupFromChildren can omit coincident bones. They still define the authored curve domain and peak.
+            int maxDepth = Math.Max(1, sourceDepths.Values.Max());
+            var factorsByDepth = sourceDepths.Values.Distinct().ToDictionary(depth => depth,
+                depth => Math.Max(0f, chain.RadiusCurve.Sample((float)depth / maxDepth)));
+            float peak = factorsByDepth.Values.Max();
             db.BaseBoneRadius.Value = radius * peak;
-            for (int i = 0; i < factors.Length; i++)
-                db.Bones[i].RadiusModifier.Value = peak > 0 ? factors[i] / peak : 0f;
+            foreach (var bone in db.Bones)
+            {
+                int depth = sourceDepths[bone.BoneSlot.Target];
+                bone.RadiusModifier.Value = peak > 0 ? factorsByDepth[depth] / peak : 0f;
+            }
         }
 
         /// <summary>
@@ -376,13 +380,13 @@ internal static class SpringBoneSetup
             float3 offset = (float3)vrm.ToImportedBoneOffset(collider.Offset) / units;
             float radius = collider.Radius / units;
             result.Add(CreateSphere(slot, offset, radius));
-            if (collider.CapsuleAxis != System.Numerics.Vector3.Zero)
+            if (collider.CapsuleHeight > 0f)
             {
                 // MA places the first sphere at the center and the rest at interior
                 // divisions of the full capsule height. Bound expansion on extreme inputs.
-                float height = collider.CapsuleAxis.Length();
+                float height = collider.CapsuleHeight;
                 int count = 1 + (int)Math.Clamp(Math.Ceiling(Math.Max(0f, height - collider.Radius) / collider.Radius), 0, 255);
-                float3 axis = (float3)collider.CapsuleAxis / units;
+                float3 axis = (float3)collider.CapsuleDirection * (height / units);
                 for (int i = 1; i < count; i++)
                     result.Add(CreateSphere(slot, offset + axis * ((float)i / count - 0.5f), radius));
             }

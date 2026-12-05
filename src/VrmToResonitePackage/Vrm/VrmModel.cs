@@ -219,7 +219,8 @@ public sealed class VrmSpringCollider
 
     /// <summary>Capsule tail offset (VRM1 only); null for spheres.</summary>
     public System.Numerics.Vector3? Tail { get; set; }
-    internal System.Numerics.Vector3 CapsuleAxis { get; set; } // PhysBone full oriented height
+    internal System.Numerics.Vector3 CapsuleDirection { get; set; }
+    internal float CapsuleHeight { get; set; } // Full authored PhysBone height, independent of rotation.
 }
 
 public sealed class VrmMaterialInfo

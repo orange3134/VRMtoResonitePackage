@@ -113,7 +113,7 @@ public static class VrchatModelAdapter
         // Spring bones from PhysBones. Identical colliders shared by several PhysBones are
         // de-duplicated so chains reference one collider instance instead of a private copy each.
         var colliderIndices = new Dictionary<(int Node, System.Numerics.Vector3 Center,
-            System.Numerics.Vector3 Axis, float Radius), int>();
+            System.Numerics.Vector3 Direction, float Height, float Radius), int>();
         foreach (VrchatPhysBone pb in avatar.PhysBones)
         {
             int rootNode = NodeFor(pb.RootBoneName, pb.RootBoneTarget);
@@ -139,8 +139,8 @@ public static class VrchatModelAdapter
                 {
                     continue;
                 }
-                var (center, axis) = collider.Geometry();
-                var signature = (node, center, axis, collider.Radius);
+                var (center, direction, height) = collider.Geometry();
+                var signature = (node, center, direction, height, collider.Radius);
                 if (!colliderIndices.TryGetValue(signature, out int colliderIndex))
                 {
                     colliderIndex = model.SpringColliders.Count;
@@ -148,7 +148,8 @@ public static class VrchatModelAdapter
                     {
                         NodeIndex = node,
                         Offset = center,
-                        CapsuleAxis = axis,
+                        CapsuleDirection = direction,
+                        CapsuleHeight = height,
                         Radius = MathX.Max(0.001f, collider.Radius),
                     });
                     colliderIndices[signature] = colliderIndex;
