@@ -399,15 +399,32 @@ def compare(unity, parser, converted, overrides=None):
     by_path = collections.defaultdict(list)
     for sid in sources:
         by_path[source_path(sid)].append(sid)
+    slot_children = collections.defaultdict(list)
+    for slot in slots.values():
+        slot_children[slot['parent']].append(slot)
+
+    def is_controller(slot):
+        if slot.get('tag') != 'modular_avatar/dynamic_bone_controller':
+            return False
+        selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
+        types = {c['type'] for c in slot['components']}
+        if selector_type not in types or '[FrooxEngine]FrooxEngine.DynamicBoneChain' not in types:
+            return False
+        children = slot_children[slot['id']]
+        if any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<')
+               for child in children for c in child['components']):
+            return True
+        # Legacy packages tag an authored bone and put its selector on a child instead.
+        wrapped_selector = any(child['path'][-1] == 'Template Name' and
+                               any(c['type'] == selector_type for c in child['components']) for child in children)
+        return slot['path'][-1] == 'Dynamic Bone' and not wrapped_selector
+
     suffixes = collections.defaultdict(list)
     generated_physics_slots = set()
     for slot in slots.values():
         # A generated controller, template or binding can share a name with a Unity transform.
         path = slot['path']
-        controller = (path[-1] == 'Dynamic Bone' and slot.get('tag') == 'modular_avatar/dynamic_bone_controller'
-                      and {'[FrooxEngine]FrooxEngine.DynamicBoneChain', '[FrooxEngine]FrooxEngine.ValueField<string>'}
-                      <= {c['type'] for c in slot['components']})
-        if controller or slot['parent'] in generated_physics_slots or (
+        if is_controller(slot) or slot['parent'] in generated_physics_slots or (
                 len(path) == 4 and path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
                 and path[2] == 'Dynamic Bone Settings' and any(
                     c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain' and c.get('enabled') is False
@@ -571,9 +588,6 @@ def compare(unity, parser, converted, overrides=None):
                                           for r in unity['sections']['renderers'] if r['type'] in supported_renderers)
     optional_counts = collections.Counter((r['transform'], supported_renderers[r['type']])
                                           for r in unity['sections']['renderers'] if r['id'] in exclusions and r['type'] in supported_renderers)
-    children = collections.defaultdict(list)
-    for slot in slots.values():
-        children[slot['parent']].append(slot)
     renderer_slots = {}
     for sid, target in (mapping | retained_editor_only).items():
         for kind in supported_renderers.values():
@@ -582,9 +596,9 @@ def compare(unity, parser, converted, overrides=None):
             if count == 1 and not any(c['type'] == kind for c in owner['components']):
                 # An imported FBX can keep its same-named mesh directly below the
                 # prefab object or under RootNode. Never claim another mapped object.
-                candidates = [s for s in children[target] if s['id'] not in reverse]
+                candidates = [s for s in slot_children[target] if s['id'] not in reverse]
                 wrappers = [s for s in candidates if s['path'][-1] == 'RootNode']
-                candidates.extend(s for w in wrappers for s in children[w['id']] if s['id'] not in reverse)
+                candidates.extend(s for w in wrappers for s in slot_children[w['id']] if s['id'] not in reverse)
                 matches = [s for s in candidates if s['path'][-1] == sources[sid]['name']
                            and s['activeInHierarchy'] == owner['activeInHierarchy']
                            and any(c['type'] == kind for c in s['components'])]

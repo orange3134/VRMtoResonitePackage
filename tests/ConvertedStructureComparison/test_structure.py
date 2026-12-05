@@ -522,17 +522,31 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual('r/1', report['transforms'][2]['target'])
 
     def test_generated_controller_does_not_hide_authored_dynamic_bone(self):
-        unity, converted = fixtures(('Dynamic Bone', 'Mesh'))
-        authored = converted['slots'][1]
-        controller = dict(authored, id='r/2', siblingIndex=2, serializedId='controller',
-                          tag='modular_avatar/dynamic_bone_controller', components=[])
-        for i, name in enumerate(('DynamicBoneChain', 'ValueField<string>')):
-            controller['components'].append(dict(id=f'r/2:{i}', type='[FrooxEngine]FrooxEngine.' + name,
-                                                 enabled=True, slotReferences=[], bones=None,
-                                                 rigBones=None, blendShapeWeights=None))
-        converted['slots'].append(controller)
-        report = comparison.compare(unity, unity, converted)
-        self.assertEqual(authored['id'], report['transforms'][1]['target'])
+        def component(sid, name):
+            return dict(id=sid, type='[FrooxEngine]FrooxEngine.' + name, enabled=True, slotReferences=[],
+                        bones=None, rigBones=None, blendShapeWeights=None)
+
+        for name in ('Dynamic Bone', 'Renamed'):
+            with self.subTest(name=name):
+                unity, converted = fixtures((name, 'Mesh'))
+                authored = converted['slots'][1]
+                authored.update(tag='modular_avatar/dynamic_bone_controller', components=[
+                    component('r/0:0', 'DynamicBoneChain'), component('r/0:1', 'ValueField<string>')])
+                legacy_selector = dict(authored, id='r/0/0', parent='r/0', siblingIndex=0, serializedId='legacy selector',
+                                       tag='', path=authored['path'] + ['Template Name'],
+                                       components=[component('r/0/0:0', 'ValueField<string>')])
+                chain = component('r/2:0', 'DynamicBoneChain')
+                selector = component('r/2:1', 'ValueField<string>')
+                controller = dict(authored, id='r/2', siblingIndex=2, serializedId='controller',
+                                  tag='modular_avatar/dynamic_bone_controller', components=[chain, selector])
+                binding = dict(authored, id='r/2/0', parent='r/2', siblingIndex=0, serializedId='binding',
+                               path=controller['path'] + ['Damping'], components=[component('r/2/0:0', 'DynamicField<float>')])
+                converted['slots'].extend((legacy_selector, controller, binding))
+                report = comparison.compare(unity, unity, converted)
+                self.assertEqual(authored['id'], report['transforms'][1]['target'])
+                if name == 'Dynamic Bone':
+                    converted['slots'].remove(binding)
+                    self.assertEqual(authored['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])
 
     def test_bone_order_and_repeated_entries_preserved(self):
         unity, converted = fixtures()

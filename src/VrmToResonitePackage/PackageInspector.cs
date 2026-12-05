@@ -182,33 +182,7 @@ internal static class PackageInspector
             if (tag == "modular_avatar/dynamic_bone_controller" &&
                 FindComponentData(slot, typeNames, "FrooxEngine.DynamicBoneChain") is { } chain)
             {
-                string templateName = name == "Dynamic Bone" ? FindValueFieldString(slot, typeNames) : null;
-                string chainName = templateName != null ? parentName : name;
-                int bindings = 0;
-                if (slot.TryGetNode("Children") is DataTreeList chainChildren)
-                {
-                    foreach (DataTreeNode child in chainChildren.Children)
-                    {
-                        if (child is not DataTreeDictionary cd)
-                        {
-                            continue;
-                        }
-                        string childName = ExtractField<string>(cd.TryGetNode("Name"));
-                        if (FindComponentData(cd, typeNames, "FrooxEngine.DynamicField<") != null)
-                        {
-                            bindings++;
-                        }
-                        // Older packages store the selector and binding slots in separate wrappers.
-                        else if (childName == "Template Name")
-                        {
-                            templateName = FindValueFieldString(cd, typeNames);
-                        }
-                        else if (childName == "Bindings" && cd.TryGetNode("Children") is DataTreeList bindList)
-                        {
-                            bindings += bindList.Children.OfType<DataTreeDictionary>().Count();
-                        }
-                    }
-                }
+                var (chainName, templateName, bindings) = ReadDynamicBoneController(slot, typeNames, name, parentName);
                 var refs = chain.TryGetNode("StaticColliders");
                 if (refs is DataTreeDictionary wrapper) refs = wrapper.TryGetNode("Data");
                 int colliders = (refs as DataTreeList)?.Children.Count() ?? 0;
@@ -307,8 +281,37 @@ internal static class PackageInspector
         return result;
     }
 
-    private static string FindValueFieldString(DataTreeDictionary slot, List<string> typeNames)
-        => ExtractField<string>(FindComponentData(slot, typeNames, "FrooxEngine.ValueField<string>")?.TryGetNode("Value"));
+    internal static (string BoneName, string Template, int Bindings) ReadDynamicBoneController(
+        DataTreeDictionary slot, List<string> typeNames, string name, string parentName)
+    {
+        const string selectorType = "FrooxEngine.ValueField<string>";
+        bool IsBinding(DataTreeDictionary child) => FindComponentData(child, typeNames, "FrooxEngine.DynamicField<") != null;
+        var selector = FindComponentData(slot, typeNames, selectorType);
+        DataTreeDictionary legacySelector = null;
+        int directBindings = 0, wrappedBindings = 0;
+        if (slot.TryGetNode("Children") is DataTreeList children)
+        {
+            foreach (var child in children.Children.OfType<DataTreeDictionary>())
+            {
+                if (IsBinding(child)) directBindings++;
+                switch (ExtractField<string>(child.TryGetNode("Name")))
+                {
+                    case "Template Name":
+                        legacySelector ??= FindComponentData(child, typeNames, selectorType);
+                        break;
+                    case "Bindings" when child.TryGetNode("Children") is DataTreeList fields:
+                        wrappedBindings += fields.Children.OfType<DataTreeDictionary>().Count(IsBinding);
+                        break;
+                }
+            }
+        }
+        // A legacy bone may carry an unrelated string field. Its selector and bindings live in child slots.
+        if (legacySelector != null && (selector == null || directBindings == 0))
+            return (name, ExtractField<string>(legacySelector.TryGetNode("Value")), wrappedBindings);
+        if (selector != null)
+            return (parentName, ExtractField<string>(selector.TryGetNode("Value")), directBindings);
+        return (name, null, directBindings + wrappedBindings);
+    }
 
     private static DataTreeDictionary FindComponentData(DataTreeDictionary slot, List<string> typeNames, string typeFragment)
     {

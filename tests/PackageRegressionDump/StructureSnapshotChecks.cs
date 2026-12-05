@@ -1,11 +1,13 @@
 using Elements.Core;
 using Elements.Assets;
 using System.Text.Json;
+using VrmToResonitePackage;
 
 internal static class StructureSnapshotChecks
 {
     public static void Run(string output)
     {
+        CheckDynamicBoneControllers();
         const string rootId = "00000000-0000-0000-0000-000000000000";
         const string firstId = "00000001-0000-0000-0000-000000000000";
         const string lastId = "00000002-0000-0000-0000-000000000000";
@@ -74,6 +76,31 @@ internal static class StructureSnapshotChecks
         }
         catch (IOException) { Check(original.SequenceEqual(File.ReadAllBytes(output)), "output preservation"); }
         Console.WriteLine("Structure snapshot checks passed.");
+    }
+
+    private static void CheckDynamicBoneControllers()
+    {
+        DataTreeDictionary Component(string type, DataTreeDictionary data) =>
+            Dict(("Type", Value("[FrooxEngine]FrooxEngine." + type)), ("Data", data));
+        DataTreeDictionary Selector(string name) => Component("ValueField<string>", Dict(("Value", Field(Value(name)))));
+        var binding = Slot("binding", "Damping", true);
+        binding.AddOrUpdate("Components", Field(List(Component("DynamicField<float>", Dict()))));
+
+        var controller = Slot("controller", "Renamed", true);
+        controller.AddOrUpdate("Components", Field(List(Selector("hair"), Component("DynamicBoneChain", Dict()))));
+        controller.AddOrUpdate("Children", List(binding));
+        Check(PackageInspector.ReadDynamicBoneController(controller, [], "Renamed", "Bangs") == ("Bangs", "hair", 1),
+            "Renaming a controller preserves the reported bone, template and binding count");
+
+        var selector = Slot("selector", "Template Name", true);
+        selector.AddOrUpdate("Components", Field(List(Selector("skirt"))));
+        var wrapper = Slot("wrapper", "Bindings", true);
+        wrapper.AddOrUpdate("Children", List(binding, Slot("note", "Note", true)));
+        var bone = Slot("bone", "Dynamic Bone", true);
+        bone.AddOrUpdate("Components", Field(List(Selector("unrelated"), Component("DynamicBoneChain", Dict()))));
+        bone.AddOrUpdate("Children", List(selector, wrapper));
+        Check(PackageInspector.ReadDynamicBoneController(bone, [], "Dynamic Bone", "Hips") == ("Dynamic Bone", "skirt", 1),
+            "A legacy bone uses its wrapped selector and counts only field bindings");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

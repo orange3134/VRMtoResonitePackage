@@ -217,6 +217,8 @@ VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup`
 実ボーンの直下にチェーンごとの `Dynamic Bone` スロットを生成する。インスペクターでは
 テンプレート選択用の `ValueField<string>`、`DynamicBoneChain` の順に並ぶ。`Damping` などのバインディングは
 このスロットの直下に並ぶ。骨の収集と分岐の判定では、生成したスロットを除外する。
+`--inspect` は、コントローラーを改名しても選択中のテンプレートと実ボーン名を表示する。
+旧形式では実ボーンの子にある `Template Name` と `Bindings` から読み取る。
 VRChat では MA の階層変更後、リグ設定がピボットやアンカーを追加する前に対象骨・分岐・深さを記録する。
 この深さを半径カーブに使用し、リグ設定後にチェーン、コライダー、バインディングを取り付ける。
 VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
