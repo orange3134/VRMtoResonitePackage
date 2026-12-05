@@ -55,6 +55,23 @@ public sealed partial class UnityPackage
         return documents;
     }
 
+    private int NativeClassId(UnityAsset asset, long id) => SerializedFile(asset)?.ClassId(id) ??
+        RawDocuments(asset).FirstOrDefault(d => d.FileId == id)?.ClassId ?? 0;
+
+    internal string MaterialGuid(YamlNode reference, string owner = null)
+    {
+        if (reference?.FileID is not long id) return reference?.Guid;
+        if (id == 0) return null;
+        string guid = reference.Guid ?? owner;
+        var asset = ByGuid(guid);
+        if (asset?.SubAssetId is long subId)
+            return subId == id && asset.Extension == ".mat" ? guid : null;
+        if (!IsNativeContainer(asset) || !asset.HasContent) return guid;
+        if (NativeClassId(asset, id) != 21) return null;
+        // Keep the ordinary .mat path usable in material selections; only subassets need a composite key.
+        return asset.Extension == ".mat" && id == 2100000 ? guid : $"{guid}@{id}";
+    }
+
     // Existing material/texture caches use string keys. Include fileID for native subassets;
     // keep scene/animation references in their containing file's identity space.
     private void NormalizeAssetReferences(YamlNode node, string owner, bool material, bool textureReference = false)
@@ -66,8 +83,7 @@ public sealed partial class UnityPackage
                 var source = ByGuid(node.Guid ?? owner);
                 if (IsNativeContainer(source) && (textureReference || source.Extension == ".asset") && source.HasContent)
                 {
-                    int type = SerializedFile(source)?.ClassId(id) ??
-                        RawDocuments(source).FirstOrDefault(d => d.FileId == id)?.ClassId ?? 0;
+                    int type = NativeClassId(source, id);
                     if (textureReference && type is not (28 or 84))
                     {
                         Console.WriteLine($"Skipping native texture reference {source.LogicalPath} fileID {id} (class {type}).");

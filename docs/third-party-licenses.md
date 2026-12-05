@@ -55,7 +55,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | Avatar Expression Editor | コントローラー判定。著作権表示と許諾文をソース・配布物に保持。[入力資料](controller-gestures.md)参照 |
 | FaceEmo | VRChat表情の検出と選択処理の移植。[取り込み資料](vrchat-expression-import.md)参照 |
 | Resonite.UnitySDK | MaterialTuner、LilToonConverter、VrchatMaterialBuilder、ShaderPropertyFallbackConverter、ベイク計画。MToon・lilToon変換を照合 |
-| Unity Editor 2022.3.22f1（887be4894c44）/ Resonite.UnityShaders（aa22eff、MIT） | ローカルの `UnityStandardInput.cginc`・`UnityStandardCore.cginc` と Editor で作成した材質から、組み込み Standard の参照 ID・既定値・UV・反射と不透明度に使うチャンネルを確認。`XSLightingFunctions.cginc` で出力側の金属度・光沢の係数を照合。変換処理とテスト材質は独立実装し、両シェーダーのソースや素材は配布しない。追加の第三者通知はない |
+| Unity Editor 2022.3.22f1（887be4894c44）/ Resonite.UnityShaders（aa22eff、MIT） | ローカルの `UnityStandardInput.cginc`・`UnityStandardCore.cginc` と Editor で作成した材質から、組み込み Standard の参照 ID・既定値・UV・反射と不透明度に使うチャンネルを確認。`XSFrag.cginc` と `XSLightingFunctions.cginc` で金属マップのサンプラーと出力側の係数を照合。同じファイル内の材質とテクスチャの参照 ID は、Editor で自作・保存した Prefab から採取した。変換処理とテスト材質は独立実装し、両シェーダーのソースや素材は配布しない。追加の第三者通知はない |
 | Unity Editor 2022.3.22f1（887be4894c44） | 自作材質のシェーダーを切り替え、保存された旧プロパティと `Material.HasProperty` の結果を比較。`UnityStandardInput.cginc` で遮蔽チャンネル、`UnityStandardBRDF.cginc` と `UnityGlobalIllumination.cginc` で反射のキーワードを確認。テスト材質は自作で、Unity のソース・素材や追加の配布依存は取り込んでいない |
 | VRChat SDK Base 3.10.6 / Resonite.UnityShaders（aa22eff、MIT） | ローカルの Toon Standard 通常版・Outline 版、`VertexFragment.cginc` と `Helpers.cginc` で法線キーワード、発光・MatCap の入力と既定値を確認。Xiexe の `XSFrag.cginc` と `XSLightingFunctions.cginc` でサンプラーと MatCap の RGB 参照を照合。変換処理と回帰テストの材質・画像は自作し、SDK のコードや素材は同梱しない |
 | VRChat SDK Base 3.10.6 / Resonite.UnityShaders（aa22eff） | Toon Standard の `SAMPLE_MASK` と `VRCAtlasingShim.cginc` で金属度・光沢のチャンネルと UV 変換を確認。合成は既存の ResoPon のベイク処理を共用。上下の濃淡を持つ回帰画像は自作し、両 SDK のコード・画像の追加はない |

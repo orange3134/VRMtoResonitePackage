@@ -19,6 +19,9 @@ Ekuの `Hair_Front` はUnityでも1サブメッシュに2材質（髪とfake sha
 警告には材質数・サブメッシュ数を含め、入力自体の構成か変換途中の不整合かを切り分けられるようにする。
 
 material variantは `m_Parent` chainをbaseから継承し、子の差分を上書きする。
+Prefab の材質スロット、FBX の明示的な材質リマップ、variant の親は GUID と fileID の組で解決する。
+例えば同じ `.mat` に通常の材質（fileID 2100000）と別の材質が保存されていれば、
+それぞれの設定を使う。同じファイル内の親やテクスチャは、参照元のファイルを基準に解決する。
 FBX `externalObjects` がない場合は、埋め込みmaterial名と `.mat` filename、diffuse texture basenameから
 一意な対応を推定する。prefab rendererの明示overrideが最優先である。
 Prefab側で `m_Materials` 配列を持つRendererは、空配列を含めて保存時のスロット数をその配列に合わせる。
@@ -59,6 +62,9 @@ Standard (Specular setup) の fileID は 45。親からシェーダーを継承�
 - `_SPECULARHIGHLIGHTS_OFF` と `_GLOSSYREFLECTIONS_OFF` は、それぞれ直接光のハイライトと環境反射の切り替えに使う。
   保存されたキーワード一覧がある場合はその状態を優先する。XiexeToon では前者を `SpecularIntensity`、後者を `Glossiness` で近似する。
 - 金属マップ有効時は R がそのまま金属度になる。XiexeToon では `Metallic=1` とし、無効にしたバリアントでは保存された `_Metallic` に戻す。
+- 金属度と光沢に同じマップの R・A を使う場合、Unity はそのマップ自身のサンプラーで読む。
+  メイン画像と U・V のラップ方式および基本解像度での補間方式が一致すれば元画像を共有する。
+  異なる場合は R・A を元のサンプラーで読み直し、XiexeToon のメインサンプラー向けに焼き込む。
 - 光沢は有効なマップの A × `_GlossMapScale`。光沢源がアルベドの A の場合は元の A を読み、色のアルファは掛けない。
   このとき Cutout・透明材質のメイン画像の A は 1 にして、表面の不透明度を `_Color.a` で制御する。
   反射マップとアルベド A のキーワードが両方無効の場合は `_Glossiness` を使う。

@@ -306,12 +306,7 @@ internal static partial class VrchatMaterialBuilder
                 ? MathX.Clamp01(MathX.Max(info.Smoothness, 1f - info.SpecularBorder))
                 : MathX.Clamp01(info.Smoothness);
             material.Glossiness.Value = info.ApplyReflection ? MathX.Clamp01(info.Smoothness) : 0f;
-            MetallicGlossResult packed;
-            if (info.IsLilToon || info.IsToonStandard || info.SmoothnessFromAlbedoAlpha || info.GlossMapGuid != null)
-                packed = await GetMetallicGlossTexture(assetsSlot, package, info, mainSampler, metallicGlossCache);
-            else
-                packed = new MetallicGlossResult(await GetTexture(assetsSlot, package,
-                    info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null, textureCache, "MetallicGlossMap"), null);
+            var packed = await GetMetallicGlossTexture(assetsSlot, package, info, mainSampler, textureCache, metallicGlossCache);
             material.Reflectivity.Value = MathX.Clamp01(packed.SpecularReflectance ?? info.Reflectance);
             StaticTexture2D metallicGloss = packed.Texture;
             if (metallicGloss != null)
@@ -528,14 +523,16 @@ internal static partial class VrchatMaterialBuilder
         {
             return null;
         }
-        YamlDocument matDoc = package.ReadScene(matAsset).Documents.Values.FirstOrDefault(d => d.TypeName == "Material");
+        var scene = package.ReadScene(matAsset);
+        YamlDocument matDoc = scene.Doc(2100000) is { ClassId: 21 } primary ? primary :
+            scene.Documents.Values.FirstOrDefault(d => d.ClassId == 21);
         if (matDoc == null)
         {
             return null;
         }
 
         LilToonInfo parent = null;
-        string parentGuid = matDoc.Root?["m_Parent"]?.Guid;
+        string parentGuid = package.MaterialGuid(matDoc.Root?["m_Parent"], matAsset.SourceGuid ?? matAsset.Guid);
         if (!string.IsNullOrEmpty(parentGuid) && parentGuid != "0000000000000000f000000000000000")
         {
             parent = ResolveMaterialInfo(parentGuid, package, resolving);

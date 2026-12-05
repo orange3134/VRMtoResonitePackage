@@ -101,7 +101,8 @@ MonoBehaviour:
     HumanoidSkeletonMappingChecks.CheckParser(Asset);
     ExpressionAnimationRootChecks.Run(Asset);
     Asset("Assets/Other.prefab", otherGuid, Avatar("Other"));
-    Asset("Library/PackageCache/com.example.materials@123/Surface.mat", materialGuid, "Material:\n  m_Name: Surface\n");
+    Asset("Library/PackageCache/com.example.materials@123/Surface.mat", materialGuid,
+        "--- !u!21 &2100000\nMaterial:\n  m_Name: Surface\n");
     Asset("Library/PackageCache/com.example.materials@stale/Surface.mat", materialGuid, "STALE");
     string embeddedGuid = "abababababababababababababababab";
     Asset("Packages/com.example.embedded/Embedded.mat", embeddedGuid, "Material:\n");

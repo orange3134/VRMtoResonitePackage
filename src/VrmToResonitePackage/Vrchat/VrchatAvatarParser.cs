@@ -1779,9 +1779,8 @@ public static partial class VrchatAvatarParser
             {
                 string type = entry?["first"]?["type"]?.AsString();
                 string name = entry?["first"]?["name"]?.AsString();
-                string guid = entry?["second"]?.Guid;
                 if (type == "UnityEngine:Material" && !string.IsNullOrEmpty(name) &&
-                    !string.IsNullOrEmpty(guid))
+                    package.MaterialGuid(entry["second"]) is string guid)
                 {
                     materialGuids[name] = guid;
                 }
@@ -1793,6 +1792,7 @@ public static partial class VrchatAvatarParser
         // metadata: match an exact .mat filename to the embedded material name, or to its main
         // texture filename (e.g. N00...Body -> texture/tx_body.psd -> tx_body.mat).
         var matsByName = package.ByExtension(".mat")
+            .Where(asset => asset.SubAssetId == null)
             .GroupBy(asset => Path.GetFileNameWithoutExtension(asset.LogicalPath),
                 StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1)
@@ -2323,7 +2323,7 @@ public static partial class VrchatAvatarParser
                         renderer.ResizeMaterialSlots(materials.Seq.Count);
                     for (int index = 0; index < materials.Seq.Count; index++)
                     {
-                        renderer.SetMaterialSlot(index, materials.Seq[index]);
+                        renderer.SetMaterialSlot(index, materials.Seq[index], package);
                         if (!string.IsNullOrEmpty(renderer.MaterialGuids[index]))
                         {
                             materialAssignments++;
@@ -2423,7 +2423,7 @@ public static partial class VrchatAvatarParser
             {
                 if (arrayIndex is int slot)
                 {
-                    renderer.SetMaterialSlot(slot, modification["objectReference"]);
+                    renderer.SetMaterialSlot(slot, modification["objectReference"], package);
                     if (!string.IsNullOrEmpty(renderer.MaterialGuids[slot])) materialAssignments++;
                 }
                 else renderer.ResizeMaterialSlots(length);

@@ -11,9 +11,30 @@ namespace VrmToResonitePackage.Vrchat;
 internal static partial class VrchatMaterialBuilder
 {
     private static async Task<MetallicGlossResult> GetMetallicGlossTexture(Slot assets,
-        UnityPackage package, LilToonInfo info, BakeSampler sampler, Dictionary<string, MetallicGlossResult> cache)
+        UnityPackage package, LilToonInfo info, BakeSampler sampler, Dictionary<string, StaticTexture2D> textures,
+        Dictionary<string, MetallicGlossResult> cache)
     {
-        string metalGuid = info.MetallicMapGuid, glossGuid = info.GlossMapGuid;
+        if (info.IsLilToon || info.IsToonStandard || info.SmoothnessFromAlbedoAlpha || info.GlossMapGuid != null)
+            return await BakeMetallicGlossTexture(assets, package, info, sampler, cache, info.MetallicMapGuid, info.GlossMapGuid);
+
+        string guid = info.UseMetallicGlossMap ? info.MetallicGlossMapGuid : null;
+        if (guid == null) return default;
+        var importer = ReadTextureImporter(package.ByGuid(guid));
+        // Standard samples R and A with the mask's sampler; Xiexe samples both with the albedo sampler.
+        var source = ReadSampler(importer);
+        if (info.IsBuiltInStandard && (source.Point != sampler.Point ||
+            source.WrapU != sampler.WrapU || source.WrapV != sampler.WrapV))
+        {
+            var baked = await BakeMetallicGlossTexture(assets, package, info, sampler, cache, guid, guid);
+            if (baked.Texture != null) return baked;
+        }
+        return new(await GetTexture(assets, package, guid, textures, "MetallicGlossMap", importer: importer), null);
+    }
+
+    private static async Task<MetallicGlossResult> BakeMetallicGlossTexture(Slot assets,
+        UnityPackage package, LilToonInfo info, BakeSampler sampler, Dictionary<string, MetallicGlossResult> cache,
+        string metalGuid, string glossGuid)
+    {
         string specularGuid = info.IsSpecularWorkflow && info.UseSpecGlossMap ? info.SpecGlossMapGuid : null;
         if (metalGuid == null && glossGuid == null && specularGuid == null) return default;
         int metalChannel = info.IsLilToon ? 0 : Math.Clamp(info.MetallicMapChannel, 0, 3);
