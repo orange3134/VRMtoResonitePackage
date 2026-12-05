@@ -92,6 +92,8 @@ modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
 NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設定項目の対応を確認した。
 カーブ評価は既存の ResoPon の補間処理を再利用する。ユーザーの Plum prefab とワールドの値は
 ローカル比較に使用し、配布物とコミットにはアバターデータを含めない。
+Collider の所有 Transform の追跡は、同じ prefab の Bone Proxy と保存パッケージで確認し、
+既存の PhysBone 参照解決を共用した。追加の外部コード・素材は取り込んでいない。
 
 `Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。

@@ -479,9 +479,12 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
 - PhysBoneの `rootTransform` 未指定時は所有Transformを使う。12BのようにFBXオブジェクトへ
   コンポーネントを追加すると、stripped GameObjectだけが保存され、TransformのYAMLがない場合がある。
   この場合もGameObjectの出典IDからモデル内の完全なパスを解決し、物理を欠落させない。
-- Colliderの `rootTransform` があればそのboneへ、なければ所有GameObjectの親boneへ局所変換を畳む。
-  所有Transformが暗黙のFBXノードならそのノードへ直接取り付け、position/rotationはその局所空間のまま使う。
-  同名ボーンを持つ別枝との混同や、親変換の二重適用を避ける。
+- Collider の基準は明示された `rootTransform`、省略時は所有 GameObject 自身の Transform。
+  暗黙の FBX ノードも含めてこの参照を保持し、Merge Armature・Bone Proxy 適用後のスロットへ
+  局所座標のまま球を生成する。元の親に座標を畳むと、所有 Transform だけが移動した際に球が取り残される。
+- Plum (Sailor) Variant では衣装の `PB_Collider` 以下にあった8個の所有 Transform が Bone Proxy で
+  腰と左右の太もも・すね・足に移る。スカート17チェーンの `StaticColliders` は、その8個の下の
+  46球を共有する。保存パッケージの検証では個数に加え、参照先の親とボーンを動かした際の追従を確認する。
 - 12Bの登録ケースにはplane colliderが7個ある。PhysBone 14個を取り込めても、これらは既存の
   plane非対応方針により出力されない。チェーン生成の成功を衝突挙動の完全な再現とみなさない。
 - FrooxEngine 2026.11.16.1330の実DLLを反射で確認したところ、`DynamicBoneChain.StaticColliders`

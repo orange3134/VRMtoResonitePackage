@@ -1125,6 +1125,7 @@ Transform:
 MonoBehaviour:
   m_GameObject: {fileID: 7}
   rootTransform: {fileID: 11}
+  position: {x: 0, y: 0.25, z: 0}
   radius: 0.1
 --- !u!1 &10
 GameObject:
@@ -1172,6 +1173,9 @@ Transform:
         "Regular prefab imports nested PhysBones and local PhysBones exactly once within the selected subtree");
     Check(parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").RootBoneTarget.FbxGuid == null,
         "Physics-only prefab root must not alias the primary FBX root");
+    var explicitCollider = parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Colliders.Single();
+    Check(explicitCollider.AttachBoneTarget.TransformFileId == 11 && explicitCollider.Offset.Y == 0.25f,
+        "Collider with an explicit root keeps the offset in the referenced transform's space");
     var hairPlacement = parsed.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{leafGuid}:2");
     Check(hairPlacement.Transforms.Last().LocalPosition.Y == 2 &&
           hairPlacement.Transforms.Any(t => t.Name == "CopyParent") &&
@@ -1192,7 +1196,9 @@ Transform:
         "    m_TransformParent: {fileID: 33}\n" + modifications + "\n"));
     parsed = Read();
     var physics = parsed.PhysBones.Single(p => p.RootBoneName == "OverrideBone");
-    Check(physics.Colliders.Single().AttachBoneName == "HairRoot" && physics.Colliders.Single().Offset.X == 1,
+    var collider = physics.Colliders.Single();
+    Check(collider.AttachBoneName == "Collider" && collider.AttachBoneTarget.TransformFileId == 9 &&
+          collider.Offset == new System.Numerics.Vector3(0, 0.25f, 0),
         "Nested PhysBone root override honors external GUID and null collider override restores its local attachment");
     string Removal(string guid, long id) => $"    m_RemovedComponents:\n    - {{fileID: {id}, guid: {guid}}}\n";
     void RemoveFromWrapper(string removal)

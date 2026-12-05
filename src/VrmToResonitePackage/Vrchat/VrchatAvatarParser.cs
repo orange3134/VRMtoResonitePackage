@@ -3277,6 +3277,23 @@ public static partial class VrchatAvatarParser
         return reference.Name == null ? null : new VrchatBoneTarget(reference.FbxGuid, reference.Name);
     }
 
+    // Both components use their own Transform when rootTransform is unset. Keep its
+    // identity through MA reparenting. A stripped FBX owner may only have a GameObject ID.
+    private static VrchatBoneTarget ResolvePhysicsRoot(UnityPackage package, UnityScene scene, string sceneGuid,
+        YamlNode component, string primaryGuid)
+    {
+        var root = component?["rootTransform"];
+        if (root?.FileID is long rootId && rootId != 0)
+            return ResolvePhysicsTarget(package, root.Guid ?? sceneGuid, rootId, primaryGuid);
+
+        var owner = component?["m_GameObject"];
+        if (owner?.FileID is not long ownerId || ownerId == 0) return null;
+        string ownerGuid = owner.Guid ?? sceneGuid;
+        if (ownerGuid == sceneGuid && scene.TransformOfGameObject(ownerId) is { } transform)
+            ownerId = transform.FileId;
+        return ResolvePhysicsTarget(package, ownerGuid, ownerId, primaryGuid);
+    }
+
     private static void ParsePhysBones(UnityScene scene, HashSet<long> subtree, VrchatAvatar avatar,
         string sceneGuid, UnityPackage package)
     {
@@ -3292,13 +3309,7 @@ public static partial class VrchatAvatarParser
                 continue;
             }
             YamlNode r = pb.Root;
-            long rootId = r?["rootTransform"]?.FileID ?? 0;
-            var owner = r?["m_GameObject"];
-            // A component added to an FBX object can serialize only its stripped
-            // GameObject. The model's implicit Transform has no local YAML record.
-            var rootTarget = ResolvePhysicsTarget(package, rootId != 0 ? r["rootTransform"].Guid ?? sceneGuid : owner?.Guid ?? sceneGuid,
-                rootId != 0 ? rootId : scene.TransformOfGameObject(owner?.FileID ?? 0)?.FileId ?? owner?.FileID ?? 0,
-                avatar.FbxGuid);
+            var rootTarget = ResolvePhysicsRoot(package, scene, sceneGuid, r, avatar.FbxGuid);
             string rootBone = rootTarget?.Name;
             if (string.IsNullOrEmpty(rootBone))
             {
@@ -3399,58 +3410,19 @@ public static partial class VrchatAvatarParser
         Vec3 position = ReadVec3(r?["position"]);
         Quat rotation = ReadQuat(r?["rotation"]);
 
-        // The shape is defined relative to rootTransform when set (the collider GameObject can live
-        // outside the armature and merely follow that bone); otherwise relative to its own transform,
-        // which is a child of a bone, so fold the GameObject's local transform into the bone space.
-        long rootId = r?["rootTransform"]?.FileID ?? 0;
-        string attachBone;
-        Vec3 center;
-        Quat orient;
-        var attachTarget = rootId != 0
-            ? ResolvePhysicsTarget(package, r["rootTransform"].Guid ?? sceneGuid, rootId, null)
-            : ResolvePhysicsTarget(package, sceneGuid,
-                scene.TransformOfGameObject(r?["m_GameObject"]?.FileID ?? 0)?.Root?["m_Father"]?.FileID ?? 0, null);
-        if (rootId != 0)
-        {
-            attachBone = attachTarget?.Name;
-            center = position;
-            orient = rotation;
-        }
-        else
-        {
-            YamlDocument ownerGo = scene.OwnerGameObject(doc);
-            UnityScene.LocalTransform local = ownerGo != null ? scene.GetLocalTransform(ownerGo.FileId) : default;
-            if (!local.Found)
-            {
-                var ownerRef = r?["m_GameObject"];
-                var identity = ResolveObjectIdentity(package, ownerRef?.Guid ?? sceneGuid, ownerRef?.FileID ?? 0);
-                if (package.ByGuid(identity.Guid)?.Extension != ".fbx") return null;
-                attachTarget = ResolvePhysicsTarget(package, identity.Guid, identity.Id, null);
-                // Attach directly to the implicit model transform. The collider's
-                // center/orientation already use this local space; do not fold it twice.
-                attachBone = attachTarget?.Name;
-                center = position;
-                orient = rotation;
-            }
-            else
-            {
-                attachBone = attachTarget?.Name ?? local.ParentName;
-                center = local.Position + Vec3.Transform(position * local.Scale, local.Rotation);
-                orient = local.Rotation * rotation;
-            }
-        }
-        if (string.IsNullOrEmpty(attachBone))
+        var attachTarget = ResolvePhysicsRoot(package, scene, sceneGuid, r, null);
+        if (string.IsNullOrEmpty(attachTarget?.Name))
         {
             return null;
         }
 
         var collider = new VrchatPhysBoneCollider
         {
-            AttachBoneName = attachBone,
+            AttachBoneName = attachTarget.Name,
             AttachBoneTarget = attachTarget,
             Radius = MathX.Max(0.001f, radius),
-            Offset = center,
-            CapsuleAxis = shapeType == 1 ? Vec3.Transform(Vec3.UnitY * height, orient) : Vec3.Zero,
+            Offset = position,
+            CapsuleAxis = shapeType == 1 ? Vec3.Transform(Vec3.UnitY * height, rotation) : Vec3.Zero,
         };
         return collider;
     }

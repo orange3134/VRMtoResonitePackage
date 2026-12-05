@@ -385,7 +385,7 @@ public sealed class VrchatPhysBone
 
 public sealed class VrchatPhysBoneCollider
 {
-    /// <summary>The imported bone the collider is attached under (its parent in the prefab).</summary>
+    /// <summary>The explicit rootTransform or the collider's own transform.</summary>
     public string AttachBoneName { get; set; }
     public VrchatBoneTarget AttachBoneTarget { get; set; }
 
