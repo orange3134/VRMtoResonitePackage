@@ -142,6 +142,15 @@ internal static class TransparentMaterialChecks
             Tex("_MainTex", 41) + mainUv + Tex("_SpecGlossMap", 41) + Tex("_MetallicGlossMap", linearImage));
         Sparse(53, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(52)}}}\n  {specularShader}",
             "    - _Glossiness: 0.1", "    - _SpecGlossMap:\n        m_Texture: {fileID: 0}\n");
+        const string previousShaderValues = "    - _Surface: 1\n    - _Blend: 2\n    - _Cull: 0\n" +
+            "    - _ColorMask: 0\n    - _OcclusionMapChannel: 0";
+        Sparse(54, metallicShader + "\n  m_ValidKeywords:\n  - _NORMALMAP\n  - _EMISSION\n" +
+            "  - _SPECULARHIGHLIGHTS_OFF\n  - _GLOSSYREFLECTIONS_OFF",
+            previousShaderValues + "\n    - _Mode: 0\n    - _Glossiness: 0.6\n    - _SpecularHighlights: 1\n    - _GlossyReflections: 1",
+            Tex("_OcclusionMap", linearImage) + Tex("_NormalMap", linearImage) + Tex("_EmissiveMap", linearImage));
+        Sparse(55, $"m_Parent: {{fileID: 2100000, guid: {GuidFor(52)}}}\n  m_ValidKeywords: []",
+            previousShaderValues + "\n    - _Glossiness: 0.42\n    - _SpecularHighlights: 0\n    - _GlossyReflections: 0");
+        Sparse(56, customShader, previousShaderValues, Tex("_OcclusionMap", linearImage));
         string archive = Path.Combine(folder, "Test.unitypackage");
         using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
         using (var tar = new TarWriter(gzip))
@@ -179,7 +188,7 @@ internal static class TransparentMaterialChecks
             materials.MaterialGuids.AddRange(Enumerable.Range(31, 3).Select(GuidFor));
             materials.MaterialGuids.AddRange(Enumerable.Range(36, 5).Select(GuidFor));
             materials.MaterialGuids.AddRange(new[] { 42, 44, 45, 46, 47, 48 }.Select(GuidFor));
-            materials.MaterialGuids.AddRange(Enumerable.Range(49, 5).Select(GuidFor));
+            materials.MaterialGuids.AddRange(Enumerable.Range(49, 8).Select(GuidFor));
             avatar.RendererMaterials.Add(materials);
             avatar.FbxMaterialGuids["Duplicate"] = GuidFor(1);
             var additional = new VrchatFbxAsset { Guid = "additional" };
@@ -397,6 +406,22 @@ internal static class TransparentMaterialChecks
         var cleared = Material(53);
         Check(cleared.MetallicGlossMap.Target == null && cleared.Reflectivity.Value == 1 && cleared.Glossiness.Value == 0.7f,
             "An enabled but empty Standard specular map uses the shader's white default and the mapped gloss slider");
+        var migrated = Material(54);
+        var variant = Material(55);
+        Check(new[] { migrated, variant }.All(m => m.BlendMode.Value == BlendMode.Opaque &&
+              m.Culling.Value == Culling.Back && m.ColorMask.Value == ColorMask.RGBA),
+            "A previous shader's surface, culling and color mask cannot hide a Standard material or its specular variant");
+        var ao = await ReadImage((StaticTexture2D)migrated.OcclusionMap.Target);
+        Check(MathF.Abs(ao.GetPixel(0, 0).r - 0.25f) < 0.008f && migrated.NormalMap.Target == null &&
+              migrated.EmissionMap.Target == null, "Standard reads green occlusion and ignores obsolete normal and emission aliases");
+        Check(migrated.SpecularIntensity.Value == 0 && migrated.Glossiness.Value == 0 &&
+              variant.SpecularIntensity.Value == 1 && variant.Glossiness.Value == 0.42f,
+            "Standard lighting uses the active specular and glossy-reflection keywords when their saved sliders disagree");
+        var custom = Material(56);
+        var customAo = await ReadImage((StaticTexture2D)custom.OcclusionMap.Target);
+        Check(custom.BlendMode.Value == BlendMode.Additive && custom.Culling.Value == Culling.Off &&
+              custom.ColorMask.Value == ColorMask.None && MathF.Abs(customAo.GetPixel(0, 0).r - 0.5f) < 0.008f,
+            "Custom shader fallback still honors its own blending, color writes and red occlusion selection");
     }
 
     private static async Task<Bitmap2D> ReadImage(StaticTexture2D texture)

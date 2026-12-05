@@ -39,13 +39,24 @@ internal static class ShaderPropertyFallbackConverter
         YamlNode colors = LilToonConverter.FlattenProps(props?["m_Colors"]);
         YamlNode texEnvs = LilToonConverter.FlattenProps(props?["m_TexEnvs"]);
 
-        // UTS2 samples _MainTex even when its hidden _BaseMap also has a saved value.
         var shader = root?["m_Shader"];
         bool hasSource = !string.IsNullOrEmpty(shaderSource);
         string shaderName = ReadShaderName(shaderSource);
         bool inheritsShader = !hasSource && (shader?.FileID ?? 0) == 0;
         bool isStandard = inheritsShader ? parent?.IsBuiltInStandard == true :
             shader?.Guid == "0000000000000000f000000000000000" && shader.FileID is 45 or 46;
+        bool isStandardSpecular = isStandard && (inheritsShader ? parent.IsSpecularWorkflow : shader.FileID == 45);
+        if (isStandard)
+        {
+            // Unity keeps undeclared properties after a shader switch. Only expose this workflow's
+            // inputs to the shared parser, including when a variant overrides just one property.
+            floats = SelectProperties(floats, "_Mode", "_SrcBlend", "_DstBlend", "_ZWrite", "_Cutoff",
+                "_Metallic", "_Glossiness", "_GlossMapScale", "_SmoothnessTextureChannel", "_BumpScale",
+                "_OcclusionStrength", "_SpecularHighlights", "_GlossyReflections");
+            colors = SelectProperties(colors, "_Color", "_EmissionColor", "_SpecColor");
+            texEnvs = SelectProperties(texEnvs, "_MainTex", "_BumpMap", "_OcclusionMap", "_EmissionMap",
+                isStandardSpecular ? "_SpecGlossMap" : "_MetallicGlossMap");
+        }
         bool utsTransparent = hasSource ? shaderName == Uts2NoOutlineTransparentName :
             inheritsShader ? parent?.IsUts2NoOutlineTransparent == true :
             string.Equals(shader.Guid, Uts2NoOutlineTransparentGuid, StringComparison.OrdinalIgnoreCase);
@@ -54,7 +65,8 @@ internal static class ShaderPropertyFallbackConverter
             : TryFloat(floats, out float utsVersion, "_utsVersion")
                 ? utsVersion is >= 2f and < 3f
                 : parent?.IsUnityChanToon2 == true);
-        string mainTexName = isUnityChanToon2 || isStandard
+        // UTS2 samples _MainTex even when its hidden _BaseMap also has a saved value.
+        string mainTexName = isUnityChanToon2
             ? FindName(texEnvs, "_MainTex")
             : FindName(texEnvs, "_BaseMap", "_BaseColorMap", "_MainTex",
                 "_AlbedoMap", "_Albedo", "_DiffuseMap", "_Diffuse");
@@ -83,9 +95,7 @@ internal static class ShaderPropertyFallbackConverter
         bool Feature(bool gated, bool fallback, params string[] keywords) =>
             gated ? HasAnyKeyword(root, keywords) ?? fallback : fallback;
 
-        Vec4 baseColor = parent?.Color ?? Vec4.One;
-        Vec4 color = isStandard ? ReadColor(colors, baseColor, "_Color") :
-            ReadColor(colors, baseColor, "_BaseColor", "_Color", "_TintColor", "_MainColor");
+        Vec4 color = ReadColor(colors, parent?.Color ?? Vec4.One, "_BaseColor", "_Color", "_TintColor", "_MainColor");
         Vec4 defaultSpecular = parent?.SpecularColor ?? (isStandard
             ? new Vec4(0.2f, 0.2f, 0.2f, 1f) : new Vec4(0.5f, 0.5f, 0.5f, 1f));
         Vec4 specularColor = specularColorName == null
@@ -117,14 +127,14 @@ internal static class ShaderPropertyFallbackConverter
 
         bool hasMetallic = TryFloat(floats, out float metallic, "_Metallic");
         bool hasGlossiness = TryFloat(floats, out float glossiness, "_Glossiness");
-        bool hasUrpSmoothness = TryFloat(floats, out float urpSmoothness, "_Smoothness") && !isStandard;
+        bool hasUrpSmoothness = TryFloat(floats, out float urpSmoothness, "_Smoothness");
         bool hasGlossMapScale = TryFloat(floats, out float glossMapScale, "_GlossMapScale");
         bool smoothnessFromAlbedoAlpha = Float(floats,
             parent?.SmoothnessFromAlbedoAlpha == true ? 1f : 0f, "_SmoothnessTextureChannel") >= 0.5f;
         bool isSpecularWorkflow, useMetallicGlossMap, useSpecGlossMap;
         if (isStandard)
         {
-            isSpecularWorkflow = inheritsShader ? parent.IsSpecularWorkflow : shader.FileID == 45;
+            isSpecularWorkflow = isStandardSpecular;
             useMetallicGlossMap = !isSpecularWorkflow && (HasKeyword(root, "_METALLICGLOSSMAP") ??
                 parent?.UseMetallicGlossMap ?? metallicMapGuid != null);
             useSpecGlossMap = isSpecularWorkflow && (HasKeyword(root, "_SPECGLOSSMAP") ??
@@ -178,6 +188,11 @@ internal static class ShaderPropertyFallbackConverter
         bool applyReflection = hasReflectionControl
             ? glossyReflections >= 0.5f
             : parent?.ApplyReflection ?? useReflection;
+        if (isStandard)
+        {
+            applySpecular = !HasKeyword(root, "_SPECULARHIGHLIGHTS_OFF") ?? applySpecular;
+            applyReflection = !HasKeyword(root, "_GLOSSYREFLECTIONS_OFF") ?? applyReflection;
+        }
         bool hasEmissionMap = emissionMapGuid != null;
         bool useNormalMap = Feature(usesStandardKeywords,
             normalMapName == null && parent != null ? parent.UseNormalMap : normalMapGuid != null,
@@ -297,6 +312,16 @@ internal static class ShaderPropertyFallbackConverter
             OcclusionMapChannel = (int)Float(floats, defaultOcclusionChannel, "_OcclusionMapChannel"),
             OcclusionStrength = Float(floats, parent?.OcclusionStrength ?? 1f, "_OcclusionStrength"),
         };
+    }
+
+    private static YamlNode SelectProperties(YamlNode properties, params ReadOnlySpan<string> names)
+    {
+        if (properties?.Map == null) return properties;
+        var selected = new Dictionary<string, YamlNode>(StringComparer.Ordinal);
+        foreach (string name in names)
+            if (properties.Map.TryGetValue(name, out var value))
+                selected.Add(name, value);
+        return new YamlNode { Map = selected };
     }
 
     private static string DetermineAlphaMode(YamlNode floats, int renderQueue, string parentMode,

@@ -53,6 +53,11 @@ Unity 2022.3 の組み込みシェーダーでは、Standard（金属度）の f
 Standard (Specular setup) の fileID は 45。親からシェーダーを継承した材質にも同じ規則を適用する。
 法線・遮蔽・発光・反射マップは、すべてメッシュの UV0 に `_MainTex` のタイリングとオフセットを一度適用して読む。
 
+- シェーダーを切り替えた後も、以前の `_Surface`、`_Cull`、`_ColorMask` などが材質に残る。
+  Standard の変換では宣言された入力だけを読み、背面カリングと RGBA の書き込みを使う。
+  遮蔽は `_OcclusionMap` の G を読む。独自シェーダーのチャンネル指定は Standard に引き継がない。
+- `_SPECULARHIGHLIGHTS_OFF` と `_GLOSSYREFLECTIONS_OFF` は、それぞれ直接光のハイライトと環境反射の切り替えに使う。
+  保存されたキーワード一覧がある場合はその状態を優先する。XiexeToon では前者を `SpecularIntensity`、後者を `Glossiness` で近似する。
 - 金属マップ有効時は R がそのまま金属度になる。XiexeToon では `Metallic=1` とし、無効にしたバリアントでは保存された `_Metallic` に戻す。
 - 光沢は有効なマップの A × `_GlossMapScale`。光沢源がアルベドの A の場合は元の A を読み、色のアルファは掛けない。
   このとき Cutout・透明材質のメイン画像の A は 1 にして、表面の不透明度を `_Color.a` で制御する。
