@@ -1,5 +1,7 @@
 # Prefab scene regression checks
 
+Run from the root of a Git checkout. See the [Smoke test prerequisites](../README.md#resonite-の-dll-を使って変換処理を検証する) for setup and source ZIP instructions.
+
 `NativeMeshSceneChecks` verifies generated Unity mesh templates, static/skinned
 instances sharing one mesh, exact bone indices with same-named bones, and geometry,
 skin references and morph weights after package save, inspect and reload.

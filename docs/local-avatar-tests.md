@@ -44,7 +44,7 @@ Unity基準の採取には[Unity参照テスト](unity-reference-tests.md)、変
 }
 ```
 
-PowerShell 5.1 からリポジトリのルートで実行する。
+Git が使える PowerShell で、クローンしたリポジトリまたはその worktree のルートから実行する。スクリプトは Windows PowerShell 5.1 に対応している。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps1 -List

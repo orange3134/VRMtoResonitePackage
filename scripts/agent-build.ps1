@@ -1,3 +1,14 @@
+function Invoke-AgentBuildNative {
+    param([string]$File, [string[]]$CommandArguments)
+    # Windows PowerShell treats redirected native stderr as non-terminating errors.
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    $global:LASTEXITCODE = $null
+    # The pipeline also waits for the Windows GUI executable in PowerShell 5.1.
+    & $File @CommandArguments | Write-Output
+    if ($null -eq $global:LASTEXITCODE) { throw "Could not start $File." }
+}
+
 function Get-AgentBuildDirectory {
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
@@ -7,7 +18,7 @@ function Get-AgentBuildDirectory {
     $encoding = [Console]::OutputEncoding
     try {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        $trees = @(git -C $RepoRoot -c core.quotepath=false worktree list --porcelain)
+        $trees = @(Invoke-AgentBuildNative git @('-C', $RepoRoot, '-c', 'core.quotepath=false', 'worktree', 'list', '--porcelain'))
     } finally {
         [Console]::OutputEncoding = $encoding
     }
@@ -32,7 +43,7 @@ function Open-AgentBuild {
     $exe = Join-Path $dir "$Project.exe"
     $dll = Join-Path $dir "$Project.dll"
     $stamp = Join-Path $dir '.agent-build.json'
-    $head = git -C $repo rev-parse HEAD
+    $head = Invoke-AgentBuildNative git @('-C', $repo, 'rev-parse', 'HEAD')
     if ($LASTEXITCODE -ne 0) { throw "Cannot identify the revision in $repo." }
     [IO.Directory]::CreateDirectory($dir) | Out-Null
     $share = if ($SkipBuild) { [IO.FileShare]::Read } else { [IO.FileShare]::None }
@@ -55,7 +66,7 @@ function Open-AgentBuild {
             if ($RunBuild) {
                 & $RunBuild $buildArguments | Out-Host
             } else {
-                & dotnet @buildArguments | Out-Host
+                Invoke-AgentBuildNative dotnet $buildArguments | Out-Host
                 if ($LASTEXITCODE -ne 0) { throw "Build of $Project failed (exit $LASTEXITCODE)." }
             }
             if (![IO.File]::Exists($exe)) { throw "Build did not produce $exe." }

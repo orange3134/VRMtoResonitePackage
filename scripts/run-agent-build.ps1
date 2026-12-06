@@ -4,7 +4,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $false
 $applicationArgs = $args
 . (Join-Path $PSScriptRoot 'agent-build.ps1')
 
@@ -15,8 +14,7 @@ try {
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     $env:RESOPON_NOPAUSE = '1'
     $build = Open-AgentBuild -RepoRoot (Split-Path -Parent $PSScriptRoot) -Project $Project
-    # The pipeline also waits for the Windows GUI executable in PowerShell 5.1.
-    & $build.Exe @applicationArgs | Write-Output
+    Invoke-AgentBuildNative $build.Exe $applicationArgs
     $code = $LASTEXITCODE
 } finally {
     if ($build) { $build.Lock.Dispose() }

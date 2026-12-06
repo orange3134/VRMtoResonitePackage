@@ -1,4 +1,4 @@
-Run from the repository root:
+Run from the root of a Git checkout. See the [Smoke test prerequisites](../README.md#resonite-の-dll-を使って変換処理を検証する) for setup and source ZIP instructions.
 
 `NativeAssetChecks` covers generated Unity binary/YAML subassets without Unity:
 fileID identity, same-file references, material maps, Texture2D orientation/alpha,

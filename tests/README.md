@@ -13,13 +13,25 @@ Python 3.11 以降を使う。これらのテストは標準ライブラリと�
 | 保存パッケージの期待値判定 | `python -B -m unittest discover -s tests/PackageRegressionComparison -v` | 採取済みスナップショットのスロット・コンポーネントを期待条件と比較した結果。[保存パッケージの構造検査](../docs/local-avatar-tests.md#保存パッケージの構造を自動検査する) |
 | 登録アバターの一括実行・結果集約 | `python -B -m unittest discover -s tests/LocalAvatarBatch -v` | 登録簿からの入力解決、変換結果の集約、Unity 未採取・不一致時の報告。[一括変換の手順](../docs/local-avatar-tests.md#登録アバターをすべて変換して一か所へ集約する) |
 
+## pstack で既存テストを確認する
+
+pstack の `preserve.py` は POSIX シグナルを使う。Windows では、Git と Python が使える WSL の既定ディストリビューションで実行する。Windows の Git で作ったリンク先 worktree も扱えるよう、PowerShell から Git ディレクトリと作業ツリーを渡す。
+
+作業開始時に `$startCommit = git rev-parse HEAD` でコミットを記録する。次は視点比較テストを選ぶ例。変更に応じて `--command` 以降を対象のテストに置き換える。
+
+```powershell
+$linuxRoot = wsl.exe -- wslpath -a (git rev-parse --show-toplevel)
+$linuxGit = wsl.exe -- wslpath -a (git rev-parse --absolute-git-dir)
+wsl.exe --cd $linuxRoot -- env "GIT_DIR=$linuxGit" "GIT_WORK_TREE=$linuxRoot" python3 -B .agents/skills/pstack-harness/scripts/preserve.py --since $startCommit --python python3 --command python3 -B -m unittest discover -s tests/ConvertedStructureComparison -p test_viewpoint.py
+```
+
 ## 検証用 EXE のビルド先を確認する
 
 Windows で Git と .NET 11 SDK が使える状態で `.\tests\AgentBuild\test-agent-build.ps1` を実行する。テスト用の2つの worktree でビルド先が一致し、作業中のソースが反映され、実行中の成果物が上書きされないことを確認する。成功時は `Agent build worktree checks passed.` と表示し、終了コード 0 を返す。
 
 ## Resonite の DLL を使って変換処理を検証する
 
-Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。標準の Steam パスと異なる場合は `RESONITE_PATH` を設定する。
+Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。下表のランナーは Git で主 worktree と現在のコミットを識別するため、クローンしたリポジトリまたはその worktree のルートで実行する。標準の Steam パスと異なる場合は `RESONITE_PATH` を設定する。
 [起動スクリプト](../scripts/run-agent-build.ps1) は作業中のソースを Release ビルドし、メインの worktree にある `.tmp_verify/smoke-build/<プロジェクト名>/<プロジェクト名>.exe` を起動する。各テストの絶対パスは worktree 間で共通になる。入力・結果の相対パスはコマンドを実行した場所が基準になる。各コマンドは `smoke checks passed.` を含む行と終了コード 0 で成功を確認する。
 
 | 変更した処理 | 実行コマンド | 入力と確認範囲 |
@@ -27,6 +39,8 @@ Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。標
 | Prefab の解析・参照解決 | `./scripts/run-agent-build.ps1 PrefabInputSmoke` | 自動生成する Prefab・FBX 等でパーサーの解決結果や初期値を照合する。[入力解析のテスト](PrefabInputSmoke/README.md) |
 | 表情の取り込み・入力・再生・保存 | `./scripts/run-agent-build.ps1 ExpressionSmoke` | 合成データでヘッドレスエンジンを起動し、表情グラフ、メニュー、出力、保存後の再読込を検査する。[実アバターパッケージを指定する場合](ExpressionSmoke/README.md) |
 | Prefab から生成したシーン・スキン・マテリアル | `./scripts/run-agent-build.ps1 PrefabSceneSmoke "D:\Models\avatar.fbx" Body` | パスと `Body` を手元の FBX とその Renderer 名に置き換える。対象はスキンとブレンドシェイプを持つメッシュ。ヘッドレスエンジンで骨・描画設定や保存後の構造を検査する。[保存済みパッケージを使う各モード](PrefabSceneSmoke/README.md) |
+
+ソース ZIP を展開した場合は、たとえば `dotnet run --project tests/PrefabInputSmoke -c Release -p:UseAppHost=false` でインストール済みの `dotnet` から実行する。他の Smoke も同様にプロジェクト名を指定し、テストに渡す引数は `--` の後に置く。
 
 ## 実アバターで確認する
 

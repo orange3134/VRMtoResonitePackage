@@ -107,17 +107,31 @@ Copy-Item -LiteralPath (Join-Path $linkedSource 'PrefabInputSmoke.csproj') -Dest
 Set-Content -LiteralPath (Join-Path $app 'Program.cs') -Encoding ASCII -Value @'
 System.Console.OutputEncoding = System.Text.Encoding.UTF8;
 System.Console.WriteLine("\u3042" + args[0]);
+System.Console.Error.WriteLine("fixture stderr");
+return int.Parse(args[1]);
 '@
 try {
     [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(932)
-    $output = @(& (Join-Path $fixtureScripts 'run-agent-build.ps1') ResoPon --example)
-    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or $output[0] -cne ([char]0x3042 + '--example')) {
-        throw "Incorrect UTF-8 output: $output"
+    foreach ($expectedCode in 0, 2) {
+        $output = @(& (Join-Path $fixtureScripts 'run-agent-build.ps1') ResoPon --example $expectedCode 2>&1)
+        $code = $LASTEXITCODE
+        $stdout = @($output | Where-Object { $_ -is [string] })
+        $stderr = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+        if ($code -ne $expectedCode -or $stdout.Count -ne 1 -or $stdout[0] -cne ([char]0x3042 + '--example') -or
+            $stderr.Count -ne 1 -or $stderr[0].ToString() -cne 'fixture stderr') {
+            throw "Expected exit $expectedCode and both output streams, got exit $code and '$output'."
+        }
+        if ([Console]::OutputEncoding.CodePage -ne 932) { throw 'Launcher changed the caller code page.' }
     }
-    if ([Console]::OutputEncoding.CodePage -ne 932) { throw 'Launcher changed the caller code page.' }
 } finally {
     [Console]::OutputEncoding = $encoding
 }
+
+$missing = Join-Path $fixture 'missing.exe'
+$rejected = $false
+try { $null = Invoke-AgentBuildNative $missing @() 2>&1 }
+catch { $rejected = $_.Exception.Message.Contains($missing) }
+if (!$rejected) { throw 'Expected a launch failure for the missing executable.' }
 
 $finished = (Get-Item -LiteralPath $fixture).FullName
 if ([IO.Path]::GetDirectoryName($finished) -ne $tempRoot) { throw "Unexpected fixture path: $finished" }

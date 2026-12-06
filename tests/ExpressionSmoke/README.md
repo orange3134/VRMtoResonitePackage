@@ -1,6 +1,6 @@
 # Expression integration checks
 
-Run from the repository root with .NET 11 and an installed Resonite runtime:
+Run from the root of a Git checkout with .NET 11 and an installed Resonite runtime. See the [Smoke test prerequisites](../README.md#resonite-の-dll-を使って変換処理を検証する) for source ZIP instructions.
 
 ```powershell
 ./scripts/run-agent-build.ps1 ExpressionSmoke

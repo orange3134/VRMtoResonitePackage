@@ -2,7 +2,7 @@
 
 ResoPon は VRM・VRChat アバターを Resonite パッケージに変換する Windows アプリ（C# / .NET 11 / WPF / x64）。
 [実装・検証の索引](docs/README.md) で依頼に合うソースと手順を選ぶ。利用者向けの操作は [README](README.md) にある。
-Codex で pstack を使うときは `$poteto-mode`、使い方は `$poteto-help`。
+Codex で pstack を使うときは `$poteto-mode`、使い方は `$poteto-help`。Windows での [pstack の既存テスト保持チェック](tests/README.md#pstack-で既存テストを確認する) は WSL から実行する。
 実アバターの回帰検証には [`$resopon-avatar-regression`](.agents/skills/resopon-avatar-regression/SKILL.md) を使える。
 
 ## 作業規約
