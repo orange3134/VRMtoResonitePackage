@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "routes": ["lightweight", "standard", "intensive"],
+  "facts": ["consequence", "reach", "uncertainty", "complexity", "reversibility"],
+  "panels": ["architect", "arena", "interrogate", "swarm"],
+  "outcome_first": ["feature", "bug-fix", "refactoring", "investigation", "research", "code-review", "prototype", "perf-issue", "hillclimb", "runtime-forensics", "trace-forensics"],
+  "lightweight_keeps": ["spec-probes", "principle-prove-it-works", "principle-test-behavior-not-implementation", "poteto-tdd", "benchmark-checklist"],
+  "lightweight_gates": ["preserve", "spec-conformance", "reply-prose", "recap"],
+  "gates": [
+    {
+      "id": "preserve",
+      "applies": "all",
+      "when": {
+        "all": "before every commit"
+      },
+      "run": "python3 \"${PSTACK_SKILLS_ROOT:-<poteto-mode parent directory>}/pstack-harness/scripts/preserve.py\" --since <start commit>"
+    },
+    {
+      "id": "spec-conformance",
+      "skill": "spec-probes",
+      "applies": "code",
+      "playbooks": ["feature"],
+      "when": {
+        "all": "before every commit of code built from a spec, run its Before each commit pass"
+      }
+    },
+    {
+      "id": "cleanup",
+      "skill": "deslop",
+      "applies": "code",
+      "when": {
+        "lightweight": "before each push or published head",
+        "standard": "before every commit or amend",
+        "intensive": "before every commit or amend"
+      }
+    },
+    {
+      "id": "comment-prose",
+      "skill": "unslop",
+      "applies": "code",
+      "when": {
+        "lightweight": "before each push or published head",
+        "standard": "before every commit or amend",
+        "intensive": "before every commit or amend"
+      }
+    },
+    {
+      "id": "comments",
+      "skill": "no-comments",
+      "applies": "code",
+      "when": {
+        "all": "before review, when the diff adds or changes comments, doc comments, docstrings, or lint or type suppressions"
+      }
+    },
+    {
+      "id": "commit-and-pr-prose",
+      "skill": "technical-writing",
+      "applies": "code",
+      "when": {
+        "all": "for docs, RFCs, readmes, PR titles, PR descriptions, and commit bodies"
+      }
+    },
+    {
+      "id": "documentation",
+      "skill": "documentation-impact",
+      "applies": "code",
+      "when": {
+        "all": "before reporting a substantive code or public workflow change complete"
+      }
+    },
+    {
+      "id": "reply-prose",
+      "skill": "unslop",
+      "applies": "all",
+      "when": {
+        "all": "on every prose surface, the reply included"
+      }
+    },
+    {
+      "id": "recap",
+      "skill": "pr-recap",
+      "applies": "code",
+      "when": {
+        "all": "only when the user or the repository's contributor instructions ask for PR recaps"
+      }
+    }
+  ],
+  "playbooks": {
+    "bug-fix": {
+      "changes_code": true,
+      "tiered": true,
+      "scrutiny_step": "Proven"
+    },
+    "feature": {
+      "changes_code": true,
+      "tiered": true,
+      "scrutiny_step": "Proven",
+      "lightweight_worklist": [
+        {
+          "item": "Risk and acceptance",
+          "covers": ["Preserved", "Shaped", "Specified"]
+        },
+        {
+          "item": "Build and prove",
+          "covers": ["Built", "Proven"]
+        },
+        {
+          "item": "Deliver with review status",
+          "covers": ["Landed", "Published"]
+        }
+      ],
+      "lightweight_skips": {
+        "Designed": "one established shape",
+        "Planned": "no concurrent writes or independent streams"
+      }
+    },
+    "refactoring": {
+      "changes_code": true,
+      "tiered": true,
+      "scrutiny_step": "Proven"
+    },
+    "perf-issue": {
+      "changes_code": true,
+      "tiered": true,
+      "scrutiny_step": "Compared"
+    },
+    "babysit": {
+      "changes_code": true
+    },
+    "autonomous-run": {
+      "changes_code": true
+    },
+    "opening-a-pr": {
+      "changes_code": true
+    },
+    "hillclimb": {
+      "changes_code": true
+    },
+    "visual-parity": {
+      "changes_code": true
+    },
+    "authoring-a-skill": {
+      "changes_code": true
+    }
+  }
+}

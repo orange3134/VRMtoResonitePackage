@@ -4,6 +4,15 @@
 ソースの移植、画像、生成物へ再構成したグラフも確認する。
 通知のコミットは照合した参照元の版であり、最初に参照した版を断定するものではない。
 
+## 開発用の pstack
+
+Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithaustin/pstack/tree/8e48105aba17c2c878fbbbb48e6135fc46d5e1fe/skills) の `skills/` を `.agents/skills/` に配置する。
+原版は [cursor/plugins の pstack](https://github.com/cursor/plugins/tree/main/pstack)。移植版のルートの MIT 許諾文は
+[`PSTACK-LICENSE.txt`](../.agents/skills/PSTACK-LICENSE.txt) に保存した。
+派生元の表示は [deslop](../.agents/skills/deslop/CREDITS.md) と [pr-recap](../.agents/skills/pr-recap/CREDITS.md)、
+同梱フォントの許諾文は [Excalifont の OFL 1.1](../.agents/skills/pr-recap/scripts/sketch/vendor/OFL-Excalifont.txt) にある。
+更新時は固定版、これらの通知、追加された第三者素材を照合する。配布範囲は開発用リポジトリで、ResoPon のビルド・実行には使用しない。
+
 ## 使用範囲
 
 FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復元は、本リポジトリの解析結果と

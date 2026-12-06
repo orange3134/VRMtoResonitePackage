@@ -1,5 +1,14 @@
 # Third-party notices
 
+## pstack (development tools)
+
+The repository includes the Codex port of Lauren Tan's pstack from
+[mdsmithaustin/pstack at 8e48105](https://github.com/mdsmithaustin/pstack/tree/8e48105aba17c2c878fbbbb48e6135fc46d5e1fe/skills).
+The skills and their assets are distributed in the source repository only.
+See the [MIT license](.agents/skills/PSTACK-LICENSE.txt), the third-party credits for
+[deslop](.agents/skills/deslop/CREDITS.md) and [pr-recap](.agents/skills/pr-recap/CREDITS.md),
+and the [OFL license for Excalifont](.agents/skills/pr-recap/scripts/sketch/vendor/OFL-Excalifont.txt).
+
 ## Avatar Expression Editor
 
 The controller gesture classifiers are adapted from the behavior of
