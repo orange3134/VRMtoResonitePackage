@@ -117,7 +117,19 @@ public sealed class UnityModelFileIdResolver
             ? paths.Count == 1 ? paths.Single() : null
             : UniquePath(ResolveName(fileId));
     public bool IsUniqueNodeName(string name) => UniquePath(name) != null;
-    internal string UniqueNodePath(string name) => UniquePath(NormalizeName(name));
+    // Assimp's palette can differ from FBX cluster order. Keep all candidates for
+    // each palette entry so callers can distinguish membership from a unique joint.
+    internal IEnumerable<IEnumerable<string>> MeshBonePathCandidates(string meshPath)
+    {
+        if (!MeshBoneNamesByPath.TryGetValue(meshPath, out var names)) yield break;
+        var connected = SourceSkinBonePaths?.GetValueOrDefault(meshPath)?
+            .Distinct(StringComparer.Ordinal).ToLookup(NodeName, StringComparer.Ordinal);
+        foreach (string name in names)
+        {
+            if (connected?.Contains(name) == true) yield return connected[name];
+            else yield return _pathsByName.GetValueOrDefault(NormalizeName(name)) ?? Enumerable.Empty<string>();
+        }
+    }
 
     // Unity can replace a sole identity model container with the prefab root when
     // unpacking. Preserve the complete imported path; never match arbitrary suffixes.
@@ -155,16 +167,9 @@ public sealed class UnityModelFileIdResolver
     private HashSet<string> CollectSkinBonePaths()
     {
         var paths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (meshPath, names) in MeshBoneNamesByPath)
-        {
-            var connections = SourceSkinBonePaths?.GetValueOrDefault(meshPath)?
-                .Where(_subtreeNodes.ContainsKey).ToLookup(NodeName, StringComparer.Ordinal);
-            foreach (string name in names)
-            {
-                if (connections?.Contains(name) == true) paths.UnionWith(connections[name]);
-                else if (_pathsByName.TryGetValue(name, out var namedPaths)) paths.UnionWith(namedPaths);
-            }
-        }
+        foreach (string meshPath in MeshBoneNamesByPath.Keys)
+            foreach (var candidates in MeshBonePathCandidates(meshPath))
+                paths.UnionWith(candidates);
         paths.Remove(Hierarchy[0].Path);
         return paths;
     }

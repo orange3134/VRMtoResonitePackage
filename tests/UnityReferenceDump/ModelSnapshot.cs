@@ -111,7 +111,6 @@ internal sealed class ModelSnapshot
         var meshes = importer?["meshes"];
         float units = resolver.ImportScale;
         var childrenByParent = UnityModelNode.ChildrenByParent(hierarchy, meshes?["sortHierarchyByName"]?.AsBool(true) ?? true);
-        var nodesByName = hierarchy.ToLookup(n => n.Name, StringComparer.Ordinal);
         foreach (var node in hierarchy)
         {
             long go = Identity(node.Path, 1), transform = Identity(node.Path, 4);
@@ -127,13 +126,13 @@ internal sealed class ModelSnapshot
                 if (!meshPaths.TryGetValue(mesh, out var paths)) meshPaths.Add(mesh, paths = new());
                 paths.Add(node.Path);
                 rendererPaths.Add(renderer, node.Path);
-                var boneNames = resolver.MeshBoneNamesByPath.GetValueOrDefault(node.Path) ?? Array.Empty<string>();
+                var boneNames = resolver.MeshBoneNamesByPath.GetValueOrDefault(node.Path) ?? [];
                 string[] connected = resolver.SourceSkinBonePaths?.GetValueOrDefault(node.Path);
                 var bonePaths = connected != null && connected.Select(p => p.Split('/')[^1]).SequenceEqual(boneNames)
-                    ? connected : boneNames.Select(name =>
+                    ? connected : resolver.MeshBonePathCandidates(node.Path).Select((candidates, index) =>
                 {
-                    var matches = nodesByName[name];
-                    return matches.Count() == 1 ? matches.First().Path : throw new InvalidDataException("Ambiguous FBX skin bone: " + name);
+                    var matches = candidates.Where(path => identities.ContainsKey((path, 4))).Take(2).ToArray();
+                    return matches.Length == 1 ? matches[0] : throw new InvalidDataException("Unresolved FBX skin bone: " + boneNames[index]);
                 }).ToArray();
                 string rootBone = CommonAncestor(bonePaths);
                 // Unity uses the last connected cluster when the shared ancestor is not

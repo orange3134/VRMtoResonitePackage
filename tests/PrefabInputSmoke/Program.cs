@@ -1538,10 +1538,7 @@ PolygonVertexIndex: *6 { a: 0,1,-3,0,1,-3 }
         "FBX source bones retain duplicate names in bone-index order");
     var avatar = new VrchatAvatar { FbxGuid = guid };
     var scene = package.ReadScene(package.InputPrefab);
-    typeof(VrchatAvatarParser).GetMethod("CollectAuthoredMeshCopy",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
-        .Invoke(null, new object[] { package, package.InputPrefab.Guid, scene, scene.Doc(2), avatar,
-            new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver }, new Dictionary<string, UnityScene>(), false });
+    VrchatAvatarParser.CollectAuthoredMeshCopy(package, package.InputPrefab.Guid, scene, scene.Doc(2), avatar);
     Check(avatar.MeshCopies.Single().BoneTargets.Count == 2,
         "Authored copied renderer accepts the full bone array without collapsing identical source names");
     // Local unpacked bones must serve both skin bindings and accessory placement.
@@ -1900,12 +1897,9 @@ MeshRenderer:
         Check(transforms.Any(t => t.Name == "PhysicsHelper" && t.ImportedBone == null && t.LocalPosition.Y == 2),
             "Baked accessory eyes preserve unrelated authored physics helpers");
     }
-    var collect = typeof(VrchatAvatarParser).GetMethod("CollectAuthoredMeshCopy",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
     var accessoryAvatar = new VrchatAvatar { FbxGuid = guid };
-    collect.Invoke(null, new object[] { accessoryPackage, accessoryPackage.InputPrefab.Guid, accessoryScene,
-        accessoryScene.Doc(203), accessoryAvatar, new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver },
-        new Dictionary<string, UnityScene>(), false });
+    VrchatAvatarParser.CollectAuthoredMeshCopy(accessoryPackage, accessoryPackage.InputPrefab.Guid, accessoryScene,
+        accessoryScene.Doc(203), accessoryAvatar);
     var staticCopy = accessoryAvatar.MeshCopies.Single();
     Check(!staticCopy.IsSkinned && staticCopy.ParentTransforms.Count == 2 &&
           staticCopy.ParentTransforms[0].ImportedBone?.Path == "Left/Shared",
@@ -1920,9 +1914,8 @@ MeshRenderer:
             nestedScene.GameObjects.Where(go => go.FileId != 900).Select(go => go.FileId).ToHashSet() })!;
     var nestedAvatar = new VrchatAvatar { FbxGuid = guid };
     var nestedViewScene = nestedView.ReadScene(nestedView.ByGuid(nestedPackage.InputPrefab.Guid));
-    collect.Invoke(null, new object[] { nestedView, nestedPackage.InputPrefab.Guid, nestedViewScene,
-        nestedViewScene.Doc(2), nestedAvatar, new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver },
-        new Dictionary<string, UnityScene>(), false });
+    VrchatAvatarParser.CollectAuthoredMeshCopy(nestedView, nestedPackage.InputPrefab.Guid, nestedViewScene,
+        nestedViewScene.Doc(2), nestedAvatar);
     Check(nestedAvatar.MeshCopies.Single().BoneTargets.Values.Select(b => b.Path).SequenceEqual(new[] { "Left/Shared", "Right/Shared" }) &&
           nestedScene.Doc(101).Root["m_Father"].FileID == 901,
         "Selected nested skinned renderer resolves serialized bones without altering its source parent");
@@ -1938,10 +1931,7 @@ MeshRenderer:
     {
         string owner = instance.Root["m_SourcePrefab"].Guid;
         var ownedScene = repeatedView.ReadScene(repeatedView.ByGuid(owner));
-        string ownedModel = ownedScene.RendererMesh(ownedScene.Doc(2)).Guid;
-        collect.Invoke(null, new object[] { repeatedView, owner, ownedScene, ownedScene.Doc(2), repeatedAvatar,
-            new Dictionary<string, UnityModelFileIdResolver> { [ownedModel] = new(repeatedView.ByGuid(ownedModel)) },
-            new Dictionary<string, UnityScene>(), false });
+        VrchatAvatarParser.CollectAuthoredMeshCopy(repeatedView, owner, ownedScene, ownedScene.Doc(2), repeatedAvatar);
     }
     Check(repeatedAvatar.MeshCopies.Count == 2 && repeatedAvatar.MeshCopies.Select(c => c.FbxGuid).Distinct().Count() == 2 &&
           repeatedAvatar.MeshCopies.All(c => c.BoneTargets.Values.All(b => b.FbxGuid == c.FbxGuid)),

@@ -298,10 +298,7 @@ MonoBehaviour:
             Require(resolver.NodePathsUnder(go).Count() == 3 &&
                 resolver.RendererPathsUnder(go).Single().EndsWith("/root/Shared/Body"));
             var avatar = new VrchatAvatar();
-            Call("ExcludeEditorOnlySubtree", package, guid, go,
-                new Dictionary<VrchatGameObjectReference, bool>(),
-                new Dictionary<string, UnityModelFileIdResolver>(), new Dictionary<string, UnityScene>(),
-                new HashSet<(string, long)>(), avatar);
+            VrchatAvatarParser.ExcludeEditorOnlySubtree(package, guid, go, new(), new(), avatar);
             Require(!avatar.EditorOnlyFbxGuids.Contains(guid));
             var bone = VrchatAvatarParser.ResolveCopiedBoneTarget(package, guid, Id("Transform", "//RootNode/root/Transform"), guid);
             Require(bone.Path.EndsWith("/root"));
@@ -312,7 +309,7 @@ MonoBehaviour:
             var scene = package.ReadScene(package.InputPrefab);
             var smr = scene.MeshRenderers.Single();
             string guid = scene.RendererMesh(smr).Guid;
-            var resolver = new UnityModelFileIdResolver(package.ByGuid(guid));
+            var resolver = package.ModelFileIds(guid);
             string sourceName = resolver.ResolveName(scene.RendererMesh(smr).FileID.Value);
             const string sourcePath = "RootNode/Clothing/Body";
             ((Dictionary<long, HashSet<string>>)typeof(UnityModelFileIdResolver)
@@ -324,9 +321,7 @@ MonoBehaviour:
             string name = scene.ResolveGameObjectName(smr.FileId);
             var avatar = new VrchatAvatar { Blink = new VrchatBlink { MeshGameObjectName = name, BlendShapeIndex = 0 } };
             avatar.FbxBlendShapeNames[name] = new[] { "Blink" };
-            Call("CollectAuthoredMeshCopy", package, baseGuid, scene, smr, avatar,
-                new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver },
-                new Dictionary<string, UnityScene>(), false);
+            VrchatAvatarParser.CollectAuthoredMeshCopy(package, baseGuid, scene, smr, avatar);
             var model = VrchatModelAdapter.ToVrmModel(avatar);
             var bind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
             Require(bind.Target is MorphTarget.Named("Blink"));
@@ -334,9 +329,7 @@ MonoBehaviour:
             Require(avatar.BlendShapeNamesFor(guid, name, copy.Transform.GameObjectKey).Single() == "Shrink");
             ((Dictionary<string, IReadOnlyList<string>>)resolver.BlendShapeNames)[sourceName] = new[] { "Other branch shape" };
             avatar.MeshCopies.Clear();
-            Call("CollectAuthoredMeshCopy", package, baseGuid, scene, smr, avatar,
-                new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver },
-                new Dictionary<string, UnityScene>(), false);
+            VrchatAvatarParser.CollectAuthoredMeshCopy(package, baseGuid, scene, smr, avatar);
             Require(avatar.MeshCopies.Single().BlendShapeNames.Single() == "Shrink");
             avatar.ModelBlendShapeNames[new VrchatGameObjectReference("primary", name)] = new[] { "Blink" };
             avatar.ModelBlendShapeNames[new VrchatGameObjectReference(guid, name)] = new[] { "Shrink" };
@@ -344,9 +337,7 @@ MonoBehaviour:
                 avatar.BlendShapeNamesFor(guid, name).Single() == "Shrink" &&
                 avatar.BlendShapeNamesFor("unresolved", name) == null);
             var reference = UnityYaml.ParseFlatDocument($"mesh: {{fileID: {smr.FileId}}}")["mesh"];
-            string blink = (string)Call("ResolveReferencedBlendShape", package, scene, reference, 0,
-                new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver },
-                new HashSet<(UnityScene, string, long)>());
+            string blink = VrchatAvatarParser.ResolveReferencedBlendShape(package, scene, reference, 0, new());
             Require(blink == "Shrink");
             avatar.Blink.BlendShapeName = blink;
             model = VrchatModelAdapter.ToVrmModel(avatar);

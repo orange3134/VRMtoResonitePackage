@@ -1,4 +1,4 @@
-using System.Reflection;
+using Assimp;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 
@@ -10,6 +10,8 @@ internal static class ShortenedSkinBoneChecks
         const string otherGuid = "ad130000000000000000000000000072";
         const string prefabGuid = "ad130000000000000000000000000073";
         string model = asset("Assets/ShortenedSkin.fbx", modelGuid, Model());
+        byte[] modelBytes = File.ReadAllBytes(model);
+        string[] expectedPalette = ["Hips", "Unused", "Tail"];
         asset("Assets/OtherShortenedSkin.fbx", otherGuid, Model());
         long Bone(string name) => UnityModelFileIdResolver.Compute("Transform", "//RootNode/" + name + "/Transform", 0);
         string Ref(string name, string guid = modelGuid) => $"{{fileID: {Bone(name)}, guid: {guid}}}";
@@ -44,20 +46,12 @@ SkinnedMeshRenderer:
             using var view = UnityPrefabInstances.CreateView(package, prefabGuid, null);
             var scene = view.PrefabGraph.Scene(prefabGuid);
             var avatar = new VrchatAvatar { FbxGuid = scene.Doc(2).Root["m_Mesh"].Guid };
-            var resolvers = view.ByExtension(".fbx").ToDictionary(m => m.Guid, m => new UnityModelFileIdResolver(m));
-            var resolver = resolvers[avatar.FbxGuid];
-            if (!resolver.MeshBoneNames["TailMesh"].SequenceEqual(new[] { "Hips", "Unused", "Tail" }) ||
-                !resolver.MeshWeightedBonesByPath["RootNode/TailMesh"].SequenceEqual(new[] { true, false, true }))
-                throw new Exception("Fixture must retain an unused bone between two weighted bones");
-            try
-            {
-                typeof(VrchatAvatarParser).GetMethod("CollectAuthoredMeshCopy", BindingFlags.NonPublic | BindingFlags.Static)!
-                    .Invoke(null, new object[] { view, prefabGuid, scene, scene.Doc(2), avatar, resolvers,
-                        new Dictionary<string, UnityScene>(), false });
-            }
-            catch (TargetInvocationException error) when (error.InnerException is InvalidDataException)
-            { throw error.InnerException; }
-            if (File.ReadAllText(path) != text || File.ReadAllText(model) != Model())
+            var resolver = view.ModelFileIds(avatar.FbxGuid);
+            if (!resolver.MeshBoneNames["TailMesh"].SequenceEqual(expectedPalette) ||
+                !resolver.MeshWeightedBonesByPath["RootNode/TailMesh"].SequenceEqual(expectedPalette.Select(name => name != "Unused")))
+                throw new Exception("Unexpected fixture palette or weighted bones");
+            VrchatAvatarParser.CollectAuthoredMeshCopy(view, prefabGuid, scene, scene.Doc(2), avatar);
+            if (File.ReadAllText(path) != text || !File.ReadAllBytes(model).SequenceEqual(modelBytes))
                 throw new Exception("Bone table recovery must not change input assets");
             return avatar.MeshCopies.Single();
         }
@@ -87,7 +81,30 @@ SkinnedMeshRenderer:
         var overridden = Read(new[] { tail, "{fileID: 0}", hips });
         if (overridden.BoneTargets[0].Name != "Tail" || overridden.BoneTargets[1].Name != null ||
             overridden.BoneTargets[2].Name != "Hips") throw new Exception("Full arrays must retain authored indexed overrides");
-        Console.WriteLine("PASS: Shortened skins recover unused FBX bones through direct/stripped identities and reject unsafe mismatches");
+        // The accessory has a Hips of its own. Only the joint linked to TailMesh
+        // can prove which original palette entry the prefab reference denotes.
+        using var assimp = new AssimpContext();
+        var modelScene = assimp.ImportFile(model, PostProcessSteps.None);
+        var accessory = new Node("Accessory", modelScene.RootNode);
+        modelScene.RootNode.Children.Add(accessory);
+        var armature = new Node("Armature", accessory);
+        accessory.Children.Add(armature);
+        armature.Children.Add(new Node("Hips", armature));
+        if (!assimp.ExportFile(modelScene, model, "fbx")) throw new Exception("Failed to export namesake skin fixture");
+        modelBytes = File.ReadAllBytes(model);
+        expectedPalette = ["Hips", "Tail", "Unused"];
+        var binary = new UnityModelFileIdResolver(new UnityAsset { LogicalPath = "Assets/ShortenedSkin.fbx", DiskPath = model });
+        var connected = binary.SourceSkinBonePaths.Values.Single().Single(p => p.EndsWith("/Hips", StringComparison.Ordinal));
+        var unconnected = binary.Hierarchy.Single(n => n.Name == "Hips" && n.Path != connected).Path;
+        string RefPath(string path) => Ref(path["RootNode/".Length..]);
+        foreach (var path in new[] { connected, unconnected, "RootNode/Tail" })
+            if (binary.ResolveNodePath(Bone(path["RootNode/".Length..])) != path)
+                throw new Exception("Fixture file ID does not identify " + path);
+        var recovered = Read([RefPath(connected), tail]);
+        if (recovered.BoneTargets[0].Path != connected || recovered.BoneTargets[1].Name != "Tail")
+            throw new Exception("Shortened skin lost its connected joint or recovered the wrong palette index");
+        Reject([RefPath(unconnected), tail]);
+        Console.WriteLine("PASS: Shortened skins retain authored indices and distinguish joints by their FBX skin connections");
     }
 
     private static string Model()

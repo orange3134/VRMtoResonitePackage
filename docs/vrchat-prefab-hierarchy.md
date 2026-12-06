@@ -77,6 +77,9 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   source file と `.meta` は共有して読み取り、instance の上書きと stripped 参照を同じ内部 GUID へ
   書き換える。元の package のアセット・キャッシュ・Unity プロジェクトは変更しない。
 - 循環参照は祖先経路で検出する。兄弟の同一アセットを循環として除外しない。
+- FBXのメタデータは `UnityPackage.ModelFileIds` がモデルと `.meta` のパスをキーに共有する。
+  表示・表情・PhysBoneの解析では配置ごとの有効なシーンを使い、削除された対象の階層は
+  `UnfilteredScene` からたどる。
 - unpacked prefabのFBXはメッシュのテンプレートとして扱い、複製後に元rendererを除く。
   Animatorの `m_Avatar` だけから骨格を取得するFBXも、実際のPrefabInstanceがなければ
   元rendererを出力しない。`UninstantiatedFbxGuids` は選択済みモデルの配置IDと
@@ -439,6 +442,9 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   保持し、配列変更後に元indexが曖昧な場合は誤接続せず変換エラーにする。
 - 保存済みPrefabのbone配列が現行FBXより短い場合、各参照が同じソースFBXの一意なboneを
   指すことをobject identityと完全pathで検証して、現行FBXのindexへ対応付け直す。
+  バイナリFBXではメッシュのskin clusterが指すpathから候補を取る。別の枝に同名の骨が
+  あっても、そのメッシュに接続された骨が1本なら区別できる。同名の骨が複数接続されて
+  元のindexを確定できない場合は変換を止める。接続情報のないFBXはモデル内の名前で照合する。
   FBX更新で未使用boneが増えたり並びが変わったケースに対応するが、省かれたboneに
   頂点weightがある場合、null・ローカル骨・別モデル・重複などで対応を確定できない場合は
   変換を止める。weightの有無もmaterial分割前のgeometryから取得する。
