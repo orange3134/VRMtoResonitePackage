@@ -12,6 +12,7 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 派生元の表示は [deslop](../.agents/skills/deslop/CREDITS.md) と [pr-recap](../.agents/skills/pr-recap/CREDITS.md)、
 同梱フォントの許諾文は [Excalifont の OFL 1.1](../.agents/skills/pr-recap/scripts/sketch/vendor/OFL-Excalifont.txt) にある。
 更新時は固定版、これらの通知、追加された第三者素材を照合する。配布範囲は開発用リポジトリで、ResoPon のビルド・実行には使用しない。
+同じディレクトリの [resopon-avatar-regression](../.agents/skills/resopon-avatar-regression/SKILL.md) は、このリポジトリの検証手順を基に作成した ResoPon 独自のスキル。pstack の更新対象から除く。
 
 ## 使用範囲
 

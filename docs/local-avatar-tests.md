@@ -62,6 +62,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 手動検証でも `dotnet build src/VrmToResonitePackage -c Release -o .tmp_verify/test-build` で同じ EXE を更新する。
 `-SkipBuild` はこの場所にある直前のビルドを再利用する。既定の Convert は通常のアバター変換後、出力パッケージを `--inspect` で
 再読込する。Dump は Prefab / unitypackage を `--vrchat-dump`、VRM を `--assimp-dump` で解析する。
+個別に調べる場合、変換ログは起動した EXE と同じディレクトリの `Logs/convert_*.log` にある。
+保存パッケージの詳細は `--inspect-verbose` で確認できる。`--inspect` と `--inspect-verbose` はエンジンを起動しない。
 入力と同じ場所には出力しない。
 
 実行ごとのログ、生成パッケージ、`result.json` は `.tmp_verify/local-avatar-tests/<id>/<実行ID>/`、
@@ -171,8 +173,8 @@ Unityで未設定の任意ボーンでも、保存リグに参照先スロット
 視点や一人称の描画は別途検証する。UnityのVRM解析が未登録なら `not-captured` とし、
 変換とinspectが成功しても全体は `incomplete` になる。
 
-Unity参照がない、または依存が変わった場合は[Unity参照の採取手順](unity-reference-tests.md)で
-再採取し、登録先を更新して再実行する。期待値は比較結果から自動更新しない。
+Unity 参照がない場合や依存が変わった場合は、Prefab・unitypackage は [Unity 参照の採取手順](unity-reference-tests.md)、
+VRM は [UniVRM を使う登録手順](#テストアバターを追加する)に従って再採取し、登録先を更新して再実行する。期待値は比較結果から自動更新しない。
 解析比較はTransform・Renderer・骨接続・PhysBone等のv2投影の範囲を検証するものであり、
 生成パッケージの検査やResoniteクライアントでの外観・動作確認は引き続き別途行う。
 
