@@ -457,13 +457,13 @@ public static partial class VrchatAvatarParser
                         if (models.Count > 0)
                         {
                             // Local accessories still need their source models imported.
-                            foreach (var renderer in scene.MeshRenderers.Where(renderer => InSubtree(scene, subtree, renderer)))
+                            foreach (var renderer in scene.MeshRenderers.Where(renderer => InSubtree(subtree, renderer)))
                             {
                                 string meshGuid = scene.RendererMesh(renderer)?.Guid;
                                 if (package.ByGuid(meshGuid)?.Extension == ".fbx") AddFbxGuid(models, meshGuid);
                             }
                             foreach (var animator in scene.Documents.Values.Where(document =>
-                                         document.ClassId == 95 && InSubtree(scene, subtree, document)))
+                                         document.ClassId == 95 && InSubtree(subtree, document)))
                             {
                                 string avatarGuid = animator.Root?["m_Avatar"]?.Guid;
                                 if (IsHumanoidFbx(package, avatarGuid)) AddFbxGuid(models, avatarGuid);
@@ -1366,7 +1366,7 @@ public static partial class VrchatAvatarParser
             .ThenBy(c => c.Source.LogicalPath.Length);
 
     /// <summary>True when a component's owning GameObject is part of the selected avatar subtree.</summary>
-    private static bool InSubtree(UnityScene scene, HashSet<long> subtree, YamlDocument component)
+    private static bool InSubtree(HashSet<long> subtree, YamlDocument component)
         => subtree.Contains(component?.Root?["m_GameObject"]?.FileID ?? 0);
 
     // ---------------------------------------------------------------- FBX + humanoid
@@ -1376,7 +1376,7 @@ public static partial class VrchatAvatarParser
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (YamlDocument smr in PrimaryMeshRenderers(scene, subtree))
         {
-            if (!InSubtree(scene, subtree, smr))
+            if (!InSubtree(subtree, smr))
             {
                 continue;
             }
@@ -1391,7 +1391,7 @@ public static partial class VrchatAvatarParser
 
     private static IEnumerable<YamlDocument> PrimaryMeshRenderers(UnityScene scene, HashSet<long> subtree)
     {
-        var skinned = scene.SkinnedMeshRenderers.Where(r => InSubtree(scene, subtree, r)).ToArray();
+        var skinned = scene.SkinnedMeshRenderers.Where(r => InSubtree(subtree, r)).ToArray();
         // Static accessories must not outweigh the avatar's existing skinned body model.
         return skinned.Length > 0 ? skinned : scene.MeshRenderers;
     }
@@ -1421,7 +1421,7 @@ public static partial class VrchatAvatarParser
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (YamlDocument smr in PrimaryMeshRenderers(scene, subtree))
             {
-                if (!InSubtree(scene, subtree, smr))
+                if (!InSubtree(subtree, smr))
                 {
                     continue;
                 }
@@ -1446,7 +1446,7 @@ public static partial class VrchatAvatarParser
         }
         avatar.FbxGuid = fbxGuid;
         avatar.FbxPath = fbx.DiskPath;
-        foreach (string guid in scene.MeshRenderers.Where(smr => InSubtree(scene, subtree, smr))
+        foreach (string guid in scene.MeshRenderers.Where(smr => InSubtree(subtree, smr))
                      .Select(smr => scene.RendererMesh(smr)?.Guid)
                      .Where(guid => !string.Equals(guid, fbxGuid, StringComparison.OrdinalIgnoreCase) &&
                                     package.ByGuid(guid)?.Extension == ".fbx")
@@ -2330,7 +2330,7 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private static void CollectPrefabVisibility(
+    internal static void CollectPrefabVisibility(
         UnityPackage package, string sourceGuid, VrchatAvatar avatar)
     {
         if (package.PrefabGraph == null)
@@ -2340,7 +2340,7 @@ public static partial class VrchatAvatarParser
             return;
         }
         var keep = avatar.PrefabRendererStates;
-        var editorOnlyRoots = new Dictionary<(string Guid, long Id), (string Guid, long FileId)>();
+        var editorOnlyRoots = new Dictionary<UnityObjectId, (string Guid, long FileId)>();
         var removedRoots = package.PrefabGraph.RemovedGameObjects
             .Select(id => (Guid: id.Occurrence, FileId: id.FileId)).ToHashSet();
         CollectPrefabVisibility(
@@ -2359,6 +2359,14 @@ public static partial class VrchatAvatarParser
         foreach (var target in editorOnlyRoots.Values.Concat(removedRoots))
         {
             ExcludeEditorOnlySubtree(package, target.Guid, target.FileId, keep, new(), avatar);
+        }
+        // A local component can be owned by an imported object, or by a child
+        // added beneath it. Its serialized owner ID belongs to the declaring scene.
+        foreach (var owner in package.PrefabGraph.ExcludedOwners(editorOnlyRoots.Keys))
+        {
+            if (!avatar.EditorOnlyPrefabObjects.TryGetValue(owner.Occurrence, out var objects))
+                avatar.EditorOnlyPrefabObjects[owner.Occurrence] = objects = new();
+            objects.Add(owner.FileId);
         }
         // Unpacked prefabs may share a model with a surviving sibling. Only omit the whole
         // FBX when none of its referenced renderers remain outside the excluded subtree.
@@ -2386,7 +2394,7 @@ public static partial class VrchatAvatarParser
         string guid,
         Dictionary<VrchatGameObjectReference, bool> keep,
         HashSet<string> visited,
-        Dictionary<(string Guid, long Id), (string Guid, long FileId)> editorOnlyRoots)
+        Dictionary<UnityObjectId, (string Guid, long FileId)> editorOnlyRoots)
     {
         if (string.IsNullOrEmpty(guid) || !visited.Add(guid))
         {
@@ -2451,11 +2459,11 @@ public static partial class VrchatAvatarParser
             StringComparison.Ordinal);
 
     private static void RecordEditorOnlyTag(UnityPackage package, string guid, long fileId, bool editorOnly,
-        Dictionary<(string Guid, long Id), (string Guid, long FileId)> roots)
+        Dictionary<UnityObjectId, (string Guid, long FileId)> roots)
     {
         if (string.IsNullOrEmpty(guid) || fileId == 0) return;
-        var identity = ResolveObjectIdentity(package, guid, fileId);
-        if (identity.Guid == null) return;
+        var identity = package.PrefabGraph.Identity(guid, fileId);
+        if (identity.IsNull) return;
         if (editorOnly) roots[identity] = (guid, fileId);
         else roots.Remove(identity);
     }
@@ -2643,19 +2651,23 @@ public static partial class VrchatAvatarParser
             ParseModularAvatarComponents(view, sourceGuid, avatar);
             return;
         }
-        var scenes = package.PrefabGraph.Scenes.ToList();
-        foreach (var entry in scenes)
-        {
-            string guid = entry.Guid;
-            UnityScene scene = entry.Scene;
-            var included = IncludedPrefabObjects(package, guid, scene, avatar);
-            if (guid == sourceGuid && sourceSubtree != null) included.IntersectWith(sourceSubtree);
-            ParseModularAvatar(package, scene, included, avatar, entry);
-        }
-        CaptureTargetPlacements(package, sourceGuid, avatar, sourceSubtree, scenes,
+        var includedByScene = IncludedObjectsByScene(package, avatar, sourceGuid, sourceSubtree);
+        foreach (var entry in package.PrefabGraph.Scenes)
+            ParseModularAvatar(package, entry.Scene, includedByScene[entry.Guid], avatar, entry);
+        CaptureTargetPlacements(package, avatar, includedByScene,
             avatar.ModularMergeArmatures.SelectMany(m => new[] { m.SourceBoneTarget, m.TargetBoneTarget })
                 .Concat(avatar.ModularBoneProxies.SelectMany(p => new[] { p.SourceBoneTarget, p.TargetBoneTarget })),
             includeSkeletonAncestors: true);
+    }
+
+    private static Dictionary<string, HashSet<long>> IncludedObjectsByScene(UnityPackage package, VrchatAvatar avatar,
+        string sourceGuid, HashSet<long> sourceSubtree)
+    {
+        var included = package.PrefabGraph.Scenes.ToDictionary(entry => entry.Guid,
+            entry => IncludedPrefabObjects(package, entry.Guid, entry.Scene, avatar), StringComparer.OrdinalIgnoreCase);
+        if (sourceSubtree != null && included.TryGetValue(sourceGuid, out var rootObjects))
+            rootObjects.IntersectWith(sourceSubtree);
+        return included;
     }
 
     private static HashSet<long> IncludedPrefabObjects(UnityPackage package, string guid, UnityScene scene,
@@ -2684,7 +2696,7 @@ public static partial class VrchatAvatarParser
         int beforeProxy = avatar.ModularBoneProxies.Count;
         foreach (YamlDocument component in scene.MonoBehavioursByScript(ModularAvatarMergeArmatureScriptGuid))
         {
-            if (subtree != null && !InSubtree(scene, subtree, component))
+            if (subtree != null && !InSubtree(subtree, component))
             {
                 continue;
             }
@@ -2732,7 +2744,7 @@ public static partial class VrchatAvatarParser
 
         foreach (YamlDocument component in scene.MonoBehavioursByScript(ModularAvatarBoneProxyScriptGuid))
         {
-            if (subtree != null && !InSubtree(scene, subtree, component))
+            if (subtree != null && !InSubtree(subtree, component))
             {
                 continue;
             }
@@ -2911,7 +2923,7 @@ public static partial class VrchatAvatarParser
 
     // ---------------------------------------------------------------- physbones
 
-    private static void ParsePhysics(UnityPackage package, string sourceGuid,
+    internal static void ParsePhysics(UnityPackage package, string sourceGuid,
         VrchatAvatar avatar, HashSet<long> sourceSubtree = null)
     {
         if (package.PrefabGraph == null)
@@ -2921,14 +2933,13 @@ public static partial class VrchatAvatarParser
             return;
         }
         ParseModelHierarchyState(package, avatar);
-        var scenes = package.PrefabGraph.Scenes.ToList();
-        foreach (var entry in scenes)
+        var includedByScene = IncludedObjectsByScene(package, avatar, sourceGuid, sourceSubtree);
+        foreach (var entry in package.PrefabGraph.Scenes)
         {
             string guid = entry.Guid;
             UnityScene scene = entry.Scene;
-            var included = IncludedPrefabObjects(package, guid, scene, avatar);
-            if (guid == sourceGuid && sourceSubtree != null) included.IntersectWith(sourceSubtree);
-            ParsePhysBones(scene, included, avatar, guid, package);
+            var included = includedByScene[guid];
+            ParsePhysBones(scene, includedByScene, avatar, guid, package);
             string skeletonModel = SelectLocalSkeletonModel(package, scene, avatar.FbxGuid);
             // A saved unpacked rig carries its pose in ordinary Transform documents,
             // not FBX property modifications. Collect all verified skeleton nodes,
@@ -2991,7 +3002,7 @@ public static partial class VrchatAvatarParser
                 if (targets.Length > 1) avatar.HierarchyOrders.Add(new(OrderTarget(transform.FileId), targets));
             }
         }
-        CaptureTargetPlacements(package, sourceGuid, avatar, sourceSubtree, scenes,
+        CaptureTargetPlacements(package, avatar, includedByScene,
             avatar.PhysBones.SelectMany(b => b.IgnoreBoneTargets
                 .Concat(b.EnabledColliders.Select(c => c.AttachBoneTarget)).Append(b.RootBoneTarget))
                 .Concat(new[] { avatar.LeftEyeBoneTarget, avatar.RightEyeBoneTarget })
@@ -3005,10 +3016,10 @@ public static partial class VrchatAvatarParser
         {
             var owner = group.Key;
             IEnumerable<string> names = (owner.Path ?? "").Split('/').Append(owner.Name);
-            if (scenes.FirstOrDefault(s => s.Guid == owner.PrefabGuid) is { } scene)
+            if (package.PrefabGraph.Scene(owner.PrefabGuid) is { } scene)
             {
-                var placement = CapturePhysicsPlacement(package, scene.Guid, owner.TransformFileId,
-                    SelectLocalSkeletonModel(package, scene.Scene, avatar.FbxGuid),
+                var placement = CapturePhysicsPlacement(package, owner.PrefabGuid, owner.TransformFileId,
+                    SelectLocalSkeletonModel(package, scene, avatar.FbxGuid),
                     includeSkeletonAncestors: true, primaryFbxGuid: avatar.FbxGuid);
                 RegisterPhysicsPlacement(avatar, placement);
                 string prefix = placement.ParentNodePath ?? placement.ParentNodeName;
@@ -3019,8 +3030,8 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private static void CaptureTargetPlacements(UnityPackage package, string sourceGuid, VrchatAvatar avatar,
-        HashSet<long> sourceSubtree, List<UnityPrefabGraph.SceneEntry> scenes,
+    private static void CaptureTargetPlacements(UnityPackage package, VrchatAvatar avatar,
+        IReadOnlyDictionary<string, HashSet<long>> includedByScene,
         IEnumerable<VrchatBoneTarget> targets, bool includeSkeletonAncestors = false)
     {
         var captured = new HashSet<(string, long)>();
@@ -3029,26 +3040,26 @@ public static partial class VrchatAvatarParser
         foreach (var target in targets.Where(t => t?.PrefabGuid != null))
         {
             if (captured.Contains((target.PrefabGuid, target.TransformFileId))) continue;
-            var entry = scenes.FirstOrDefault(e => e.Guid == target.PrefabGuid);
-            if (entry == null) continue;
-            var included = IncludedPrefabObjects(package, entry.Guid, entry.Scene, avatar);
-            if (entry.Guid == sourceGuid && sourceSubtree != null) included.IntersectWith(sourceSubtree);
+            string guid = target.PrefabGuid;
+            var scene = package.PrefabGraph.Scene(guid);
+            if (scene == null) continue;
+            var included = includedByScene[guid];
             // A local accessory model must not make the primary skeleton become an
             // authored duplicate: humanoid setup still controls the imported body bones.
             // CaptureLocalPlacementParents verifies bone membership and the full path,
             // and explicit source ancestors retain their own model identity.
-            string skeletonModel = SelectLocalSkeletonModel(package, entry.Scene, avatar.FbxGuid);
-            var subtree = entry.Scene.SubtreeGameObjectIds(
-                entry.Scene.Doc(target.TransformFileId)?.Root?["m_GameObject"]?.FileID ?? 0);
+            string skeletonModel = SelectLocalSkeletonModel(package, scene, avatar.FbxGuid);
+            var subtree = scene.SubtreeGameObjectIds(
+                scene.Doc(target.TransformFileId)?.Root?["m_GameObject"]?.FileID ?? 0);
             if (includeSkeletonAncestors)
             {
                 // Skin references identify an armature's model even when all renderers
                 // are siblings under the avatar root and several FBXs are referenced.
-                var skinModels = entry.Scene.MeshRenderers.Where(r =>
+                var skinModels = scene.MeshRenderers.Where(r =>
                         included.Contains(r.Root?["m_GameObject"]?.FileID ?? 0) &&
-                        r.Root?["m_Bones"]?.Seq.Any(b => (b.Guid == null || b.Guid == entry.Guid) && subtree.Contains(
-                            entry.Scene.Doc(b.FileID ?? 0)?.Root?["m_GameObject"]?.FileID ?? 0)) == true)
-                    .Select(r => entry.Scene.RendererMesh(r)?.Guid)
+                        r.Root?["m_Bones"]?.Seq.Any(b => (b.Guid == null || b.Guid == guid) && subtree.Contains(
+                            scene.Doc(b.FileID ?? 0)?.Root?["m_GameObject"]?.FileID ?? 0)) == true)
+                    .Select(r => scene.RendererMesh(r)?.Guid)
                     .Where(g => package.ByGuid(g)?.Extension == ".fbx").Distinct().ToArray();
                 if (skinModels.Length == 1) skeletonModel = skinModels[0];
                 // Clothing meshes can share the body's authored bones while coming
@@ -3057,12 +3068,12 @@ public static partial class VrchatAvatarParser
                 else if (skinModels.Length > 1)
                     skeletonModel = skinModels.Contains(avatar.FbxGuid) ? avatar.FbxGuid : null;
             }
-            foreach (var transform in entry.Scene.Documents.Values.Where(d => d.ClassId == 4 &&
+            foreach (var transform in scene.Documents.Values.Where(d => d.ClassId == 4 &&
                          included.Contains(d.Root?["m_GameObject"]?.FileID ?? 0) &&
                          subtree.Contains(d.Root?["m_GameObject"]?.FileID ?? 0)))
             {
-                if (!captured.Add((entry.Guid, transform.FileId))) continue;
-                var placement = CapturePhysicsPlacement(package, entry.Guid, transform.FileId,
+                if (!captured.Add((guid, transform.FileId))) continue;
+                var placement = CapturePhysicsPlacement(package, guid, transform.FileId,
                     skeletonModel, includeSkeletonAncestors, avatar.FbxGuid);
                 RegisterPhysicsPlacement(avatar, placement);
             }
@@ -3170,14 +3181,14 @@ public static partial class VrchatAvatarParser
         return ResolvePhysicsTarget(package, ownerGuid, ownerId, primaryGuid);
     }
 
-    private static void ParsePhysBones(UnityScene scene, HashSet<long> subtree, VrchatAvatar avatar,
-        string sceneGuid, UnityPackage package)
+    private static void ParsePhysBones(UnityScene scene, IReadOnlyDictionary<string, HashSet<long>> includedByScene,
+        VrchatAvatar avatar, string sceneGuid, UnityPackage package)
     {
         int initialCount = avatar.PhysBones.Count;
         foreach (YamlDocument pb in scene.MonoBehavioursByScript(
                      VrchatConstants.PhysBoneDllGuid, VrchatConstants.PhysBoneScriptFileId))
         {
-            if (subtree != null && !InSubtree(scene, subtree, pb))
+            if (!InSubtree(includedByScene[sceneGuid], pb))
             {
                 continue;
             }
@@ -3226,9 +3237,7 @@ public static partial class VrchatAvatarParser
                 foreach (YamlNode c in colliders.Seq)
                 {
                     var identity = package.PrefabGraph.Identity(c?.Guid ?? sceneGuid, c?.FileID ?? 0);
-                    var colliderScene = package.PrefabGraph.Scene(identity.Occurrence);
-                    VrchatPhysBoneCollider collider = colliderScene == null ? null : ParseCollider(
-                        colliderScene, identity.FileId, identity.Occurrence, package);
+                    var collider = ParseCollider(package, identity, includedByScene);
                     if (collider != null)
                     {
                         bone.Colliders.Add(collider);
@@ -3267,11 +3276,12 @@ public static partial class VrchatAvatarParser
         return UnityWeightedExpressionCurve.TryBake(curve, keys) ? curve : null;
     }
 
-    private static VrchatPhysBoneCollider ParseCollider(UnityScene scene, long fileId,
-        string sceneGuid, UnityPackage package)
+    private static VrchatPhysBoneCollider ParseCollider(UnityPackage package, UnityObjectId identity,
+        IReadOnlyDictionary<string, HashSet<long>> includedByScene)
     {
-        YamlDocument doc = scene.Doc(fileId);
-        if (doc == null)
+        var scene = package.PrefabGraph.Scene(identity.Occurrence);
+        var doc = scene?.Doc(identity.FileId);
+        if (doc == null || !InSubtree(includedByScene[identity.Occurrence], doc))
         {
             return null;
         }
@@ -3294,7 +3304,7 @@ public static partial class VrchatAvatarParser
         Vec3 position = ReadVec3(r?["position"]);
         Quat rotation = ReadQuat(r?["rotation"]);
 
-        var attachTarget = ResolvePhysicsRoot(package, scene, sceneGuid, r, null);
+        var attachTarget = ResolvePhysicsRoot(package, scene, identity.Occurrence, r, null);
         if (string.IsNullOrEmpty(attachTarget?.Name))
         {
             return null;

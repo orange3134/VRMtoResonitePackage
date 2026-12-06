@@ -216,6 +216,23 @@ MonoBehaviour:
             var helper = helperCollider.AttachBoneTarget;
             Require(avatar.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{helper.PrefabGuid}:{helper.TransformFileId}")
                 .ParentNodePath == "RootNode/Right/Shared");
+            const string taggedGuid = "ab120000000000000000000000000036";
+            string taggedFile = asset("Assets/EditorOnlyModelPhysics.prefab", taggedGuid,
+                File.ReadAllText(file).Replace("    m_TransformParent: {fileID: 2}", $$"""
+    m_TransformParent: {fileID: 2}
+    m_Modifications:
+    - target: {fileID: {{right}}, guid: {{branchesGuid}}}
+      propertyPath: m_TagString
+      value: EditorOnly
+"""));
+            using var taggedPackage = UnityPackage.Open(taggedFile);
+            using var taggedView = UnityPrefabInstances.CreateView(taggedPackage, taggedGuid, null);
+            var visible = new VrchatAvatar { FbxGuid = branchesGuid };
+            VrchatAvatarParser.CollectPrefabVisibility(taggedView, taggedGuid, visible);
+            VrchatAvatarParser.ParsePhysics(taggedView, taggedGuid, visible);
+            Require(visible.EditorOnlyModelPaths[branchesGuid].Contains("RootNode/Right/Shared"));
+            Require(visible.PhysBones.Single().RootBoneTarget.Path == "RootNode/Left/Shared");
+            Require(visible.PhysBones.Single().Colliders.Count == 0);
             const string legacyGuid = "ab120000000000000000000000000029";
             VrchatAvatar ReadColliderCase(string modelGuid, long parentId, bool enabled = true, bool referenced = true,
                 long? colliderRoot = null)

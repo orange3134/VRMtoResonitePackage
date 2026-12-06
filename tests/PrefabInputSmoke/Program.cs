@@ -1182,6 +1182,7 @@ MonoBehaviour:
     asset("Assets/PhysicsOutside.prefab", outsideGuid, leaf.Replace("HairRoot", "OutsideRoot"));
     string Instance(long id, string guid, long parent) => $"\n--- !u!1001 &{id}\nPrefabInstance:\n  m_SourcePrefab: {{fileID: 100100000, guid: {guid}}}\n  m_Modification:\n    m_TransformParent: {{fileID: {parent}}}\n";
     asset("Assets/PhysicsWrapper.prefab", wrapperGuid, Instance(20, leafGuid, 0));
+    // Collider 8 is also referenced by the outer PhysBone through instances 20 and 100.
     string rootText = File.ReadAllText(regularCopy).Replace("  - {fileID: 31}", "  - {fileID: 31}\n  - {fileID: 401}") + """
 
 --- !u!114 &300
@@ -1189,6 +1190,8 @@ MonoBehaviour:
   m_GameObject: {fileID: 32}
   m_Script: {fileID: 1661641543, guid: 2a2c05204084d904aa4945ccff20d8e5}
   rootTransform: {fileID: 33}
+  colliders:
+  - {fileID: 120}
 --- !u!1 &400
 GameObject:
   m_Name: EditorOnlyParent
@@ -1216,6 +1219,8 @@ Transform:
     var explicitCollider = parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Colliders.Single();
     Check(explicitCollider.AttachBoneTarget.TransformFileId == 11 && explicitCollider.Offset.Y == 0.25f,
         "Collider with an explicit root keeps the offset in the referenced transform's space");
+    Check(parsed.PhysBones.Single(p => p.RootBoneName == "CopyParent").Colliders.Single().AttachBoneTarget == explicitCollider.AttachBoneTarget,
+        "A PhysBone in an outer prefab can reference a visible collider in a nested instance");
     var hairPlacement = parsed.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{leafGuid}:2");
     Check(hairPlacement.Transforms.Last().LocalPosition.Y == 2 &&
           hairPlacement.Transforms.Any(t => t.Name == "CopyParent") &&
@@ -1223,6 +1228,20 @@ Transform:
         "Physics-only prefab retains its enclosing placement, local transform and chain descendants");
     Check(parsed.ModularBoneProxies.Count == 1 && parsed.ModularBoneProxies[0].SourceName == "HairRoot",
         "Nested Modular Avatar operations are included while EditorOnly and unrelated prefab instances are excluded");
+    string excludeCollider = $$"""
+    m_Modifications:
+    - target: {fileID: 7, guid: {{leafGuid}}}
+      propertyPath: m_TagString
+      value: EditorOnly
+""";
+    File.WriteAllText(input, rootText.Replace("    m_TransformParent: {fileID: 33}\n",
+        "    m_TransformParent: {fileID: 33}\n" + excludeCollider + "\n"));
+    var excludedCollider = Read();
+    var hair = excludedCollider.PhysBones.Single(p => p.RootBoneName == "HairRoot");
+    Check(excludedCollider.EditorOnlyPrefabObjects[hair.RootBoneTarget.PrefabGuid].Contains(7) &&
+          excludedCollider.PhysBones.All(p => p.Colliders.Count == 0) &&
+          VrchatModelAdapter.ToVrmModel(excludedCollider).SpringColliders.Count == 0,
+        "A visible bone must not restore a collider whose component owner is EditorOnly");
     string modifications = $$"""
     m_Modifications:
     - target: {fileID: 3, guid: {{leafGuid}}}
