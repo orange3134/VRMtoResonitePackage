@@ -29,6 +29,10 @@ Unity参照はGUIDとlocal fileIDの組で解決する。stripped objectは
 
 - `fileIdsGeneration=1`: 型とobject名を使うxxHash64候補を生成する。
 - `fileIdsGeneration=2`: `//RootNode` からのhierarchy pathとcomponent typeを使う。
+- FBX の `.meta` にある GameObject・Transform の `//RootNode` はモデルルートを指す。
+  `RootNode` は同名の実ノードを指す。実ノードが複数あるときは fileID のパス候補で区別し、
+  一意に決まる場合だけ子の名前や姿勢の上書きを適用する。コライダーなどの配置先として
+  参照された `RootNode` を特定できなければ、エラーに対象の GUID と fileID を出す。
 - GameObjectのhash pathには `/GameObject` を付けず、componentだけ型名を付ける。
 - xxHash64の4バイト末尾は符号なし32bitとして読む。符号拡張するとUTF-8の非ASCII名で
   fileIDが変わる。`Mesh` の `髪`、`頭アクセサリ`、`服` はUnityから取得したIDで回帰検証する。

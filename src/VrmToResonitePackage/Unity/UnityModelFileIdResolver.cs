@@ -59,7 +59,12 @@ public sealed class UnityModelFileIdResolver
         AddMetaMappings(model);
         if (model.Extension == ".fbx")
         {
+            // Capture explicit metadata before adding inferred names from FBX hashes.
+            long[] authoredRootNodeIds = _names.Where(entry => entry.Value == "RootNode" &&
+                    ClassId(entry.Key) is 1 or 4 && !_metadataRootIds.Contains(entry.Key))
+                .Select(entry => entry.Key).ToArray();
             AddFbxMappings(model.DiskPath);
+            IndexAuthoredRootNodePaths(authoredRootNodeIds);
         }
     }
 
@@ -104,7 +109,8 @@ public sealed class UnityModelFileIdResolver
            ResolveNodePath(fileId) is string path && _subtreeRenderers.TryGetValue(path, out var nodes)
                ? nodes : Array.Empty<string>();
     public string ResolveNodePath(long fileId)
-        => _authoredRootPath != null && IsLowercaseRootId(fileId) ? _authoredRootPath :
+        => _metadataRootIds.Contains(fileId) ? Hierarchy?.FirstOrDefault()?.Path :
+           _authoredRootPath != null && IsLowercaseRootId(fileId) ? _authoredRootPath :
            _nodePathsById.TryGetValue(fileId, out var paths)
             ? paths.Count == 1 ? paths.Single() : null
             : UniquePath(ResolveName(fileId));
@@ -202,6 +208,20 @@ public sealed class UnityModelFileIdResolver
                     if (fileId / 100000 is 23 or 33 or 137) _rendererComponentIds.Add(fileId);
                 }
             }
+        }
+    }
+
+    private void IndexAuthoredRootNodePaths(long[] rootNodeIds)
+    {
+        if (rootNodeIds.Length == 0 || Hierarchy is not { Count: > 0 }) return;
+        var authoredPaths = Hierarchy.Skip(1).Where(node => node.Name == "RootNode").Select(node => node.Path).ToArray();
+        foreach (long id in rootNodeIds)
+        {
+            // A plain RootNode names an authored node. A path-based ID can distinguish
+            // two such nodes, while a legacy name alone cannot.
+            var matches = _nodePathsById.TryGetValue(id, out var candidates)
+                ? authoredPaths.Where(candidates.Contains).ToArray() : authoredPaths;
+            _nodePathsById[id] = matches.Length == 1 ? [matches[0]] : [];
         }
     }
 

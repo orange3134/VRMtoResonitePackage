@@ -388,6 +388,7 @@ Objects: {
     Model: 4, "Model::Shared", "Null" { }
     Model: 5, "Model::Body", "Mesh" { }
     Model: 6, "Model::Body", "Mesh" { }
+    Model: 8, "Model::RootNode", "Null" { }
     Geometry: 7, "Geometry::Triangle", "Mesh" {
         Vertices: *9 { a: 0,0,0,1,0,0,0,1,0 }
         PolygonVertexIndex: *3 { a: 0,1,-3 }
@@ -402,15 +403,40 @@ Connections: {
     C: "OO",6,4
     C: "OO",7,5
     C: "OO",7,6
+    C: "OO",8,2
 }
 """);
-    File.AppendAllText(branchesFile + ".meta",
-        "ModelImporter:\n  fileIDToRecycleName:\n    400042: Shared\n    400000: //RootNode\n    400044: RootNode\n");
+    long rightRootId = UnityModelFileIdResolver.Compute("GameObject", "//RootNode/Right/RootNode", 0);
+    string rootMetadata = $$"""
+ModelImporter:
+  fileIDToRecycleName:
+    400042: Shared
+    400000: //RootNode
+    400044: RootNode
+  internalIDToNameTable:
+  - first: {1: {{rightRootId}}}
+    second: RootNode
+
+""";
+    File.AppendAllText(branchesFile + ".meta", rootMetadata);
+    const string duplicateRootGuid = "65862ddcb9c04d66ada71875ab304eda";
+    string duplicateRootFile = Asset("Assets/DuplicateRootNodes.fbx", duplicateRootGuid,
+        File.ReadAllText(branchesFile)
+            .Replace("Objects: {", "Objects: {\n    Model: 9, \"Model::RootNode\", \"Null\" { }")
+            .Replace("Connections: {", "Connections: {\n    C: \"OO\",9,1"));
+    File.AppendAllText(duplicateRootFile + ".meta", rootMetadata);
     using (var package = UnityPackage.Open(selected))
     {
         var resolver = new UnityModelFileIdResolver(package.ByGuid(branchesGuid));
         Check(resolver.IsRootFileId(400000) && !resolver.IsRootFileId(400044),
             "A legacy model root marker stays distinct from a child named RootNode");
+        Check(resolver.ResolveNodePath(400044) == "RootNode/Right/RootNode" &&
+              resolver.ResolveNodePath(400000) == "RootNode",
+            "Legacy file IDs resolve the authored RootNode and the synthetic model root separately");
+        var duplicateRoots = package.ModelFileIds(duplicateRootGuid);
+        Check(duplicateRoots.ResolveNodePath(400044) == null && duplicateRoots.ResolveNodePath(400000) == "RootNode" &&
+              duplicateRoots.ResolveNodePath(rightRootId) == "RootNode/Right/RootNode",
+            "Two authored RootNode children require a matching path-based ID");
         long leftId = (long)typeof(UnityModelFileIdResolver).GetMethod("Compute",
             System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(null, new object[] { "GameObject", "//RootNode/Left/Shared", 0 })!;
@@ -581,7 +607,7 @@ Transform:
               copy.ParentTransforms.Single().Name == "CopyParent" && copy.ReplaceSourceRenderer,
             "Regular descriptor prefab collects authored renderer placement and replaces the imported template");
     }
-    ReviewRegressionChecks.Run(Asset, regularCopy, branchesGuid);
+    ReviewRegressionChecks.Run(Asset, regularCopy, branchesGuid, duplicateRootGuid);
     RendererRemovalChecks.Run(Asset, regularCopy);
     InheritedVariantRemovalChecks.Run(Asset, regularCopy);
     SceneInstanceSelectionChecks.Run(Asset, regularCopy);

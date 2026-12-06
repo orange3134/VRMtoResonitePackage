@@ -5,7 +5,8 @@ using VrmToResonitePackage.Vrm;
 
 internal static class ReviewRegressionChecks
 {
-    public static void Run(Func<string, string, string, string> asset, string regularCopy, string branchesGuid)
+    public static void Run(Func<string, string, string, string> asset, string regularCopy, string branchesGuid,
+        string duplicateRootGuid)
     {
         var failures = new List<string>();
         void Case(string name, Action check)
@@ -216,15 +217,28 @@ MonoBehaviour:
             Require(avatar.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{helper.PrefabGuid}:{helper.TransformFileId}")
                 .ParentNodePath == "RootNode/Right/Shared");
             const string legacyGuid = "ab120000000000000000000000000029";
-            var legacyFile = asset("Assets/LegacyPhysicsParent.prefab", legacyGuid, File.ReadAllText(file)
-                .Replace($"fileID: {rightTransform},", "fileID: 400042,"));
-            using var legacyPackage = UnityPackage.Open(legacyFile);
-            var legacy = new VrchatAvatar { FbxGuid = branchesGuid };
-            Call("ParsePhysics", legacyPackage, legacyGuid, legacy, null);
-            var legacyHelper = legacy.PhysBones.Single().Colliders.Single(c => c.AttachBoneName == "PB_Collider").AttachBoneTarget;
-            Require(legacyHelper.PrefabGuid == legacyGuid && legacyHelper.TransformFileId == 31);
-            var legacyParent = legacy.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{legacyGuid}:31");
+            VrchatPhysicsPlacement ColliderParent(string modelGuid, long parentId)
+            {
+                string prefab = asset("Assets/LegacyPhysicsParent.prefab", legacyGuid, File.ReadAllText(file)
+                    .Replace(branchesGuid, modelGuid).Replace($"fileID: {rightTransform},", $"fileID: {parentId},"));
+                using var input = UnityPackage.Open(prefab);
+                var model = new VrchatAvatar { FbxGuid = modelGuid };
+                Call("ParsePhysics", input, legacyGuid, model, null);
+                var target = model.PhysBones.Single().Colliders.Single(c => c.AttachBoneName == "PB_Collider").AttachBoneTarget;
+                Require(target.PrefabGuid == legacyGuid && target.TransformFileId == 31);
+                return model.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{legacyGuid}:31");
+            }
+            var legacyParent = ColliderParent(branchesGuid, 400042);
             Require(legacyParent.ParentFbxGuid == branchesGuid && legacyParent.ParentName == "Shared" && legacyParent.ParentNodePath == null);
+            Require(ColliderParent(branchesGuid, 400044).ParentNodePath == "RootNode/Right/RootNode");
+            Require(ColliderParent(duplicateRootGuid, 400000).ParentNodePath == "");
+            try
+            {
+                ColliderParent(duplicateRootGuid, 400044);
+                throw new Exception("An ambiguous collider parent was accepted as the model root.");
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException cause &&
+                cause.Message.Contains("400044")) { }
         });
         Case("humanoid bones retain primary model identity through adaptation", () =>
         {

@@ -974,19 +974,14 @@ public static partial class VrchatAvatarParser
             if (!visited.Add(new(sceneGuid, current))) throw new InvalidDataException("Cyclic prefab Transform hierarchy.");
             if (package.ByGuid(sceneGuid)?.Extension == ".fbx")
             {
-                placement.ParentFbxGuid = sceneGuid;
-                var resolver = package.ModelFileIds(sceneGuid);
-                placement.ParentNodeName = resolver.ResolveName(current);
-                placement.ParentNodePath = resolver.ResolveNodePath(current);
+                SetModelParent(sceneGuid, current);
                 return;
             }
             scene = package.ReadScene(package.ByGuid(sceneGuid));
-            (string guid, string name) = ResolveReferenceNode(package, scene, current, 0);
+            (string guid, long sourceId, string name) = ResolveReferenceNode(package, scene, current, 0);
             if (!string.IsNullOrEmpty(guid))
             {
-                placement.ParentFbxGuid = guid;
-                placement.ParentNodeName = name;
-                placement.ParentNodePath = name == null ? null : package.ModelFileIds(guid).UniqueNodePath(name);
+                SetModelParent(guid, sourceId, name);
                 return;
             }
 
@@ -1067,6 +1062,18 @@ public static partial class VrchatAvatarParser
             current = root["m_Father"]?.FileID ?? 0;
             sceneGuid = root["m_Father"]?.Guid ?? sceneGuid;
         }
+
+        void SetModelParent(string guid, long id, string fallbackName = null)
+        {
+            var resolver = package.ModelFileIds(guid);
+            placement.ParentFbxGuid = guid;
+            placement.ParentNodeName = resolver.ResolveName(id) ?? fallbackName;
+            placement.ParentNodePath = resolver.IsRootFileId(id) ? "" : resolver.ResolveNodePath(id);
+            // Name-only placement interprets RootNode as the model root. A known child ID
+            // with no unique path must never send an attachment to that root.
+            if (placement.ParentNodeName == "RootNode" && placement.ParentNodePath == null)
+                throw new InvalidDataException($"Cannot uniquely resolve FBX placement parent: {guid}/{id} (RootNode)");
+        }
     }
 
     // Unity stores model objects outside the prefab YAML. Fold only the overrides of
@@ -1140,7 +1147,7 @@ public static partial class VrchatAvatarParser
         "m_LocalRotation.x" or "m_LocalRotation.y" or "m_LocalRotation.z" or "m_LocalRotation.w" or
         "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z";
 
-    private static (string Guid, string Name) ResolveReferenceNode(UnityPackage package, UnityScene scene,
+    private static (string Guid, long FileId, string Name) ResolveReferenceNode(UnityPackage package, UnityScene scene,
         long fileId, int depth)
     {
         if (fileId == 0 || depth > 8)
@@ -1160,7 +1167,7 @@ public static partial class VrchatAvatarParser
             UnityAsset asset = package.ByGuid(sourceGuid);
             if (asset?.Extension == ".fbx")
             {
-                return (sourceGuid, ResolveFbxNodeName(package, asset, sourceId));
+                return (sourceGuid, sourceId, ResolveFbxNodeName(package, asset, sourceId));
             }
             if (asset?.Extension is ".prefab" or ".unity")
             {
@@ -1171,7 +1178,7 @@ public static partial class VrchatAvatarParser
                 }
             }
         }
-        return (null, scene.ResolveGameObjectName(fileId));
+        return (null, 0, scene.ResolveGameObjectName(fileId));
     }
 
     private static string ResolveFbxNodeName(UnityPackage package, UnityAsset fbx, long fileId)
@@ -2876,8 +2883,7 @@ public static partial class VrchatAvatarParser
                 return resolved.Name;
             }
         }
-        (string _, string name) = ResolveReferenceNode(package, scene, fileId, 0);
-        return name;
+        return ResolveReferenceNode(package, scene, fileId, 0).Name;
     }
 
     private static VrchatBoneTarget ResolveAuthoredAvatarPath(UnityPackage package, VrchatAvatar avatar, string path)
