@@ -2,18 +2,18 @@ param(
     [string]$CaseId,
     [switch]$List,
     [ValidateSet('Convert', 'Dump')][string]$Mode = 'Convert',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$RegistryPath = (Join-Path $PSScriptRoot '../.local/avatar-tests.json')
 )
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$registryPath = Join-Path $repoRoot '.local/avatar-tests.json'
-if (!(Test-Path -LiteralPath $registryPath -PathType Leaf)) {
-    throw "No local cases registered. See docs/local-avatar-tests.md: $registryPath"
+if (!(Test-Path -LiteralPath $RegistryPath -PathType Leaf)) {
+    throw "No local cases registered. See docs/local-avatar-tests.md: $RegistryPath"
 }
-$registry = Get-Content -LiteralPath $registryPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$registry = Get-Content -LiteralPath $RegistryPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($registry.version -ne 1) { throw 'Unsupported local case registry version.' }
-$registryDirectory = Split-Path -Parent $registryPath
+$registryDirectory = (Get-Item -LiteralPath $RegistryPath).DirectoryName
 foreach ($entry in $registry.cases) {
     $entry.inputPath = [IO.Path]::GetFullPath([IO.Path]::Combine($registryDirectory, $entry.inputPath))
 }

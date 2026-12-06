@@ -52,6 +52,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps1 -CaseId example-variant
 ```
 
+別の worktree にある登録簿は `-RegistryPath` で指定できる。たとえば、元のチェックアウトと
+作業用の worktree が隣り合う場合、作業用のルートで次を実行する。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps1 -RegistryPath '../VRMtoResonitePackage/.local/avatar-tests.json' -CaseId example-variant
+```
+
+`-RegistryPath` の相対パスは呼び出し元の現在地、登録された相対 `inputPath` は登録簿のあるディレクトリを基準にする。
+ビルド、ログ、生成物、直近の結果は実行したスクリプトの worktree に保存する。
+
 `-List` はパスの存在とタグを表示する。変更箇所に関係するケースを選び、必要なら `notes` の
 追加確認も行う。パスが存在しない場合は実行せず、その環境のパスに登録を更新する。
 `arguments` は変換オプション（例: `--avatar`, アバター名）だけを配列で指定する。
