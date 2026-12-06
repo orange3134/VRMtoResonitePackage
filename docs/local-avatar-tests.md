@@ -44,7 +44,7 @@ Unity基準の採取には[Unity参照テスト](unity-reference-tests.md)、変
 }
 ```
 
-PowerShell 5.1 からリポジトリのルートで実行する。
+Git が使える PowerShell で、クローンしたリポジトリまたはその worktree のルートから実行する。スクリプトは Windows PowerShell 5.1 に対応している。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps1 -List
@@ -52,16 +52,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps1 -CaseId example-variant
 ```
 
+別の worktree にある登録簿は `-RegistryPath` で指定できる。たとえば、元のチェックアウトと
+作業用の worktree が隣り合う場合、作業用のルートで次を実行する。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps1 -RegistryPath '../VRMtoResonitePackage/.local/avatar-tests.json' -CaseId example-variant
+```
+
+`-RegistryPath` の相対パスは呼び出し元の現在地、登録された相対 `inputPath` は登録簿のあるディレクトリを基準にする。
+ケース別のログ、生成パッケージ、直近の結果は実行したスクリプトの worktree に保存する。
+
 `-List` はパスの存在とタグを表示する。変更箇所に関係するケースを選び、必要なら `notes` の
 追加確認も行う。パスが存在しない場合は実行せず、その環境のパスに登録を更新する。
 `arguments` は変換オプション（例: `--avatar`, アバター名）だけを配列で指定する。
 `--output` や解析モードのフラグはスクリプト側で管理するため登録しない。
 非標準の Resonite インストールには実行前に `RESONITE_PATH` を設定する。
 
-スクリプトは現在のソースを Release ビルドし、毎回 `.tmp_verify/test-build/ResoPon.exe` を起動する。
-手動検証でも `dotnet build src/VrmToResonitePackage -c Release -o .tmp_verify/test-build` で同じ EXE を更新する。
-`-SkipBuild` はこの場所にある直前のビルドを再利用する。既定の Convert は通常のアバター変換後、出力パッケージを `--inspect` で
+既定の Convert は通常のアバター変換後、出力パッケージを `--inspect` で
 再読込する。Dump は Prefab / unitypackage を `--vrchat-dump`、VRM を `--assimp-dump` で解析する。
+個別に調べる場合、変換ログは起動した EXE と同じディレクトリの `Logs/convert_*.log` にある。
+保存パッケージの詳細は `--inspect-verbose` で確認できる。`--inspect` と `--inspect-verbose` はエンジンを起動しない。
 入力と同じ場所には出力しない。
 
 実行ごとのログ、生成パッケージ、`result.json` は `.tmp_verify/local-avatar-tests/<id>/<実行ID>/`、
@@ -71,6 +81,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 
 コミット前に `git check-ignore .local/avatar-tests.json` と `git diff --cached` で、
 パス・ログ・アバター本体がステージされていないことを確認する。
+
+## 検証用 EXE の固定パス
+
+リンクされた worktree からも、手動検証・登録ケース・Smoke は次の EXE を使う。表の起点は `git worktree list` の先頭にある主 worktree。テストごとに EXE の名前と絶対パスが一定なので、Windows ファイアウォールのアプリ規則を次回も同じパスに適用できる。
+
+| 対象 | 主 worktree からの相対パス |
+|---|---|
+| ResoPon | `.tmp_verify/test-build/ResoPon.exe` |
+| Prefab 入力 | `.tmp_verify/smoke-build/PrefabInputSmoke/PrefabInputSmoke.exe` |
+| シーン生成 | `.tmp_verify/smoke-build/PrefabSceneSmoke/PrefabSceneSmoke.exe` |
+| 表情 | `.tmp_verify/smoke-build/ExpressionSmoke/ExpressionSmoke.exe` |
+
+手動検証は作業中の worktree から実行する。たとえば次のコマンドは現在のソースを Release ビルドし、固定 EXE で指定のパッケージを検査する。
+
+```powershell
+.\scripts\run-agent-build.ps1 ResoPon --inspect ".tmp_verify\example\Avatar.resonitepackage"
+```
+
+登録ケースで `-SkipBuild` を使うときは、同じ worktree・コミットで直前に作った成果物を使う。ソースを編集したら通常実行で再ビルドする。ランナーはビルドからプロセス終了まで対象 EXE のロックを保持する。
 
 ## 収集した解析データを回帰テストで再利用する
 
@@ -171,8 +200,8 @@ Unityで未設定の任意ボーンでも、保存リグに参照先スロット
 視点や一人称の描画は別途検証する。UnityのVRM解析が未登録なら `not-captured` とし、
 変換とinspectが成功しても全体は `incomplete` になる。
 
-Unity参照がない、または依存が変わった場合は[Unity参照の採取手順](unity-reference-tests.md)で
-再採取し、登録先を更新して再実行する。期待値は比較結果から自動更新しない。
+Unity 参照がない場合や依存が変わった場合は、Prefab・unitypackage は [Unity 参照の採取手順](unity-reference-tests.md)、
+VRM は [UniVRM を使う登録手順](#テストアバターを追加する)に従って再採取し、登録先を更新して再実行する。期待値は比較結果から自動更新しない。
 解析比較はTransform・Renderer・骨接続・PhysBone等のv2投影の範囲を検証するものであり、
 生成パッケージの検査やResoniteクライアントでの外観・動作確認は引き続き別途行う。
 
@@ -295,8 +324,7 @@ Unityのshape weightは0–100、Resoniteの保存値は0–1であることに�
 ```
 
 ```powershell
-dotnet build tests/PrefabSceneSmoke -c Release -o .tmp_verify/skin-motion-build
-dotnet .tmp_verify/skin-motion-build/PrefabSceneSmoke.dll --skin-motion-package `
+.\scripts\run-agent-build.ps1 PrefabSceneSmoke --skin-motion-package `
   .tmp_verify/avatar-output/Avatar.resonitepackage .local/skin-motion-expectations.json
 ```
 

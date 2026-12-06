@@ -19,21 +19,22 @@ Resonite 2026.11.25.87 の `Renderite.Host.runtimeconfig.json` は .NET 11 を�
 ResoPon 本体とテストプロジェクトのターゲット、配布版に必要な Desktop Runtime を合わせる。
 
 FrooxEngineの公開プロパティや列挙型の戻り値型が変わると、ソース互換でも既存EXEは
-`MissingMethodException` になる。Resonite更新後にこの症状が出た場合は、対象環境のDLLを指定して
-ResoPonを再ビルドする。
+`MissingMethodException` になる。Resonite更新後にこの例外や `TypeLoadException` が出た場合は、
+更新済み DLL の場所を `-p:ResonitePath="D:\Games\Resonite"` のように指定して再ビルドする。配布版も対象 DLL で作り直す。
 
-配布版と報告環境の比較には、変換ログ先頭のResonite表示バージョンと `FrooxEngine.dll` の
-SHA-256を使う。表示バージョンが同一でも、DLL差し替えによりAPI世代が異なる場合がある。
+配布版と報告環境の比較には、変換ログ先頭の ResoPon バージョン、Resonite バージョン、
+`FrooxEngine.dll` のサイズ・更新日時・SHA-256 を使う。同じ表示バージョンでも DLL の内容は異なる場合がある。
 
 互換性を長く保つ必要がある箇所では、戻り値型が変わりやすいコレクションの直接列挙を避け、
-安定したメソッド、件数、インデクサーなどを優先する。ただし実DLLでシグネチャを確認してから変更する。
+安定したメソッド、件数、インデクサーなどを優先する。保存済みのデコンパイル結果は古い場合があるため、
+変更前に `ilspycmd` 等で実行対象の DLL のシグネチャを確認する。
 
 ## LocalDB
 
 Resonite本体とResoPon、または複数のResoPonプロセスでDataディレクトリを共有してはいけない。
 `Instance.lock` や暗号鍵が競合し、`Invalid password` やDB破損につながる。
 
-- 実行ごとに `%LOCALAPPDATA%/ResoPon/Data-<GUID>` を作る。
+- 実行ごとに `%LOCALAPPDATA%/ResoPon/Data-<GUID>` を作る。エンジンを起動するテストは、この書き込みのためサンドボックス外での実行許可が必要な場合がある。
 - 終了前はLocalKeyだけを保存してDataのロックを維持し、プロセス終了後の孤児ディレクトリを次回起動時に掃除する。
 - ディレクトリを作る前に、同じ親にある `Data-<GUID>.lock` を排他的に開く。
   掃除側も同じロックを取得し、エンジンの `Instance.lock` を確認してから削除する。

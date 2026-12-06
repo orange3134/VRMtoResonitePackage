@@ -1,17 +1,15 @@
 # Expression integration checks
 
-Run from the repository root with .NET 11 and an installed Resonite runtime:
+Run from the root of a Git checkout with .NET 11 and an installed Resonite runtime. See the [Smoke test prerequisites](../README.md#resonite-の-dll-を使って変換処理を検証する) for source ZIP instructions.
 
 ```powershell
-$env:RESOPON_NOPAUSE = '1'
-dotnet run --project tests/ExpressionSmoke -c Release
+./scripts/run-agent-build.ps1 ExpressionSmoke
 ```
 
 No avatar assets are required for the default synthetic fixtures. Artifacts go to a
 new timestamped directory under `.tmp_verify/expression-smoke/`; the first argument
 can override that directory. For a non-default installation, set `RESONITE_PATH`
-for runtime loading and pass `-p:ResonitePath="D:\Games\Resonite"` for build references.
-Use the same installation for both.
+to the installation used for build references and runtime loading.
 
 ## Coverage
 
@@ -53,7 +51,7 @@ The second argument switches runtime validation to an imported avatar package
 with the current expression layout and a generated context menu:
 
 ```powershell
-dotnet run --project tests/ExpressionSmoke -c Release -- .tmp_verify/imported-gestures path/to/avatar.resonitepackage
+./scripts/run-agent-build.ps1 ExpressionSmoke .tmp_verify/imported-gestures path/to/avatar.resonitepackage
 ```
 
 The check sends both hand APIs for every table cell (64 for both VRChat and VRM),
@@ -72,7 +70,7 @@ the expected count merely to accept unexpected output.
 An optional third argument compares a previous package's semantic snapshot:
 
 ```powershell
-dotnet run --project tests/ExpressionSmoke -c Release -- .tmp_verify/imported-gestures path/to/new.resonitepackage path/to/baseline.resonitepackage
+./scripts/run-agent-build.ps1 ExpressionSmoke .tmp_verify/imported-gestures path/to/new.resonitepackage path/to/baseline.resonitepackage
 ```
 
 Comparison covers catalog entries, final pose values, output bindings and all

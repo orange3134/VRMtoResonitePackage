@@ -10,6 +10,10 @@ Prerequisites:
 - GitHub CLI is installed.
 - `gh auth login` has already been completed.
 
+[The project file](src/VrmToResonitePackage/VrmToResonitePackage.csproj) derives the ResoPon
+version from the local build time in `yyyy.MM.dd.HHmm` format. The log, console and GUI
+report the same version. To override it for a build, pass `-p:Version=...` to `dotnet`.
+
 Build and upload `publish\ResoPon.exe` to a GitHub Release. The
 release tag is derived from the version embedded in the built EXE, for example
 `v2026.06.14.1234`:

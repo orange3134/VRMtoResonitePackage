@@ -9,6 +9,14 @@ test-output/
 test-input/
 .tmp_verify/
 *.vrm
+*.unitypackage
+
+# Local pstack dependencies, caches and work records
+/.agents/skills/**/node_modules/
+/.agents/skills/**/__pycache__/
+/.audit/
+/decisions.tsv
+/children.tsv
 
 # User-local settings
 /.local/

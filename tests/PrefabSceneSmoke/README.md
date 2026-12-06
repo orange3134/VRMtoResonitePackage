@@ -1,12 +1,14 @@
 # Prefab scene regression checks
 
+Run from the root of a Git checkout. See the [Smoke test prerequisites](../README.md#resonite-の-dll-を使って変換処理を検証する) for setup and source ZIP instructions.
+
 `NativeMeshSceneChecks` verifies generated Unity mesh templates, static/skinned
 instances sharing one mesh, exact bone indices with same-named bones, and geometry,
 skin references and morph weights after package save, inspect and reload.
 To compare all generated meshes of a local avatar with an existing converted package:
 
 ```powershell
-dotnet run --project tests/PrefabSceneSmoke -c Release -- --native-package <prefab> <resonitepackage>
+./scripts/run-agent-build.ps1 PrefabSceneSmoke --native-package <prefab> <resonitepackage>
 ```
 
 This checks source vertex data, shape names and used bone bindings in the reloaded
@@ -15,7 +17,7 @@ package. It does not replace a visual/motion check in the Resonite client.
 For an unpacked FBX-based avatar in a unitypackage, select its avatar explicitly:
 
 ```powershell
-dotnet run --project tests/PrefabSceneSmoke -c Release -- --skin-package <unitypackage> <resonitepackage> <avatar>
+./scripts/run-agent-build.ps1 PrefabSceneSmoke --skin-package <unitypackage> <resonitepackage> <avatar>
 ```
 
 This source-pose oracle requires the copied renderers and bones to belong to one
@@ -182,7 +184,7 @@ It also verifies that copied skins, physics placements, and humanoid name lookup
 share the same primary imported skeleton.
 
 ```powershell
-dotnet run --project tests/PrefabSceneSmoke -c Release -- "D:\Models\avatar.fbx" Body
+./scripts/run-agent-build.ps1 PrefabSceneSmoke "D:\Models\avatar.fbx" Body
 ```
 
-The FBX is read-only and is not included in the repository. Use `RESONITE_PATH` and `-p:ResonitePath=...` for a non-default Resonite installation. The test creates an isolated temporary Unity fixture, engine data, cache, and logs under `%TEMP%\ResoPonSceneSmoke`; it does not use the user's Resonite profile. It exits after the assertions without invoking asynchronous engine shutdown callbacks. Success is indicated by `Prefab scene smoke checks passed.` and exit code 0.
+The FBX is read-only and is not included in the repository. Set `RESONITE_PATH` for a non-default Resonite installation. The test creates an isolated temporary Unity fixture, engine data, cache, and logs under `%TEMP%\ResoPonSceneSmoke`; it does not use the user's Resonite profile. It exits after the assertions without invoking asynchronous engine shutdown callbacks. Success is indicated by `Prefab scene smoke checks passed.` and exit code 0.
