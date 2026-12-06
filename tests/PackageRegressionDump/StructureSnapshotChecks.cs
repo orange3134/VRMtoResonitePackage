@@ -16,8 +16,10 @@ internal static class StructureSnapshotChecks
         var first = Slot(firstId, "Twin", false);
         var last = Slot(lastId, "Twin", true);
         root.AddOrUpdate("Children", List(first, last));
+        var settingsReference = Dict(("Type", Value("[FrooxEngine]FrooxEngine.DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>")),
+            ("Data", Dict(("VariableName", Field(Value("modular_avatar/AvatarSettingsRoot"))), ("Reference", Field(Value(lastId))))));
         root.AddOrUpdate("Components", Field(List(Dict(("Type", Value(0)), ("Data", Dict(
-            ("Enabled", Field(Value(true))), ("Bones", Field(Dict(("Hips", Field(Value(lastId))))))))))));
+            ("Enabled", Field(Value(true))), ("Bones", Field(Dict(("Hips", Field(Value(lastId))))))))), settingsReference)));
         first.AddOrUpdate("Components", Field(List(Dict(("Type", Value(1)), ("Data", Dict(
             ("Enabled", Field(Value(true))), ("BlendShapeWeights", Field(List(Value(0.25f)))),
             ("Bones", Field(List(Field(Value(lastId)), Field(Value(lastId)), Field(Value(rootId)),
@@ -51,6 +53,8 @@ internal static class StructureSnapshotChecks
             List(Provider("empty"), Provider("triangle")));
         using var json = JsonDocument.Parse(File.ReadAllBytes(output));
         var slots = json.RootElement.GetProperty("slots");
+        Check(json.RootElement.GetProperty("avatarSettingsRoots").EnumerateArray().Select(s => s.GetString()).SequenceEqual(["r/1"]),
+            "Resolve the published settings target across slots with duplicate names");
         Check(slots.GetArrayLength() == 3, "slot count");
         Check(slots[1].GetProperty("id").GetString() == "r/0" && slots[2].GetProperty("id").GetString() == "r/1", "duplicate names");
         Check(!slots[1].GetProperty("activeInHierarchy").GetBoolean(), "inactive slot");
@@ -120,10 +124,12 @@ internal static class StructureSnapshotChecks
         settings.AddOrUpdate("Children", List(template, Slot("notes", "Notes", true)));
         const string referenceType = "DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>";
         DataTreeDictionary Space(string name) => Component("DynamicVariableSpace", Dict(("SpaceName", Field(Value(name)))));
-        DataTreeDictionary Reference(string type, string name) => Component(type, Dict(("VariableName", Field(Value(name)))));
+        DataTreeDictionary Reference(string type, string name, string target) => Component(type,
+            Dict(("VariableName", Field(Value(name))), ("Reference", Field(Value(target)))));
         const string settingsName = "modular_avatar/AvatarSettingsRoot";
-        var decoys = new[] { Space("Other"), Reference(referenceType, "Other/AvatarSettingsRoot"),
-            Reference("DynamicReferenceVariableDriver<[FrooxEngine]FrooxEngine.Slot>", settingsName) };
+        var decoys = new[] { Space("Other"), Reference(referenceType, "Other/AvatarSettingsRoot", "avatar-settings"),
+            Reference("DynamicReferenceVariableDriver<[FrooxEngine]FrooxEngine.Slot>", settingsName, "avatar-settings"),
+            Reference(referenceType, settingsName, "missing-slot") };
         string Report(params DataTreeNode[] components)
         {
             avatarSettings.AddOrUpdate("Components", Field(List(components)));
@@ -135,7 +141,12 @@ internal static class StructureSnapshotChecks
         Check(missing.Contains("DynamicVariableSpace(modular_avatar): なし") && missing.Contains("AvatarSettingsRoot 公開: なし") &&
             missing.Contains("テンプレート (1): skirt"), "Only the named variable, space and template chains qualify");
         avatarSettings.AddOrUpdate("Name", Field(Value("Custom Settings")));
-        string present = Report([.. decoys, Space("modular_avatar"), Reference(referenceType, settingsName)]);
+        var decoyRoot = Slot("prop", "Avatar Settings", true);
+        decoyRoot.AddOrUpdate("Children", List(unrelatedSettings));
+        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings));
+        var published = Reference(referenceType, settingsName, "avatar-settings");
+        root.AddOrUpdate("Components", Field(List(published)));
+        string present = Report([.. decoys, Space("modular_avatar")]);
         Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり") &&
             present.Contains("テンプレート (1): skirt"), "Find the published settings root after a rename");
     }

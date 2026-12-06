@@ -101,6 +101,9 @@ def validate_structure(data):
                         (status == 'null' and target is None and raw is None) or
                         (status == 'unresolved' and target is None and isinstance(raw, str) and raw not in serialized),
                         'invalid bone reference')
+    settings = data.get('avatarSettingsRoots', [])
+    require(isinstance(settings, list) and all(isinstance(s, str) and s in slots for s in settings),
+            'invalid avatar settings root reference')
     return slots
 
 
@@ -402,6 +405,10 @@ def compare(unity, parser, converted, overrides=None):
     slot_children = collections.defaultdict(list)
     for slot in slots.values():
         slot_children[slot['parent']].append(slot)
+    settings_roots = set(converted.get('avatarSettingsRoots', ())) or {
+        s['id'] for s in slot_children['r'] if s['path'][-1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')}
+    template_containers = {c['id'] for root in settings_roots for c in slot_children[root]
+                           if c['path'][-1] == 'Dynamic Bone Settings'}
 
     def has_dynamic_field(slot):
         return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
@@ -428,8 +435,7 @@ def compare(unity, parser, converted, overrides=None):
                 generated_physics_slots.update(selectors + wrappers)
             elif local_selector and (direct or path[-1] == 'Dynamic Bone'):
                 generated_physics_slots.add(slot['id'])
-        elif (chain and len(path) == 4 and path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
-              and path[2] == 'Dynamic Bone Settings'):
+        elif chain and slot['parent'] in template_containers:
             has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
             if has_bindings or chain.get('enabled') is False:
                 generated_physics_slots.add(slot['id'])

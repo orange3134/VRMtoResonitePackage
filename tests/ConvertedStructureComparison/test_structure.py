@@ -526,8 +526,13 @@ class ComparisonTests(unittest.TestCase):
         for child in slots[3:]:
             child['path'][1] = 'Props'
         self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
+        converted['avatarSettingsRoots'] = ['r/2']
+        self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][2]['status'])
         for child in slots[3:]:
             child['path'][1] = '<color=#00ffff>Avatar Settings</color>'
+        converted['avatarSettingsRoots'] = ['r/0']
+        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
+        del converted['avatarSettingsRoots']
         slots[2]['path'][-1] = 'Mesh'
         report = comparison.compare(unity, unity, converted)
         self.assertEqual('r/1', report['transforms'][2]['target'])
