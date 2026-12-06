@@ -81,7 +81,9 @@ class ComparisonTests(unittest.TestCase):
     def test_cli_hashes_the_parser_snapshot_used_for_comparison(self):
         unity, converted = fixtures()
         revised, _ = fixtures(('ChangedBone', 'Mesh'))
-        with tempfile.TemporaryDirectory(dir=ROOT / '.tmp_verify') as directory:
+        scratch = ROOT / '.tmp_verify'
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
             expected, actual, saved, report = (Path(directory) / name for name in
                                                ('unity.json', 'parser.json', 'converted.json', 'report.json'))
             for path, data in ((expected, unity), (actual, unity), (saved, converted)):

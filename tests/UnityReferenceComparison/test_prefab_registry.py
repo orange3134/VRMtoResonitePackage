@@ -11,7 +11,9 @@ from test_prefab_capture import capture, REPO
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=REPO / ".tmp_verify", prefix="prefab-registry-")
+        scratch = REPO / ".tmp_verify"
+        scratch.mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=scratch, prefix="prefab-registry-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.registry = self.root / "avatar-tests.json"

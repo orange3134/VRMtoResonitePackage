@@ -15,7 +15,9 @@ spec.loader.exec_module(batch)
 
 class BatchReviewTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=ROOT / '.tmp_verify')
+        scratch = ROOT / '.tmp_verify'
+        scratch.mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.source = self.root / 'avatar.unitypackage'

@@ -3,9 +3,12 @@ import copy
 import importlib.util
 import math
 from pathlib import Path
+import sys
 import unittest
 
-spec = importlib.util.spec_from_file_location('viewpoint', Path(__file__).resolve().parents[2] / 'scripts/compare-avatar-viewpoint.py')
+SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
+sys.path.insert(0, str(SCRIPTS))
+spec = importlib.util.spec_from_file_location('viewpoint', SCRIPTS / 'compare-avatar-viewpoint.py')
 v = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(v)
 

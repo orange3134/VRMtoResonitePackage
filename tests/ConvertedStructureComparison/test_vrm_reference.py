@@ -9,7 +9,9 @@ import vrm_reference
 
 class VrmReferenceTests(unittest.TestCase):
     def setUp(self):
-        workspace = tempfile.TemporaryDirectory(dir=ROOT / ".tmp_verify")
+        scratch = ROOT / ".tmp_verify"
+        scratch.mkdir(exist_ok=True)
+        workspace = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(workspace.cleanup)
         self.directory = Path(workspace.name)
         self.unity, converted = fixtures(("Pelvis", "Cranium"))
