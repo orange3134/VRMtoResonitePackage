@@ -78,6 +78,7 @@ internal static class SpringBoneSetup
             foreach (VrmSpringChain chain in vrm.SpringChains)
             {
                 Predicate<Slot> include = null;
+                HashSet<Slot> ignoredRoots = null;
                 if (chain.JointNodes.Count > 0)
                 {
                     var joints = chain.JointNodes.Select(index => ResolveNode(vrm, index)).ToHashSet();
@@ -90,10 +91,8 @@ internal static class SpringBoneSetup
                 }
                 else if (chain.ExcludedRootNodes.Count > 0)
                 {
-                    // FrooxEngine still visits children when the filter rejects their parent.
-                    var excluded = chain.ExcludedRootNodes.Select(index => ResolveNode(vrm, index))
-                        .Where(slot => slot != null).SelectMany(slot => slot.GetAllChildren().Prepend(slot)).ToHashSet();
-                    include = slot => !excluded.Contains(slot);
+                    ignoredRoots = chain.ExcludedRootNodes.Select(index => ResolveNode(vrm, index)).ToHashSet();
+                    include = slot => !ignoredRoots.Contains(slot);
                 }
                 foreach (int rootNode in chain.RootNodes)
                 {
@@ -117,6 +116,8 @@ internal static class SpringBoneSetup
 
                     void VisitChildren(Slot parent, int depth)
                     {
+                        // Only an ignored transform reached from this chain's root prunes a branch.
+                        if (ignoredRoots?.Contains(parent) == true) return;
                         // Record siblings together while their authored hierarchy is intact.
                         var children = childOrder?.GetValueOrDefault(parent) ?? parent.Children;
                         foreach (Slot child in children) Include(child, depth);

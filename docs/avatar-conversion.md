@@ -224,7 +224,8 @@ VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup`
 Avatar Settings を改名した場合も、公開変数 `modular_avatar/AvatarSettingsRoot` から識別する。
 VRChat では MA の階層変更後、リグ設定がピボットやアンカーを追加する前に対象骨・分岐・深さを記録する。
 この深さを半径カーブに使用し、リグ設定後にチェーン、コライダー、バインディングを取り付ける。
-VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
+VRChat PhysBone は揺れもののルートから子をたどり、`ignoreTransforms` にある Transform でその枝の探索を止める。
+ルート自身を指定するとチェーン全体が除外される。ルートより上の親を指定しても、そのチェーンには影響しない。
 PhysBone の `m_Enabled` は実チェーンの `Enabled` に引き継ぐ。複数チェーンの対象が重なった場合、
 有効なチェーンから順に駆動できる骨を割り当てる。全ての対象骨が割り当て済みのチェーンは生成しない。
 

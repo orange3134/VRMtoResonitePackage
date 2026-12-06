@@ -20,10 +20,15 @@ internal static class SpringBoneChecks
         var ignored = Child(root, "Ignored");
         Child(ignored, "Ignored tip");
         var pb = new VrmModel { Source = ModelSource.VrchatFbx };
-        pb.NodeNames.AddRange(["Physics", "Ignored"]);
-        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, ExcludedRootNodes = { 1 }, IgnoreMultiChild = true });
+        pb.NodeNames.AddRange(["Physics", "Ignored", avatar.Name]);
+        // The ignored branch is inside the chain. The avatar itself is above the
+        // PhysBone root and must not exclude the root or its other child.
+        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, ExcludedRootNodes = { 1, 2 }, IgnoreMultiChild = true });
+        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 1 }, ExcludedRootNodes = { 1 } });
         SpringBoneSetup.Apply(avatar, pb);
         Expect(root, root, keep);
+        if (ignored.GetComponentInChildren<DynamicBoneChain>() != null)
+            throw new Exception("A PhysBone that ignores its own root must omit the whole chain");
 
         var skirt = Child(avatar, "Skirt");
         var left = Child(skirt, "Left");
