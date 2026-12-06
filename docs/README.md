@@ -12,7 +12,7 @@
 | Unity Editor で基準値を採取し、解析と照合する | [Prefab・unitypackage の解決済みデータ](unity-reference-tests.md)・[VRM の登録と UniVRM による採取](local-avatar-tests.md#テストアバターを追加する) |
 | 保存後の階層・骨順・衣装の大きさ・口形をUnityと照合する | [変換後の階層比較](converted-structure-tests.md) |
 | 視点位置のずれを調べる | [DescriptorとHead Proxy／Targetの比較](avatar-viewpoint-tests.md) |
-| 合成データや実FBXで回帰テストを実行する | [Prefab入力](../tests/PrefabInputSmoke/README.md)・[シーン生成](../tests/PrefabSceneSmoke/README.md)・[表情の再生と保存](../tests/ExpressionSmoke/README.md) |
+| 比較スクリプト、Prefab 入力、シーン生成、表情をテストする | [変更内容別の実行コマンド・必要環境・確認範囲](../tests/README.md) |
 
 同じ入力・選択アバターで比較する。変換の成否、Unity解析との一致、保存後の検査、クライアントでの装着・動作確認はそれぞれ記録する。
 [tools/unity/Editor](../tools/unity/Editor) は Unity 側の基準値を採取する。[scripts](../scripts) はケースの選択・変換・比較を実行し、[tests](../tests) は変換前・保存後のデータ採取と回帰テストを担う。`.local/` は再利用するケース登録と基準値、`.tmp_verify/` は一時ビルドと実行ごとの結果の保存先。

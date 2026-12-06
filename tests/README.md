@@ -1,0 +1,30 @@
+# 変更内容からテストを選ぶ
+
+リポジトリ直下の PowerShell で、変更した処理に対応するコマンドを実行する。ソリューションのビルドでコンパイルされるのは ResoPon 本体だけなので、下表のテストは個別に起動する。
+
+## 合成データで比較ツールを検証する
+
+Python 3.11 以降を使う。これらのテストは標準ライブラリと合成データで実行できる。各コマンドの終了コードが 0 で、`unittest` の集計に実行件数が 1 件以上と `OK` が出ることを確認する。
+
+| 変更した処理 | 実行コマンド | 確認できること |
+|---|---|---|
+| Unity 参照の採取・再利用・比較 | `python -B -m unittest discover -s tests/UnityReferenceComparison -v` | 採取・再検査の制御、v1・v2 参照の照合、欠落・差分・入力変更の判定。[比較する項目](UnityReferenceComparison/README.md) |
+| 保存後の骨・メッシュ・視点の比較 | `python -B -m unittest discover -s tests/ConvertedStructureComparison -v` | 階層、骨接続、表面形状、視点、VRM の基準値の照合。[階層比較の手順](../docs/converted-structure-tests.md) |
+| 保存パッケージの期待値判定 | `python -B -m unittest discover -s tests/PackageRegressionComparison -v` | 採取済みスナップショットのスロット・コンポーネントを期待条件と比較した結果。[保存パッケージの構造検査](../docs/local-avatar-tests.md#保存パッケージの構造を自動検査する) |
+| 登録アバターの一括実行・結果集約 | `python -B -m unittest discover -s tests/LocalAvatarBatch -v` | 登録簿からの入力解決、変換結果の集約、Unity 未採取・不一致時の報告。[一括変換の手順](../docs/local-avatar-tests.md#登録アバターをすべて変換して一か所へ集約する) |
+
+## Resonite の DLL を使って変換処理を検証する
+
+Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。標準の Steam パスと異なる場合は `RESONITE_PATH` を設定し、ビルド時と実行時に同じ DLL を使う。自動実行では `$env:RESOPON_NOPAUSE = '1'` を設定する。各コマンドは最後の `smoke checks passed.` を含む行と終了コード 0 で成功を確認する。
+
+| 変更した処理 | 実行コマンド | 入力と確認範囲 |
+|---|---|---|
+| Prefab の解析・参照解決 | `dotnet run --project tests/PrefabInputSmoke -c Release` | 自動生成する Prefab・FBX 等でパーサーの解決結果や初期値を照合する。[入力解析のテスト](PrefabInputSmoke/README.md) |
+| 表情の取り込み・入力・再生・保存 | `dotnet run --project tests/ExpressionSmoke -c Release` | 合成データでヘッドレスエンジンを起動し、表情グラフ、メニュー、出力、保存後の再読込を検査する。[実アバターパッケージを指定する場合](ExpressionSmoke/README.md) |
+| Prefab から生成したシーン・スキン・マテリアル | `dotnet run --project tests/PrefabSceneSmoke -c Release -- "D:\Models\avatar.fbx" Body` | パスと `Body` を手元の FBX とその Renderer 名に置き換える。対象はスキンとブレンドシェイプを持つメッシュ。ヘッドレスエンジンで骨・描画設定や保存後の構造を検査する。[保存済みパッケージを使う各モード](PrefabSceneSmoke/README.md) |
+
+## 実アバターで確認する
+
+変換結果を実データで確かめる場合は、[登録ケースの実行手順](../docs/local-avatar-tests.md) で同じ入力・選択アバターを変換し、保存パッケージを再読込する。装着感や機器入力、複数クライアントの同期は Resonite クライアントで確認する。
+
+[UnityReferenceDump](UnityReferenceDump/Program.cs) は ResoPon の変換前解析を、[PackageRegressionDump](PackageRegressionDump/Program.cs) は保存パッケージの値を採取する。採取した JSON は同じ入力の [Unity 基準値](../docs/unity-reference-tests.md) や[期待条件](../docs/local-avatar-tests.md#保存パッケージの構造を自動検査する)と照合して判定する。
