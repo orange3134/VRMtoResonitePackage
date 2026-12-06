@@ -467,6 +467,7 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   FBX パスと単位を使う。骨と子 prefab の間に追加された GameObject は両者で共有する。
   中間 prefab に FBX と同じパスがあっても、その GameObject の位置・回転・スケールは作成先のスロットにだけ適用する。
   コライダーが取り付け具の prefab に直接書かれていても、別の子 prefab でも配置は同じになる。
+  同じ取り付け具に FBX インスタンスがある場合も、外側の骨までの親階層と単位を FBX・メッシュ・コライダーで共有する。
   取り付け具内の相対パスからモデルの骨を推定する際は、スキンの `m_Bones` が参照する Transform とその祖先、
   またはルート Animator の Avatar を照合する。別 prefab のスキンから stripped Transform 経由で参照される骨も対象になる。
 - Plum (Sailor) Variant の比較では41チェーンの部位別係数、対象ボーン名、静的コライダー数を照合した。

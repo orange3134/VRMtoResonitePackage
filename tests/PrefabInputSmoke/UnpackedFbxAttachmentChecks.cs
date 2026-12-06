@@ -19,13 +19,8 @@ PrefabInstance:
   m_SourcePrefab: {fileID: 100100000, guid: {{accessoryGuid}}}
 """);
         using var package = UnityPackage.Open(input);
-        var placements = (IDictionary)typeof(VrchatAvatarParser)
-            .GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
-            .Single(m => m.Name == "CollectFbxPlacements" && m.GetParameters().Length == 3)
-            .Invoke(null, new object[] { package, package.InputPrefab.Guid, bodyGuid })!;
-        var placement = placements[accessoryGuid]!;
-        var parents = (List<VrchatPrefabTransform>)placement.GetType().GetProperty("ParentTransforms")!.GetValue(placement)!;
-        if ((string)placement.GetType().GetField("ParentFbxGuid")!.GetValue(placement)! != bodyGuid ||
+        var (parentGuid, parents) = AccessoryParent(package);
+        if (parentGuid != bodyGuid ||
             parents.Count != 2 || parents[0].ImportedBone?.Path != "Left/Shared" ||
             parents[0].ImportedBone.TransformFileId != 121 || parents[1].Name != "Attachment")
             throw new Exception("An attached FBX must reuse the exact unpacked body bone and retain only new attachment ancestors.");
@@ -63,8 +58,8 @@ MeshRenderer:
   m_GameObject: {fileID: 1}
 """;
         asset("Assets/NestedCollider.prefab", physicsGuid, physics);
-        static string Attach(string childGuid, long parentId) => "\n" + $$"""
---- !u!1001 &500
+        static string Attach(string childGuid, long parentId, long instanceId = 500) => "\n" + $$"""
+--- !u!1001 &{{instanceId}}
 PrefabInstance:
   m_Modification:
     m_TransformParent: {fileID: {{parentId}}}
@@ -98,8 +93,8 @@ Transform:
         const string outerGuid = "ba202020202020202020202020202020";
         string nested = asset("Assets/UnpackedWithCollider.prefab", outerGuid, prefab + Attach(mountGuid, 151));
         string[] attachedPath = ["Shared", "Attachment", "Mount", "Left", "Shared", "PB_Collider"];
-        asset("Assets/ColliderMount.prefab", mountGuid, mount + Attach(physicsGuid, 31));
-        CheckMount(nested, outerGuid, attachedPath);
+        asset("Assets/ColliderMount.prefab", mountGuid, mount + Attach(physicsGuid, 31) + Attach(accessoryGuid, 31, 700));
+        CheckMount(nested, outerGuid, attachedPath, withModel: true);
         asset("Assets/ColliderMount.prefab", mountGuid, mount + "\n" + physics.Replace("m_Father: {fileID: 0}", "m_Father: {fileID: 31}"));
         CheckMount(nested, outerGuid, attachedPath);
 
@@ -116,9 +111,23 @@ Transform:
         CheckMount(bound, mountGuid, ["Shared", "PB_Collider"]);
         Console.WriteLine("PASS: Nested and unpacked collider prefabs share their mesh attachment and respect explicit skin bones");
 
-        void CheckMount(string path, string boneOwner, string[] expectedPath)
+        (string Guid, List<VrchatPrefabTransform> Transforms) AccessoryParent(UnityPackage source)
         {
-            using var nestedPackage = UnityPackage.Open(path);
+            var placements = (IDictionary)typeof(VrchatAvatarParser)
+                .GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+                .Single(m => m.Name == "CollectFbxPlacements" && m.GetParameters().Length == 3)
+                .Invoke(null, new object[] { source, source.InputPrefab.Guid, bodyGuid })!;
+            var placement = placements[accessoryGuid]!;
+            if (placement.GetType().GetField("ParentNodeName")!.GetValue(placement) != null)
+                throw new Exception("A local prefab attachment must not be looked up by name inside the imported FBX.");
+            return ((string)placement.GetType().GetField("ParentFbxGuid")!.GetValue(placement)!,
+                (List<VrchatPrefabTransform>)placement.GetType().GetProperty("ParentTransforms")!.GetValue(placement)!);
+        }
+
+        void CheckMount(string path, string boneOwner, string[] expectedPath, bool withModel = false)
+        {
+            using var source = UnityPackage.Open(path);
+            using var nestedPackage = UnityPrefabInstances.CreateView(source, source.InputPrefab.Guid, null);
             var avatar = new VrchatAvatar { FbxGuid = bodyGuid };
             typeof(VrchatAvatarParser).GetMethod("ParseRenderers", BindingFlags.NonPublic | BindingFlags.Static)!
                 .Invoke(null, new object[] { nestedPackage, nestedPackage.InputPrefab.Guid, avatar });
@@ -135,6 +144,12 @@ Transform:
             if (mesh.ParentFbxGuid != bodyGuid || mesh.ParentTransforms[0].ImportedBone != bone ||
                 !mesh.ParentTransforms.Select(t => t.Key).Append(mesh.Transform.Key).SequenceEqual(hierarchy.Transforms.Select(t => t.Key)))
                 throw new Exception("Mesh and collider on the same object must share the imported parent and prefab transforms.");
+            if (withModel)
+            {
+                var model = AccessoryParent(nestedPackage);
+                if (model.Guid != bodyGuid || !model.Transforms.Select(t => t.Key).SequenceEqual(mesh.ParentTransforms.Select(t => t.Key)))
+                    throw new Exception("An FBX beside the collider lost their common enclosing prefab or skeleton parent.");
+            }
         }
     }
 }

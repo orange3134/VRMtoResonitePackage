@@ -78,6 +78,14 @@ public static partial class VrchatAvatarParser
         public Quat LocalRotation = Quat.Identity;
         public Vec3 LocalScale = Vec3.One;
         public List<VrchatPrefabTransform> ParentTransforms { get; } = new();
+
+        public void PrependParent(FbxPlacement outer)
+        {
+            ParentTransforms.InsertRange(0, outer.ParentTransforms);
+            ParentFbxGuid = outer.ParentFbxGuid;
+            ParentNodeName = outer.ParentNodeName;
+            ParentNodePath = outer.ParentNodePath;
+        }
     }
 
     /// <summary>
@@ -901,6 +909,10 @@ public static partial class VrchatAvatarParser
             FbxPlacement placement = parentId == 0 && inherited != null
                 ? inherited
                 : PlacementFromInstance(package, scene, guid, instance, primaryFbxGuid);
+            // Local parents stop at this prefab's root. Keep the enclosing bone and
+            // its units when an FBX shares these parents with a mesh or collider.
+            if (parentId != 0 && inherited != null && placement.ParentFbxGuid == null)
+                placement.PrependParent(inherited);
             CollectFbxPlacements(package, childGuid, placement, result, visited, depth + 1, primaryFbxGuid);
         }
 
@@ -943,7 +955,9 @@ public static partial class VrchatAvatarParser
         {
             InstanceName = instanceName,
             ParentFbxGuid = parentGuid,
-            ParentNodeName = parentName,
+            // A local attachment is recreated from ParentTransforms. Its name is
+            // meaningful as an imported node only when the reference identifies an FBX.
+            ParentNodeName = parentGuid == null ? null : parentName,
             TransformNodeName = transformNodeName,
             LocalPosition = new Vec3(
                 FindModificationFloat(package, instance, transformTarget, "m_LocalPosition.x"),
@@ -3268,10 +3282,7 @@ public static partial class VrchatAvatarParser
             CaptureLocalPlacementParents(package, parent.Entry.Scene, parent.Entry.Guid,
                 transformParent?.FileID ?? 0, outer, primaryFbxGuid, modelResolvers,
                 includeSkeletonAncestors: true, parentGuid: transformParent?.Guid);
-            placement.ParentTransforms.InsertRange(0, outer.ParentTransforms);
-            placement.ParentFbxGuid = outer.ParentFbxGuid;
-            placement.ParentNodeName = outer.ParentNodeName;
-            placement.ParentNodePath = outer.ParentNodePath;
+            placement.PrependParent(outer);
             childGuid = parent.Entry.Guid;
         }
     }
