@@ -148,6 +148,7 @@ internal static class ReviewRegressionChecks
             const string guid = "ab120000000000000000000000000019";
             long left = UnityModelFileIdResolver.Compute("GameObject", "//RootNode/Left/Shared", 0);
             long right = UnityModelFileIdResolver.Compute("GameObject", "//RootNode/Right/Shared", 0);
+            long rightTransform = UnityModelFileIdResolver.Compute("Transform", "//RootNode/Right/Shared/Transform", 0);
             string file = asset("Assets/ImplicitModelPhysics.prefab", guid, $$"""
 --- !u!1 &1
 GameObject:
@@ -176,6 +177,7 @@ MonoBehaviour:
   rootTransform: {fileID: 0}
   colliders:
   - {fileID: 21}
+  - {fileID: 32}
 --- !u!114 &21
 MonoBehaviour:
   m_GameObject: {fileID: 12}
@@ -183,14 +185,33 @@ MonoBehaviour:
   rootTransform: {fileID: 0}
   position: {x: 0, y: 0.25, z: 0}
   radius: 0.1
+--- !u!4 &13 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: {{rightTransform}}, guid: {{branchesGuid}}}
+  m_PrefabInstance: {fileID: 100}
+--- !u!1 &30
+GameObject:
+  m_Name: PB_Collider
+--- !u!4 &31
+Transform:
+  m_GameObject: {fileID: 30}
+  m_Father: {fileID: 13}
+--- !u!114 &32
+MonoBehaviour:
+  m_GameObject: {fileID: 30}
+  m_Script: {fileID: -1631200402, guid: 2a2c05204084d904aa4945ccff20d8e5}
+  radius: 0.03
 """);
             using var package = UnityPackage.Open(file);
             var avatar = new VrchatAvatar { FbxGuid = branchesGuid };
             Call("ParsePhysics", package, guid, avatar, null);
             var bone = avatar.PhysBones.Single();
             Require(bone.RootBoneTarget.Path == "RootNode/Left/Shared");
-            var collider = bone.Colliders.Single();
+            var collider = bone.Colliders.Single(c => c.AttachBoneName == "Shared");
             Require(collider.AttachBoneTarget.Path == "RootNode/Right/Shared" && MathF.Abs(collider.Offset.Y - .25f) < 1e-6f);
+            var helper = bone.Colliders.Single(c => c.AttachBoneName == "PB_Collider").AttachBoneTarget;
+            Require(avatar.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{helper.PrefabGuid}:{helper.TransformFileId}")
+                .ParentNodePath == "RootNode/Right/Shared");
         });
         Case("humanoid bones retain primary model identity through adaptation", () =>
         {

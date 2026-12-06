@@ -575,7 +575,9 @@ internal static class Converter
                     target => Vrchat.VrchatSceneSetup.ResolveImportedTarget(target, importedMeshSources,
                         importedNodePaths, prefabSlots), descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins, metersPerUnit);
                 profile?.Mark("scene-and-modular-avatar");
-                var attachSpringBones = SpringBoneSetup.Prepare(root, model, physicsNodes, metersPerUnit);
+                var physicsOrder = model.SpringChains.Count == 0 ? null : Vrchat.VrchatSceneSetup.ResolveHierarchyOrder(
+                    avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
+                var attachSpringBones = SpringBoneSetup.Prepare(root, model, physicsNodes, metersPerUnit, physicsOrder);
 
                 if (options.NoAvatar)
                 {
@@ -667,7 +669,7 @@ internal static class Converter
         {
             if (model.Guid == null || !importedFbxRoots.TryGetValue(model.Guid, out var instanceRoot)) continue;
             float parentUnits = avatar.ImportScaleFor(model.ParentFbxGuid);
-            Slot parent = ResolvePrefabParent(importRoot, model.ParentFbxGuid, model.ParentNodeName,
+            Slot parent = ResolvePrefabParent(importRoot, new(model.ParentFbxGuid, model.ParentNodeName, model.ParentNodePath),
                 model.ParentTransforms, importedFbxRoots, slots, importedMeshSources, importedNodePaths, parentUnits);
             instanceRoot.Parent = parent;
             if (!string.IsNullOrEmpty(model.InstanceName)) instanceRoot.Name = model.InstanceName;
@@ -705,11 +707,11 @@ internal static class Converter
             UniLog.Log($"prefab階層を適用: {model.InstanceName ?? model.Guid} -> {parent.Name}");
         }
         var meshBuild = Vrchat.VrchatSceneSetup.InstantiateMeshCopies(avatar, importedMeshSources, copy =>
-            ResolvePrefabParent(importRoot, copy.ParentFbxGuid, copy.ParentName, copy.ParentTransforms,
+            ResolvePrefabParent(importRoot, new(copy.ParentFbxGuid, copy.ParentName, copy.ParentNodePath), copy.ParentTransforms,
                 importedFbxRoots, slots, importedMeshSources, importedNodePaths, avatar.ImportScaleFor(copy.ParentFbxGuid)), importedNodePaths, slots, replacedTemplateSlots);
         authoredObjects = meshBuild.AuthoredObjects;
         foreach (var placement in avatar.PhysicsPlacements)
-            ResolvePrefabParent(importRoot, placement.ParentFbxGuid, placement.ParentName, placement.Transforms,
+            ResolvePrefabParent(importRoot, new(placement.ParentFbxGuid, placement.ParentName, placement.ParentNodePath), placement.Transforms,
                 importedFbxRoots, slots, importedMeshSources, importedNodePaths, avatar.ImportScaleFor(placement.ParentFbxGuid));
         var skins = meshBuild.Bind();
         // Placement may reset an additional model's single payload. Override only
@@ -729,23 +731,27 @@ internal static class Converter
         => string.Equals(nodeName, "RootNode", StringComparison.Ordinal) ||
            string.Equals(nodeName, "//RootNode", StringComparison.Ordinal);
 
-    private static Slot ResolvePrefabParent(Slot importRoot, string parentFbxGuid,
-        string parentNodeName, IReadOnlyList<Vrchat.VrchatPrefabTransform> parentTransforms,
+    private static Slot ResolvePrefabParent(Slot importRoot, Vrchat.VrchatBoneTarget target,
+        IReadOnlyList<Vrchat.VrchatPrefabTransform> parentTransforms,
         Dictionary<string, Slot> importedFbxRoots, Dictionary<string, Slot> prefabSlots,
         IReadOnlyDictionary<Slot, string> importedSources = null, IReadOnlyDictionary<Slot, string> importedPaths = null,
         float parentUnits = 1f)
     {
         Slot parent = importRoot;
-        if (!string.IsNullOrEmpty(parentFbxGuid) &&
-            !string.IsNullOrEmpty(parentNodeName) &&
-            importedFbxRoots.TryGetValue(parentFbxGuid, out Slot parentFbxRoot))
+        if (target?.FbxGuid != null && importedFbxRoots.TryGetValue(target.FbxGuid, out Slot parentFbxRoot))
         {
-            // After collapsing an FBX wrapper its synthetic root can be renamed.
-            // A nested model may still have a slot called RootNode of its own.
-            parent = IsUnityRootNode(parentNodeName) && importedSources is { Count: > 0 } && importedPaths is { Count: > 0 }
-                ? Vrchat.VrchatSceneSetup.ResolveImportedTarget(new(parentFbxGuid, "RootNode", ""),
-                    importedSources, importedPaths) ?? parentFbxRoot
-                : SlotIndex.Build(parentFbxRoot).GetValueOrDefault(parentNodeName) ?? parentFbxRoot;
+            // Unpacked placements start with an ImportedBone entry below. For explicit
+            // FBX parents, resolve the captured path even if their display name changed.
+            string path = target.Path ?? (IsUnityRootNode(target.Name) ? "" : null);
+            if (path != null && importedSources is { Count: > 0 } && importedPaths is { Count: > 0 })
+            {
+                parent = Vrchat.VrchatSceneSetup.ResolveImportedTarget(target with { Path = path }, importedSources, importedPaths);
+                if (parent == null && Unity.UnityModelPath.Normalize(path) != "")
+                    throw new InvalidDataException($"Cannot resolve FBX placement parent: {target.FbxGuid}/{path}");
+                parent ??= parentFbxRoot;
+            }
+            else if (target.Name != null)
+                parent = SlotIndex.Build(parentFbxRoot).GetValueOrDefault(target.Name) ?? parentFbxRoot;
         }
 
         foreach (Vrchat.VrchatPrefabTransform transform in parentTransforms)

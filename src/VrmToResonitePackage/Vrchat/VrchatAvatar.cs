@@ -216,6 +216,7 @@ public sealed class VrchatFbxAsset
     public string InstanceName { get; set; }
     public string ParentFbxGuid { get; set; }
     public string ParentNodeName { get; set; }
+    internal string ParentNodePath { get; set; }
     public string TransformNodeName { get; set; }
     public Vec3 LocalPosition { get; set; }
     public System.Numerics.Quaternion LocalRotation { get; set; } = System.Numerics.Quaternion.Identity;
@@ -241,6 +242,7 @@ public sealed class VrchatPhysicsPlacement
 {
     public string ParentFbxGuid { get; set; }
     public string ParentName { get; set; }
+    internal string ParentNodePath { get; set; }
     public List<VrchatPrefabTransform> Transforms { get; } = new();
 }
 
@@ -283,6 +285,7 @@ public sealed record VrchatMeshCopy(string FbxGuid, string SourceName, string Na
     public VrchatPrefabTransform Transform { get; set; }
     public string ParentFbxGuid { get; set; }
     public string ParentName { get; set; }
+    internal string ParentNodePath { get; set; }
     public List<VrchatPrefabTransform> ParentTransforms { get; } = new();
     public Dictionary<int, VrchatBoneTarget> BoneTargets { get; } = new();
     public List<string> SourceBoneNames { get; } = new();

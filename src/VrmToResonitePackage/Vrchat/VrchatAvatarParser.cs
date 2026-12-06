@@ -1583,6 +1583,7 @@ public static partial class VrchatAvatarParser
         {
             additional.ParentFbxGuid = placement.ParentFbxGuid;
             additional.ParentNodeName = placement.ParentNodeName;
+            additional.ParentNodePath = placement.ParentNodePath;
             additional.ParentTransforms.AddRange(placement.ParentTransforms);
         }
     }
@@ -1727,6 +1728,7 @@ public static partial class VrchatAvatarParser
         model.InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath);
         model.ParentFbxGuid = placement?.ParentFbxGuid;
         model.ParentNodeName = placement?.ParentNodeName;
+        model.ParentNodePath = placement?.ParentNodePath;
         model.TransformNodeName = placement?.TransformNodeName;
         model.LocalPosition = placement?.LocalPosition ?? default;
         model.LocalRotation = placement?.LocalRotation ?? Quat.Identity;
@@ -2106,6 +2108,7 @@ public static partial class VrchatAvatarParser
                         placement, avatar.FbxGuid, modelResolvers, parentGuid: transform["m_Father"]?.Guid);
                     copy.ParentFbxGuid = placement.ParentFbxGuid;
                     copy.ParentName = placement.ParentNodeName;
+                    copy.ParentNodePath = placement.ParentNodePath;
                     copy.ParentTransforms.AddRange(placement.ParentTransforms);
                 }
                 var bones = smr.Root["m_Bones"]?.Seq;
@@ -2366,6 +2369,7 @@ public static partial class VrchatAvatarParser
                 copy.ParentTransforms.InsertRange(0, placement.ParentTransforms);
                 copy.ParentFbxGuid = placement.ParentFbxGuid;
                 copy.ParentName = placement.ParentNodeName;
+                copy.ParentNodePath = placement.ParentNodePath;
                 childGuid = parent.Guid;
             }
         }
@@ -3228,12 +3232,13 @@ public static partial class VrchatAvatarParser
                 var placement = CapturePhysicsPlacement(package, scenes, entry, transform.FileId,
                     skeletonModel, modelResolvers, includeSkeletonAncestors);
                 var result = new VrchatPhysicsPlacement { ParentFbxGuid = placement.ParentFbxGuid,
-                    ParentName = placement.ParentNodeName };
+                    ParentName = placement.ParentNodeName, ParentNodePath = placement.ParentNodePath };
                 result.Transforms.AddRange(placement.ParentTransforms);
                 // A transform may serve physics, custom eyes and a Bone Proxy simultaneously.
                 // They share the same composed hierarchy, so store identical placements once.
                 if (!avatar.PhysicsPlacements.Any(existing => existing.ParentFbxGuid == result.ParentFbxGuid &&
-                        existing.ParentName == result.ParentName && existing.Transforms.Select(t => t.Key)
+                        existing.ParentName == result.ParentName && existing.ParentNodePath == result.ParentNodePath &&
+                        existing.Transforms.Select(t => t.Key)
                             .SequenceEqual(result.Transforms.Select(t => t.Key))))
                     avatar.PhysicsPlacements.Add(result);
             }

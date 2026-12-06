@@ -45,16 +45,17 @@ internal static class SpringBoneChecks
         capsule.SetCapsule(center, direction, .125f);
         pbSkirt.Colliders.Add(capsule);
         var physBone = VrchatModelAdapter.ToVrmModel(source);
-        var attach = SpringBoneSetup.Prepare(avatar, physBone, metersPerUnit: _ => .01f);
+        var order = new Dictionary<Slot, IReadOnlyList<Slot>> { [skirt] = new[] { right, left } };
+        var attach = SpringBoneSetup.Prepare(avatar, physBone, metersPerUnit: _ => .01f, childOrder: order);
         Child(left, "Generated anchor");
         var pivot = left.AddSlot("Generated pivot");
         tipLeft.SetParent(pivot, true);
         attach();
-        var skirtChain = Expect(skirt, left, tipLeft, right);
+        var skirtChain = Expect(skirt, right, left, tipLeft);
         if (skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f)
             throw new Exception("Incorrect skirt motion");
         var modifiers = skirtChain.Bones.Select(b => b.RadiusModifier.Value).ToArray();
-        if (skirtChain.BaseBoneRadius.Value != 2f || !modifiers.SequenceEqual([.25f, .5f, .25f]))
+        if (skirtChain.BaseBoneRadius.Value != 2f || !modifiers.SequenceEqual([.25f, .25f, .5f]))
             throw new Exception($"Incorrect PhysBone radii with omitted tips: base {skirtChain.BaseBoneRadius.Value}, modifiers {string.Join(", ", modifiers)}");
         var spheres = skirtChain.StaticColliders.Cast<DynamicBoneSphereCollider>().ToArray();
         float[] offsets = [0f, -.03125f, 0f, .03125f];
@@ -101,6 +102,8 @@ internal static class SpringBoneChecks
         var hair = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "hair");
         await Settle();
         var skirtTemplate = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "skirt");
+        if (skirtChain.Bones.Any(b => !b.IsValid))
+            throw new Exception("Reordering the skirt chain disconnected a simulated bone");
         if (skirtTemplate.Damping.Value != 50f || skirtTemplate.Elasticity.Value != 600f ||
             skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f ||
             hair.Damping.Value != 7f || secondChain.Damping.Value != 7f)
@@ -108,7 +111,32 @@ internal static class SpringBoneChecks
         await CheckTemplateCopy(hair, firstChain, secondChain);
         avatar.Destroy();
         await CheckSharedPhysBoneRoot(parent);
+        CheckBranchedRadiusUnits(parent);
         await CheckProxyUnits(parent);
+    }
+
+    private static void CheckBranchedRadiusUnits(Slot parent)
+    {
+        var avatar = parent.AddSlot("Mixed unit branches");
+        var root = avatar.AddSlot("Branch root");
+        var deep = root.AddSlot("Deep branch");
+        foreach (string name in new[] { "Left fork", "Right fork" })
+        {
+            var fork = deep.AddSlot(name);
+            fork.AddSlot("First leaf").LocalPosition = float3.Up;
+            fork.AddSlot("Second leaf").LocalPosition = float3.Right;
+        }
+        var shallow = root.AddSlot("Shallow branch");
+        shallow.LocalScale = float3.One * .01f;
+        shallow.AddSlot("First leaf").LocalPosition = float3.Up;
+        shallow.AddSlot("Second leaf").LocalPosition = float3.Right;
+        var source = new VrchatAvatar();
+        source.PhysBones.Add(new() { RootBoneName = root.Name, Radius = .02f, IgnoreMultiChild = true });
+        SpringBoneSetup.Apply(avatar, VrchatModelAdapter.ToVrmModel(source), metersPerUnit: slot => slot.Parent == shallow ? .01f : 1f);
+        var chain = root.GetComponentInChildren<DynamicBoneChain>();
+        if (chain.Bones.Count != 6 || chain.Bones[0].BoneSlot.Target.Parent == shallow || Math.Abs(chain.BaseBoneRadius.Value - 2f) > .0001f)
+            throw new Exception("Branched PhysBone radius must use the shallow simulation root's units");
+        avatar.Destroy();
     }
 
     private static async Task CheckSharedPhysBoneRoot(Slot parent)
