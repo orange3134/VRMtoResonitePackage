@@ -2226,7 +2226,14 @@ public static partial class VrchatAvatarParser
             // unless an explicit source ancestor identifies another FBX. Exclude the
             // prefab root name; FBX import wrappers can have different display names.
             string path = parent.Path.Length == 0 ? name : parent.Path + "/" + name;
-            string modelGuid = parent.FbxGuid ?? primaryFbxGuid;
+            // A local path inside an attachment can coincide with an avatar bone.
+            // Inherit the model only from a source ancestor, the avatar root, an
+            // explicit skin binding, or this prefab's root Animator.
+            string modelGuid = parent.FbxGuid;
+            if (modelGuid == null && primaryFbxGuid != null &&
+                (package.PrefabGraph?.CanUseAvatarSkeleton(new(guid, fileId)) != false ||
+                 package.SceneFbxReferences(scene).RootAnimators.Contains(primaryFbxGuid)))
+                modelGuid = primaryFbxGuid;
             if (parent.Path.Length == 0 && parent.FbxGuid == null && modelGuid != null)
             {
                 if (!resolvers.TryGetValue(modelGuid, out var resolver))
@@ -3257,12 +3264,9 @@ public static partial class VrchatAvatarParser
             var parent = parents[0];
             var outer = new FbxPlacement();
             var transformParent = parent.Instance.Root?["m_Modification"]?["m_TransformParent"];
-            // A mount prefab can have the same local path as a bone in the avatar.
-            // Only infer an unpacked skeleton if this enclosing prefab identifies its model.
-            string parentModel = primaryFbxGuid == null ? null :
-                SelectLocalSkeletonModel(package, parent.Entry.Scene, primaryFbxGuid, requireUnique: true);
+            // Apply the same ownership rules on either side of a prefab boundary.
             CaptureLocalPlacementParents(package, parent.Entry.Scene, parent.Entry.Guid,
-                transformParent?.FileID ?? 0, outer, parentModel, modelResolvers,
+                transformParent?.FileID ?? 0, outer, primaryFbxGuid, modelResolvers,
                 includeSkeletonAncestors: true, parentGuid: transformParent?.Guid);
             placement.ParentTransforms.InsertRange(0, outer.ParentTransforms);
             placement.ParentFbxGuid = outer.ParentFbxGuid;

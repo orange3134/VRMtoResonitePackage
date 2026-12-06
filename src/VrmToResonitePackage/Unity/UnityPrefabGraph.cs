@@ -32,6 +32,8 @@ internal sealed class UnityPrefabGraph
     private readonly Dictionary<string, HashSet<string>> _removedModelPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _order = new();
     private readonly List<Modification> _modifications = new();
+    private readonly HashSet<string> _rootPrefabs = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<UnityObjectId> _skinBonesAndAncestors;
     public IReadOnlyList<Modification> Modifications => _modifications;
     public IEnumerable<SceneEntry> Scenes => _order.Select(guid => new SceneEntry(guid, _resolved[guid]));
     // A removed renderer can still supply the mesh template used to preserve its live
@@ -57,7 +59,47 @@ internal sealed class UnityPrefabGraph
         var graph = new UnityPrefabGraph(package);
         graph.Visit(rootGuid, new(StringComparer.OrdinalIgnoreCase));
         graph.Compose();
+        graph.CollectRootPrefabs(rootGuid);
         return graph;
+    }
+
+    internal bool CanUseAvatarSkeleton(UnityObjectId transform)
+        => _rootPrefabs.Contains(transform.Occurrence) ||
+           (_skinBonesAndAncestors ??= CollectSkinBonesAndAncestors()).Contains(transform);
+
+    private void CollectRootPrefabs(string guid)
+    {
+        // A variant's base prefab is still at the avatar root. An attached prefab
+        // has its own local paths, even when it contains another base variant.
+        if (!_resolved.TryGetValue(guid, out var scene) || !_rootPrefabs.Add(guid)) return;
+        foreach (var instance in scene.Documents.Values.Where(d => d.ClassId == 1001))
+        {
+            if ((instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0) == 0 &&
+                instance.Root?["m_SourcePrefab"]?.Guid is string child)
+                CollectRootPrefabs(child);
+        }
+    }
+
+    private HashSet<UnityObjectId> CollectSkinBonesAndAncestors()
+    {
+        var result = new HashSet<UnityObjectId>();
+        foreach (var (guid, scene) in _resolved)
+            foreach (var skin in scene.MeshRenderers.Where(r => r.ClassId == 137))
+            {
+                if (skin.Root?["m_Bones"]?.Seq is not { } bones) continue;
+                foreach (var reference in bones)
+                {
+                    if (_package.ByGuid(reference.Guid)?.Extension == ".fbx") continue;
+                    var bone = Identity(reference.Guid ?? guid, reference.FileID ?? 0);
+                    while (!bone.IsNull && _resolved.TryGetValue(bone.Occurrence, out var owner) &&
+                           owner.Doc(bone.FileId) is { ClassId: 4 } transform && result.Add(bone))
+                    {
+                        var parent = transform.Root?["m_Father"];
+                        bone = Identity(parent?.Guid ?? bone.Occurrence, parent?.FileID ?? 0);
+                    }
+                }
+            }
+        return result;
     }
 
     public UnityScene Scene(string guid) => guid == null ? null : _resolved.GetValueOrDefault(guid);
