@@ -665,6 +665,10 @@ internal static class Converter
     {
         var slots = new Dictionary<string, Slot>(StringComparer.Ordinal);
         prefabSlots = slots;
+        if (importedMeshSources.Count == 0)
+            importedMeshSources = Vrchat.VrchatSceneSetup.CaptureImportedObjects(importedFbxRoots);
+        if (importedNodePaths.Count == 0)
+            importedNodePaths = Vrchat.VrchatSceneSetup.CaptureImportedPaths(importedFbxRoots);
         foreach (var model in avatar.ModelsInPlacementOrder())
         {
             if (model.Guid == null || !importedFbxRoots.TryGetValue(model.Guid, out var instanceRoot)) continue;
@@ -734,29 +738,27 @@ internal static class Converter
     private static Slot ResolvePrefabParent(Slot importRoot, Vrchat.VrchatBoneTarget target,
         IReadOnlyList<Vrchat.VrchatPrefabTransform> parentTransforms,
         Dictionary<string, Slot> importedFbxRoots, Dictionary<string, Slot> prefabSlots,
-        IReadOnlyDictionary<Slot, string> importedSources = null, IReadOnlyDictionary<Slot, string> importedPaths = null,
+        IReadOnlyDictionary<Slot, string> importedSources, IReadOnlyDictionary<Slot, string> importedPaths,
         float parentUnits = 1f)
     {
         Slot parent = importRoot;
         if (target?.FbxGuid != null && importedFbxRoots.TryGetValue(target.FbxGuid, out Slot parentFbxRoot))
         {
-            // Unpacked placements start with an ImportedBone entry below. For explicit
-            // FBX parents, resolve the captured path even if their display name changed.
+            // Older importer metadata can supply only a name. Resolve it within the
+            // captured FBX occurrence, even after other models have been parented beneath it.
             string path = target.Path ?? (IsUnityRootNode(target.Name) ? "" : null);
-            if (path != null && importedSources is { Count: > 0 } && importedPaths is { Count: > 0 })
+            if (path != null || target.Name != null)
             {
                 parent = Vrchat.VrchatSceneSetup.ResolveImportedTarget(target with { Path = path }, importedSources, importedPaths);
-                if (parent == null && Unity.UnityModelPath.Normalize(path) != "")
-                    throw new InvalidDataException($"Cannot resolve FBX placement parent: {target.FbxGuid}/{path}");
+                if (parent == null && (path == null || Unity.UnityModelPath.Normalize(path) != ""))
+                    throw new InvalidDataException($"Cannot uniquely resolve FBX placement parent: {target.FbxGuid}/{path ?? target.Name}");
                 parent ??= parentFbxRoot;
             }
-            else if (target.Name != null)
-                parent = SlotIndex.Build(parentFbxRoot).GetValueOrDefault(target.Name) ?? parentFbxRoot;
         }
 
         foreach (Vrchat.VrchatPrefabTransform transform in parentTransforms)
         {
-            if (transform.ImportedBone != null && importedSources != null && importedPaths != null)
+            if (transform.ImportedBone != null)
             {
                 parent = Vrchat.VrchatSceneSetup.ResolveImportedTarget(transform.ImportedBone,
                     importedSources, importedPaths) ?? throw new InvalidDataException(

@@ -3299,14 +3299,19 @@ public static partial class VrchatAvatarParser
             id = identity.FileId;
         }
         var asset = package.ByGuid(guid);
+        UnityScene localScene = null;
         if (asset?.Extension is ".prefab" or ".unity")
         {
-            var scene = package.ReadScene(asset);
-            if (scene.Doc(id)?.ClassId == 1) id = scene.TransformOfGameObject(id)?.FileId ?? 0;
-            primaryGuid = SelectLocalSkeletonModel(package, scene, primaryGuid, requireUnique: true);
+            localScene = package.ReadScene(asset);
+            if (localScene.Doc(id)?.ClassId == 1) id = localScene.TransformOfGameObject(id)?.FileId ?? 0;
+            primaryGuid = SelectLocalSkeletonModel(package, localScene, primaryGuid, requireUnique: true);
         }
         var target = ResolveCopiedBoneTarget(package, guid, id, primaryGuid, new(), new());
         if (target?.Name != null) return target;
+        // An authored Transform keeps its identity even when an ancestor's old
+        // FBX file ID supplies only a name. Placement resolves that parent separately.
+        if (localScene?.Doc(id) is { ClassId: 4, Stripped: false } && localScene.ResolveGameObjectName(id) is string name)
+            return new VrchatBoneTarget(null, name, PrefabGuid: guid, TransformFileId: id);
         var reference = ResolveVariantObjectReference(package, guid, id, new(), new());
         return reference.Name == null ? null : new VrchatBoneTarget(reference.FbxGuid, reference.Name);
     }

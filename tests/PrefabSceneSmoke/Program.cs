@@ -264,6 +264,13 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         var localBone = additionalNode.AddSlot("Head");
         additionalSources[localBone] = "additional";
         additionalPaths[localBone] = "Head";
+        var nestedHead = nestedRoot.AddSlot("Head");
+        additionalSources[nestedHead] = "nested";
+        additionalPaths[nestedHead] = "RootNode/Head";
+        Slot LegacyParent(string name) => (Slot)Call("VrmToResonitePackage.Converter", "ResolvePrefabParent", root,
+            new VrchatBoneTarget("additional", name), new List<VrchatPrefabTransform>(), additionalRoots,
+            new Dictionary<string, Slot>(), additionalSources, additionalPaths, 1f);
+        Check(LegacyParent("Head") == localBone, "A name-only placement resolves within its own FBX occurrence");
         var localParents = new List<VrchatPrefabTransform> {
             new() { Key = "prefab:head", Active = false, ImportedBone = new VrchatBoneTarget("additional", "Head", "Head") },
             new() { Key = "prefab:attachment", Name = "Attachment", LocalPosition = new System.Numerics.Vector3(1, 0, 0) } };
@@ -285,6 +292,13 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             placement.Transforms.Add(new() { Key = "physics:" + side, Name = "PB_Collider" });
             physicsOnlyAvatar.PhysicsPlacements.Add(placement);
         }
+        try
+        {
+            LegacyParent("Shared");
+            throw new Exception("An ambiguous name-only placement attached to an arbitrary bone");
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException error &&
+            error.Message.Contains("additional/Shared", StringComparison.Ordinal)) { }
         var physicsPlacement = new VrchatPhysicsPlacement();
         physicsPlacement.Transforms.Add(new VrchatPrefabTransform { Key = "physics:1", Name = "Physics only",
             LocalPosition = new System.Numerics.Vector3(0, 2, 0) });

@@ -375,7 +375,7 @@ AnimatorState:
     string clothingPrefab = new('4', 32);
     Asset("Assets/Body.fbx", bodyModel, "");
     string branchesGuid = "1234567890abcdef1234567890abcdef";
-    Asset("Assets/Branches.fbx", branchesGuid, """
+    string branchesFile = Asset("Assets/Branches.fbx", branchesGuid, """
 ; FBX 7.4.0 project file
 FBXHeaderExtension: {
     FBXHeaderVersion: 1003
@@ -404,6 +404,7 @@ Connections: {
     C: "OO",7,6
 }
 """);
+    File.AppendAllText(branchesFile + ".meta", "ModelImporter:\n  fileIDToRecycleName:\n    400042: Shared\n");
     using (var package = UnityPackage.Open(selected))
     {
         var resolver = new UnityModelFileIdResolver(package.ByGuid(branchesGuid));

@@ -212,6 +212,16 @@ MonoBehaviour:
             var helper = bone.Colliders.Single(c => c.AttachBoneName == "PB_Collider").AttachBoneTarget;
             Require(avatar.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{helper.PrefabGuid}:{helper.TransformFileId}")
                 .ParentNodePath == "RootNode/Right/Shared");
+            const string legacyGuid = "ab120000000000000000000000000029";
+            var legacyFile = asset("Assets/LegacyPhysicsParent.prefab", legacyGuid, File.ReadAllText(file)
+                .Replace($"fileID: {rightTransform},", "fileID: 400042,"));
+            using var legacyPackage = UnityPackage.Open(legacyFile);
+            var legacy = new VrchatAvatar { FbxGuid = branchesGuid };
+            Call("ParsePhysics", legacyPackage, legacyGuid, legacy, null);
+            var legacyHelper = legacy.PhysBones.Single().Colliders.Single(c => c.AttachBoneName == "PB_Collider").AttachBoneTarget;
+            Require(legacyHelper.PrefabGuid == legacyGuid && legacyHelper.TransformFileId == 31);
+            var legacyParent = legacy.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{legacyGuid}:31");
+            Require(legacyParent.ParentFbxGuid == branchesGuid && legacyParent.ParentName == "Shared" && legacyParent.ParentNodePath == null);
         });
         Case("humanoid bones retain primary model identity through adaptation", () =>
         {
