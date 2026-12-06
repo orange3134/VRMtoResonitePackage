@@ -143,7 +143,7 @@ internal static class SpringBoneChecks
     {
         var avatar = parent.AddSlot("Shared root fixture");
         var root = avatar.AddSlot("Joint");
-        foreach (string name in new[] { "A1", "A2", "B1", "B2" })
+        foreach (string name in new[] { "A1", "A2", "B1", "B2", "Shared" })
             root.AddSlot(name).LocalPosition = new float3(.1f, 0, 0);
         var skirt = avatar.AddSlot("Skirt controls").AddSlot("Settings");
         var hair = avatar.AddSlot("Hair controls").AddSlot("Settings");
@@ -152,7 +152,7 @@ internal static class SpringBoneChecks
         var source = new VrchatAvatar();
         var skirtOwner = new VrchatBoneTarget(null, skirt.Name, PrefabGuid: "fixture", TransformFileId: 1);
         var hairOwner = skirtOwner with { TransformFileId = 2 };
-        source.PhysBones.Add(new() { RootBoneName = root.Name, ComponentOwner = skirtOwner,
+        source.PhysBones.Add(new() { RootBoneName = root.Name, ComponentOwner = skirtOwner, Enabled = false,
             IgnoreMultiChild = true, IgnoreBoneNames = { "B1", "B2" } });
         source.PhysBones.Add(new() { RootBoneName = root.Name, ComponentOwner = hairOwner,
             IgnoreMultiChild = true, IgnoreBoneNames = { "A1", "A2" } });
@@ -166,9 +166,10 @@ internal static class SpringBoneChecks
         await Settle();
         var chains = root.Children.Select(s => s.GetComponent<DynamicBoneChain>()).Where(c => c != null)
             .ToDictionary(c => c.Slot.GetComponent<ValueField<string>>().Value.Value);
-        if (chains.Count != 2 || chains["skirt"].Damping.Value != 50f || chains["hair"].Damping.Value != 16.2f ||
+        if (chains.Count != 2 || chains["skirt"].Enabled || !chains["hair"].Enabled ||
+            chains["skirt"].Damping.Value != 50f || chains["hair"].Damping.Value != 16.2f ||
             !chains["skirt"].Bones.Select(b => b.BoneSlot.Target.Name).ToHashSet().SetEquals(["A1", "A2"]) ||
-            !chains["hair"].Bones.Select(b => b.BoneSlot.Target.Name).ToHashSet().SetEquals(["B1", "B2"]) ||
+            !chains["hair"].Bones.Select(b => b.BoneSlot.Target.Name).ToHashSet().SetEquals(["B1", "B2", "Shared"]) ||
             Expect(ear, ear).Slot.GetComponent<ValueField<string>>().Value.Value != "ear" ||
             Expect(ribbon, ribbon).Slot.GetComponent<ValueField<string>>().Value.Value != "tail")
             throw new Exception("Incorrect template or branches for PhysBones with separate component owners");

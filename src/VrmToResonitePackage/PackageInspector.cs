@@ -142,12 +142,13 @@ internal static class PackageInspector
         bool sawSpace = false;
         bool sawSettingsRoot = false;
 
-        void Walk(DataTreeDictionary slot, string parentName)
+        void Walk(DataTreeDictionary slot, string parentName, bool parentIsSettings, bool parentIsTemplateContainer)
         {
             string name = ExtractField<string>(slot.TryGetNode("Name")) ?? "(unnamed)";
             string tag = ExtractField<string>(slot.TryGetNode("Tag"));
             DataTreeDictionary chain = null;
             bool hasSphereCollider = false;
+            bool publishesSettings = false;
             foreach (var (type, data) in Components(slot, typeNames))
             {
                 switch (type)
@@ -156,7 +157,7 @@ internal static class PackageInspector
                         sawSpace |= ExtractField<string>(data?.TryGetNode("SpaceName")) == "modular_avatar";
                         break;
                     case "[FrooxEngine]FrooxEngine.DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>":
-                        sawSettingsRoot |= ExtractField<string>(data?.TryGetNode("VariableName")) == "modular_avatar/AvatarSettingsRoot";
+                        publishesSettings |= ExtractField<string>(data?.TryGetNode("VariableName")) == "modular_avatar/AvatarSettingsRoot";
                         break;
                     case "[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider":
                         hasSphereCollider = true;
@@ -167,7 +168,8 @@ internal static class PackageInspector
                 }
             }
             if (hasSphereCollider) colliderSlots.Add((parentName, ExtractFloats(slot.TryGetNode("Position"))));
-            if (chain != null && parentName == "Dynamic Bone Settings") templates.Add(name);
+            sawSettingsRoot |= publishesSettings;
+            if (chain != null && parentIsTemplateContainer) templates.Add(name);
             if (name is "CenteredRoot" or "Root" || name.EndsWith("_L_Hand") || name == "LeftHand")
             {
                 float[] rot = ExtractFloats(slot.TryGetNode("Rotation"));
@@ -187,17 +189,19 @@ internal static class PackageInspector
 
             if (slot.TryGetNode("Children") is DataTreeList children)
             {
+                bool isSettings = publishesSettings || name is "Avatar Settings" or "<color=#00ffff>Avatar Settings</color>";
+                bool isTemplateContainer = parentIsSettings && name == "Dynamic Bone Settings";
                 foreach (DataTreeNode child in children.Children)
                 {
                     if (child is DataTreeDictionary cd)
                     {
-                        Walk(cd, name);
+                        Walk(cd, name, isSettings, isTemplateContainer);
                     }
                 }
             }
         }
 
-        Walk(objectRoot, "");
+        Walk(objectRoot, "", false, false);
 
         if (!sawSpace && chains.Count == 0 && templates.Count == 0)
         {
@@ -290,7 +294,7 @@ internal static class PackageInspector
             }
         }
         // A legacy bone may carry an unrelated string field. Its selector and bindings live in child slots.
-        if (legacySelector != null && (selector == null || directBindings == 0))
+        if (legacySelector != null && (wrappedBindings > 0 || selector == null || directBindings == 0))
             return (name, ExtractField<string>(legacySelector.TryGetNode("Value")), wrappedBindings);
         if (selector != null)
             return (parentName, ExtractField<string>(selector.TryGetNode("Value")), directBindings);

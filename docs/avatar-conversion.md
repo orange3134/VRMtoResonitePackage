@@ -220,10 +220,13 @@ VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup`
 `--inspect` は、コントローラーを改名しても選択中のテンプレートと実ボーン名を表示する。
 旧形式では実ボーンの子にある `Template Name` と `Bindings` から読み取る。
 名前空間と `AvatarSettingsRoot` の公開状態は、保存されたコンポーネントの型と変数名から判定する。
-テンプレート数は `Dynamic Bone Settings` 直下で `DynamicBoneChain` を持つスロットの数を示す。
+テンプレート数は `Avatar Settings / Dynamic Bone Settings` 直下で `DynamicBoneChain` を持つスロットの数を示す。
+Avatar Settings を改名した場合も、公開変数 `modular_avatar/AvatarSettingsRoot` から識別する。
 VRChat では MA の階層変更後、リグ設定がピボットやアンカーを追加する前に対象骨・分岐・深さを記録する。
 この深さを半径カーブに使用し、リグ設定後にチェーン、コライダー、バインディングを取り付ける。
 VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
+PhysBone の `m_Enabled` は実チェーンの `Enabled` に引き継ぐ。複数チェーンの対象が重なった場合、
+有効なチェーンから順に駆動できる骨を割り当てる。全ての対象骨が割り当て済みのチェーンは生成しない。
 
 VRChat の部位別テンプレートと実チェーンには modular-avatar-resonite の揺れの係数を適用する。
 `generic` は実行中の FrooxEngine の既定値を使う。変換後は

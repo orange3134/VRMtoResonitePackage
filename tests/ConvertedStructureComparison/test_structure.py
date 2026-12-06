@@ -517,6 +517,12 @@ class ComparisonTests(unittest.TestCase):
         report = comparison.compare(unity, unity, converted)
         self.assertEqual('unmapped', report['transforms'][2]['status'])
         self.assertEqual('unverified', report['renderers'][0]['status'])
+        chain['enabled'] = True
+        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
+        slot['components'].append(dict(chain, id=slot['id'] + ':1', type='[FrooxEngine]FrooxEngine.DynamicField<float>'))
+        slots.append(dict(slot, id='r/2/0/0/0', parent=slot['id'], siblingIndex=0, serializedId='internal',
+                          path=slot['path'] + ['(Internal) Bindings'], components=[]))
+        self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][2]['status'])
         slots[2]['path'][-1] = 'Mesh'
         report = comparison.compare(unity, unity, converted)
         self.assertEqual('r/1', report['transforms'][2]['target'])
@@ -535,15 +541,22 @@ class ComparisonTests(unittest.TestCase):
                 legacy_selector = dict(authored, id='r/0/0', parent='r/0', siblingIndex=0, serializedId='legacy selector',
                                        tag='', path=authored['path'] + ['Template Name'],
                                        components=[component('r/0/0:0', 'ValueField<string>')])
+                wrapper = dict(legacy_selector, id='r/0/1', siblingIndex=1, serializedId='wrapper',
+                               path=authored['path'] + ['Bindings'], components=[])
+                wrapped_field = dict(wrapper, id='r/0/1/0', parent=wrapper['id'], siblingIndex=0, serializedId='wrapped',
+                                     path=wrapper['path'] + ['Mesh'], components=[component('r/0/1/0:0', 'DynamicField<float>')])
+                authored_field = dict(legacy_selector, id='r/0/2', siblingIndex=2, serializedId='authored field',
+                                      path=authored['path'] + ['Custom'], components=[component('r/0/2:0', 'DynamicField<bool>')])
                 chain = component('r/2:0', 'DynamicBoneChain')
                 selector = component('r/2:1', 'ValueField<string>')
                 controller = dict(authored, id='r/2', siblingIndex=2, serializedId='controller',
                                   tag='modular_avatar/dynamic_bone_controller', components=[chain, selector])
                 binding = dict(authored, id='r/2/0', parent='r/2', siblingIndex=0, serializedId='binding',
                                path=controller['path'] + ['Damping'], components=[component('r/2/0:0', 'DynamicField<float>')])
-                converted['slots'].extend((legacy_selector, controller, binding))
+                converted['slots'].extend((legacy_selector, wrapper, wrapped_field, authored_field, controller, binding))
                 report = comparison.compare(unity, unity, converted)
                 self.assertEqual(authored['id'], report['transforms'][1]['target'])
+                self.assertEqual('r/1', report['transforms'][2]['target'])
                 if name == 'Dynamic Bone':
                     converted['slots'].remove(binding)
                     self.assertEqual(authored['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])

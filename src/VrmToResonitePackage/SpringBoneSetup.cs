@@ -130,13 +130,16 @@ internal static class SpringBoneSetup
         private void Attach(VrmModel vrm, List<(Slot Root, VrmSpringChain Source, OrderedDictionary<Slot, int> Depths)> chains)
         {
             int count = 0;
-            foreach (var (root, source, depths) in chains)
+            // SetupFromChildren claims position and rotation drives even for a disabled chain.
+            // Reserve shared bones for enabled chains first, preserving source order within each group.
+            foreach (var (root, source, depths) in chains.OrderByDescending(c => c.Source.Enabled))
             {
                 if (root.IsDestroyed || depths.Count == 0) continue;
                 Slot controller = root.AddSlot("Dynamic Bone");
                 // The Inspector lists components in attachment order.
                 controller.AttachComponent<ValueField<string>>();
                 var dynamicChain = controller.AttachComponent<DynamicBoneChain>();
+                dynamicChain.Enabled = source.Enabled;
                 dynamicChain.SetupFromChildren(root, false, depths.ContainsKey);
                 if (dynamicChain.Bones.Count == 0)
                 {

@@ -368,6 +368,7 @@ public sealed class VrchatBlink
 
 public sealed class VrchatPhysBone
 {
+    public bool Enabled { get; set; } = true;
     public string RootBoneName { get; set; }
     public VrchatBoneTarget RootBoneTarget { get; set; }
     internal VrchatBoneTarget ComponentOwner { get; set; }

@@ -92,6 +92,8 @@ modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
 半径カーブの最大深度を求める対象と、回転前の全高からカプセルの球数を決める仕様も
 同じ2ファイルで確認した。これらの境界値の処理と回帰テストは ResoPon で独自に実装した。
 NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設定項目の対応を確認した。
+PhysBone の有効状態は同ファイルと MA の `AvatarSerializer.cs`、`Puppeteer/conversion/Dispatch.cs`
+で受け渡しを確認した。Unity YAML の読み込みと共有骨の割り当て順は ResoPon の独自実装である。
 同ファイルで仮想末端がある場合のキー時刻の補正を、MA の `Dynamics.cs` で部位判定に使う
 2つの階層の優先順を確認した。補間・階層解決と回帰テストには ResoPon の既存実装を使用した。
 カーブ評価は既存の ResoPon の補間処理を再利用する。ユーザーの Plum prefab とワールドの値は

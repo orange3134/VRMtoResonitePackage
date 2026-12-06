@@ -185,6 +185,7 @@ public sealed class VrmExpressionBind
 
 public sealed class VrmSpringChain
 {
+    internal bool Enabled { get; set; } = true;
     public string Name { get; set; }
 
     /// <summary>Node indices that are roots of the chain (VRM0) or the explicit joint list (VRM1).</summary>

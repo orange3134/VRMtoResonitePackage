@@ -403,33 +403,37 @@ def compare(unity, parser, converted, overrides=None):
     for slot in slots.values():
         slot_children[slot['parent']].append(slot)
 
-    def is_controller(slot):
-        if slot.get('tag') != 'modular_avatar/dynamic_bone_controller':
-            return False
-        selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
-        types = {c['type'] for c in slot['components']}
-        if selector_type not in types or '[FrooxEngine]FrooxEngine.DynamicBoneChain' not in types:
-            return False
-        children = slot_children[slot['id']]
-        if any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<')
-               for child in children for c in child['components']):
-            return True
-        # Legacy packages tag an authored bone and put its selector on a child instead.
-        wrapped_selector = any(child['path'][-1] == 'Template Name' and
-                               any(c['type'] == selector_type for c in child['components']) for child in children)
-        return slot['path'][-1] == 'Dynamic Bone' and not wrapped_selector
+    def has_dynamic_field(slot):
+        return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
 
     suffixes = collections.defaultdict(list)
     generated_physics_slots = set()
+    selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
     for slot in slots.values():
-        # A generated controller, template or binding can share a name with a Unity transform.
         path = slot['path']
-        if is_controller(slot) or slot['parent'] in generated_physics_slots or (
-                len(path) == 4 and path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
-                and path[2] == 'Dynamic Bone Settings' and any(
-                    c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain' and c.get('enabled') is False
-                    for c in slot['components'])):
+        if slot['parent'] in generated_physics_slots or slot['id'] in generated_physics_slots:
             generated_physics_slots.add(slot['id'])
+            continue
+        chain = next((c for c in slot['components'] if c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain'), None)
+        children = slot_children.get(slot['id'], ())
+        if chain and slot.get('tag') == 'modular_avatar/dynamic_bone_controller':
+            local_selector = any(c['type'] == selector_type for c in slot['components'])
+            selectors = [c['id'] for c in children if c['path'][-1] == 'Template Name'
+                         and any(field['type'] == selector_type for field in c['components'])]
+            wrappers = [c['id'] for c in children if c['path'][-1] == 'Bindings'
+                        and any(has_dynamic_field(f) for f in slot_children.get(c['id'], ()))]
+            direct = any(has_dynamic_field(c) for c in children)
+            if selectors and (wrappers or not local_selector or not direct):
+                # Legacy packages tag the authored bone. Only its generated children are excluded.
+                generated_physics_slots.update(selectors + wrappers)
+            elif local_selector and (direct or path[-1] == 'Dynamic Bone'):
+                generated_physics_slots.add(slot['id'])
+        elif chain and len(path) == 4 and path[2] == 'Dynamic Bone Settings':
+            standard_settings = path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
+            has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
+            if has_bindings or (standard_settings and chain.get('enabled') is False):
+                generated_physics_slots.add(slot['id'])
+        if slot['id'] in generated_physics_slots:
             continue
         for length in range(1, len(slot['path'])):
             suffixes[tuple(slot['path'][-length:])].append(slot['id'])

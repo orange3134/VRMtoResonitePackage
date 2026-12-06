@@ -95,16 +95,28 @@ internal static class StructureSnapshotChecks
         var selector = Slot("selector", "Template Name", true);
         selector.AddOrUpdate("Components", Field(List(Selector("skirt"))));
         var wrapper = Slot("wrapper", "Bindings", true);
-        wrapper.AddOrUpdate("Children", List(binding, Slot("note", "Note", true)));
+        var gravity = Slot("gravity", "Gravity", true);
+        gravity.AddOrUpdate("Components", Field(List(Component("DynamicField<float3>", Dict()))));
+        wrapper.AddOrUpdate("Children", List(binding, gravity, Slot("note", "Note", true)));
         var bone = Slot("bone", "Dynamic Bone", true);
         bone.AddOrUpdate("Components", Field(List(Selector("unrelated"), Component("DynamicBoneChain", Dict()))));
-        bone.AddOrUpdate("Children", List(selector, wrapper));
-        Check(PackageInspector.ReadDynamicBoneController(bone, [], "Dynamic Bone", "Hips") == ("Dynamic Bone", "skirt", 1),
+        var authoredField = Slot("authored-field", "Custom", true);
+        authoredField.AddOrUpdate("Components", Field(List(Component("DynamicField<bool>", Dict()))));
+        bone.AddOrUpdate("Children", List(authoredField, selector, wrapper));
+        Check(PackageInspector.ReadDynamicBoneController(bone, [], "Dynamic Bone", "Hips") == ("Dynamic Bone", "skirt", 2),
             "A legacy bone uses its wrapped selector and counts only field bindings");
 
+        var root = Slot("root", "Avatar", true);
+        var avatarSettings = Slot("avatar-settings", "Avatar Settings", true);
         var settings = Slot("settings", "Dynamic Bone Settings", true);
+        avatarSettings.AddOrUpdate("Children", List(settings));
+        var unrelatedSettings = Slot("other-settings", "Dynamic Bone Settings", true);
+        var unrelatedChain = Slot("other-chain", "Other", true);
+        unrelatedChain.AddOrUpdate("Components", Field(List(Component("DynamicBoneChain", Dict()))));
+        unrelatedSettings.AddOrUpdate("Children", List(unrelatedChain));
+        root.AddOrUpdate("Children", List(unrelatedSettings, avatarSettings));
         var template = Slot("template", "skirt", true);
-        template.AddOrUpdate("Components", Field(List(Component("DynamicBoneChain", Dict()))));
+        template.AddOrUpdate("Components", Field(List(Component("DynamicBoneChain", Dict(("Enabled", Field(Value(false))))))));
         settings.AddOrUpdate("Children", List(template, Slot("notes", "Notes", true)));
         const string referenceType = "DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>";
         DataTreeDictionary Space(string name) => Component("DynamicVariableSpace", Dict(("SpaceName", Field(Value(name)))));
@@ -114,17 +126,18 @@ internal static class StructureSnapshotChecks
             Reference("DynamicReferenceVariableDriver<[FrooxEngine]FrooxEngine.Slot>", settingsName) };
         string Report(params DataTreeNode[] components)
         {
-            settings.AddOrUpdate("Components", Field(List(components)));
+            avatarSettings.AddOrUpdate("Components", Field(List(components)));
             using var report = new StringWriter();
-            PackageInspector.ReportDynamicBones(settings, [], report);
+            PackageInspector.ReportDynamicBones(root, [], report);
             return report.ToString();
         }
         string missing = Report(decoys);
         Check(missing.Contains("DynamicVariableSpace(modular_avatar): なし") && missing.Contains("AvatarSettingsRoot 公開: なし") &&
             missing.Contains("テンプレート (1): skirt"), "Only the named variable, space and template chains qualify");
+        avatarSettings.AddOrUpdate("Name", Field(Value("Custom Settings")));
         string present = Report([.. decoys, Space("modular_avatar"), Reference(referenceType, settingsName)]);
-        Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり"),
-            "Find the named variable and space even when another one occurs first");
+        Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり") &&
+            present.Contains("テンプレート (1): skirt"), "Find the published settings root after a rename");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

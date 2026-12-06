@@ -3359,6 +3359,7 @@ public static partial class VrchatAvatarParser
                 ? ResolvePhysicsOwner(package, scene, sceneGuid, r, avatar.FbxGuid) : rootTarget;
             var bone = new VrchatPhysBone
             {
+                Enabled = r?["m_Enabled"]?.AsBool(true) ?? true,
                 RootBoneName = rootBone,
                 RootBoneTarget = rootTarget,
                 ComponentOwner = owner != rootTarget ? owner : null,

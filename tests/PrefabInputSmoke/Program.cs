@@ -1111,6 +1111,7 @@ MonoBehaviour:
   m_Script: {fileID: 1661641543, guid: 2a2c05204084d904aa4945ccff20d8e5}
   rootTransform: {fileID: 2}
   pull: 0.7
+  m_Enabled: 0
   endpointPosition: {x: 0, y: 0.1, z: 0}
   radiusCurve:
     m_Curve:
@@ -1174,6 +1175,9 @@ Transform:
         return VrchatAvatarParser.Parse(package);
     }
     var parsed = Read();
+    Check(!parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Enabled &&
+          parsed.PhysBones.Single(p => p.RootBoneName == "CopyParent").Enabled,
+        "A serialized disabled PhysBone stays disabled and an omitted enabled flag defaults to true");
     Check(parsed.PhysBones.Count == 2 && parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Pull == 0.7f &&
           parsed.PhysBones.Count(p => p.RootBoneName == "CopyParent") == 1,
         "Regular prefab imports nested PhysBones and local PhysBones exactly once within the selected subtree");
@@ -1194,6 +1198,9 @@ Transform:
     - target: {fileID: 3, guid: {{leafGuid}}}
       propertyPath: rootTransform
       objectReference: {fileID: 11, guid: {{leafGuid}}}
+    - target: {fileID: 3, guid: {{leafGuid}}}
+      propertyPath: m_Enabled
+      value: 1
     - target: {fileID: 8, guid: {{leafGuid}}}
       propertyPath: rootTransform
       objectReference: {fileID: 0}
@@ -1202,6 +1209,7 @@ Transform:
         "    m_TransformParent: {fileID: 33}\n" + modifications + "\n"));
     parsed = Read();
     var physics = parsed.PhysBones.Single(p => p.RootBoneName == "OverrideBone");
+    Check(physics.Enabled, "A nested instance can re-enable a disabled source PhysBone");
     Check(physics.ComponentOwner is { Name: "HairRoot", TransformFileId: 2 } &&
           physics.ComponentOwner.PrefabGuid == leafGuid && physics.ComponentOwnerTemplate == "hair",
         "Nested root override keeps the separate component owner's identity for template selection");
