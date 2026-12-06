@@ -237,8 +237,7 @@ ResetStateはメニュー保持をfalse、左右値を0にし、ApplyExpression�
 診断メッセージとボードごとのノード数は変換ログへ出し、生成物にDiagnostics Slotは置かない。
 
 ```powershell
-$env:RESOPON_NOPAUSE = '1'
-dotnet run --project tests/ExpressionSmoke -c Release
+./scripts/run-agent-build.ps1 ExpressionSmoke
 ```
 
 テストの対象と保存パッケージの検証方法は[ExpressionSmoke](../tests/ExpressionSmoke/README.md)、

@@ -6,7 +6,7 @@ vertex streams, half UVs, index offsets/baseVertex, rigid and weighted skinning,
 multi-frame sparse morphs, and invalid buffers. Fixtures stay in `.tmp_verify/native-assets`.
 
 ```powershell
-dotnet run --project tests/PrefabInputSmoke -c Release
+./scripts/run-agent-build.ps1 PrefabInputSmoke
 ```
 
 Requires the same Resonite installation as the app build. Set `RESONITE_PATH` for a

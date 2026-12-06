@@ -60,7 +60,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 ```
 
 `-RegistryPath` の相対パスは呼び出し元の現在地、登録された相対 `inputPath` は登録簿のあるディレクトリを基準にする。
-ビルド、ログ、生成物、直近の結果は実行したスクリプトの worktree に保存する。
+ケース別のログ、生成パッケージ、直近の結果は実行したスクリプトの worktree に保存する。
 
 `-List` はパスの存在とタグを表示する。変更箇所に関係するケースを選び、必要なら `notes` の
 追加確認も行う。パスが存在しない場合は実行せず、その環境のパスに登録を更新する。
@@ -68,9 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 `--output` や解析モードのフラグはスクリプト側で管理するため登録しない。
 非標準の Resonite インストールには実行前に `RESONITE_PATH` を設定する。
 
-スクリプトは現在のソースを Release ビルドし、毎回 `.tmp_verify/test-build/ResoPon.exe` を起動する。
-手動検証でも `dotnet build src/VrmToResonitePackage -c Release -o .tmp_verify/test-build` で同じ EXE を更新する。
-`-SkipBuild` はこの場所にある直前のビルドを再利用する。既定の Convert は通常のアバター変換後、出力パッケージを `--inspect` で
+既定の Convert は通常のアバター変換後、出力パッケージを `--inspect` で
 再読込する。Dump は Prefab / unitypackage を `--vrchat-dump`、VRM を `--assimp-dump` で解析する。
 個別に調べる場合、変換ログは起動した EXE と同じディレクトリの `Logs/convert_*.log` にある。
 保存パッケージの詳細は `--inspect-verbose` で確認できる。`--inspect` と `--inspect-verbose` はエンジンを起動しない。
@@ -83,6 +81,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 
 コミット前に `git check-ignore .local/avatar-tests.json` と `git diff --cached` で、
 パス・ログ・アバター本体がステージされていないことを確認する。
+
+## 検証用 EXE の固定パス
+
+リンクされた worktree からも、手動検証・登録ケース・Smoke は次の EXE を使う。表の起点は `git worktree list` の先頭にある主 worktree。テストごとに EXE の名前と絶対パスが一定なので、Windows ファイアウォールのアプリ規則を次回も同じパスに適用できる。
+
+| 対象 | 主 worktree からの相対パス |
+|---|---|
+| ResoPon | `.tmp_verify/test-build/ResoPon.exe` |
+| Prefab 入力 | `.tmp_verify/smoke-build/PrefabInputSmoke/PrefabInputSmoke.exe` |
+| シーン生成 | `.tmp_verify/smoke-build/PrefabSceneSmoke/PrefabSceneSmoke.exe` |
+| 表情 | `.tmp_verify/smoke-build/ExpressionSmoke/ExpressionSmoke.exe` |
+
+手動検証は作業中の worktree から実行する。たとえば次のコマンドは現在のソースを Release ビルドし、固定 EXE で指定のパッケージを検査する。
+
+```powershell
+.\scripts\run-agent-build.ps1 ResoPon --inspect ".tmp_verify\example\Avatar.resonitepackage"
+```
+
+登録ケースで `-SkipBuild` を使うときは、同じ worktree・コミットで直前に作った成果物を使う。ソースを編集したら通常実行で再ビルドする。ランナーはビルドからプロセス終了まで対象 EXE のロックを保持する。
 
 ## 収集した解析データを回帰テストで再利用する
 
@@ -307,8 +324,7 @@ Unityのshape weightは0–100、Resoniteの保存値は0–1であることに�
 ```
 
 ```powershell
-dotnet build tests/PrefabSceneSmoke -c Release -o .tmp_verify/skin-motion-build
-dotnet .tmp_verify/skin-motion-build/PrefabSceneSmoke.dll --skin-motion-package `
+.\scripts\run-agent-build.ps1 PrefabSceneSmoke --skin-motion-package `
   .tmp_verify/avatar-output/Avatar.resonitepackage .local/skin-motion-expectations.json
 ```
 

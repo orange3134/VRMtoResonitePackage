@@ -54,25 +54,21 @@ function Invoke-Logged([string]$File, [string[]]$CommandArguments, [string]$LogN
     if ($code -ne 0) { throw "$LogName failed with exit code $code. See $logPath" }
 }
 $oldNoPause = $env:RESOPON_NOPAUSE
-$buildDirectory = Join-Path $repoRoot '.tmp_verify/test-build'
-$exe = Join-Path $buildDirectory 'ResoPon.exe'
-$buildLock = $null
+$oldEncoding = [Console]::OutputEncoding
+$build = $null
 Push-Location $repoRoot
 try {
     $result.gitHead = git rev-parse HEAD
     $result.hasUncommittedChanges = [bool](git status --porcelain --untracked-files=normal)
     $env:RESOPON_NOPAUSE = '1'
-    # Keep the build used for conversion, hashing and inspection consistent.
-    # Multiple runs may share an existing build when all specify -SkipBuild.
-    New-Item -ItemType Directory -Force -Path $buildDirectory | Out-Null
-    $share = if ($SkipBuild) { [IO.FileShare]::Read } else { [IO.FileShare]::None }
-    $buildLock = [IO.File]::Open((Join-Path $buildDirectory 'test.lock'),
-        [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Read, $share)
-    if (!$SkipBuild) {
-        Invoke-Logged 'dotnet' @('build', 'src/VrmToResonitePackage', '-c', 'Release', '-o', $buildDirectory) 'build.log'
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    . (Join-Path $PSScriptRoot 'agent-build.ps1')
+    $build = Open-AgentBuild -RepoRoot $repoRoot -Project ResoPon -SkipBuild:$SkipBuild -RunBuild {
+        param([string[]]$BuildArguments)
+        Invoke-Logged 'dotnet' $BuildArguments 'build.log'
     }
-    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Build not found: $exe. Run without -SkipBuild first." }
-    $dll = Join-Path $buildDirectory 'ResoPon.dll'
+    $exe = $build.Exe
+    $dll = Join-Path $build.Directory 'ResoPon.dll'
     $result.converterSha256 = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
     $extra = @($case.arguments | Where-Object { $null -ne $_ })
     if ($Mode -eq 'Dump') {
@@ -92,8 +88,9 @@ try {
     $result.error = $_.Exception.Message
     Write-Host $result.error
 } finally {
-    if ($buildLock) { $buildLock.Dispose() }
+    if ($build) { $build.Lock.Dispose() }
     $env:RESOPON_NOPAUSE = $oldNoPause
+    [Console]::OutputEncoding = $oldEncoding
     Pop-Location
     $result.finishedUtc = [DateTime]::UtcNow.ToString('o')
     $json = $result | ConvertTo-Json -Depth 8
