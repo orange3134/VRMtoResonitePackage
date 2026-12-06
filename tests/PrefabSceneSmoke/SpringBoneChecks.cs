@@ -153,8 +153,10 @@ internal static class SpringBoneChecks
             root.AddSlot(name).LocalPosition = new float3(.1f, 0, 0);
         var skirt = avatar.AddSlot("Skirt controls").AddSlot("Settings");
         var hair = avatar.AddSlot("Hair controls").AddSlot("Settings");
+        skirt.Parent.ActiveSelf = false;
         var ear = avatar.AddSlot("Ear");
         var ribbon = avatar.AddSlot("Ribbon");
+        var overlappingRoot = avatar.AddSlot("Overlapping roots");
         var source = new VrchatAvatar();
         var skirtOwner = new VrchatBoneTarget(null, skirt.Name, PrefabGuid: "fixture", TransformFileId: 1);
         var hairOwner = skirtOwner with { TransformFileId = 2 };
@@ -165,6 +167,8 @@ internal static class SpringBoneChecks
         source.PhysBones.Add(new() { RootBoneName = ear.Name, ComponentOwner = skirtOwner });
         source.PhysBones.Add(new() { RootBoneName = ribbon.Name, ComponentOwner = skirtOwner with { TransformFileId = 3 },
             ComponentOwnerTemplate = "tail" });
+        source.PhysBones.Add(new() { RootBoneName = overlappingRoot.Name, ComponentOwner = skirtOwner });
+        source.PhysBones.Add(new() { RootBoneName = overlappingRoot.Name, ComponentOwner = hairOwner });
         var model = VrchatModelAdapter.ToVrmModel(source);
         var owners = model.NodeTargets.Where(pair => pair.Value == skirtOwner || pair.Value == hairOwner)
             .ToDictionary(pair => pair.Key, pair => pair.Value == skirtOwner ? skirt : hair);
@@ -179,6 +183,19 @@ internal static class SpringBoneChecks
             Expect(ear, ear).Slot.GetComponent<ValueField<string>>().Value.Value != "ear" ||
             Expect(ribbon, ribbon).Slot.GetComponent<ValueField<string>>().Value.Value != "tail")
             throw new Exception("Incorrect template or branches for PhysBones with separate component owners");
+        var earController = Expect(ear, ear).Slot;
+        if (Expect(overlappingRoot, overlappingRoot).Slot.GetComponent<ValueField<string>>().Value.Value != "hair")
+            throw new Exception("An inactive owner claimed bones needed by an initially active PhysBone.");
+        if (earController.IsActive || chains["skirt"].Slot.IsActive || !chains["hair"].Slot.IsActive)
+            throw new Exception("Controller did not inherit its separate owner's inactive ancestor.");
+        skirt.Parent.ActiveSelf = true;
+        await Settle();
+        if (!earController.IsActive || !chains["skirt"].Slot.IsActive || chains["skirt"].Enabled)
+            throw new Exception("Reactivating the owner must preserve the component's own enabled flag.");
+        skirt.ActiveSelf = false;
+        await Settle();
+        if (earController.IsActive || !chains["hair"].Slot.IsActive)
+            throw new Exception("Turning off the owner must only deactivate its own controllers.");
         avatar.Destroy();
     }
 

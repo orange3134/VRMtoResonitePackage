@@ -571,6 +571,22 @@ class ComparisonTests(unittest.TestCase):
                     converted['slots'].remove(binding)
                     self.assertEqual(authored['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])
 
+    def test_generated_collider_cannot_satisfy_a_missing_unity_transform(self):
+        for tag, name in [('', 'DB Collider'), ('ResoPon.DynamicBoneCollider', 'Renamed')]:
+            with self.subTest(tag=tag):
+                unity, converted = fixtures((name, 'Mesh'))
+                slot = converted['slots'][1]
+                sphere = dict(id='r/0:0', type='[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider', enabled=True,
+                              slotReferences=[], bones=None, rigBones=None, blendShapeWeights=None)
+                slot.update(tag=tag, components=[sphere])
+                report = comparison.compare(unity, unity, converted, {'r': 'r'})
+                self.assertEqual('unmapped', report['transforms'][1]['status'])
+                self.assertNotEqual('matched-covered-fields', report['status'])
+                slot['tag'] = 'authored collider'
+                self.assertEqual('r/0', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
+                slot.update(tag='', components=[])
+                self.assertEqual('r/0', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
+
     def test_bone_order_and_repeated_entries_preserved(self):
         unity, converted = fixtures()
         converted['slots'][-1]['components'][0]['bones'].reverse()

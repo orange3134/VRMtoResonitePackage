@@ -67,16 +67,15 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private sealed class FbxPlacement
+    internal sealed record FbxPose(string NodeName, Vec3 Position, Quat Rotation, Vec3 Scale);
+
+    internal sealed class FbxPlacement
     {
         public string InstanceName;
         public string ParentFbxGuid;
         public string ParentNodeName;
         public string ParentNodePath;
-        public string TransformNodeName;
-        public Vec3 LocalPosition;
-        public Quat LocalRotation = Quat.Identity;
-        public Vec3 LocalScale = Vec3.One;
+        public FbxPose Pose;
         public List<VrchatPrefabTransform> ParentTransforms { get; } = new();
 
         public void PrependParent(FbxPlacement outer)
@@ -859,7 +858,7 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private static Dictionary<string, FbxPlacement> CollectFbxPlacements(UnityPackage package, string sourceGuid,
+    internal static Dictionary<string, FbxPlacement> CollectFbxPlacements(UnityPackage package, string sourceGuid,
         string primaryFbxGuid)
     {
         var result = new Dictionary<string, FbxPlacement>(StringComparer.OrdinalIgnoreCase);
@@ -905,14 +904,7 @@ public static partial class VrchatAvatarParser
         foreach (YamlDocument instance in scene.Documents.Values.Where(d => d.ClassId == ClassPrefabInstance))
         {
             string childGuid = instance.Root?["m_SourcePrefab"]?.Guid;
-            long parentId = instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0;
-            FbxPlacement placement = parentId == 0 && inherited != null
-                ? inherited
-                : PlacementFromInstance(package, scene, guid, instance, primaryFbxGuid);
-            // Local parents stop at this prefab's root. Keep the enclosing bone and
-            // its units when an FBX shares these parents with a mesh or collider.
-            if (parentId != 0 && inherited != null && placement.ParentFbxGuid == null)
-                placement.PrependParent(inherited);
+            var placement = PlacementFromInstance(package, scene, guid, instance, primaryFbxGuid, inherited);
             CollectFbxPlacements(package, childGuid, placement, result, visited, depth + 1, primaryFbxGuid);
         }
 
@@ -934,51 +926,31 @@ public static partial class VrchatAvatarParser
     }
 
     private static FbxPlacement PlacementFromInstance(UnityPackage package, UnityScene scene,
-        string sceneGuid, YamlDocument instance, string primaryFbxGuid)
+        string sceneGuid, YamlDocument instance, string primaryFbxGuid, FbxPlacement enclosing)
     {
-        long parentId = instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0;
-        (string parentGuid, string parentName) = ResolveReferenceNode(package, scene, parentId, 0);
-        string instanceName = FindLastModificationValue(instance, "m_Name");
-        YamlNode transformTarget = FindPlacementTransformTarget(package, instance);
-        (_, string transformNodeName) = ResolveAssetReferenceNode(
-            package, transformTarget?.Guid, transformTarget?.FileID ?? 0, 0);
-        if (transformTarget?.FileID == UnityModelRootTransformFileId ||
-            transformNodeName == "//RootNode")
-        {
-            transformNodeName = "RootNode";
-        }
-        if (transformNodeName == null && instanceName?.StartsWith("Siro_", StringComparison.Ordinal) == true)
-        {
-            transformNodeName = instanceName["Siro_".Length..];
-        }
+        var parent = instance.Root?["m_Modification"]?["m_TransformParent"];
         var placement = new FbxPlacement
         {
-            InstanceName = instanceName,
-            ParentFbxGuid = parentGuid,
-            // A local attachment is recreated from ParentTransforms. Its name is
-            // meaningful as an imported node only when the reference identifies an FBX.
-            ParentNodeName = parentGuid == null ? null : parentName,
-            TransformNodeName = transformNodeName,
-            LocalPosition = new Vec3(
-                FindModificationFloat(package, instance, transformTarget, "m_LocalPosition.x"),
-                FindModificationFloat(package, instance, transformTarget, "m_LocalPosition.y"),
-                FindModificationFloat(package, instance, transformTarget, "m_LocalPosition.z")),
-            LocalRotation = new Quat(
-                FindModificationFloat(package, instance, transformTarget, "m_LocalRotation.x"),
-                FindModificationFloat(package, instance, transformTarget, "m_LocalRotation.y"),
-                FindModificationFloat(package, instance, transformTarget, "m_LocalRotation.z"),
-                FindModificationFloat(package, instance, transformTarget, "m_LocalRotation.w", 1f)),
-            LocalScale = new Vec3(
-                FindModificationFloat(package, instance, transformTarget, "m_LocalScale.x", 1f),
-                FindModificationFloat(package, instance, transformTarget, "m_LocalScale.y", 1f),
-                FindModificationFloat(package, instance, transformTarget, "m_LocalScale.z", 1f)),
+            InstanceName = FindLastModificationValue(instance, "m_Name"),
+            Pose = ReadFbxPose(package, instance),
         };
+        if ((parent?.FileID ?? 0) == 0 && enclosing != null)
+        {
+            // A variant and its base describe the same root. A name override, or
+            // just mounting the variant, does not replace the base Transform.
+            placement.InstanceName = enclosing.InstanceName ?? placement.InstanceName;
+            if (enclosing.Pose != null && !IsUnityRootNodeName(placement.Pose?.NodeName))
+                placement.Pose = enclosing.Pose;
+        }
         // Accessories parented to an unpacked rig must reuse its imported bones, just
         // like copied skins and physics. Recreating their ancestors first would put
         // meter-based placeholders in the shared prefab identity table, where skin
         // binding could pick them instead of the source-unit FBX skeleton.
-        CaptureLocalPlacementParents(package, scene, sceneGuid, parentId, placement,
-            SelectLocalSkeletonModel(package, scene, primaryFbxGuid), new(), includeSkeletonAncestors: true);
+        CaptureLocalPlacementParents(package, scene, sceneGuid, parent?.FileID ?? 0, placement,
+            SelectLocalSkeletonModel(package, scene, primaryFbxGuid), new(), includeSkeletonAncestors: true,
+            parentGuid: parent?.Guid);
+        if (enclosing != null && placement.ParentFbxGuid == null)
+            placement.PrependParent(enclosing);
         return placement;
     }
 
@@ -1184,48 +1156,29 @@ public static partial class VrchatAvatarParser
         => string.Equals(name, "RootNode", StringComparison.Ordinal) ||
            string.Equals(name, "//RootNode", StringComparison.Ordinal);
 
-    private static float FindModificationFloat(UnityPackage package, YamlDocument instance, YamlNode target,
-        string propertyPath, float fallback = 0f)
+    private static FbxPose ReadFbxPose(UnityPackage package, YamlDocument instance)
     {
-        if (target == null)
+        var target = FindPlacementTransformTarget(package, instance);
+        if (target == null) return null;
+        var graph = package.PrefabGraph;
+        var identity = graph?.Identity(target.Guid, target.FileID ?? 0) ?? default;
+        var entries = !identity.IsNull
+            ? graph.Modifications.Where(m => m.Target == identity).Select(m => m.Value)
+            : instance.Root["m_Modification"]["m_Modifications"].Seq.Where(entry =>
+                entry["target"]?.FileID == target.FileID &&
+                string.Equals(entry["target"]?.Guid, target.Guid, StringComparison.OrdinalIgnoreCase));
+        var fields = new Dictionary<string, YamlNode>(StringComparer.Ordinal);
+        foreach (var entry in entries)
         {
-            return fallback;
+            if (entry["propertyPath"]?.AsString() is string key) fields[key] = entry["value"];
         }
-        string result = null;
-        // Model transforms have no YAML document for PrefabGraph to fold. Read the
-        // canonical occurrence's overrides base-first, including stripped aliases.
-        // A variant that changes only position must retain the base root's scale.
-        if (package.PrefabGraph is { } graph)
-        {
-            var identity = graph.Identity(target.Guid, target.FileID ?? 0);
-            if (!identity.IsNull)
-                foreach (var modification in graph.Modifications)
-                    if (modification.Target == identity &&
-                        modification.Value["propertyPath"]?.AsString() == propertyPath)
-                        result = modification.Value["value"]?.AsString();
-            if (result != null && float.TryParse(result, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out float effective)) return effective;
-        }
-        YamlNode modifications = instance.Root?["m_Modification"]?["m_Modifications"];
-        if (modifications?.Seq == null)
-        {
-            return fallback;
-        }
-        foreach (YamlNode entry in modifications.Seq)
-        {
-            YamlNode candidate = entry?["target"];
-            if (entry?["propertyPath"]?.AsString() == propertyPath &&
-                candidate?.FileID == target.FileID &&
-                string.Equals(candidate.Guid, target.Guid, StringComparison.OrdinalIgnoreCase))
-            {
-                result = entry["value"]?.AsString();
-            }
-        }
-        return result != null &&
-               float.TryParse(result, System.Globalization.NumberStyles.Float,
-                   System.Globalization.CultureInfo.InvariantCulture, out float value)
-            ? value
-            : fallback;
+        float Field(string path, float fallback = 0f) => fields.GetValueOrDefault(path)?.AsFloat(fallback) ?? fallback;
+        (_, string name) = ResolveAssetReferenceNode(package, target.Guid, target.FileID ?? 0, 0);
+        if (target.FileID == UnityModelRootTransformFileId || name == "//RootNode") name = "RootNode";
+        return new FbxPose(name,
+            new(Field("m_LocalPosition.x"), Field("m_LocalPosition.y"), Field("m_LocalPosition.z")),
+            new(Field("m_LocalRotation.x"), Field("m_LocalRotation.y"), Field("m_LocalRotation.z"), Field("m_LocalRotation.w", 1f)),
+            new(Field("m_LocalScale.x", 1f), Field("m_LocalScale.y", 1f), Field("m_LocalScale.z", 1f)));
     }
 
     private static (string Guid, string Name) ResolveAssetReferenceNode(UnityPackage package,
@@ -1743,10 +1696,12 @@ public static partial class VrchatAvatarParser
         model.ParentFbxGuid = placement?.ParentFbxGuid;
         model.ParentNodeName = placement?.ParentNodeName;
         model.ParentNodePath = placement?.ParentNodePath;
-        model.TransformNodeName = placement?.TransformNodeName;
-        model.LocalPosition = placement?.LocalPosition ?? default;
-        model.LocalRotation = placement?.LocalRotation ?? Quat.Identity;
-        model.LocalScale = placement?.LocalScale ?? Vec3.One;
+        model.TransformNodeName = placement?.Pose?.NodeName;
+        if (model.TransformNodeName == null && placement?.InstanceName?.StartsWith("Siro_", StringComparison.Ordinal) == true)
+            model.TransformNodeName = placement.InstanceName["Siro_".Length..];
+        model.LocalPosition = placement?.Pose?.Position ?? default;
+        model.LocalRotation = placement?.Pose?.Rotation ?? Quat.Identity;
+        model.LocalScale = placement?.Pose?.Scale ?? Vec3.One;
         if (placement != null)
         {
             model.ParentTransforms.AddRange(placement.ParentTransforms);
@@ -2375,7 +2330,7 @@ public static partial class VrchatAvatarParser
         foreach (var copy in avatar.MeshCopies.Where(copy => copy.ParentFbxGuid == null))
         {
             var placement = new FbxPlacement();
-            ExtendPrefabPlacement(package, inheritedScenes, copy.PrefabGuid, placement, avatar.FbxGuid, modelResolvers);
+            ExtendPrefabPlacement(package, copy.PrefabGuid, placement, avatar.FbxGuid, modelResolvers);
             copy.ParentTransforms.InsertRange(0, placement.ParentTransforms);
             copy.ParentFbxGuid = placement.ParentFbxGuid;
             copy.ParentName = placement.ParentNodeName;
@@ -3175,15 +3130,18 @@ public static partial class VrchatAvatarParser
                 // only generated-mesh targets leaves manually attached clothing on
                 // its unused imported armature instead of the avatar's hierarchy.
                 .Concat(avatar.MeshCopies.Where(c => !c.RendererRemoved).SelectMany(c => c.BoneTargets.Values)));
-        // A settings-only owner can be absent from the imported hierarchy. Retain its
-        // template hint without creating slots just to read their names.
+        // The component's GameObject supplies both its activation hierarchy and
+        // its fallback template. Capture this one Transform, not its entire subtree.
         foreach (var group in avatar.PhysBones.Where(b => b.ComponentOwner != null).GroupBy(b => b.ComponentOwner))
         {
             var owner = group.Key;
             IEnumerable<string> names = (owner.Path ?? "").Split('/').Append(owner.Name);
             if (scenes.FirstOrDefault(s => s.Guid == owner.PrefabGuid) is { } scene)
             {
-                var placement = CapturePhysicsPlacement(package, scenes, scene, owner.TransformFileId, null, modelResolvers);
+                var placement = CapturePhysicsPlacement(package, scene, owner.TransformFileId,
+                    SelectLocalSkeletonModel(package, scene.Scene, avatar.FbxGuid), modelResolvers,
+                    includeSkeletonAncestors: true, primaryFbxGuid: avatar.FbxGuid);
+                RegisterPhysicsPlacement(avatar, placement);
                 string prefix = placement.ParentNodePath ?? placement.ParentNodeName;
                 names = (prefix ?? "").Split('/').Concat(placement.ParentTransforms.Select(t => t.Name)).Append(owner.Name);
             }
@@ -3237,53 +3195,48 @@ public static partial class VrchatAvatarParser
                          subtree.Contains(d.Root?["m_GameObject"]?.FileID ?? 0)))
             {
                 if (!captured.Add((entry.Guid, transform.FileId))) continue;
-                var placement = CapturePhysicsPlacement(package, scenes, entry, transform.FileId,
+                var placement = CapturePhysicsPlacement(package, entry, transform.FileId,
                     skeletonModel, modelResolvers, includeSkeletonAncestors, avatar.FbxGuid);
-                var result = new VrchatPhysicsPlacement { ParentFbxGuid = placement.ParentFbxGuid,
-                    ParentName = placement.ParentNodeName, ParentNodePath = placement.ParentNodePath };
-                result.Transforms.AddRange(placement.ParentTransforms);
-                // A transform may serve physics, custom eyes and a Bone Proxy simultaneously.
-                // They share the same composed hierarchy, so store identical placements once.
-                if (!avatar.PhysicsPlacements.Any(existing => existing.ParentFbxGuid == result.ParentFbxGuid &&
-                        existing.ParentName == result.ParentName && existing.ParentNodePath == result.ParentNodePath &&
-                        existing.Transforms.Select(t => t.Key)
-                            .SequenceEqual(result.Transforms.Select(t => t.Key))))
-                    avatar.PhysicsPlacements.Add(result);
+                RegisterPhysicsPlacement(avatar, placement);
             }
         }
     }
 
-    private static FbxPlacement CapturePhysicsPlacement(UnityPackage package, List<UnityPrefabGraph.SceneEntry> scenes,
-        UnityPrefabGraph.SceneEntry entry, long transformId, string skeletonModel,
+    private static void RegisterPhysicsPlacement(VrchatAvatar avatar, FbxPlacement placement)
+    {
+        if (avatar.PhysicsPlacements.Any(p => p.ParentFbxGuid == placement.ParentFbxGuid &&
+                p.ParentName == placement.ParentNodeName && p.ParentNodePath == placement.ParentNodePath &&
+                p.Transforms.Select(t => t.Key).SequenceEqual(placement.ParentTransforms.Select(t => t.Key)))) return;
+        var result = new VrchatPhysicsPlacement { ParentFbxGuid = placement.ParentFbxGuid,
+            ParentName = placement.ParentNodeName, ParentNodePath = placement.ParentNodePath };
+        result.Transforms.AddRange(placement.ParentTransforms);
+        avatar.PhysicsPlacements.Add(result);
+    }
+
+    private static FbxPlacement CapturePhysicsPlacement(UnityPackage package, UnityPrefabGraph.SceneEntry entry,
+        long transformId, string skeletonModel,
         Dictionary<string, UnityModelFileIdResolver> modelResolvers, bool includeSkeletonAncestors = false,
         string primaryFbxGuid = null)
     {
         var placement = new FbxPlacement();
         CaptureLocalPlacementParents(package, entry.Scene, entry.Guid, transformId, placement,
             skeletonModel, modelResolvers, includeSkeletonAncestors);
-        ExtendPrefabPlacement(package, scenes, entry.Guid, placement, primaryFbxGuid, modelResolvers);
+        ExtendPrefabPlacement(package, entry.Guid, placement, primaryFbxGuid, modelResolvers);
         return placement;
     }
 
-    private static void ExtendPrefabPlacement(UnityPackage package, List<UnityPrefabGraph.SceneEntry> scenes,
-        string childGuid, FbxPlacement placement, string primaryFbxGuid, Dictionary<string, UnityModelFileIdResolver> modelResolvers)
+    private static void ExtendPrefabPlacement(UnityPackage package, string childGuid, FbxPlacement placement,
+        string primaryFbxGuid, Dictionary<string, UnityModelFileIdResolver> modelResolvers)
     {
-        var ancestors = new HashSet<string>();
-        while (placement.ParentFbxGuid == null && ancestors.Add(childGuid))
+        // UnityPrefabGraph validates cycles and indexes the effective occurrence, including variants.
+        while (placement.ParentFbxGuid == null && package.PrefabGraph.MountOf(childGuid) is { } mount)
         {
-            var parents = scenes.SelectMany(e => e.Scene.Documents.Values
-                .Where(d => d.ClassId == ClassPrefabInstance && d.Root?["m_SourcePrefab"]?.Guid == childGuid)
-                .Select(d => (Entry: e, Instance: d))).ToArray();
-            if (parents.Length != 1) break;
-            var parent = parents[0];
             var outer = new FbxPlacement();
-            var transformParent = parent.Instance.Root?["m_Modification"]?["m_TransformParent"];
-            // Apply the same ownership rules on either side of a prefab boundary.
-            CaptureLocalPlacementParents(package, parent.Entry.Scene, parent.Entry.Guid,
-                transformParent?.FileID ?? 0, outer, primaryFbxGuid, modelResolvers,
-                includeSkeletonAncestors: true, parentGuid: transformParent?.Guid);
+            CaptureLocalPlacementParents(package, package.PrefabGraph.Scene(mount.SceneGuid), mount.SceneGuid,
+                mount.TransformParent?.FileID ?? 0, outer, primaryFbxGuid, modelResolvers,
+                includeSkeletonAncestors: true, parentGuid: mount.TransformParent?.Guid);
             placement.PrependParent(outer);
-            childGuid = parent.Entry.Guid;
+            childGuid = mount.SceneGuid;
         }
     }
 

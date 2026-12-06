@@ -115,6 +115,9 @@ DV 名の初期化順序への対処は、保存値の比較をもとに ResoPon
 単位の異なる Bone Proxy の検証では Modular Avatar `54197df5` の
 `Editor/BoneProxyProcessor.cs` で親変更と `matchScale` の動作を確認した。
 FBX 単位の補正処理と回帰用の階層は ResoPon で独自に実装した。
+PhysBone の所有元に連動する有効状態は、実行環境の FrooxEngine の
+`MultiBoolConditionDriver` と `Slot.ActiveSelf_Field` を使った独自実装である。
+FBX 配置の合成と生成コライダーの判別はリポジトリ内の解析・比較処理と合成 prefab で検証した。
 
 `Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。

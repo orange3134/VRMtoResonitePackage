@@ -423,6 +423,12 @@ def compare(unity, parser, converted, overrides=None):
             continue
         chain = next((c for c in slot['components'] if c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain'), None)
         children = slot_children.get(slot['id'], ())
+        # Older ResoPon packages emitted one sphere component on a dedicated leaf.
+        # An authored Transform may share its name and must remain a candidate.
+        if slot.get('tag') == 'ResoPon.DynamicBoneCollider' or (
+                not slot.get('tag') and path[-1] == 'DB Collider' and not children and
+                [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']):
+            continue
         if chain and slot.get('tag') == 'modular_avatar/dynamic_bone_controller':
             local_selector = any(c['type'] == selector_type for c in slot['components'])
             selectors = [c['id'] for c in children if c['path'][-1] == 'Template Name'

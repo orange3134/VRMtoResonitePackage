@@ -22,6 +22,7 @@ internal sealed class UnityPrefabGraph
 {
     internal sealed record SceneEntry(string Guid, UnityScene Scene);
     internal sealed record Modification(string DeclaringGuid, UnityObjectId Target, YamlNode Value);
+    internal sealed record PrefabMount(string SceneGuid, YamlNode TransformParent);
     private readonly UnityPackage _package;
     private readonly Dictionary<string, UnityScene> _sources = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, UnityScene> _resolved = new(StringComparer.OrdinalIgnoreCase);
@@ -33,6 +34,7 @@ internal sealed class UnityPrefabGraph
     private readonly List<string> _order = new();
     private readonly List<Modification> _modifications = new();
     private readonly HashSet<string> _rootPrefabs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PrefabMount> _mounts = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<UnityObjectId> _skinBonesAndAncestors;
     public IReadOnlyList<Modification> Modifications => _modifications;
     public IEnumerable<SceneEntry> Scenes => _order.Select(guid => new SceneEntry(guid, _resolved[guid]));
@@ -59,7 +61,7 @@ internal sealed class UnityPrefabGraph
         var graph = new UnityPrefabGraph(package);
         graph.Visit(rootGuid, new(StringComparer.OrdinalIgnoreCase));
         graph.Compose();
-        graph.CollectRootPrefabs(rootGuid);
+        graph.IndexPrefabMounts(rootGuid);
         return graph;
     }
 
@@ -67,16 +69,22 @@ internal sealed class UnityPrefabGraph
         => _rootPrefabs.Contains(transform.Occurrence) ||
            (_skinBonesAndAncestors ??= CollectSkinBonesAndAncestors()).Contains(transform);
 
-    private void CollectRootPrefabs(string guid)
+    internal PrefabMount MountOf(string occurrence) => occurrence == null ? null : _mounts.GetValueOrDefault(occurrence);
+
+    private void IndexPrefabMounts(string rootGuid)
     {
-        // A variant's base prefab is still at the avatar root. An attached prefab
-        // has its own local paths, even when it contains another base variant.
-        if (!_resolved.TryGetValue(guid, out var scene) || !_rootPrefabs.Add(guid)) return;
-        foreach (var instance in scene.Documents.Values.Where(d => d.ClassId == 1001))
+        _rootPrefabs.Add(rootGuid);
+        // Composition orders base before variant. Visit enclosing instances first
+        // so a variant at the avatar root passes that identity to its base only.
+        foreach (string guid in _order.AsEnumerable().Reverse())
         {
-            if ((instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0) == 0 &&
-                instance.Root?["m_SourcePrefab"]?.Guid is string child)
-                CollectRootPrefabs(child);
+            foreach (var instance in _resolved[guid].Documents.Values.Where(d => d.ClassId == 1001))
+            {
+                if (instance.Root?["m_SourcePrefab"]?.Guid is not string child || !_resolved.ContainsKey(child)) continue;
+                var parent = instance.Root["m_Modification"]?["m_TransformParent"];
+                _mounts.Add(child, new(guid, parent));
+                if (_rootPrefabs.Contains(guid) && (parent?.FileID ?? 0) == 0) _rootPrefabs.Add(child);
+            }
         }
     }
 
@@ -164,12 +172,10 @@ internal sealed class UnityPrefabGraph
             // PrefabInstance supplies the placement parent in the owning scene.
             while (father?.FileID == 0)
             {
-                var placement = Scenes.SelectMany(e => e.Scene.Documents.Values
-                    .Where(d => d.ClassId == 1001 && d.Root["m_SourcePrefab"]?.Guid == occurrence)
-                    .Select(d => (e.Guid, d.Root))).SingleOrDefault();
-                if (placement.Root == null) return null;
-                occurrence = placement.Guid;
-                father = placement.Root["m_Modification"]?["m_TransformParent"];
+                var mount = MountOf(occurrence);
+                if (mount == null) return null;
+                occurrence = mount.SceneGuid;
+                father = mount.TransformParent;
             }
             current = Identity(father?.Guid ?? occurrence, father?.FileID ?? 0);
         }

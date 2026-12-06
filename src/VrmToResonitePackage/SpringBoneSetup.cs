@@ -18,6 +18,7 @@ internal static class SpringBoneSetup
     // ResoNamespaces so chains authored by either tool share the same DynamicVariable space.
     private const string DynBoneTemplatePrefix = "modular_avatar/dynamic_bone_template.";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
+    private const string GeneratedColliderTag = "ResoPon.DynamicBoneCollider";
 
     internal static string TemplateFromHierarchy(IEnumerable<string> names) =>
         names.Where(name => name != null).Select(TemplateFromObjectName).FirstOrDefault(template => template != null);
@@ -74,7 +75,7 @@ internal static class SpringBoneSetup
 
         public Action Prepare(VrmModel vrm, IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> childOrder)
         {
-            var chains = new List<(Slot Root, VrmSpringChain Source, OrderedDictionary<Slot, int> Depths)>();
+            var chains = new List<PreparedChain>();
             foreach (VrmSpringChain chain in vrm.SpringChains)
             {
                 Predicate<Slot> include = null;
@@ -105,7 +106,8 @@ internal static class SpringBoneSetup
                     var depths = new OrderedDictionary<Slot, int>();
                     Include(boneRoot, 0);
                     VisitChildren(boneRoot, 1);
-                    chains.Add((boneRoot, chain, depths));
+                    var owner = chain.ComponentOwnerNode is int index ? ResolveNode(vrm, index) : null;
+                    chains.Add(new(boneRoot, owner, chain, depths));
 
                     void Include(Slot slot, int depth)
                     {
@@ -128,12 +130,18 @@ internal static class SpringBoneSetup
             return () => Attach(vrm, chains);
         }
 
-        private void Attach(VrmModel vrm, List<(Slot Root, VrmSpringChain Source, OrderedDictionary<Slot, int> Depths)> chains)
+        private sealed record PreparedChain(Slot Root, Slot Owner, VrmSpringChain Source, OrderedDictionary<Slot, int> Depths)
+        {
+            public bool InitiallyActive => Source.Enabled && Root.IsActive && (Owner?.IsActive ?? true);
+        }
+
+        private void Attach(VrmModel vrm, List<PreparedChain> chains)
         {
             int count = 0;
             // SetupFromChildren claims position and rotation drives even for a disabled chain.
             // Reserve shared bones for enabled chains first, preserving source order within each group.
-            foreach (var (root, source, depths) in chains.OrderByDescending(c => c.Source.Enabled))
+            foreach (var (root, owner, source, depths) in chains.OrderByDescending(c => c.InitiallyActive)
+                         .ThenByDescending(c => c.Source.Enabled))
             {
                 if (root.IsDestroyed || depths.Count == 0) continue;
                 Slot controller = root.AddSlot("Dynamic Bone");
@@ -163,14 +171,27 @@ internal static class SpringBoneSetup
                 }
 
                 EnsureSettingsRoots();
-                string template = GuessTemplateName(root);
-                if (template == null && source.ComponentOwnerNode is int owner)
-                    template = ResolveNode(vrm, owner) is { } ownerSlot ? GuessTemplateName(ownerSlot) : source.ComponentOwnerTemplate;
+                if (owner != null && owner != root && !root.IsChildOf(owner))
+                    BindOwnerActivity(root, owner, controller);
+                string template = GuessTemplateName(root) ?? (owner != null ? GuessTemplateName(owner) : source.ComponentOwnerTemplate);
                 GenerateTemplateControls(dynamicChain, template, vrm.Source);
                 dynamicChain.Slot.Tag = DynBoneControllerTag;
                 count++;
             }
             UniLog.Log($"揺れものを {count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+        }
+
+        private static void BindOwnerActivity(Slot bone, Slot owner, Slot controller)
+        {
+            // The bone already inherits activity from their common ancestors. Bind
+            // the remaining owner-side fields after all converter reparenting.
+            // The drive lives outside the slot that it needs to reactivate.
+            var drive = bone.AttachComponent<MultiBoolConditionDriver>();
+            drive.Mode.Value = MultiBoolConditionDriver.ConditionMode.All;
+            for (var slot = owner; slot != null && slot != bone && !bone.IsChildOf(slot); slot = slot.Parent)
+                drive.Conditions.Add().Field.Target = slot.ActiveSelf_Field;
+            controller.ActiveSelf = owner.IsActive;
+            drive.Target.Target = controller.ActiveSelf_Field;
         }
 
         private static void ApplyPhysBoneOrder(DynamicBoneChain db, IEnumerable<Slot> authoredOrder)
@@ -443,6 +464,7 @@ internal static class SpringBoneSetup
         private static IDynamicBoneCollider CreateSphere(Slot parent, float3 localPosition, float radius)
         {
             Slot colliderSlot = parent.AddSlot("DB Collider");
+            colliderSlot.Tag = GeneratedColliderTag;
             colliderSlot.LocalPosition = localPosition;
             DynamicBoneSphereCollider sphere = colliderSlot.AttachComponent<DynamicBoneSphereCollider>();
             sphere.Radius.Value = radius;

@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Reflection;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
@@ -19,8 +18,9 @@ PrefabInstance:
   m_SourcePrefab: {fileID: 100100000, guid: {{accessoryGuid}}}
 """);
         using var package = UnityPackage.Open(input);
-        var (parentGuid, parents) = AccessoryParent(package);
-        if (parentGuid != bodyGuid ||
+        var accessory = AccessoryPlacement(package);
+        var parents = accessory.ParentTransforms;
+        if (accessory.ParentFbxGuid != bodyGuid ||
             parents.Count != 2 || parents[0].ImportedBone?.Path != "Left/Shared" ||
             parents[0].ImportedBone.TransformFileId != 121 || parents[1].Name != "Attachment")
             throw new Exception("An attached FBX must reuse the exact unpacked body bone and retain only new attachment ancestors.");
@@ -95,6 +95,30 @@ Transform:
         string[] attachedPath = ["Shared", "Attachment", "Mount", "Left", "Shared", "PB_Collider"];
         asset("Assets/ColliderMount.prefab", mountGuid, mount + Attach(physicsGuid, 31) + Attach(accessoryGuid, 31, 700));
         CheckMount(nested, outerGuid, attachedPath, withModel: true);
+        const string variantGuid = "ba232323232323232323232323232323";
+        string TransformOverride(string field, string value) => $$"""
+    - target: {fileID: -8679921383154817045, guid: {{accessoryGuid}}}
+      propertyPath: {{field}}
+      value: {{value}}
+""";
+        string baseInstance = Attach(accessoryGuid, 0).Replace("  m_SourcePrefab:",
+            "    m_Modifications:\n" + TransformOverride("m_LocalPosition.x", "0.37") + "\n" +
+            TransformOverride("m_LocalScale.y", "0.5") + "\n  m_SourcePrefab:");
+        asset("Assets/AccessoryVariant.prefab", variantGuid, baseInstance);
+        foreach (bool overridePosition in new[] { false, true })
+        {
+            string instance = Attach(variantGuid, 31, 700);
+            if (overridePosition) instance = instance.Replace("  m_SourcePrefab:", "    m_Modifications:\n" +
+                TransformOverride("m_LocalPosition.x", "0.6") + "\n  m_SourcePrefab:");
+            asset("Assets/ColliderMount.prefab", mountGuid, mount + Attach(physicsGuid, 31) + instance);
+            using var variantSource = UnityPackage.Open(nested);
+            using var view = UnityPrefabInstances.CreateView(variantSource, variantSource.InputPrefab.Guid, null);
+            var placed = AccessoryPlacement(view);
+            if (placed.Pose?.Position.X != (overridePosition ? .6f : .37f) || placed.Pose.Scale.Y != .5f ||
+                placed.Pose.NodeName != "RootNode" || placed.ParentFbxGuid != bodyGuid ||
+                !placed.ParentTransforms.Select(t => t.Name).SequenceEqual(attachedPath.SkipLast(1)))
+                throw new Exception("Nested FBX variant must retain its mount and compose its root overrides field by field.");
+        }
         asset("Assets/ColliderMount.prefab", mountGuid, mount + "\n" + physics.Replace("m_Father: {fileID: 0}", "m_Father: {fileID: 31}"));
         CheckMount(nested, outerGuid, attachedPath);
 
@@ -111,17 +135,12 @@ Transform:
         CheckMount(bound, mountGuid, ["Shared", "PB_Collider"]);
         Console.WriteLine("PASS: Nested and unpacked collider prefabs share their mesh attachment and respect explicit skin bones");
 
-        (string Guid, List<VrchatPrefabTransform> Transforms) AccessoryParent(UnityPackage source)
+        VrchatAvatarParser.FbxPlacement AccessoryPlacement(UnityPackage source)
         {
-            var placements = (IDictionary)typeof(VrchatAvatarParser)
-                .GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
-                .Single(m => m.Name == "CollectFbxPlacements" && m.GetParameters().Length == 3)
-                .Invoke(null, new object[] { source, source.InputPrefab.Guid, bodyGuid })!;
-            var placement = placements[accessoryGuid]!;
-            if (placement.GetType().GetField("ParentNodeName")!.GetValue(placement) != null)
+            var placement = VrchatAvatarParser.CollectFbxPlacements(source, source.InputPrefab.Guid, bodyGuid)[accessoryGuid];
+            if (placement.ParentNodeName != null)
                 throw new Exception("A local prefab attachment must not be looked up by name inside the imported FBX.");
-            return ((string)placement.GetType().GetField("ParentFbxGuid")!.GetValue(placement)!,
-                (List<VrchatPrefabTransform>)placement.GetType().GetProperty("ParentTransforms")!.GetValue(placement)!);
+            return placement;
         }
 
         void CheckMount(string path, string boneOwner, string[] expectedPath, bool withModel = false)
@@ -146,8 +165,8 @@ Transform:
                 throw new Exception("Mesh and collider on the same object must share the imported parent and prefab transforms.");
             if (withModel)
             {
-                var model = AccessoryParent(nestedPackage);
-                if (model.Guid != bodyGuid || !model.Transforms.Select(t => t.Key).SequenceEqual(mesh.ParentTransforms.Select(t => t.Key)))
+                var model = AccessoryPlacement(nestedPackage);
+                if (model.ParentFbxGuid != bodyGuid || !model.ParentTransforms.Select(t => t.Key).SequenceEqual(mesh.ParentTransforms.Select(t => t.Key)))
                     throw new Exception("An FBX beside the collider lost their common enclosing prefab or skeleton parent.");
             }
         }

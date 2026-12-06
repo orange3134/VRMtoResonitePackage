@@ -1,6 +1,4 @@
-using System.Collections;
 using System.Numerics;
-using System.Reflection;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 
@@ -61,16 +59,11 @@ Transform:
     {
         using var source = UnityPackage.Open(input);
         using var view = UnityPrefabInstances.CreateView(source, guid, null);
-        var method = typeof(VrchatAvatarParser).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
-            .Single(m => m.Name == "CollectFbxPlacements" && m.GetParameters().Length == 3);
-        var placements = (IDictionary)method.Invoke(null, new object[] { view, guid, null })!;
-        var values = placements.Values.Cast<object>().ToArray();
-        T Field<T>(object placement, string name) => (T)placement.GetType().GetField(name)!.GetValue(placement)!;
-        bool Matches(object placement, Vector3 expectedScale, float expectedY) =>
-            Field<Vector3>(placement, "LocalScale") == expectedScale &&
-            Field<Vector3>(placement, "LocalPosition").Y == expectedY &&
-            Field<Quaternion>(placement, "LocalRotation") == new Quaternion(0, ry, 0, rw);
-        if (values.Length != (sibling ? 2 : 1) || !values.Any(p => Matches(p, scale, y)) ||
+        var values = VrchatAvatarParser.CollectFbxPlacements(view, guid, null).Values;
+        bool Matches(VrchatAvatarParser.FbxPlacement placement, Vector3 expectedScale, float expectedY) =>
+            placement.Pose is { } pose && pose.Scale == expectedScale && pose.Position.Y == expectedY &&
+            pose.Rotation == new Quaternion(0, ry, 0, rw);
+        if (values.Count != (sibling ? 2 : 1) || !values.Any(p => Matches(p, scale, y)) ||
             sibling && !values.Any(p => Matches(p, new Vector3(.87f), 3)))
             throw new Exception("Model root placement lost inherited axes or leaked a sibling's overrides.");
     }

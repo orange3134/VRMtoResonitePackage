@@ -232,9 +232,9 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
    フィールドがあっても骨を候補に残し、`Template Name` と `Bindings` の生成部分木を除く。
    Legnia 4P では、Unity の `EditorOnly` の衣装と物理設定テンプレートが
    同じ `skirt` という名前を持つ。対応先が見つからない衣装は未対応として残す。
-   コライダー用に生成された `DB Collider` は名前パスの自動照合に含まれる。同名の Unity Transform が
-   消失した場合でも、生成した球だけが候補に残ると `matched-covered-fields` になり得る。
-   この名前の対応を調べるときは、保存先の `DynamicBoneSphereCollider` と入力 Transform の出典も照合する。
+   変換が生成した球は `ResoPon.DynamicBoneCollider` タグで識別し、自動照合の候補から外す。
+   旧パッケージでは、タグも子もなく、`DynamicBoneSphereCollider` が1個だけ付いた
+   `DB Collider` を生成球と判定する。空の同名 Transform は候補に残る。
 3. `unmappedSubtrees` で連続した未対応部分木を数え、`referencedBy` で利用箇所を追う。
    `sameNameSourceIds` は調査用で、対応判定には使わない。表情・装着・素材用の生成スロットも
    含まれる。参照がないことだけを削除理由にしない。

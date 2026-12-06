@@ -610,10 +610,9 @@ internal static class Converter
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, model, physicsNodes);
                     profile?.Mark("first-person");
                 }
-                attachSpringBones();
-
                 // Reflect prefab-authored scene state (inactive GameObjects, initial blendshape weights).
                 Vrchat.VrchatSceneSetup.Apply(root, avatar, importedMeshSources, authoredObjects, importedNodePaths, prefabSlots, importedFbxRoots);
+                attachSpringBones();
                 faceResolver.ApplyInitialOverrides(faceInitialValues);
                 profile?.Mark("physics-and-scene-state");
 
