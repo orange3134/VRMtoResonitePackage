@@ -9,6 +9,7 @@ test-output/
 test-input/
 .tmp_verify/
 *.vrm
+*.unitypackage
 
 # User-local settings
 /.local/
