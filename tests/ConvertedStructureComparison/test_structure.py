@@ -523,6 +523,11 @@ class ComparisonTests(unittest.TestCase):
         slots.append(dict(slot, id='r/2/0/0/0', parent=slot['id'], siblingIndex=0, serializedId='internal',
                           path=slot['path'] + ['(Internal) Bindings'], components=[]))
         self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][2]['status'])
+        for child in slots[3:]:
+            child['path'][1] = 'Props'
+        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
+        for child in slots[3:]:
+            child['path'][1] = '<color=#00ffff>Avatar Settings</color>'
         slots[2]['path'][-1] = 'Mesh'
         report = comparison.compare(unity, unity, converted)
         self.assertEqual('r/1', report['transforms'][2]['target'])

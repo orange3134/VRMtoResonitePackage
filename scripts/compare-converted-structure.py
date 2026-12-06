@@ -428,10 +428,10 @@ def compare(unity, parser, converted, overrides=None):
                 generated_physics_slots.update(selectors + wrappers)
             elif local_selector and (direct or path[-1] == 'Dynamic Bone'):
                 generated_physics_slots.add(slot['id'])
-        elif chain and len(path) == 4 and path[2] == 'Dynamic Bone Settings':
-            standard_settings = path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
+        elif (chain and len(path) == 4 and path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
+              and path[2] == 'Dynamic Bone Settings'):
             has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
-            if has_bindings or (standard_settings and chain.get('enabled') is False):
+            if has_bindings or chain.get('enabled') is False:
                 generated_physics_slots.add(slot['id'])
         if slot['id'] in generated_physics_slots:
             continue
