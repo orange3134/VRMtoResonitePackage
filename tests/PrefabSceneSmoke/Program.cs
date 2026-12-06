@@ -1322,8 +1322,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             if ((name as DataTreeValue)?.Extract<string>() == rendererName)
             {
                 objects++;
-                var componentTypes = (List<string>)Call("VrmToResonitePackage.PackageInspector", "ComponentTypeNames", slot, types);
-                renderers += componentTypes.Count(type => type.Contains("MeshRenderer"));
+                renderers += VrmToResonitePackage.PackageInspector.Components(slot, types).Count(c => c.Type.Contains("MeshRenderer"));
             }
             if (slot.TryGetNode("Children") is DataTreeList children)
                 foreach (var child in children.Children.OfType<DataTreeDictionary>()) Walk(child);

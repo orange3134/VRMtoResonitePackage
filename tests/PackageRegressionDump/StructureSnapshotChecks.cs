@@ -101,6 +101,30 @@ internal static class StructureSnapshotChecks
         bone.AddOrUpdate("Children", List(selector, wrapper));
         Check(PackageInspector.ReadDynamicBoneController(bone, [], "Dynamic Bone", "Hips") == ("Dynamic Bone", "skirt", 1),
             "A legacy bone uses its wrapped selector and counts only field bindings");
+
+        var settings = Slot("settings", "Dynamic Bone Settings", true);
+        var template = Slot("template", "skirt", true);
+        template.AddOrUpdate("Components", Field(List(Component("DynamicBoneChain", Dict()))));
+        settings.AddOrUpdate("Children", List(template, Slot("notes", "Notes", true)));
+        const string referenceType = "DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>";
+        DataTreeDictionary Space(string name) => Component("DynamicVariableSpace", Dict(("SpaceName", Field(Value(name)))));
+        DataTreeDictionary Reference(string type, string name) => Component(type, Dict(("VariableName", Field(Value(name)))));
+        const string settingsName = "modular_avatar/AvatarSettingsRoot";
+        var decoys = new[] { Space("Other"), Reference(referenceType, "Other/AvatarSettingsRoot"),
+            Reference("DynamicReferenceVariableDriver<[FrooxEngine]FrooxEngine.Slot>", settingsName) };
+        string Report(params DataTreeNode[] components)
+        {
+            settings.AddOrUpdate("Components", Field(List(components)));
+            using var report = new StringWriter();
+            PackageInspector.ReportDynamicBones(settings, [], report);
+            return report.ToString();
+        }
+        string missing = Report(decoys);
+        Check(missing.Contains("DynamicVariableSpace(modular_avatar): なし") && missing.Contains("AvatarSettingsRoot 公開: なし") &&
+            missing.Contains("テンプレート (1): skirt"), "Only the named variable, space and template chains qualify");
+        string present = Report([.. decoys, Space("modular_avatar"), Reference(referenceType, settingsName)]);
+        Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり"),
+            "Find the named variable and space even when another one occurs first");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
