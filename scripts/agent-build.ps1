@@ -18,6 +18,10 @@ function Get-AgentBuildDirectory {
     $encoding = [Console]::OutputEncoding
     try {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $location = @(Invoke-AgentBuildNative git @('-C', $RepoRoot, 'rev-parse', '--is-inside-work-tree', '--show-prefix'))
+        if ($LASTEXITCODE -ne 0 -or $location[0] -ne 'true' -or $location[1]) {
+            throw "Expected a Git worktree root at $RepoRoot."
+        }
         $trees = @(Invoke-AgentBuildNative git @('-C', $RepoRoot, '-c', 'core.quotepath=false', 'worktree', 'list', '--porcelain'))
     } finally {
         [Console]::OutputEncoding = $encoding

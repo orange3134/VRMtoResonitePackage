@@ -65,6 +65,19 @@ try {
     [Console]::OutputEncoding = $encoding
 }
 
+$unpacked = [IO.Directory]::CreateDirectory((Join-Path $main '.tmp_verify/source-zip')).FullName
+Copy-Item -LiteralPath (Join-Path $main 'tests') -Destination $unpacked -Recurse
+try {
+    $unexpected = Open-AgentBuild -RepoRoot $unpacked -Project PrefabInputSmoke
+    $unexpected.Lock.Dispose()
+    throw 'Accepted an unpacked source directory inside another checkout.'
+} catch {
+    if ($_.Exception.Message -notlike '*Git worktree root*') { throw }
+}
+if (Test-Path -LiteralPath (Join-Path $main '.tmp_verify/smoke-build')) {
+    throw 'The unpacked source directory wrote to the parent checkout build directory.'
+}
+
 $first = Open-AgentBuild -RepoRoot $main -Project PrefabInputSmoke
 try {
     Assert-FixtureOutput $first 'first'
