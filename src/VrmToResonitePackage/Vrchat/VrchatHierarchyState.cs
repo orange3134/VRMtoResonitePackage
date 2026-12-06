@@ -30,15 +30,14 @@ public static partial class VrchatAvatarParser
             foreach (var modification in package.PrefabGraph.Modifications.Where(m => m.Target.Occurrence == guid &&
                          m.Value["propertyPath"]?.AsString() == "m_IsActive"))
             {
-                string path = resolver.ResolveNodePath(modification.Target.FileId);
-                VrchatBoneTarget target;
-                if (resolver.IsRootFileId(modification.Target.FileId))
-                    target = new(guid, resolver.ResolveName(modification.Target.FileId), "");
-                else if (path != null && unique.TryGetValue(path, out var node))
-                    target = Target(node);
-                else if (hierarchy.Count == 0 && resolver.ResolveName(modification.Target.FileId) is string name)
-                    target = new(guid, name); // Metadata only: ResolveImportedTarget requires one matching slot.
-                else continue;
+                var target = ResolveModelNodeTarget(package, guid, modification.Target.FileId);
+                if (target == null) continue;
+                if (target.Path != "")
+                {
+                    if (target.Path != null && unique.TryGetValue(target.Path, out var node)) target = Target(node);
+                    else if (hierarchy.Count == 0 && target.Name != null) target = new(guid, target.Name);
+                    else continue;
+                }
                 avatar.HierarchyActiveStates[target] = modification.Value["value"]?.AsBool(true) ?? true;
             }
         }

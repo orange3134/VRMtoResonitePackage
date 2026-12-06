@@ -1351,10 +1351,8 @@ Transform:
   m_GameObject: {fileID: 9}
   m_Father: {fileID: 8}
 """);
-    var method = typeof(VrchatAvatarParser).GetMethod("ResolveCopiedBoneTarget",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-    VrchatBoneTarget? Resolve(UnityPackage package, string guid, long id) => (VrchatBoneTarget?)method.Invoke(null,
-        new object[] { package, guid, id, primaryGuid, new Dictionary<string, UnityModelFileIdResolver>(), new HashSet<(string, long)>() });
+    VrchatBoneTarget? Resolve(UnityPackage package, string guid, long id) =>
+        VrchatAvatarParser.ResolveCopiedBoneTarget(package, guid, id, primaryGuid);
     using (var package = UnityPackage.Open(prefab))
     {
         var left = Resolve(package, prefabGuid, 6)!;
@@ -1581,16 +1579,13 @@ MeshRenderer:
     }
     using var accessoryPackage = UnityPackage.Open(accessoryFile);
     var accessoryScene = accessoryPackage.ReadScene(accessoryPackage.InputPrefab);
-    var placementType = typeof(VrchatAvatarParser).GetNestedType("FbxPlacement", System.Reflection.BindingFlags.NonPublic)!;
-    var placement = Activator.CreateInstance(placementType)!;
-    typeof(VrchatAvatarParser).GetMethod("CaptureLocalPlacementParents", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
-        .Invoke(null, new object[] { accessoryPackage, accessoryScene, accessoryPackage.InputPrefab.Guid, 151L,
-            placement, guid, new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver }, false, null });
-    var parents = (List<VrchatPrefabTransform>)placementType.GetProperty("ParentTransforms")!.GetValue(placement)!;
+    var placement = new VrchatAvatarParser.FbxPlacement();
+    VrchatAvatarParser.CaptureLocalPlacementParents(accessoryPackage, accessoryPackage.InputPrefab.Guid, 151, placement, guid);
+    var parents = placement.ParentTransforms;
     Check(parents.Count == 2 && parents[0].ImportedBone?.Path == "Left/Shared" &&
           parents[0].ImportedBone.TransformFileId == 121 && parents[1].Name == "Attachment",
         "Unpacked accessory uses the imported bone path and retains only its authored attachment");
-    Check((string)placementType.GetField("ParentFbxGuid")!.GetValue(placement)! == guid,
+    Check(placement.ParentFbxGuid == guid,
         "Imported bone parent carries its model identity for static import scale correction");
     Check(!parents[0].Active, "Imported bone parent preserves authored inactive state");
     foreach (bool removed in new[] { false, true })

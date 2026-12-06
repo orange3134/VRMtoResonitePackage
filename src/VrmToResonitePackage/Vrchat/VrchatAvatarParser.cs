@@ -944,9 +944,8 @@ public static partial class VrchatAvatarParser
         // like copied skins and physics. Recreating their ancestors first would put
         // meter-based placeholders in the shared prefab identity table, where skin
         // binding could pick them instead of the source-unit FBX skeleton.
-        CaptureLocalPlacementParents(package, scene, sceneGuid, parent?.FileID ?? 0, placement,
-            SelectLocalSkeletonModel(package, scene, primaryFbxGuid), new(), includeSkeletonAncestors: true,
-            parentGuid: parent?.Guid);
+        CaptureLocalPlacementParents(package, parent?.Guid ?? sceneGuid, parent?.FileID ?? 0, placement,
+            SelectLocalSkeletonModel(package, scene, primaryFbxGuid), includeSkeletonAncestors: true);
         if (enclosing != null && placement.ParentFbxGuid == null)
             placement.PrependParent(enclosing);
         return placement;
@@ -957,13 +956,10 @@ public static partial class VrchatAvatarParser
     /// instance. Capture those transforms so the converter can reproduce them as slots, then
     /// attach the outermost one to the nearest FBX ancestor that exists after import.
     /// </summary>
-    private static void CaptureLocalPlacementParents(UnityPackage package, UnityScene scene,
-        string sceneGuid, long parentId, FbxPlacement placement, string primaryFbxGuid = null,
-        Dictionary<string, UnityModelFileIdResolver> resolvers = null, bool includeSkeletonAncestors = false,
-        string parentGuid = null)
+    internal static void CaptureLocalPlacementParents(UnityPackage package, string sceneGuid, long parentId,
+        FbxPlacement placement, string primaryFbxGuid = null, bool includeSkeletonAncestors = false)
     {
         long current = parentId;
-        sceneGuid = parentGuid ?? sceneGuid;
         var visited = new HashSet<UnityObjectId>();
         while (current != 0)
         {
@@ -974,17 +970,14 @@ public static partial class VrchatAvatarParser
             if (!visited.Add(new(sceneGuid, current))) throw new InvalidDataException("Cyclic prefab Transform hierarchy.");
             if (package.ByGuid(sceneGuid)?.Extension == ".fbx")
             {
-                SetModelParent(sceneGuid, current);
+                var parent = ResolveModelNodeTarget(package, sceneGuid, current) ??
+                    throw new InvalidDataException($"Cannot uniquely resolve FBX placement parent: {sceneGuid}/{current} (RootNode)");
+                placement.ParentFbxGuid = parent.FbxGuid;
+                placement.ParentNodeName = parent.Name;
+                placement.ParentNodePath = parent.Path;
                 return;
             }
-            scene = package.ReadScene(package.ByGuid(sceneGuid));
-            (string guid, long sourceId, string name) = ResolveReferenceNode(package, scene, current, 0);
-            if (!string.IsNullOrEmpty(guid))
-            {
-                SetModelParent(guid, sourceId, name);
-                return;
-            }
-
+            var scene = package.ReadScene(package.ByGuid(sceneGuid));
             YamlDocument transform = scene.Doc(current);
             YamlNode root = transform?.Root;
             if (root == null || root["m_Father"] == null)
@@ -992,47 +985,18 @@ public static partial class VrchatAvatarParser
                 return;
             }
 
-            // An unpacked skeleton has local Transform identities. Only reuse an imported
-            // bone when both its skeleton membership and full path agree; arbitrary local
-            // attachments must still be recreated with their authored transforms.
-            var bone = primaryFbxGuid == null ? null : ResolveCopiedBoneTarget(package, sceneGuid,
-                current, primaryFbxGuid, resolvers, new());
-            if (bone?.FbxGuid != null && bone.Path?.Length > 0)
+            var bone = ResolveUnpackedSkeletonBone(package, sceneGuid, current, primaryFbxGuid, includeSkeletonAncestors);
+            if (bone != null)
             {
-                if (!resolvers.TryGetValue(bone.FbxGuid, out var resolver))
-                    resolvers[bone.FbxGuid] = resolver = package.ModelFileIds(bone.FbxGuid);
-                static string Normalize(string path) => path.TrimStart('/').StartsWith("RootNode/", StringComparison.Ordinal)
-                    ? path.TrimStart('/')[9..] : path.TrimStart('/');
-                var boneNames = resolver.MeshBoneNames.Values.SelectMany(names => names).ToHashSet();
-                bool skeletonMember = boneNames.Contains(bone.Name) || includeSkeletonAncestors &&
-                    resolver.NodePathsUnder(0).Any(path => Normalize(path).StartsWith(
-                        Normalize(bone.Path) + "/", StringComparison.Ordinal) && boneNames.Contains(path.Split('/')[^1]));
-                // Unweighted ends/helpers still belong to the imported skeleton. Capturing
-                // every PhysBone descendant as a new local object duplicates those nodes
-                // (including identically named *_end siblings). Require an existing, unique
-                // non-mesh node at the full source path below a skin bone; a new attachment
-                // absent from that path must continue to use its authored Transform.
-                if (!skeletonMember && resolver.Hierarchy != null)
+                placement.ParentFbxGuid = bone.FbxGuid;
+                placement.ParentTransforms.Insert(0, new VrchatPrefabTransform
                 {
-                    string sourcePath = Normalize(bone.Path);
-                    var matching = resolver.Hierarchy.Where(node => Normalize(node.Path) == sourcePath).ToArray();
-                    skeletonMember = matching.Length == 1 && !matching[0].HasMesh &&
-                        resolver.Hierarchy.Any(node => boneNames.Contains(node.Name) &&
-                            sourcePath.StartsWith(Normalize(node.Path) + "/", StringComparison.Ordinal));
-                }
-                if (skeletonMember &&
-                    resolver.NodePathsUnder(0).Count(path => Normalize(path) == Normalize(bone.Path)) == 1)
-                {
-                    placement.ParentFbxGuid = bone.FbxGuid;
-                    placement.ParentTransforms.Insert(0, new VrchatPrefabTransform
-                    {
-                        Key = $"{sceneGuid}:{current}",
-                        GameObjectKey = $"{sceneGuid}:{root["m_GameObject"]?.FileID}",
-                        Name = bone.Name, ImportedBone = bone,
-                        Active = scene.OwnerGameObject(transform)?.Root?["m_IsActive"]?.AsBool(true) ?? true,
-                    });
-                    return;
-                }
+                    Key = $"{sceneGuid}:{current}",
+                    GameObjectKey = $"{sceneGuid}:{root["m_GameObject"]?.FileID}",
+                    Name = bone.Name, ImportedBone = bone,
+                    Active = scene.OwnerGameObject(transform)?.Root?["m_IsActive"]?.AsBool(true) ?? true,
+                });
+                return;
             }
 
             YamlNode position = root["m_LocalPosition"];
@@ -1062,18 +1026,26 @@ public static partial class VrchatAvatarParser
             current = root["m_Father"]?.FileID ?? 0;
             sceneGuid = root["m_Father"]?.Guid ?? sceneGuid;
         }
+    }
 
-        void SetModelParent(string guid, long id, string fallbackName = null)
-        {
-            var resolver = package.ModelFileIds(guid);
-            placement.ParentFbxGuid = guid;
-            placement.ParentNodeName = resolver.ResolveName(id) ?? fallbackName;
-            placement.ParentNodePath = resolver.IsRootFileId(id) ? "" : resolver.ResolveNodePath(id);
-            // Name-only placement interprets RootNode as the model root. A known child ID
-            // with no unique path must never send an attachment to that root.
-            if (placement.ParentNodeName == "RootNode" && placement.ParentNodePath == null)
-                throw new InvalidDataException($"Cannot uniquely resolve FBX placement parent: {guid}/{id} (RootNode)");
-        }
+    private static VrchatBoneTarget ResolveModelNodeTarget(UnityPackage package, string guid, long id)
+    {
+        var resolver = package.ModelFileIds(guid);
+        string name = resolver.ResolveName(id);
+        string path = resolver.IsRootFileId(id) ? "" : resolver.ResolveNodePath(id);
+        // Name-only lookup could bind a missing or ambiguous authored RootNode to the artificial root.
+        return name == "RootNode" && path == null ? null : new(guid, name, path);
+    }
+
+    private static VrchatBoneTarget ResolveUnpackedSkeletonBone(UnityPackage package, string guid, long transformId,
+        string modelGuid, bool includeSkeletonAncestors)
+    {
+        if (modelGuid == null) return null;
+        var bone = ResolveCopiedBoneTarget(package, guid, transformId, modelGuid);
+        if (bone?.FbxGuid == null || bone.PrefabGuid != guid || bone.TransformFileId != transformId ||
+            string.IsNullOrEmpty(bone.Path)) return null;
+        return package.ModelFileIds(bone.FbxGuid).IsUnpackedSkeletonNode(bone.Path, includeSkeletonAncestors)
+            ? bone : null;
     }
 
     // Unity stores model objects outside the prefab YAML. Fold only the overrides of
@@ -1147,7 +1119,7 @@ public static partial class VrchatAvatarParser
         "m_LocalRotation.x" or "m_LocalRotation.y" or "m_LocalRotation.z" or "m_LocalRotation.w" or
         "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z";
 
-    private static (string Guid, long FileId, string Name) ResolveReferenceNode(UnityPackage package, UnityScene scene,
+    private static string ResolveReferenceNodeName(UnityPackage package, UnityScene scene,
         long fileId, int depth)
     {
         if (fileId == 0 || depth > 8)
@@ -1167,18 +1139,18 @@ public static partial class VrchatAvatarParser
             UnityAsset asset = package.ByGuid(sourceGuid);
             if (asset?.Extension == ".fbx")
             {
-                return (sourceGuid, sourceId, ResolveFbxNodeName(package, asset, sourceId));
+                return ResolveFbxNodeName(package, asset, sourceId);
             }
             if (asset?.Extension is ".prefab" or ".unity")
             {
                 string text = package.ReadText(asset);
                 if (text != null)
                 {
-                    return ResolveReferenceNode(package, package.ReadScene(asset), sourceId, depth + 1);
+                    return ResolveReferenceNodeName(package, package.ReadScene(asset), sourceId, depth + 1);
                 }
             }
         }
-        return (null, 0, scene.ResolveGameObjectName(fileId));
+        return scene.ResolveGameObjectName(fileId);
     }
 
     private static string ResolveFbxNodeName(UnityPackage package, UnityAsset fbx, long fileId)
@@ -1491,7 +1463,7 @@ public static partial class VrchatAvatarParser
         // affect both skins and bones. Instantiated FBX variants have their own placement.
         var placement = new FbxPlacement();
         long rootTransform = scene.TransformOfGameObject(avatarRoot.FileId)?.FileId ?? 0;
-        CaptureLocalPlacementParents(package, scene, sceneGuid, rootTransform, placement);
+        CaptureLocalPlacementParents(package, sceneGuid, rootTransform, placement);
         // This is an authored prefab Transform, not an imported model wrapper. Even
         // uniform 0.01 is meaningful here; FBX units alone cannot establish its origin.
         ApplyFbxPlacement(avatar.PrimaryFbx, package.ByGuid(avatar.FbxGuid), placement);
@@ -1884,7 +1856,7 @@ public static partial class VrchatAvatarParser
             if (transform == 0) return null;
             return new VrchatBoneTarget(null, scene.GameObjectName(go), null, identity.Guid, transform);
         }
-        return ResolveCopiedBoneTarget(package, identity.Guid, identity.Id, null, new(), new());
+        return ResolveCopiedBoneTarget(package, identity.Guid, identity.Id, null);
     }
 
     private static string ResolveReferencedBlendShape(UnityPackage package, UnityScene scene,
@@ -2023,8 +1995,9 @@ public static partial class VrchatAvatarParser
                         LocalScale = new Vec3(transform["m_LocalScale"]?.Vec("x", 1) ?? 1, transform["m_LocalScale"]?.Vec("y", 1) ?? 1, transform["m_LocalScale"]?.Vec("z", 1) ?? 1),
                     };
                     var placement = new FbxPlacement();
-                    CaptureLocalPlacementParents(package, scene, sceneGuid, transform["m_Father"]?.FileID ?? 0,
-                        placement, avatar.FbxGuid, modelResolvers, parentGuid: transform["m_Father"]?.Guid);
+                    var parent = transform["m_Father"];
+                    CaptureLocalPlacementParents(package, parent?.Guid ?? sceneGuid, parent?.FileID ?? 0,
+                        placement, avatar.FbxGuid);
                     copy.ParentFbxGuid = placement.ParentFbxGuid;
                     copy.ParentName = placement.ParentNodeName;
                     copy.ParentNodePath = placement.ParentNodePath;
@@ -2049,7 +2022,7 @@ public static partial class VrchatAvatarParser
                     for (int i = 0; i < bones.Count; i++)
                     {
                         var bone = ResolveCopiedBoneTarget(package, bones[i].Guid ?? sceneGuid,
-                            bones[i].FileID ?? 0, avatar.FbxGuid, modelResolvers, new());
+                            bones[i].FileID ?? 0, avatar.FbxGuid);
                         if ((bones[i].FileID ?? 0) != 0 && bone?.Name == null)
                             throw new InvalidDataException($"複製メッシュのボーン参照を解決できません: {rendererName} / {i}");
                         // Mesh weights address m_Bones by index even when the prefab predates
@@ -2109,24 +2082,19 @@ public static partial class VrchatAvatarParser
             $"複製メッシュのボーン数が一致しません: {copy.Name} (Prefab={bones.Count}, FBX={original.Count})");
     }
 
-    private static VrchatBoneTarget ResolveCopiedBoneTarget(UnityPackage package, string guid, long fileId,
-        string primaryFbxGuid, Dictionary<string, UnityModelFileIdResolver> resolvers,
-        HashSet<(string, long)> visited)
+    internal static VrchatBoneTarget ResolveCopiedBoneTarget(UnityPackage package, string guid, long fileId,
+        string primaryFbxGuid, HashSet<(string, long)> visited = null)
     {
         if (fileId == 0) return new VrchatBoneTarget(null, null);
         var identity = ResolveObjectIdentity(package, guid, fileId);
         if (identity.Guid == null) return null;
         guid = identity.Guid;
         fileId = identity.Id;
+        visited ??= new();
         if (!visited.Add((guid, fileId))) return null;
         var asset = package.ByGuid(guid);
         if (asset?.Extension == ".fbx")
-        {
-            if (!resolvers.TryGetValue(guid, out var resolver))
-                resolvers[guid] = resolver = package.ModelFileIds(asset.Guid);
-            return new VrchatBoneTarget(guid, resolver.ResolveName(fileId),
-                resolver.IsRootFileId(fileId) ? "" : resolver.ResolveNodePath(fileId));
-        }
+            return ResolveModelNodeTarget(package, guid, fileId);
         if (asset?.Extension is not (".prefab" or ".unity")) return null;
         var scene = package.ReadScene(asset);
         var document = scene.Doc(fileId);
@@ -2139,7 +2107,7 @@ public static partial class VrchatAvatarParser
             // A prefab root is an authored object, not evidence of an imported FBX root.
             if (parentId == 0)
                 return new VrchatBoneTarget(null, name, "", guid, fileId);
-            var parent = ResolveCopiedBoneTarget(package, document.Root["m_Father"]?.Guid ?? guid, parentId, primaryFbxGuid, resolvers, visited);
+            var parent = ResolveCopiedBoneTarget(package, document.Root["m_Father"]?.Guid ?? guid, parentId, primaryFbxGuid, visited);
             if (parent?.Path == null) return null;
             // A regular prefab's locally authored skeleton belongs to its local model,
             // unless an explicit source ancestor identifies another FBX. Exclude the
@@ -2154,11 +2122,7 @@ public static partial class VrchatAvatarParser
                  package.SceneFbxReferences(scene).RootAnimators.Contains(primaryFbxGuid)))
                 modelGuid = primaryFbxGuid;
             if (parent.Path.Length == 0 && parent.FbxGuid == null && modelGuid != null)
-            {
-                if (!resolvers.TryGetValue(modelGuid, out var resolver))
-                    resolvers[modelGuid] = resolver = package.ModelFileIds(modelGuid);
-                path = resolver.ResolveUnpackedRootChild(name) ?? path;
-            }
+                path = package.ModelFileIds(modelGuid).ResolveUnpackedRootChild(name) ?? path;
             return new VrchatBoneTarget(modelGuid, name, path, guid, fileId);
         }
         if (document != null) return null; // Bone references must identify transforms.
@@ -2280,7 +2244,7 @@ public static partial class VrchatAvatarParser
         foreach (var copy in avatar.MeshCopies.Where(copy => copy.ParentFbxGuid == null))
         {
             var placement = new FbxPlacement();
-            ExtendPrefabPlacement(package, copy.PrefabGuid, placement, avatar.FbxGuid, modelResolvers);
+            ExtendPrefabPlacement(package, copy.PrefabGuid, placement, avatar.FbxGuid);
             copy.ParentTransforms.InsertRange(0, placement.ParentTransforms);
             copy.ParentFbxGuid = placement.ParentFbxGuid;
             copy.ParentName = placement.ParentNodeName;
@@ -2883,7 +2847,7 @@ public static partial class VrchatAvatarParser
                 return resolved.Name;
             }
         }
-        return ResolveReferenceNode(package, scene, fileId, 0).Name;
+        return ResolveReferenceNodeName(package, scene, fileId, 0);
     }
 
     private static VrchatBoneTarget ResolveAuthoredAvatarPath(UnityPackage package, VrchatAvatar avatar, string path)
@@ -3021,19 +2985,16 @@ public static partial class VrchatAvatarParser
             foreach (var transform in scene.Documents.Values.Where(d => d.ClassId == 4 && !d.Stripped &&
                          included.Contains(d.Root?["m_GameObject"]?.FileID ?? 0)))
             {
+                var bone = ResolveUnpackedSkeletonBone(package, guid, transform.FileId, skeletonModel,
+                    includeSkeletonAncestors: true);
+                if (bone == null) continue;
+                avatar.AuthoredImportedBones.Add(bone);
                 var root = transform.Root;
                 var position = root["m_LocalPosition"];
                 var rotation = root["m_LocalRotation"];
                 var scale = root["m_LocalScale"];
-                var placement = new FbxPlacement();
-                CaptureLocalPlacementParents(package, scene, guid, transform.FileId, placement,
-                    skeletonModel, modelResolvers,
-                    includeSkeletonAncestors: true);
-                var imported = placement.ParentTransforms.FirstOrDefault();
-                if (imported?.ImportedBone == null || imported.Key != $"{guid}:{transform.FileId}") continue;
-                avatar.AuthoredImportedBones.Add(imported.ImportedBone);
                 if (position == null && rotation == null && scale == null) continue;
-                avatar.AuthoredBoneTransforms[imported.ImportedBone] = new(
+                avatar.AuthoredBoneTransforms[bone] = new(
                     position == null ? null : new Vec3(position.Vec("x"), position.Vec("y"), position.Vec("z")),
                     rotation == null ? null : new Quat(rotation.Vec("x"), rotation.Vec("y"), rotation.Vec("z"), rotation.Vec("w", 1)),
                     scale == null ? null : new Vec3(scale.Vec("x", 1), scale.Vec("y", 1), scale.Vec("z", 1)));
@@ -3046,11 +3007,10 @@ public static partial class VrchatAvatarParser
             {
                 if (importedTargets.TryGetValue(id, out var imported)) return imported;
                 if (scene.Doc(id)?.Stripped == true)
-                    return ResolveCopiedBoneTarget(package, guid, id, null, modelResolvers, new());
-                var candidate = ResolveCopiedBoneTarget(package, guid, id, avatar.FbxGuid, modelResolvers, new());
+                    return ResolveCopiedBoneTarget(package, guid, id, null);
+                var candidate = ResolveCopiedBoneTarget(package, guid, id, avatar.FbxGuid);
                 if (candidate?.FbxGuid != null && candidate.Path != null &&
-                    package.ModelFileIds(candidate.FbxGuid).Hierarchy?.Count(node =>
-                        !node.HasMesh && UnityModelPath.Normalize(node.Path) == UnityModelPath.Normalize(candidate.Path)) == 1)
+                    package.ModelFileIds(candidate.FbxGuid).NodesAtPath(candidate.Path).Count(node => !node.HasMesh) == 1)
                     return candidate;
                 return new VrchatBoneTarget(null, null, null, guid, id);
             }
@@ -3082,7 +3042,7 @@ public static partial class VrchatAvatarParser
         }
         CaptureTargetPlacements(package, sourceGuid, avatar, sourceSubtree, scenes,
             avatar.PhysBones.SelectMany(b => b.IgnoreBoneTargets
-                .Concat(b.Colliders.Select(c => c.AttachBoneTarget)).Append(b.RootBoneTarget))
+                .Concat(b.EnabledColliders.Select(c => c.AttachBoneTarget)).Append(b.RootBoneTarget))
                 .Concat(new[] { avatar.LeftEyeBoneTarget, avatar.RightEyeBoneTarget })
                 // FBX-backed skins also reference locally authored bones. Capturing
                 // only generated-mesh targets leaves manually attached clothing on
@@ -3096,8 +3056,8 @@ public static partial class VrchatAvatarParser
             IEnumerable<string> names = (owner.Path ?? "").Split('/').Append(owner.Name);
             if (scenes.FirstOrDefault(s => s.Guid == owner.PrefabGuid) is { } scene)
             {
-                var placement = CapturePhysicsPlacement(package, scene, owner.TransformFileId,
-                    SelectLocalSkeletonModel(package, scene.Scene, avatar.FbxGuid), modelResolvers,
+                var placement = CapturePhysicsPlacement(package, scene.Guid, owner.TransformFileId,
+                    SelectLocalSkeletonModel(package, scene.Scene, avatar.FbxGuid),
                     includeSkeletonAncestors: true, primaryFbxGuid: avatar.FbxGuid);
                 RegisterPhysicsPlacement(avatar, placement);
                 string prefix = placement.ParentNodePath ?? placement.ParentNodeName;
@@ -3153,8 +3113,8 @@ public static partial class VrchatAvatarParser
                          subtree.Contains(d.Root?["m_GameObject"]?.FileID ?? 0)))
             {
                 if (!captured.Add((entry.Guid, transform.FileId))) continue;
-                var placement = CapturePhysicsPlacement(package, entry, transform.FileId,
-                    skeletonModel, modelResolvers, includeSkeletonAncestors, avatar.FbxGuid);
+                var placement = CapturePhysicsPlacement(package, entry.Guid, transform.FileId,
+                    skeletonModel, includeSkeletonAncestors, avatar.FbxGuid);
                 RegisterPhysicsPlacement(avatar, placement);
             }
         }
@@ -3171,28 +3131,24 @@ public static partial class VrchatAvatarParser
         avatar.PhysicsPlacements.Add(result);
     }
 
-    private static FbxPlacement CapturePhysicsPlacement(UnityPackage package, UnityPrefabGraph.SceneEntry entry,
-        long transformId, string skeletonModel,
-        Dictionary<string, UnityModelFileIdResolver> modelResolvers, bool includeSkeletonAncestors = false,
-        string primaryFbxGuid = null)
+    private static FbxPlacement CapturePhysicsPlacement(UnityPackage package, string guid, long transformId,
+        string skeletonModel, bool includeSkeletonAncestors, string primaryFbxGuid)
     {
         var placement = new FbxPlacement();
-        CaptureLocalPlacementParents(package, entry.Scene, entry.Guid, transformId, placement,
-            skeletonModel, modelResolvers, includeSkeletonAncestors);
-        ExtendPrefabPlacement(package, entry.Guid, placement, primaryFbxGuid, modelResolvers);
+        CaptureLocalPlacementParents(package, guid, transformId, placement, skeletonModel, includeSkeletonAncestors);
+        ExtendPrefabPlacement(package, guid, placement, primaryFbxGuid);
         return placement;
     }
 
     private static void ExtendPrefabPlacement(UnityPackage package, string childGuid, FbxPlacement placement,
-        string primaryFbxGuid, Dictionary<string, UnityModelFileIdResolver> modelResolvers)
+        string primaryFbxGuid)
     {
         // UnityPrefabGraph validates cycles and indexes the effective occurrence, including variants.
         while (placement.ParentFbxGuid == null && package.PrefabGraph.MountOf(childGuid) is { } mount)
         {
             var outer = new FbxPlacement();
-            CaptureLocalPlacementParents(package, package.PrefabGraph.Scene(mount.SceneGuid), mount.SceneGuid,
-                mount.TransformParent?.FileID ?? 0, outer, primaryFbxGuid, modelResolvers,
-                includeSkeletonAncestors: true, parentGuid: mount.TransformParent?.Guid);
+            CaptureLocalPlacementParents(package, mount.TransformParent?.Guid ?? mount.SceneGuid,
+                mount.TransformParent?.FileID ?? 0, outer, primaryFbxGuid, includeSkeletonAncestors: true);
             placement.PrependParent(outer);
             childGuid = mount.SceneGuid;
         }
@@ -3216,14 +3172,16 @@ public static partial class VrchatAvatarParser
     private static VrchatBoneTarget ResolvePhysicsTarget(UnityPackage package, string guid, long id, string primaryGuid)
     {
         if (package == null || guid == null || id == 0) return null;
-        if (package.PrefabGraph is {} graph)
-        {
-            var identity = graph.Identity(guid, id);
-            if (identity.IsNull || graph.IsRemoved(guid, id)) return null;
-            guid = identity.Occurrence;
-            id = identity.FileId;
-        }
+        var identity = ResolveObjectIdentity(package, guid, id);
+        if (identity.Guid == null || package.PrefabGraph?.IsRemoved(guid, id) == true) return null;
+        (guid, id) = identity;
         var asset = package.ByGuid(guid);
+        if (asset?.Extension == ".fbx")
+        {
+            var node = ResolveModelNodeTarget(package, guid, id);
+            if (node == null) UniLog.Warning($"FBX の参照先を一意に特定できません: {guid}/{id} (RootNode)");
+            return node;
+        }
         UnityScene localScene = null;
         if (asset?.Extension is ".prefab" or ".unity")
         {
@@ -3231,7 +3189,7 @@ public static partial class VrchatAvatarParser
             if (localScene.Doc(id)?.ClassId == 1) id = localScene.TransformOfGameObject(id)?.FileId ?? 0;
             primaryGuid = SelectLocalSkeletonModel(package, localScene, primaryGuid, requireUnique: true);
         }
-        var target = ResolveCopiedBoneTarget(package, guid, id, primaryGuid, new(), new());
+        var target = ResolveCopiedBoneTarget(package, guid, id, primaryGuid);
         if (target?.Name != null) return target;
         // An authored Transform keeps its identity even when an ancestor's old
         // FBX file ID supplies only a name. Placement resolves that parent separately.
@@ -3267,9 +3225,6 @@ public static partial class VrchatAvatarParser
         string sceneGuid, UnityPackage package)
     {
         int initialCount = avatar.PhysBones.Count;
-        var modelResolvers = new Dictionary<string, UnityModelFileIdResolver>(
-            StringComparer.OrdinalIgnoreCase);
-        var prefabScenes = new Dictionary<string, UnityScene>(StringComparer.OrdinalIgnoreCase);
         foreach (YamlDocument pb in scene.MonoBehavioursByScript(
                      VrchatConstants.PhysBoneDllGuid, VrchatConstants.PhysBoneScriptFileId))
         {

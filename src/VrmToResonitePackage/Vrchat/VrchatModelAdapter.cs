@@ -138,7 +138,7 @@ public static class VrchatModelAdapter
                 }
             }
             // StaticColliders uses its referenced spheres even when their component is disabled.
-            foreach (VrchatPhysBoneCollider collider in pb.Colliders.Where(c => c.Enabled))
+            foreach (VrchatPhysBoneCollider collider in pb.EnabledColliders)
             {
                 int node = NodeFor(collider.AttachBoneName, collider.AttachBoneTarget);
                 if (node < 0)

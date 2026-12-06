@@ -217,13 +217,25 @@ MonoBehaviour:
             Require(avatar.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{helper.PrefabGuid}:{helper.TransformFileId}")
                 .ParentNodePath == "RootNode/Right/Shared");
             const string legacyGuid = "ab120000000000000000000000000029";
-            VrchatPhysicsPlacement ColliderParent(string modelGuid, long parentId)
+            VrchatAvatar ReadColliderCase(string modelGuid, long parentId, bool enabled = true, bool referenced = true,
+                long? colliderRoot = null)
             {
-                string prefab = asset("Assets/LegacyPhysicsParent.prefab", legacyGuid, File.ReadAllText(file)
-                    .Replace(branchesGuid, modelGuid).Replace($"fileID: {rightTransform},", $"fileID: {parentId},"));
+                string text = File.ReadAllText(file).ReplaceLineEndings("\n")
+                    .Replace(branchesGuid, modelGuid).Replace($"fileID: {rightTransform},", $"fileID: {parentId},");
+                if (!enabled) text = text.Replace("--- !u!114 &32\nMonoBehaviour:", "--- !u!114 &32\nMonoBehaviour:\n  m_Enabled: 0");
+                if (!referenced) text = text.Replace("  - {fileID: 32}", "");
+                if (colliderRoot.HasValue)
+                    text = text.Replace("  rootTransform: {fileID: 0}\n  position:",
+                        $"  rootTransform: {{fileID: {colliderRoot}, guid: {modelGuid}}}\n  position:");
+                string prefab = asset("Assets/LegacyPhysicsParent.prefab", legacyGuid, text);
                 using var input = UnityPackage.Open(prefab);
                 var model = new VrchatAvatar { FbxGuid = modelGuid };
                 Call("ParsePhysics", input, legacyGuid, model, null);
+                return model;
+            }
+            VrchatPhysicsPlacement ColliderParent(string modelGuid, long parentId)
+            {
+                var model = ReadColliderCase(modelGuid, parentId);
                 var target = model.PhysBones.Single().Colliders.Single(c => c.AttachBoneName == "PB_Collider").AttachBoneTarget;
                 Require(target.PrefabGuid == legacyGuid && target.TransformFileId == 31);
                 return model.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{legacyGuid}:31");
@@ -239,6 +251,21 @@ MonoBehaviour:
             }
             catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException cause &&
                 cause.Message.Contains("400044")) { }
+
+            foreach (bool referenced in new[] { false, true })
+            {
+                var model = ReadColliderCase(duplicateRootGuid, 400044, enabled: !referenced, referenced: referenced);
+                var parsed = model.PhysBones.Single();
+                Require(parsed.Colliders.Count == (referenced ? 2 : 1) &&
+                    VrchatModelAdapter.ToVrmModel(model).SpringColliders.Count == 1 &&
+                    !model.PhysicsPlacements.Any(p => p.Transforms.Any(t => t.Key == $"{legacyGuid}:31")));
+            }
+            var ambiguous = ReadColliderCase(duplicateRootGuid, 400000, referenced: false, colliderRoot: 400044);
+            Require(ambiguous.PhysBones.Single().Colliders.Count == 0);
+            var child = ReadColliderCase(branchesGuid, 400000, referenced: false, colliderRoot: 400044);
+            Require(child.PhysBones.Single().Colliders.Single().AttachBoneTarget.Path == "RootNode/Right/RootNode");
+            var root = ReadColliderCase(duplicateRootGuid, 400000, referenced: false, colliderRoot: 400000);
+            Require(root.PhysBones.Single().Colliders.Single().AttachBoneTarget.Path == "");
         });
         Case("humanoid bones retain primary model identity through adaptation", () =>
         {
@@ -276,9 +303,7 @@ MonoBehaviour:
                 new Dictionary<string, UnityModelFileIdResolver>(), new Dictionary<string, UnityScene>(),
                 new HashSet<(string, long)>(), avatar);
             Require(!avatar.EditorOnlyFbxGuids.Contains(guid));
-            var bone = (VrchatBoneTarget)Call("ResolveCopiedBoneTarget", package, guid,
-                Id("Transform", "//RootNode/root/Transform"), guid,
-                new Dictionary<string, UnityModelFileIdResolver>(), new HashSet<(string, long)>());
+            var bone = VrchatAvatarParser.ResolveCopiedBoneTarget(package, guid, Id("Transform", "//RootNode/root/Transform"), guid);
             Require(bone.Path.EndsWith("/root"));
         });
         Case("copied blendshape tables cannot overwrite primary blink", () =>
@@ -339,8 +364,7 @@ MonoBehaviour:
             using var view = (UnityPackage)typeof(UnityPackage).Assembly.GetType("VrmToResonitePackage.Unity.UnityPrefabInstances")!
                 .GetMethod("CreateView")!.Invoke(null, new object[] { source, nestedGuid,
                     scene.GameObjects.Where(go => go.FileId != 801).Select(go => go.FileId).ToHashSet() })!;
-            var bone = (VrchatBoneTarget)Call("ResolveCopiedBoneTarget", view, nestedGuid, 31L,
-                branchesGuid, new Dictionary<string, UnityModelFileIdResolver>(), new HashSet<(string, long)>());
+            var bone = VrchatAvatarParser.ResolveCopiedBoneTarget(view, nestedGuid, 31, branchesGuid);
             Require(bone?.Path == "Body_Base" && scene.Doc(33).Root["m_Father"].FileID == 802);
         });
         foreach (string modelGuid in new[] { branchesGuid, null })
@@ -389,8 +413,7 @@ MonoBehaviour:
             const string sceneGuid = "ab120000000000000000000000000004";
             asset("Assets/ReviewScene.unity", sceneGuid, baseText);
             using var package = UnityPackage.Open(baseFile);
-            var bone = (VrchatBoneTarget)Call("ResolveCopiedBoneTarget", package, sceneGuid, 31L,
-                branchesGuid, new Dictionary<string, UnityModelFileIdResolver>(), new HashSet<(string, long)>());
+            var bone = VrchatAvatarParser.ResolveCopiedBoneTarget(package, sceneGuid, 31, branchesGuid);
             Require(bone?.Name == "Body_Base" && bone.Path == "Body_Base");
         });
 

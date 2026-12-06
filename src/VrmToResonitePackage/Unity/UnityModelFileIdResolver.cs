@@ -18,6 +18,8 @@ public sealed class UnityModelFileIdResolver
     private readonly Dictionary<long, int> _classes = new();
     internal int ClassId(long fileId) => _classes.GetValueOrDefault(fileId);
     internal IReadOnlyList<UnityModelNode> Hierarchy { get; private set; }
+    private ILookup<string, UnityModelNode> _nodesByUnityPath;
+    private HashSet<string> _skinBonePaths;
     internal IReadOnlyDictionary<string, string[]> SourceSkinBonePaths { get; private set; }
     private string _authoredRootPath;
     private string _unpackedRootPath;
@@ -125,6 +127,48 @@ public sealed class UnityModelFileIdResolver
         string path = _unpackedRootPath == null ? name : _unpackedRootPath + "/" + name;
         return NodePathsUnder(0).Count(candidate => UnityModelPath.Normalize(candidate) == path) == 1 ? path : null;
     }
+
+    internal IEnumerable<UnityModelNode> NodesAtPath(string path)
+    {
+        if (Hierarchy == null) return [];
+        _nodesByUnityPath ??= Hierarchy.ToLookup(node => UnityModelPath.Normalize(node.Path), StringComparer.Ordinal);
+        return _nodesByUnityPath[UnityModelPath.Normalize(path)];
+    }
+
+    internal bool IsUnpackedSkeletonNode(string path, bool includeAncestors)
+    {
+        var matches = NodesAtPath(path);
+        if (matches.Count() != 1) return false;
+        var node = matches.First();
+        if (node.ParentPath.Length == 0) return false;
+
+        _skinBonePaths ??= CollectSkinBonePaths();
+        if (_skinBonePaths.Contains(node.Path) || includeAncestors && _subtreeNodes[node.Path].Overlaps(_skinBonePaths))
+            return true;
+        // Unweighted ends/helpers below a skin bone belong to the imported skeleton too.
+        if (node.HasMesh) return false;
+        for (int separator = node.Path.LastIndexOf('/'); separator > 0; separator = node.Path.LastIndexOf('/', separator - 1))
+            if (_skinBonePaths.Contains(node.Path[..separator])) return true;
+        return false;
+    }
+
+    private HashSet<string> CollectSkinBonePaths()
+    {
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (meshPath, names) in MeshBoneNamesByPath)
+        {
+            var connections = SourceSkinBonePaths?.GetValueOrDefault(meshPath)?
+                .Where(_subtreeNodes.ContainsKey).ToLookup(NodeName, StringComparer.Ordinal);
+            foreach (string name in names)
+            {
+                if (connections?.Contains(name) == true) paths.UnionWith(connections[name]);
+                else if (_pathsByName.TryGetValue(name, out var namedPaths)) paths.UnionWith(namedPaths);
+            }
+        }
+        paths.Remove(Hierarchy[0].Path);
+        return paths;
+    }
+
     /// <summary>Owner path for a renderer or MeshFilter component; never a whole subtree.</summary>
     public string ResolveRendererComponentPath(long fileId)
         => _rendererComponentIds.Contains(fileId) ? ResolveNodePath(fileId) : null;

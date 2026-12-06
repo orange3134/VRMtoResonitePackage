@@ -394,6 +394,7 @@ public sealed class VrchatPhysBone
     internal bool IgnoreMultiChild { get; set; }
 
     public List<VrchatPhysBoneCollider> Colliders { get; } = new();
+    internal IEnumerable<VrchatPhysBoneCollider> EnabledColliders => Colliders.Where(collider => collider.Enabled);
 }
 
 public sealed class VrchatPhysBoneCollider
