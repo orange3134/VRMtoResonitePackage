@@ -184,7 +184,7 @@ MonoBehaviour:
   m_Script: {fileID: -1631200402, guid: 2a2c05204084d904aa4945ccff20d8e5}
   rootTransform: {fileID: 0}
   position: {x: 0, y: 0.25, z: 0}
-  radius: 0.1
+  radius: 0.00048828125
 --- !u!4 &13 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: {{rightTransform}}, guid: {{branchesGuid}}}
@@ -200,7 +200,7 @@ Transform:
 MonoBehaviour:
   m_GameObject: {fileID: 30}
   m_Script: {fileID: -1631200402, guid: 2a2c05204084d904aa4945ccff20d8e5}
-  radius: 0.03
+  radius: 0
 """);
             using var package = UnityPackage.Open(file);
             var avatar = new VrchatAvatar { FbxGuid = branchesGuid };
@@ -209,7 +209,10 @@ MonoBehaviour:
             Require(bone.RootBoneTarget.Path == "RootNode/Left/Shared");
             var collider = bone.Colliders.Single(c => c.AttachBoneName == "Shared");
             Require(collider.AttachBoneTarget.Path == "RootNode/Right/Shared" && MathF.Abs(collider.Offset.Y - .25f) < 1e-6f);
-            var helper = bone.Colliders.Single(c => c.AttachBoneName == "PB_Collider").AttachBoneTarget;
+            Require(collider.Radius == 1f / 2048);
+            var helperCollider = bone.Colliders.Single(c => c.AttachBoneName == "PB_Collider");
+            Require(helperCollider.Radius == .001f);
+            var helper = helperCollider.AttachBoneTarget;
             Require(avatar.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{helper.PrefabGuid}:{helper.TransformFileId}")
                 .ParentNodePath == "RootNode/Right/Shared");
             const string legacyGuid = "ab120000000000000000000000000029";

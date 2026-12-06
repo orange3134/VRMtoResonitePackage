@@ -487,12 +487,17 @@ internal static class VrchatSceneSetup
     }
 
     public static void ApplyAuthoredBoneTransforms(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
-        IReadOnlyDictionary<Slot, string> importedPaths)
+        IReadOnlyDictionary<Slot, string> importedPaths, IReadOnlyDictionary<string, Slot> prefabSlots = null)
     {
         int applied = 0;
         foreach (var (target, transform) in avatar.AuthoredBoneTransforms)
         {
             Slot slot = ResolveImportedTarget(target, sources, importedPaths);
+            // A nested prefab's local path may also exist in the FBX. When placement
+            // created a distinct authored slot, it already carries that transform's pose.
+            if (target.PrefabGuid != null && prefabSlots?.TryGetValue(
+                    $"{target.PrefabGuid}:{target.TransformFileId}", out Slot authored) == true && authored != slot)
+                continue;
             if (slot == null) throw new InvalidDataException($"Cannot resolve authored skeleton pose: {target.Path}");
             // FBX mesh/bind poses and node translations remain in source units. The
             // wrapper applies the meter conversion; keep that basis when replacing

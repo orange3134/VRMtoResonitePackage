@@ -38,11 +38,12 @@ internal static class SpringBoneChecks
         var pbSkirt = new VrchatPhysBone { RootBoneName = skirt.Name, IgnoreMultiChild = true, Radius = .02f,
             BuildRadiusCurve = levels => levels == 5 ? curve : throw new Exception("Incorrect authored level count") };
         source.PhysBones.Add(pbSkirt);
-        var capsule = new VrchatPhysBoneCollider { AttachBoneName = left.Name, Radius = .03125f };
+        const float radius = 1f / 2048;
+        var capsule = new VrchatPhysBoneCollider { AttachBoneName = left.Name, Radius = radius };
         var center = new System.Numerics.Vector3(.03f, 0, 0);
         var direction = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitY,
             new System.Numerics.Quaternion(0, 0, .06975647f, .9975641f)); // 8 degrees around Z
-        capsule.SetCapsule(center, direction, .125f);
+        capsule.SetCapsule(center, direction, 4 * radius);
         pbSkirt.Colliders.Add(capsule);
         var physBone = VrchatModelAdapter.ToVrmModel(source);
         var order = new Dictionary<Slot, IReadOnlyList<Slot>> { [skirt] = new[] { right, left } };
@@ -58,13 +59,13 @@ internal static class SpringBoneChecks
         if (skirtChain.BaseBoneRadius.Value != 2f || !modifiers.SequenceEqual([.25f, .25f, .5f]))
             throw new Exception($"Incorrect PhysBone radii with omitted tips: base {skirtChain.BaseBoneRadius.Value}, modifiers {string.Join(", ", modifiers)}");
         var spheres = skirtChain.StaticColliders.Cast<DynamicBoneSphereCollider>().ToArray();
-        float[] offsets = [0f, -.03125f, 0f, .03125f];
+        float[] offsets = [0f, -radius, 0f, radius];
         if (spheres.Length != offsets.Length)
             throw new Exception($"Expected four spheres for the rotated PhysBone capsule, found {spheres.Length}");
         for (int i = 0; i < spheres.Length; i++)
         {
             var expected = (float3)((center + direction * offsets[i]) / .01f);
-            if (spheres[i].Radius.Value != 3.125f || MathX.Distance(spheres[i].Slot.LocalPosition, expected) > .0001f)
+            if (spheres[i].Radius.Value != radius / .01f || MathX.Distance(spheres[i].Slot.LocalPosition, expected) > .0001f)
                 throw new Exception("Incorrect PhysBone capsule sphere position or radius");
         }
 

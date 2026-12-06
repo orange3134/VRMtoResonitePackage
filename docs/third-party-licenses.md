@@ -90,7 +90,8 @@ PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプ�
 modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
 `Editor/SerializeAvatar/Dynamics.cs` と `Puppeteer/conversion/Dynamics.cs` を参照した。
 半径カーブの最大深度を求める対象と、回転前の全高からカプセルの球数を決める仕様も
-同じ2ファイルで確認した。これらの境界値の処理と回帰テストは ResoPon で独自に実装した。
+同じ2ファイルで確認した。コライダーの正の半径は 1 mm 未満でも MA がそのまま使用することを確認した。
+これらの境界値の処理と回帰テストは ResoPon で独自に実装した。
 NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設定項目の対応を確認した。
 PhysBone の有効状態は同ファイルと MA の `AvatarSerializer.cs`、`Puppeteer/conversion/Dispatch.cs`
 で受け渡しを確認した。Unity YAML の読み込みと共有骨の割り当て順は ResoPon の独自実装である。

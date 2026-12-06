@@ -155,7 +155,7 @@ public static class VrchatModelAdapter
                         Offset = center,
                         CapsuleDirection = direction,
                         CapsuleHeight = height,
-                        Radius = MathX.Max(0.001f, collider.Radius),
+                        Radius = collider.Radius,
                     });
                     colliderIndices[signature] = colliderIndex;
                 }

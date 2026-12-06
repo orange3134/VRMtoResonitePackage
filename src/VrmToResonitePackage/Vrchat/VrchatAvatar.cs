@@ -402,7 +402,8 @@ public sealed class VrchatPhysBoneCollider
     /// <summary>Second capsule endpoint, or null for a sphere.</summary>
     public Vec3? Tail { get; set; }
 
-    public float Radius { get; set; }
+    /// <summary>Authored radius in meters. Use 1 mm when the input has no usable radius.</summary>
+    public float Radius { get; set => field = float.IsFinite(value) && value > 0f ? value : 0.001f; } = 0.001f;
 
     internal void SetCapsule(Vec3 center, Vec3 direction, float height)
     {

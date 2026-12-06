@@ -2263,10 +2263,9 @@ public static partial class VrchatAvatarParser
             string path = package.ModelFileIds(removed.Occurrence).ResolveRendererComponentPath(removed.FileId);
             if (path != null) avatar.RemovedModelRenderers.Add(new(removed.Occurrence, path));
         }
-        var componentScenes = package.PrefabGraph.RendererTemplateScenes.ToList();
-        var inheritedScenes = componentScenes.Select(entry => (entry.Guid, entry.Scene)).ToList();
+        var inheritedScenes = package.PrefabGraph.RendererTemplateScenes.ToList();
         var removedRenderers = new HashSet<(string Guid, long Id)>();
-        foreach (var entry in componentScenes)
+        foreach (var entry in inheritedScenes)
             foreach (var renderer in entry.Scene.MeshRenderers)
             {
                 long owner = renderer.Root?["m_GameObject"]?.FileID ?? 0;
@@ -2352,26 +2351,14 @@ public static partial class VrchatAvatarParser
 
         // Instance identities are unique in the parsing view. Extend source-local placement
         // through every enclosing prefab, including attachments outside the source asset.
-        foreach (var copy in avatar.MeshCopies)
+        foreach (var copy in avatar.MeshCopies.Where(copy => copy.ParentFbxGuid == null))
         {
-            string childGuid = copy.PrefabGuid;
-            var ancestors = new HashSet<string>();
-            while (copy.ParentFbxGuid == null && ancestors.Add(childGuid))
-            {
-                var parents = inheritedScenes.SelectMany(entry => entry.Scene.Documents.Values
-                    .Where(d => d.ClassId == ClassPrefabInstance && d.Root?["m_SourcePrefab"]?.Guid == childGuid)
-                    .Select(d => (entry.Guid, entry.Scene, Instance: d))).ToArray();
-                if (parents.Length != 1) break;
-                var parent = parents[0];
-                var placement = new FbxPlacement();
-                CaptureLocalPlacementParents(package, parent.Scene, parent.Guid,
-                    parent.Instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0, placement);
-                copy.ParentTransforms.InsertRange(0, placement.ParentTransforms);
-                copy.ParentFbxGuid = placement.ParentFbxGuid;
-                copy.ParentName = placement.ParentNodeName;
-                copy.ParentNodePath = placement.ParentNodePath;
-                childGuid = parent.Guid;
-            }
+            var placement = new FbxPlacement();
+            ExtendPrefabPlacement(package, inheritedScenes, copy.PrefabGuid, placement, avatar.FbxGuid, modelResolvers);
+            copy.ParentTransforms.InsertRange(0, placement.ParentTransforms);
+            copy.ParentFbxGuid = placement.ParentFbxGuid;
+            copy.ParentName = placement.ParentNodeName;
+            copy.ParentNodePath = placement.ParentNodePath;
         }
 
         foreach (var (guid, scene) in inheritedScenes)
@@ -3230,7 +3217,7 @@ public static partial class VrchatAvatarParser
             {
                 if (!captured.Add((entry.Guid, transform.FileId))) continue;
                 var placement = CapturePhysicsPlacement(package, scenes, entry, transform.FileId,
-                    skeletonModel, modelResolvers, includeSkeletonAncestors);
+                    skeletonModel, modelResolvers, includeSkeletonAncestors, avatar.FbxGuid);
                 var result = new VrchatPhysicsPlacement { ParentFbxGuid = placement.ParentFbxGuid,
                     ParentName = placement.ParentNodeName, ParentNodePath = placement.ParentNodePath };
                 result.Transforms.AddRange(placement.ParentTransforms);
@@ -3247,12 +3234,19 @@ public static partial class VrchatAvatarParser
 
     private static FbxPlacement CapturePhysicsPlacement(UnityPackage package, List<UnityPrefabGraph.SceneEntry> scenes,
         UnityPrefabGraph.SceneEntry entry, long transformId, string skeletonModel,
-        Dictionary<string, UnityModelFileIdResolver> modelResolvers, bool includeSkeletonAncestors = false)
+        Dictionary<string, UnityModelFileIdResolver> modelResolvers, bool includeSkeletonAncestors = false,
+        string primaryFbxGuid = null)
     {
         var placement = new FbxPlacement();
         CaptureLocalPlacementParents(package, entry.Scene, entry.Guid, transformId, placement,
             skeletonModel, modelResolvers, includeSkeletonAncestors);
-        string childGuid = entry.Guid;
+        ExtendPrefabPlacement(package, scenes, entry.Guid, placement, primaryFbxGuid, modelResolvers);
+        return placement;
+    }
+
+    private static void ExtendPrefabPlacement(UnityPackage package, List<UnityPrefabGraph.SceneEntry> scenes,
+        string childGuid, FbxPlacement placement, string primaryFbxGuid, Dictionary<string, UnityModelFileIdResolver> modelResolvers)
+    {
         var ancestors = new HashSet<string>();
         while (placement.ParentFbxGuid == null && ancestors.Add(childGuid))
         {
@@ -3262,15 +3256,20 @@ public static partial class VrchatAvatarParser
             if (parents.Length != 1) break;
             var parent = parents[0];
             var outer = new FbxPlacement();
+            var transformParent = parent.Instance.Root?["m_Modification"]?["m_TransformParent"];
+            // A mount prefab can have the same local path as a bone in the avatar.
+            // Only infer an unpacked skeleton if this enclosing prefab identifies its model.
+            string parentModel = primaryFbxGuid == null ? null :
+                SelectLocalSkeletonModel(package, parent.Entry.Scene, primaryFbxGuid, requireUnique: true);
             CaptureLocalPlacementParents(package, parent.Entry.Scene, parent.Entry.Guid,
-                parent.Instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0, outer);
+                transformParent?.FileID ?? 0, outer, parentModel, modelResolvers,
+                includeSkeletonAncestors: true, parentGuid: transformParent?.Guid);
             placement.ParentTransforms.InsertRange(0, outer.ParentTransforms);
             placement.ParentFbxGuid = outer.ParentFbxGuid;
             placement.ParentNodeName = outer.ParentNodeName;
             placement.ParentNodePath = outer.ParentNodePath;
             childGuid = parent.Entry.Guid;
         }
-        return placement;
     }
 
     private static string SelectLocalSkeletonModel(UnityPackage package, UnityScene scene, string primaryGuid,
@@ -3475,7 +3474,7 @@ public static partial class VrchatAvatarParser
         {
             AttachBoneName = attachTarget.Name,
             AttachBoneTarget = attachTarget,
-            Radius = MathX.Max(0.001f, radius),
+            Radius = radius,
             Offset = position,
         };
         if (shapeType == 1)
