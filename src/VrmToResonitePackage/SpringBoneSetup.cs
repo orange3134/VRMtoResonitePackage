@@ -19,6 +19,22 @@ internal static class SpringBoneSetup
     private const string DynBoneTemplatePrefix = "modular_avatar/dynamic_bone_template.";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
 
+    internal static string TemplateFromHierarchy(IEnumerable<string> names) =>
+        names.Where(name => name != null).Select(TemplateFromObjectName).FirstOrDefault(template => template != null);
+
+    private static string TemplateFromObjectName(string name)
+    {
+        name = name.ToLowerInvariant();
+        if (name.Contains("pony") || name.Contains("twin")) return "long_hair";
+        if (name.Contains("hair") || name.Contains("髪")) return "hair";
+        if (name.Contains("tail") || name.Contains("尻尾") || name.Contains("しっぽ")) return "tail";
+        if (name.Contains("ear") || name.Contains("kemono") || name.Contains("mimi") || name.Contains("耳")) return "ear";
+        // VRoid names breast bones "Bust".
+        if (name.Contains("breast") || name.Contains("bust") || name.Contains("胸") || name.Contains("おっぱい")) return "breast";
+        if (name.Contains("skirt") || name.Contains("スカート")) return "skirt";
+        return null;
+    }
+
     public static void Apply(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
         Func<Slot, float> metersPerUnit = null)
         => Prepare(root, vrm, resolvedNodes, metersPerUnit)();
@@ -132,7 +148,10 @@ internal static class SpringBoneSetup
                 }
 
                 EnsureSettingsRoots();
-                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot.Parent), vrm.Source);
+                string template = GuessTemplateName(root);
+                if (template == null && source.ComponentOwnerNode is int owner)
+                    template = ResolveNode(vrm, owner) is { } ownerSlot ? GuessTemplateName(ownerSlot) : source.ComponentOwnerTemplate;
+                GenerateTemplateControls(dynamicChain, template, vrm.Source);
                 dynamicChain.Slot.Tag = DynBoneControllerTag;
                 count++;
             }
@@ -144,12 +163,15 @@ internal static class SpringBoneSetup
             // FrooxEngine multiplies BaseBoneRadius by the first simulated bone's scale.
             float radius = chain.HitRadius / (_metersPerUnit?.Invoke(db.Bones[0].BoneSlot.Target) ?? 1f);
             db.BaseBoneRadius.Value = radius;
-            if (chain.RadiusCurve == null) return;
+            if (chain.BuildRadiusCurve == null) return;
 
             // SetupFromChildren can omit coincident bones. They still define the authored curve domain and peak.
-            int maxDepth = Math.Max(1, sourceDepths.Values.Max());
+            int deepest = sourceDepths.Values.Max();
+            var curve = chain.BuildRadiusCurve(deepest + 1);
+            if (curve == null) return;
+            int maxDepth = Math.Max(1, deepest);
             var factorsByDepth = sourceDepths.Values.Distinct().ToDictionary(depth => depth,
-                depth => Math.Max(0f, chain.RadiusCurve.Sample((float)depth / maxDepth)));
+                depth => Math.Max(0f, curve.Sample((float)depth / maxDepth)));
             float peak = factorsByDepth.Values.Max();
             db.BaseBoneRadius.Value = radius * peak;
             foreach (var bone in db.Bones)
@@ -329,32 +351,7 @@ internal static class SpringBoneSetup
         /// </summary>
         private static string GuessTemplateName(Slot boneRoot)
         {
-            var segments = boneRoot.EnumerateParents().Reverse().Append(boneRoot)
-                .Select(s => s.Name)
-                .Where(s => s != null)
-                .ToList();
-            foreach (string segment in segments)
-            {
-                string template = TemplateFromObjectName(segment);
-                if (template != null)
-                {
-                    return template;
-                }
-            }
-            return "generic";
-        }
-
-        private static string TemplateFromObjectName(string name)
-        {
-            name = name.ToLowerInvariant();
-            if (name.Contains("pony") || name.Contains("twin")) return "long_hair";
-            if (name.Contains("hair") || name.Contains("髪")) return "hair";
-            if (name.Contains("tail") || name.Contains("尻尾") || name.Contains("しっぽ")) return "tail";
-            if (name.Contains("ear") || name.Contains("kemono") || name.Contains("mimi") || name.Contains("耳")) return "ear";
-            // VRoid names breast bones "Bust".
-            if (name.Contains("breast") || name.Contains("bust") || name.Contains("胸") || name.Contains("おっぱい")) return "breast";
-            if (name.Contains("skirt") || name.Contains("スカート")) return "skirt";
-            return null;
+            return TemplateFromHierarchy(boneRoot.EnumerateParents().Reverse().Append(boneRoot).Select(s => s.Name));
         }
 
         private List<IDynamicBoneCollider> GetOrCreateColliders(VrmModel vrm, int colliderIndex)

@@ -204,7 +204,9 @@ public sealed class VrmSpringChain
     public System.Numerics.Vector3 GravityDir { get; set; } = new(0f, -1f, 0f);
     public float DragForce { get; set; } = 0.4f;
     public float HitRadius { get; set; } = 0.02f;
-    internal Expressions.ExpressionCurve RadiusCurve { get; set; }
+    internal Func<int, Expressions.ExpressionCurve> BuildRadiusCurve { get; set; }
+    internal int? ComponentOwnerNode { get; set; }
+    internal string ComponentOwnerTemplate { get; set; }
     internal bool IgnoreMultiChild { get; set; }
 
     /// <summary>Indices into VrmModel.SpringColliders (already flattened from collider groups).</summary>

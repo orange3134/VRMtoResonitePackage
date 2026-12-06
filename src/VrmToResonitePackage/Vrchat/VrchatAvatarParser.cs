@@ -72,6 +72,7 @@ public static partial class VrchatAvatarParser
         public string InstanceName;
         public string ParentFbxGuid;
         public string ParentNodeName;
+        public string ParentNodePath;
         public string TransformNodeName;
         public Vec3 LocalPosition;
         public Quat LocalRotation = Quat.Identity;
@@ -990,7 +991,9 @@ public static partial class VrchatAvatarParser
             if (package.ByGuid(sceneGuid)?.Extension == ".fbx")
             {
                 placement.ParentFbxGuid = sceneGuid;
-                placement.ParentNodeName = package.ModelFileIds(sceneGuid).ResolveName(current);
+                var resolver = package.ModelFileIds(sceneGuid);
+                placement.ParentNodeName = resolver.ResolveName(current);
+                placement.ParentNodePath = resolver.ResolveNodePath(current);
                 return;
             }
             scene = package.ReadScene(package.ByGuid(sceneGuid));
@@ -999,6 +1002,7 @@ public static partial class VrchatAvatarParser
             {
                 placement.ParentFbxGuid = guid;
                 placement.ParentNodeName = name;
+                placement.ParentNodePath = name == null ? null : package.ModelFileIds(guid).UniqueNodePath(name);
                 return;
             }
 
@@ -3159,6 +3163,21 @@ public static partial class VrchatAvatarParser
                 // only generated-mesh targets leaves manually attached clothing on
                 // its unused imported armature instead of the avatar's hierarchy.
                 .Concat(avatar.MeshCopies.Where(c => !c.RendererRemoved).SelectMany(c => c.BoneTargets.Values)));
+        // A settings-only owner can be absent from the imported hierarchy. Retain its
+        // template hint without creating slots just to read their names.
+        foreach (var group in avatar.PhysBones.Where(b => b.ComponentOwner != null).GroupBy(b => b.ComponentOwner))
+        {
+            var owner = group.Key;
+            IEnumerable<string> names = (owner.Path ?? "").Split('/').Append(owner.Name);
+            if (scenes.FirstOrDefault(s => s.Guid == owner.PrefabGuid) is { } scene)
+            {
+                var placement = CapturePhysicsPlacement(package, scenes, scene, owner.TransformFileId, null, modelResolvers);
+                string prefix = placement.ParentNodePath ?? placement.ParentNodeName;
+                names = (prefix ?? "").Split('/').Concat(placement.ParentTransforms.Select(t => t.Name)).Append(owner.Name);
+            }
+            string template = SpringBoneSetup.TemplateFromHierarchy(names);
+            foreach (var bone in group) bone.ComponentOwnerTemplate = template;
+        }
     }
 
     private static void CaptureTargetPlacements(UnityPackage package, string sourceGuid, VrchatAvatar avatar,
@@ -3206,26 +3225,8 @@ public static partial class VrchatAvatarParser
                          subtree.Contains(d.Root?["m_GameObject"]?.FileID ?? 0)))
             {
                 if (!captured.Add((entry.Guid, transform.FileId))) continue;
-                var placement = new FbxPlacement();
-                CaptureLocalPlacementParents(package, entry.Scene, entry.Guid, transform.FileId, placement,
+                var placement = CapturePhysicsPlacement(package, scenes, entry, transform.FileId,
                     skeletonModel, modelResolvers, includeSkeletonAncestors);
-                string childGuid = entry.Guid;
-                var ancestors = new HashSet<string>();
-                while (placement.ParentFbxGuid == null && ancestors.Add(childGuid))
-                {
-                    var parents = scenes.SelectMany(e => e.Scene.Documents.Values
-                        .Where(d => d.ClassId == ClassPrefabInstance && d.Root?["m_SourcePrefab"]?.Guid == childGuid)
-                        .Select(d => (Entry: e, Instance: d))).ToArray();
-                    if (parents.Length != 1) break;
-                    var parent = parents[0];
-                    var outer = new FbxPlacement();
-                    CaptureLocalPlacementParents(package, parent.Entry.Scene, parent.Entry.Guid,
-                        parent.Instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0, outer);
-                    placement.ParentTransforms.InsertRange(0, outer.ParentTransforms);
-                    placement.ParentFbxGuid = outer.ParentFbxGuid;
-                    placement.ParentNodeName = outer.ParentNodeName;
-                    childGuid = parent.Entry.Guid;
-                }
                 var result = new VrchatPhysicsPlacement { ParentFbxGuid = placement.ParentFbxGuid,
                     ParentName = placement.ParentNodeName };
                 result.Transforms.AddRange(placement.ParentTransforms);
@@ -3237,6 +3238,34 @@ public static partial class VrchatAvatarParser
                     avatar.PhysicsPlacements.Add(result);
             }
         }
+    }
+
+    private static FbxPlacement CapturePhysicsPlacement(UnityPackage package, List<UnityPrefabGraph.SceneEntry> scenes,
+        UnityPrefabGraph.SceneEntry entry, long transformId, string skeletonModel,
+        Dictionary<string, UnityModelFileIdResolver> modelResolvers, bool includeSkeletonAncestors = false)
+    {
+        var placement = new FbxPlacement();
+        CaptureLocalPlacementParents(package, entry.Scene, entry.Guid, transformId, placement,
+            skeletonModel, modelResolvers, includeSkeletonAncestors);
+        string childGuid = entry.Guid;
+        var ancestors = new HashSet<string>();
+        while (placement.ParentFbxGuid == null && ancestors.Add(childGuid))
+        {
+            var parents = scenes.SelectMany(e => e.Scene.Documents.Values
+                .Where(d => d.ClassId == ClassPrefabInstance && d.Root?["m_SourcePrefab"]?.Guid == childGuid)
+                .Select(d => (Entry: e, Instance: d))).ToArray();
+            if (parents.Length != 1) break;
+            var parent = parents[0];
+            var outer = new FbxPlacement();
+            CaptureLocalPlacementParents(package, parent.Entry.Scene, parent.Entry.Guid,
+                parent.Instance.Root?["m_Modification"]?["m_TransformParent"]?.FileID ?? 0, outer);
+            placement.ParentTransforms.InsertRange(0, outer.ParentTransforms);
+            placement.ParentFbxGuid = outer.ParentFbxGuid;
+            placement.ParentNodeName = outer.ParentNodeName;
+            placement.ParentNodePath = outer.ParentNodePath;
+            childGuid = parent.Entry.Guid;
+        }
+        return placement;
     }
 
     private static string SelectLocalSkeletonModel(UnityPackage package, UnityScene scene, string primaryGuid,
@@ -3285,7 +3314,12 @@ public static partial class VrchatAvatarParser
         var root = component?["rootTransform"];
         if (root?.FileID is long rootId && rootId != 0)
             return ResolvePhysicsTarget(package, root.Guid ?? sceneGuid, rootId, primaryGuid);
+        return ResolvePhysicsOwner(package, scene, sceneGuid, component, primaryGuid);
+    }
 
+    private static VrchatBoneTarget ResolvePhysicsOwner(UnityPackage package, UnityScene scene, string sceneGuid,
+        YamlNode component, string primaryGuid)
+    {
         var owner = component?["m_GameObject"];
         if (owner?.FileID is not long ownerId || ownerId == 0) return null;
         string ownerGuid = owner.Guid ?? sceneGuid;
@@ -3316,10 +3350,13 @@ public static partial class VrchatAvatarParser
                 continue;
             }
 
+            var owner = r?["rootTransform"]?.FileID is not (null or 0)
+                ? ResolvePhysicsOwner(package, scene, sceneGuid, r, avatar.FbxGuid) : rootTarget;
             var bone = new VrchatPhysBone
             {
                 RootBoneName = rootBone,
                 RootBoneTarget = rootTarget,
+                ComponentOwner = owner != rootTarget ? owner : null,
                 Pull = r?["pull"]?.AsFloat(0.2f) ?? 0.2f,
                 Spring = r?["spring"]?.AsFloat(0.2f) ?? 0.2f,
                 Stiffness = r?["stiffness"]?.AsFloat(0.2f) ?? 0.2f,
@@ -3327,7 +3364,7 @@ public static partial class VrchatAvatarParser
                 GravityFalloff = r?["gravityFalloff"]?.AsFloat(0f) ?? 0f,
                 Immobile = r?["immobile"]?.AsFloat(0f) ?? 0f,
                 Radius = r?["radius"]?.AsFloat(0f) ?? 0f,
-                RadiusCurve = ReadRadiusCurve(r?["radiusCurve"]),
+                BuildRadiusCurve = ReadRadiusCurve(r?["radiusCurve"], ReadVec3(r?["endpointPosition"]).LengthSquared() > 0f),
                 IgnoreMultiChild = (r?["multiChildType"]?.AsInt() ?? 0) == 0,
             };
             YamlNode ignore = r?["ignoreTransforms"];
@@ -3367,13 +3404,20 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private static Expressions.ExpressionCurve ReadRadiusCurve(YamlNode node)
+    private static Func<int, Expressions.ExpressionCurve> ReadRadiusCurve(YamlNode node, bool hasEndpoint)
     {
         if (node?["m_Curve"]?.Seq is not { Count: > 0 } keys) return null;
+        return levels => BakeRadiusCurve(keys, hasEndpoint ? levels : 0);
+    }
+
+    private static Expressions.ExpressionCurve BakeRadiusCurve(IReadOnlyList<YamlNode> keys, int endpointLevels)
+    {
         var curve = new Expressions.ExpressionCurve();
         foreach (var key in keys)
         {
-            var point = new Expressions.ExpressionKey(key["time"]?.AsFloat() ?? 0, key["value"]?.AsFloat() ?? 0,
+            float time = key["time"]?.AsFloat() ?? 0;
+            if (endpointLevels > 0) time = time * endpointLevels / (endpointLevels + 1f);
+            var point = new Expressions.ExpressionKey(time, key["value"]?.AsFloat() ?? 0,
                 key["inSlope"]?.AsFloat() ?? 0, key["outSlope"]?.AsFloat() ?? 0);
             if (!float.IsFinite(point.Time) || !float.IsFinite(point.Value) ||
                 float.IsNaN(point.InSlope) || float.IsNaN(point.OutSlope) ||

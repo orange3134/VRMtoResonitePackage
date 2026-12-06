@@ -1111,6 +1111,11 @@ MonoBehaviour:
   m_Script: {fileID: 1661641543, guid: 2a2c05204084d904aa4945ccff20d8e5}
   rootTransform: {fileID: 2}
   pull: 0.7
+  endpointPosition: {x: 0, y: 0.1, z: 0}
+  radiusCurve:
+    m_Curve:
+    - {time: 0, value: 0, inSlope: 0, outSlope: 2, weightedMode: 2, outWeight: 0.2}
+    - {time: 1, value: 1, inSlope: 1, outSlope: 0, weightedMode: 1, inWeight: 0.6}
   colliders:
   - {fileID: 8}
 --- !u!1 &7
@@ -1197,6 +1202,12 @@ Transform:
         "    m_TransformParent: {fileID: 33}\n" + modifications + "\n"));
     parsed = Read();
     var physics = parsed.PhysBones.Single(p => p.RootBoneName == "OverrideBone");
+    Check(physics.ComponentOwner is { Name: "HairRoot", TransformFileId: 2 } &&
+          physics.ComponentOwner.PrefabGuid == leafGuid && physics.ComponentOwnerTemplate == "hair",
+        "Nested root override keeps the separate component owner's identity for template selection");
+    // Halfway along this weighted Bezier segment after scaling the key times by 3/4.
+    Check(Math.Abs(physics.BuildRadiusCurve(3).Sample(.2625f) - .44375f) < .00002f,
+        "Virtual endpoint scales key times before evaluating the authored weights and tangents");
     var collider = physics.Colliders.Single();
     Check(collider.AttachBoneName == "Collider" && collider.AttachBoneTarget.TransformFileId == 9 &&
           collider.Offset == new System.Numerics.Vector3(0, 0.25f, 0),

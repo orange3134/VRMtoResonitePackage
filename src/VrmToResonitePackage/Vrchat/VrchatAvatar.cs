@@ -367,6 +367,8 @@ public sealed class VrchatPhysBone
 {
     public string RootBoneName { get; set; }
     public VrchatBoneTarget RootBoneTarget { get; set; }
+    internal VrchatBoneTarget ComponentOwner { get; set; }
+    internal string ComponentOwnerTemplate { get; set; }
     public List<string> IgnoreBoneNames { get; } = new();
     public List<VrchatBoneTarget> IgnoreBoneTargets { get; } = new();
 
@@ -377,7 +379,7 @@ public sealed class VrchatPhysBone
     public float GravityFalloff { get; set; }
     public float Immobile { get; set; }
     public float Radius { get; set; }
-    internal Expressions.ExpressionCurve RadiusCurve { get; set; }
+    internal Func<int, Expressions.ExpressionCurve> BuildRadiusCurve { get; set; }
     internal bool IgnoreMultiChild { get; set; }
 
     public List<VrchatPhysBoneCollider> Colliders { get; } = new();

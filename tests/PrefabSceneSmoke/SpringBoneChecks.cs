@@ -35,7 +35,8 @@ internal static class SpringBoneChecks
         curve.Keys.Add(new(0f, 0f, 1f, 1f));
         curve.Keys.Add(new(1f, 1f, 1f, 1f));
         var source = new VrchatAvatar();
-        var pbSkirt = new VrchatPhysBone { RootBoneName = skirt.Name, IgnoreMultiChild = true, Radius = .02f, RadiusCurve = curve };
+        var pbSkirt = new VrchatPhysBone { RootBoneName = skirt.Name, IgnoreMultiChild = true, Radius = .02f,
+            BuildRadiusCurve = levels => levels == 5 ? curve : throw new Exception("Incorrect authored level count") };
         source.PhysBones.Add(pbSkirt);
         var capsule = new VrchatPhysBoneCollider { AttachBoneName = left.Name, Radius = .03125f };
         var center = new System.Numerics.Vector3(.03f, 0, 0);
@@ -106,7 +107,44 @@ internal static class SpringBoneChecks
             throw new Exception("Linking template names changed the VRChat skirt or VRM hair preset");
         await CheckTemplateCopy(hair, firstChain, secondChain);
         avatar.Destroy();
+        await CheckSharedPhysBoneRoot(parent);
         await CheckProxyUnits(parent);
+    }
+
+    private static async Task CheckSharedPhysBoneRoot(Slot parent)
+    {
+        var avatar = parent.AddSlot("Shared root fixture");
+        var root = avatar.AddSlot("Joint");
+        foreach (string name in new[] { "A1", "A2", "B1", "B2" })
+            root.AddSlot(name).LocalPosition = new float3(.1f, 0, 0);
+        var skirt = avatar.AddSlot("Skirt controls").AddSlot("Settings");
+        var hair = avatar.AddSlot("Hair controls").AddSlot("Settings");
+        var ear = avatar.AddSlot("Ear");
+        var ribbon = avatar.AddSlot("Ribbon");
+        var source = new VrchatAvatar();
+        var skirtOwner = new VrchatBoneTarget(null, skirt.Name, PrefabGuid: "fixture", TransformFileId: 1);
+        var hairOwner = skirtOwner with { TransformFileId = 2 };
+        source.PhysBones.Add(new() { RootBoneName = root.Name, ComponentOwner = skirtOwner,
+            IgnoreMultiChild = true, IgnoreBoneNames = { "B1", "B2" } });
+        source.PhysBones.Add(new() { RootBoneName = root.Name, ComponentOwner = hairOwner,
+            IgnoreMultiChild = true, IgnoreBoneNames = { "A1", "A2" } });
+        source.PhysBones.Add(new() { RootBoneName = ear.Name, ComponentOwner = skirtOwner });
+        source.PhysBones.Add(new() { RootBoneName = ribbon.Name, ComponentOwner = skirtOwner with { TransformFileId = 3 },
+            ComponentOwnerTemplate = "tail" });
+        var model = VrchatModelAdapter.ToVrmModel(source);
+        var owners = model.NodeTargets.Where(pair => pair.Value == skirtOwner || pair.Value == hairOwner)
+            .ToDictionary(pair => pair.Key, pair => pair.Value == skirtOwner ? skirt : hair);
+        SpringBoneSetup.Apply(avatar, model, owners);
+        await Settle();
+        var chains = root.Children.Select(s => s.GetComponent<DynamicBoneChain>()).Where(c => c != null)
+            .ToDictionary(c => c.Slot.GetComponent<ValueField<string>>().Value.Value);
+        if (chains.Count != 2 || chains["skirt"].Damping.Value != 50f || chains["hair"].Damping.Value != 16.2f ||
+            !chains["skirt"].Bones.Select(b => b.BoneSlot.Target.Name).ToHashSet().SetEquals(["A1", "A2"]) ||
+            !chains["hair"].Bones.Select(b => b.BoneSlot.Target.Name).ToHashSet().SetEquals(["B1", "B2"]) ||
+            Expect(ear, ear).Slot.GetComponent<ValueField<string>>().Value.Value != "ear" ||
+            Expect(ribbon, ribbon).Slot.GetComponent<ValueField<string>>().Value.Value != "tail")
+            throw new Exception("Incorrect template or branches for PhysBones with separate component owners");
+        avatar.Destroy();
     }
 
     private static async Task CheckProxyUnits(Slot parent)

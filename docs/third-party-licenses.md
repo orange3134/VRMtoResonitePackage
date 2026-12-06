@@ -92,6 +92,8 @@ modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
 半径カーブの最大深度を求める対象と、回転前の全高からカプセルの球数を決める仕様も
 同じ2ファイルで確認した。これらの境界値の処理と回帰テストは ResoPon で独自に実装した。
 NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設定項目の対応を確認した。
+同ファイルで仮想末端がある場合のキー時刻の補正を、MA の `Dynamics.cs` で部位判定に使う
+2つの階層の優先順を確認した。補間・階層解決と回帰テストには ResoPon の既存実装を使用した。
 カーブ評価は既存の ResoPon の補間処理を再利用する。ユーザーの Plum prefab とワールドの値は
 ローカル比較に使用し、配布物とコミットにはアバターデータを含めない。
 Collider の所有 Transform の追跡は、同じ prefab の Bone Proxy と保存パッケージで確認し、
