@@ -394,10 +394,22 @@ internal static class VrchatSceneSetup
         IReadOnlyDictionary<Slot, string> paths, IReadOnlyDictionary<string, Slot> prefabSlots,
         IReadOnlyDictionary<string, Slot> modelRoots = null)
     {
+        foreach (var (parent, children) in ResolveHierarchyOrder(avatar, sources, paths, prefabSlots, modelRoots, log: true))
+        {
+            var ranks = children.Select((slot, index) => (slot, index)).ToDictionary(pair => pair.slot, pair => pair.index);
+            parent.SortChildren((a, b) => ranks[a].CompareTo(ranks[b]));
+        }
+    }
+
+    internal static Dictionary<Slot, IReadOnlyList<Slot>> ResolveHierarchyOrder(VrchatAvatar avatar,
+        IReadOnlyDictionary<Slot, string> sources, IReadOnlyDictionary<Slot, string> paths,
+        IReadOnlyDictionary<string, Slot> prefabSlots, IReadOnlyDictionary<string, Slot> modelRoots, bool log = false)
+    {
         Slot Resolve(VrchatBoneTarget target) => target?.PrefabGuid == null && target?.Path == "" && target.FbxGuid != null &&
             modelRoots?.TryGetValue(target.FbxGuid, out Slot modelRoot) == true ? modelRoot :
             ResolveImportedTarget(target, sources, paths, prefabSlots);
-        int applied = 0, unresolved = 0, ambiguous = 0;
+        var childrenByParent = new Dictionary<Slot, IReadOnlyList<Slot>>();
+        int unresolved = 0, ambiguous = 0;
         foreach (var order in avatar.HierarchyOrders)
         {
             Slot parent = Resolve(order.Parent);
@@ -416,13 +428,12 @@ internal static class VrchatSceneSetup
             if (branches.Count != branches.Distinct().Count()) { ambiguous++; continue; }
             if (branches.Count < 2) continue;
             // Source children first; keep all remaining generated children stable.
-            var desired = branches.Concat(parent.Children.Where(child => !branches.Contains(child))).ToArray();
-            var ranks = desired.Select((slot, index) => (slot, index)).ToDictionary(pair => pair.slot, pair => pair.index);
-            parent.SortChildren((a, b) => ranks[a].CompareTo(ranks[b]));
-            applied++;
+            var current = childrenByParent.GetValueOrDefault(parent) ?? parent.Children;
+            childrenByParent[parent] = branches.Concat(current.Where(child => !branches.Contains(child))).ToArray();
         }
-        if (avatar.HierarchyOrders.Count > 0)
-            UniLog.Log($"Unity hierarchy order: {applied} parent(s) applied, {unresolved} unresolved target(s), {ambiguous} merged group(s) skipped.");
+        if (log && avatar.HierarchyOrders.Count > 0)
+            UniLog.Log($"Unity hierarchy order: {childrenByParent.Count} parent(s) resolved, {unresolved} unresolved target(s), {ambiguous} merged group(s) skipped.");
+        return childrenByParent;
     }
 
     public static Slot ResolveImportedTarget(VrchatBoneTarget target, IReadOnlyDictionary<Slot, string> sources,
@@ -462,7 +473,7 @@ internal static class VrchatSceneSetup
         if (renamed > 0) UniLog.Log($"Prefab model names: {renamed} object(s) renamed.");
     }
 
-    public static void ApplyModelObjectScales(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
+    public static void ApplyModelObjectTransforms(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
         IReadOnlyDictionary<Slot, string> importedPaths)
     {
         foreach (var (target, scale) in avatar.ModelObjectScales)
@@ -473,15 +484,39 @@ internal static class VrchatSceneSetup
             slot.LocalScale = new float3(scale.X ?? imported.x, scale.Y ?? imported.y, scale.Z ?? imported.z);
             UniLog.Log($"Prefab model scale: {target.Path} = {slot.LocalScale} (fbx={target.FbxGuid})");
         }
+        foreach (var (target, pose) in avatar.ModelObjectPoses)
+        {
+            Slot slot = ResolveImportedTarget(target, sources, importedPaths);
+            if (slot == null) continue;
+            if (pose.Position.Count > 0)
+            {
+                var position = (System.Numerics.Vector3)slot.LocalPosition;
+                float units = avatar.ImportScaleFor(target.FbxGuid);
+                foreach (var (axis, value) in pose.Position) position[axis] = value / units;
+                slot.LocalPosition = position;
+            }
+            if (pose.Rotation.Count > 0)
+            {
+                var q = slot.LocalRotation;
+                var rotation = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
+                foreach (var (axis, value) in pose.Rotation) rotation[axis] = value;
+                slot.LocalRotation = new floatQ(rotation.X, rotation.Y, rotation.Z, rotation.W);
+            }
+        }
     }
 
     public static void ApplyAuthoredBoneTransforms(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
-        IReadOnlyDictionary<Slot, string> importedPaths)
+        IReadOnlyDictionary<Slot, string> importedPaths, IReadOnlyDictionary<string, Slot> prefabSlots = null)
     {
         int applied = 0;
         foreach (var (target, transform) in avatar.AuthoredBoneTransforms)
         {
             Slot slot = ResolveImportedTarget(target, sources, importedPaths);
+            // A nested prefab's local path may also exist in the FBX. When placement
+            // created a distinct authored slot, it already carries that transform's pose.
+            if (target.PrefabGuid != null && prefabSlots?.TryGetValue(
+                    $"{target.PrefabGuid}:{target.TransformFileId}", out Slot authored) == true && authored != slot)
+                continue;
             if (slot == null) throw new InvalidDataException($"Cannot resolve authored skeleton pose: {target.Path}");
             // FBX mesh/bind poses and node translations remain in source units. The
             // wrapper applies the meter conversion; keep that basis when replacing
@@ -691,8 +726,51 @@ internal static class VrchatSceneSetup
         }
     }
 
+    // Keep the coordinate basis assigned during import. Reparenting a helper with its
+    // world transform intact does not change the units of its local collider or bones.
+    internal static Func<Slot, float> CaptureTransformUnits(Slot root, VrchatAvatar avatar,
+        IReadOnlyDictionary<Slot, string> sources, IReadOnlyDictionary<string, Slot> authoredObjects)
+    {
+        var copies = new Dictionary<Slot, VrchatMeshCopy>();
+        foreach (var copy in avatar.MeshCopies)
+            if (copy.Transform?.GameObjectKey is string key && authoredObjects.TryGetValue(key, out var slot))
+                copies[slot] = copy;
+
+        var units = new Dictionary<Slot, float>();
+        Visit(root, 1f);
+        return slot =>
+        {
+            // Avatar setup may insert a pivot after the snapshot.
+            for (; slot != null; slot = slot.Parent)
+                if (units.TryGetValue(slot, out float value))
+                    return float.IsFinite(value) && value > 0 ? value :
+                        throw new InvalidDataException($"Invalid FBX import scale on {slot.Name}");
+            return 1f;
+        };
+
+        void Visit(Slot slot, float inherited)
+        {
+            float local = inherited;
+            float childUnits = inherited;
+            if (copies.TryGetValue(slot, out var copy))
+            {
+                // InstantiateMeshCopies compensates children of static meshes for
+                // their parent's geometry-only scale. Skinned copies use placement units.
+                childUnits = avatar.ImportScaleFor(copy.ParentFbxGuid);
+                local = copy.IsSkinned || copy.RendererRemoved ? childUnits : avatar.ImportScaleFor(copy.FbxGuid);
+            }
+            // The export root can carry the identity of a collapsed FBX wrapper, but
+            // sibling prefab objects placed directly under it are still in meters.
+            else if (slot != root && sources.TryGetValue(slot, out string guid))
+                local = childUnits = avatar.ImportScaleFor(guid);
+            units.Add(slot, local);
+            foreach (Slot child in slot.Children) Visit(child, childUnits);
+        }
+    }
+
     public static async Task ApplyModularAvatar(Slot root, VrchatAvatar avatar, IDictionary<int, Slot> physicsNodes = null,
-        Func<VrchatBoneTarget, Slot> resolveTarget = null, Slot descriptorRoot = null, VrchatSkinRetargeter skins = null)
+        Func<VrchatBoneTarget, Slot> resolveTarget = null, Slot descriptorRoot = null, VrchatSkinRetargeter skins = null,
+        Func<Slot, float> metersPerUnit = null)
     {
         // Capture identities before any merge destroys their original slots.
         var mergeTargets = avatar.ModularMergeArmatures
@@ -726,7 +804,7 @@ internal static class VrchatSceneSetup
         }).ToArray();
         foreach (var (proxy, source, target) in proxyTargets)
         {
-            if (ApplyBoneProxy(root, proxy, source, target))
+            if (ApplyBoneProxy(root, proxy, source, target, metersPerUnit))
             {
                 proxied++;
             }
@@ -879,7 +957,7 @@ internal static class VrchatSceneSetup
     }
 
     private static bool ApplyBoneProxy(Slot root, VrchatModularBoneProxy proxy,
-        Slot source, Slot target)
+        Slot source, Slot target, Func<Slot, float> metersPerUnit)
     {
         if (source == null || target == null || source.IsDestroyed || target.IsDestroyed || source == root || target == source ||
             IsDescendantOf(target, source))
@@ -912,7 +990,9 @@ internal static class VrchatSceneSetup
         }
         if (proxy.MatchScale)
         {
-            source.LocalScale = float3.One;
+            // A local scale of one in Unity can span different imported units.
+            float ratio = metersPerUnit == null ? 1f : metersPerUnit(source) / metersPerUnit(target);
+            source.LocalScale = float3.One * ratio;
         }
         return true;
     }

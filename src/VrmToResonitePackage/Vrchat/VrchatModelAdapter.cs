@@ -112,7 +112,8 @@ public static class VrchatModelAdapter
 
         // Spring bones from PhysBones. Identical colliders shared by several PhysBones are
         // de-duplicated so chains reference one collider instance instead of a private copy each.
-        var colliderIndexBySignature = new Dictionary<string, int>(StringComparer.Ordinal);
+        var colliderIndices = new Dictionary<(int Node, System.Numerics.Vector3 Center,
+            System.Numerics.Vector3 Direction, float Height, float Radius), int>();
         foreach (VrchatPhysBone pb in avatar.PhysBones)
         {
             int rootNode = NodeFor(pb.RootBoneName, pb.RootBoneTarget);
@@ -120,7 +121,13 @@ public static class VrchatModelAdapter
             {
                 continue;
             }
-            var chain = new VrmSpringChain { Name = pb.RootBoneName, HitRadius = MathX.Max(0.001f, pb.Radius) };
+            var chain = new VrmSpringChain { Name = pb.RootBoneName, Enabled = pb.Enabled, HitRadius = MathX.Max(0f, pb.Radius),
+                BuildRadiusCurve = pb.BuildRadiusCurve, IgnoreMultiChild = pb.IgnoreMultiChild };
+            if (pb.ComponentOwner is { } owner)
+            {
+                chain.ComponentOwnerNode = NodeFor(owner.Name, owner);
+                chain.ComponentOwnerTemplate = pb.ComponentOwnerTemplate;
+            }
             chain.RootNodes.Add(rootNode);
             foreach (var (ignoredBoneName, ignoredIndex) in pb.IgnoreBoneNames.Select((name, index) => (name, index)))
             {
@@ -130,29 +137,28 @@ public static class VrchatModelAdapter
                     chain.ExcludedRootNodes.Add(ignoredNode);
                 }
             }
-            foreach (VrchatPhysBoneCollider collider in pb.Colliders)
+            // StaticColliders uses its referenced spheres even when their component is disabled.
+            foreach (VrchatPhysBoneCollider collider in pb.EnabledColliders)
             {
                 int node = NodeFor(collider.AttachBoneName, collider.AttachBoneTarget);
                 if (node < 0)
                 {
                     continue;
                 }
-                string tail = collider.Tail.HasValue
-                    ? FormattableString.Invariant($"{collider.Tail.Value.X:F4},{collider.Tail.Value.Y:F4},{collider.Tail.Value.Z:F4}")
-                    : "-";
-                string signature = FormattableString.Invariant(
-                    $"{node}|{collider.Offset.X:F4},{collider.Offset.Y:F4},{collider.Offset.Z:F4}|{tail}|{collider.Radius:F4}");
-                if (!colliderIndexBySignature.TryGetValue(signature, out int colliderIndex))
+                var (center, direction, height) = collider.Geometry();
+                var signature = (node, center, direction, height, collider.Radius);
+                if (!colliderIndices.TryGetValue(signature, out int colliderIndex))
                 {
                     colliderIndex = model.SpringColliders.Count;
                     model.SpringColliders.Add(new VrmSpringCollider
                     {
                         NodeIndex = node,
-                        Offset = collider.Offset,
-                        Tail = collider.Tail,
-                        Radius = MathX.Max(0.001f, collider.Radius),
+                        Offset = center,
+                        CapsuleDirection = direction,
+                        CapsuleHeight = height,
+                        Radius = collider.Radius,
                     });
-                    colliderIndexBySignature[signature] = colliderIndex;
+                    colliderIndices[signature] = colliderIndex;
                 }
                 if (!chain.ColliderIndices.Contains(colliderIndex))
                 {

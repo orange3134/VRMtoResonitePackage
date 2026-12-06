@@ -2,6 +2,7 @@ using Elements.Core;
 using Elements.Assets;
 using System.Globalization;
 using System.Text.Json;
+using VrmToResonitePackage;
 
 internal static class StructureSnapshot
 {
@@ -10,6 +11,7 @@ internal static class StructureSnapshot
     {
         var nodes = new List<(DataTreeDictionary Data, string Id, string Parent, int Index, string[] Path, bool Active)>();
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
+        var avatarSettingsRoots = new SortedSet<string>(StringComparer.Ordinal);
         var world = new Dictionary<string, float4x4>();
         var meshes = new Dictionary<string, string>();
         var spheres = new Dictionary<string, float>();
@@ -30,7 +32,7 @@ internal static class StructureSnapshot
         {
             format = "resopon.converted-structure", schemaVersion = 1, packageSha256 = hash,
             coordinateSystem = "Resonite saved local TRS; quaternion xyzw; no Unity-space normalization",
-            slots, visemeDrivers = VisemeDrivers()
+            slots, avatarSettingsRoots, visemeDrivers = VisemeDrivers()
         };
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(snapshot, new JsonSerializerOptions { WriteIndented = true });
         using var file = new FileStream(output, FileMode.CreateNew);
@@ -158,6 +160,9 @@ internal static class StructureSnapshot
             if (node is not DataTreeDictionary component || component.TryGetNode("Data") is not DataTreeDictionary data)
                 throw new InvalidDataException("Invalid component.");
             string type = TypeName(component);
+            if (PackageInspector.AvatarSettingsTarget(type, data) is string settingsId &&
+                ids.TryGetValue(settingsId, out string settingsSlot))
+                avatarSettingsRoots.Add(settingsSlot);
             bool skin = type == "[FrooxEngine]FrooxEngine.SkinnedMeshRenderer";
             bool rig = type == "[FrooxEngine]FrooxEngine.BipedRig";
             var references = new List<object>();

@@ -80,12 +80,12 @@ PrefabInstance:
   m_Modification:
     m_TransformParent: {fileID: {{(id == 1000 ? 9001 : 9101)}}}
     m_Modifications:
-    - target: {fileID: 32, guid: {{baseGuid}}}
-      propertyPath: m_Name
-      value: {{name}}
     - target: {fileID: {{rendererGo}}, guid: {{baseGuid}}}
       propertyPath: m_Name
       value: {{name}}Body
+    - target: {fileID: 32, guid: {{baseGuid}}}
+      propertyPath: m_Name
+      value: {{name}}
     - target: {fileID: 34, guid: {{baseGuid}}}
       propertyPath: ViewPosition.y
       value: {{id / 1000}}

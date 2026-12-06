@@ -79,11 +79,10 @@ internal static class MixedScaleSkinChecks
             scaleAvatar.ModelObjectScales[new("clothing", "Hips", "Hips")] = new(X: 1.05f);
             scaleAvatar.ModelObjectScales[new("clothing", "Chest", "Hips/Chest")] = new(Y: .93f, Z: 1.02f);
             scaleAvatar.ModelObjectScales[new("clothing", "Hips", "Missing/Hips")] = new(X: 9f);
-            var setup = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatSceneSetup")!;
             var roots = new Dictionary<string, Slot> { ["clothing"] = source };
-            var sources = setup.GetMethod("CaptureImportedObjects")!.Invoke(null, new object[] { roots });
-            var paths = setup.GetMethod("CaptureImportedPaths")!.Invoke(null, new object[] { roots });
-            setup.GetMethod("ApplyModelObjectScales")!.Invoke(null, new object[] { scaleAvatar, sources, paths });
+            var sources = VrchatSceneSetup.CaptureImportedObjects(roots);
+            var paths = VrchatSceneSetup.CaptureImportedPaths(roots);
+            VrchatSceneSetup.ApplyModelObjectTransforms(scaleAvatar, sources, paths);
             Check(sourceHip.LocalScale == new float3(1.05f, 1.2f, .9f) &&
                   sourceChest.LocalScale == new float3(1, .93f, 1.02f) &&
                   unscaled.Zip(Vertices(renderer)).Any(p => MathX.Distance(p.First, p.Second) > .00001f),
@@ -96,9 +95,7 @@ internal static class MixedScaleSkinChecks
             var avatar = new VrchatAvatar();
             avatar.ModularMergeArmatures.Add(new() { SourceName = "Source", TargetName = "Target" });
             avatar.ModularMergeArmatures.Add(new() { SourceName = "Target", TargetName = "Final" });
-            var method = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Vrchat.VrchatSceneSetup")!
-                .GetMethod("ApplyModularAvatar", BindingFlags.Public | BindingFlags.Static)!;
-            await (Task)method.Invoke(null, new object[] { root, avatar, null, null, null, null })!;
+            await VrchatSceneSetup.ApplyModularAvatar(root, avatar);
             Check(source.IsDestroyed && target.IsDestroyed && renderer.Bones[0] == finalHip &&
                   renderer.Bones[1] == finalChest && renderer.Bones[2] == helper,
                 "Successive merges retain the surviving skin and helper identities");
@@ -203,12 +200,17 @@ internal static class MixedScaleSkinChecks
         avatar.AdditionalFbxs.Add(new VrchatFbxAsset { Guid = "accessory", TransformNodeName = "RootNode",
             ImportScale = .01f, LocalScale = new System.Numerics.Vector3(2, 3, 4) });
         avatar.ModelObjectScales[new("accessory", "Payload", "RootNode/Payload")] = new(X: 1.05f);
+        avatar.ModelObjectPoses[new("accessory", "Payload", "RootNode/Payload")] = new()
+            { Position = { [0] = .37f }, Rotation = { [2] = 1f, [3] = 0f } };
         assembly.GetType("VrmToResonitePackage.Converter")!.GetMethod("ApplyVrchatPrefabHierarchy",
             BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null,
                 new object[] { root, avatar, roots, sources, paths, null, null, null });
         Check(wrapper.IsDestroyed && MathX.Distance(payload.LocalScale, new float3(1.05f, 1, 1)) < .00001f &&
               MathX.Distance(payload.GlobalScale, new float3(.021f, .03f, .04f)) < .00001f,
             "Additional single-payload reset precedes authored scale overrides and preserves placement units");
+        Check(Math.Abs(payload.LocalPosition.x - 37) < .0001f && Math.Abs(payload.LocalRotation.z - 1f) < .0001f &&
+              Math.Abs(payload.LocalRotation.w) < .0001f,
+            "Child pose overrides use the imported bone's units and local rotation");
         root.Destroy();
     }
 

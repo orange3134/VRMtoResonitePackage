@@ -214,8 +214,40 @@ Plum (Sailor) では鞄の飾り `JK_Hanging` の金属マスクで圧縮バリ�
 VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup` で
 `DynamicBoneChain` へ変換し、テンプレート設定を `modular_avatar` の動的変数として公開する。
 入力の参照解決・対応する形状・オフセット変換は各形式の資料を参照する。
-変換時は全チェーンの骨参照を確定してからコライダーと設定Slotを生成する。
-VRChat PhysBoneの `ignoreTransforms` は指定したTransformとその子孫をまとめて除外する。
+実ボーンの直下にチェーンごとの `Dynamic Bone` スロットを生成する。インスペクターでは
+テンプレート選択用の `ValueField<string>`、`DynamicBoneChain` の順に並ぶ。`Damping` などのバインディングは
+このスロットの直下に並ぶ。骨の収集と分岐の判定では、生成したスロットを除外する。
+`--inspect` は、コントローラーを改名しても選択中のテンプレートと実ボーン名を表示する。
+旧形式では実ボーンの子にある `Template Name` と `Bindings` から読み取る。
+名前空間は保存された `DynamicVariableSpace` の名前から判定する。
+テンプレート数は `Avatar Settings / Dynamic Bone Settings` 直下で `DynamicBoneChain` を持つスロットの数を示す。
+設定スロットを改名しても、`modular_avatar/AvatarSettingsRoot` の保存済み参照から特定する。
+参照を解決できない場合は、アバター直下の標準名からテンプレートを探す。
+VRChat では MA の階層変更後、リグ設定がピボットやアンカーを追加する前に対象骨・分岐・深さを記録する。
+この深さを半径カーブに使用し、リグ設定後にチェーン、コライダー、バインディングを取り付ける。
+VRChat PhysBone は揺れもののルートから子をたどり、`ignoreTransforms` にある Transform でその枝の探索を止める。
+ルート自身を指定するとチェーン全体が除外される。ルートより上の親を指定しても、そのチェーンには影響しない。
+PhysBone の `m_Enabled` は実チェーンの `Enabled` に引き継ぐ。複数チェーンの対象が重なった場合、
+コンポーネント・所有元・実ボーンがすべて有効なチェーンから順に駆動できる骨を割り当てる。
+全ての対象骨が割り当て済みのチェーンは生成しない。
+
+VRChat の部位別テンプレートと実チェーンには modular-avatar-resonite の揺れの係数を適用する。
+`generic` は実行中の FrooxEngine の既定値を使う。変換後は
+`Avatar Settings / Dynamic Bone Settings` にある各テンプレートで同じ部位を一括調整できる。
+VRM は従来の係数を使う。
+
+各テンプレートの `DynamicField` は、同じスロットの無効な `DynamicBoneChain` の設定を公開する。
+子の `(Internal) Bindings` がテンプレートのスロット名から
+`modular_avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
+`ValueTextFormatDriver<string>` の `Source` はテンプレートではスロット名、実チェーンでは
+`Dynamic Bone` の `ValueField<string>` を直接参照する。名前を別のドライバーで中間フィールドにコピーすると、
+初回更新で部位名が空の DV に複数部位が接続し、その値が保存されることがある。
+回帰確認では DV の接続後とパッケージの再読み込み後に、テンプレートと実チェーンの両方で
+部位別の値を確認する。VRChat のスカートは `Damping=50`、`Elasticity=600`、髪は `Damping=16.2`。
+例えば `hair` を複製して `bangs` と名付け、前髪の `Dynamic Bone` にある `ValueField<string>` を
+`bangs` にすると、前髪だけ新しいテンプレートで調整できる。
+テンプレートの `Enabled` は MA と同じ個別の `dynamic_bone_activator.DBGroup_<GUID>` に接続し、
+既定値は false。物理設定の DV 名はテンプレートを改名すると更新される。
 
 `generic` グループは袖などの揺れものが通常のGrabを妨げないよう `IsGrabbable=false` とする。
 他グループはtrueを維持する。テンプレートと各チェーンの `IsGrabbable` は他の設定と同様に

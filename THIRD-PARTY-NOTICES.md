@@ -213,9 +213,13 @@ SOFTWARE.
 ## Modular Avatar for Resonite
 
 ResoPon adapts the avatar identification, eye-swing setting, mesh-loading gate, loading stand-in
-and dynamic-bone template setup from modular-avatar-resonite.
+and dynamic-bone template setup from modular-avatar-resonite. The PhysBone conversion
+uses its motion presets, depth-based radius normalization, branch selection and
+capsule sphere placement. The Unity-side reference is Editor/SerializeAvatar/Dynamics.cs.
 The relevant upstream files include Puppeteer/conversion/AvatarSetup.cs,
-Puppeteer/conversion/Dynamics.cs, Puppeteer/filters/EyeSwingVariableFilter.cs,
+Puppeteer/conversion/Dynamics.cs (including slot-name-driven template bindings),
+Puppeteer/filters/DynBoneAutoEnableFilter.cs (the template activation driver),
+Puppeteer/filters/EyeSwingVariableFilter.cs,
 Puppeteer/filters/MeshLoadingFilter.cs,
 and MA.Gadgets/resources/loading_standin.resonitepackage under
 Resonite~/ResoniteHook/.

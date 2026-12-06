@@ -1,6 +1,4 @@
-using System.Collections;
 using System.Numerics;
-using System.Reflection;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 
@@ -54,6 +52,23 @@ Transform:
             Instance(40, baseGuid, Change(baseGuid, 90, "m_LocalPosition.y", "3")));
         Check(outerPath, outerGuid, new Vector3(1, .87f, .87f), 0, .6f, .8f, sibling: true);
         if (File.ReadAllText(basePath) != original) throw new Exception("Placement parsing mutated the source prefab.");
+        long child = UnityModelFileIdResolver.Compute("Transform", "//RootNode/Left/Shared/Transform", 0);
+        long childGo = UnityModelFileIdResolver.Compute("GameObject", "//RootNode/Left/Shared", 0);
+        long rootGo = UnityModelFileIdResolver.Compute("GameObject", "//RootNode", 0);
+        string childChanges = Change(modelGuid, child, "m_LocalScale.x", "0.5") +
+            Change(modelGuid, childGo, "m_Name", "ChildChanged");
+        foreach (bool renameRoot in new[] { false, true })
+        {
+            string rootName = renameRoot ? "NamedModel" : null;
+            File.WriteAllText(basePath, Instance(10, modelGuid,
+                (renameRoot ? Change(modelGuid, rootGo, "m_Name", rootName) : "") + childChanges));
+            File.WriteAllText(variantPath, Instance(20, baseGuid, ""));
+            using var source = UnityPackage.Open(variantPath);
+            using var view = UnityPrefabInstances.CreateView(source, variantGuid, null);
+            var placement = VrchatAvatarParser.CollectFbxPlacements(view, variantGuid, null).Values.Single();
+            if (placement.Pose != null || placement.InstanceName != rootName)
+                throw new Exception("A child's overrides changed the enclosing FBX placement or instance name.");
+        }
         Console.WriteLine("PASS: model root placement inherits axes, explicit zero/one, rotation and occurrence identity");
     }
 
@@ -61,16 +76,11 @@ Transform:
     {
         using var source = UnityPackage.Open(input);
         using var view = UnityPrefabInstances.CreateView(source, guid, null);
-        var method = typeof(VrchatAvatarParser).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
-            .Single(m => m.Name == "CollectFbxPlacements" && m.GetParameters().Length == 3);
-        var placements = (IDictionary)method.Invoke(null, new object[] { view, guid, null })!;
-        var values = placements.Values.Cast<object>().ToArray();
-        T Field<T>(object placement, string name) => (T)placement.GetType().GetField(name)!.GetValue(placement)!;
-        bool Matches(object placement, Vector3 expectedScale, float expectedY) =>
-            Field<Vector3>(placement, "LocalScale") == expectedScale &&
-            Field<Vector3>(placement, "LocalPosition").Y == expectedY &&
-            Field<Quaternion>(placement, "LocalRotation") == new Quaternion(0, ry, 0, rw);
-        if (values.Length != (sibling ? 2 : 1) || !values.Any(p => Matches(p, scale, y)) ||
+        var values = VrchatAvatarParser.CollectFbxPlacements(view, guid, null).Values;
+        bool Matches(VrchatAvatarParser.FbxPlacement placement, Vector3 expectedScale, float expectedY) =>
+            placement.Pose is { } pose && pose.Scale == expectedScale && pose.Position.Y == expectedY &&
+            pose.Rotation == new Quaternion(0, ry, 0, rw);
+        if (values.Count != (sibling ? 2 : 1) || !values.Any(p => Matches(p, scale, y)) ||
             sibling && !values.Any(p => Matches(p, new Vector3(.87f), 3)))
             throw new Exception("Model root placement lost inherited axes or leaked a sibling's overrides.");
     }

@@ -103,5 +103,18 @@ internal static class SkinBoneIndexChecks
             }
         }
         Console.WriteLine("PASS: FBX weights filtered per control point before normalization in ASCII and binary models");
+        var accessory = new Node("Accessory", scene.RootNode);
+        scene.RootNode.Children.Add(accessory);
+        accessory.Children.Add(new Node("A", accessory));
+        string duplicatePath = Path.Combine(directory, "NamesakeBone.fbx");
+        using var exporter = new AssimpContext();
+        if (!exporter.ExportFile(scene, duplicatePath, "fbx")) throw new Exception("FBX namesake fixture export failed");
+        var namesake = new UnityModelFileIdResolver(new UnityAsset { LogicalPath = "Assets/NamesakeBone.fbx", DiskPath = duplicatePath });
+        var connected = namesake.SourceSkinBonePaths.Values.Single();
+        var candidates = namesake.Hierarchy.Where(node => node.Name == "A").ToArray();
+        if (candidates.Length != 2 || candidates.Count(node => connected.Contains(node.Path)) != 1)
+            throw new Exception("The FBX fixture must contain two nodes named A and one skin connection to A.");
+        if (candidates.Any(node => namesake.IsUnpackedSkeletonNode(node.Path, false) != connected.Contains(node.Path)))
+            throw new Exception("Only the connected FBX joint can supply an unpacked bone's pose.");
     }
 }

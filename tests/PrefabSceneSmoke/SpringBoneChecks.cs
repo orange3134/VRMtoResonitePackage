@@ -1,11 +1,12 @@
 using Elements.Core;
 using FrooxEngine;
 using VrmToResonitePackage;
+using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
 
 internal static class SpringBoneChecks
 {
-    internal static void Run(Slot parent)
+    internal static async Task Run(Slot parent)
     {
         var avatar = parent.AddSlot("Spring fixtures");
         Slot Child(Slot slot, string name)
@@ -15,14 +16,63 @@ internal static class SpringBoneChecks
             return child;
         }
         var root = Child(avatar, "Physics");
-        var keep = Child(root, "Keep");
+        var keep = Child(root, "Dynamic Bone");
         var ignored = Child(root, "Ignored");
         Child(ignored, "Ignored tip");
         var pb = new VrmModel { Source = ModelSource.VrchatFbx };
-        pb.NodeNames.AddRange(["Physics", "Ignored"]);
-        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, ExcludedRootNodes = { 1 } });
+        pb.NodeNames.AddRange(["Physics", "Ignored", avatar.Name]);
+        // The ignored branch is inside the chain. The avatar itself is above the
+        // PhysBone root and must not exclude the root or its other child.
+        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, ExcludedRootNodes = { 1, 2 }, IgnoreMultiChild = true });
+        pb.SpringChains.Add(new VrmSpringChain { RootNodes = { 1 }, ExcludedRootNodes = { 1 } });
         SpringBoneSetup.Apply(avatar, pb);
         Expect(root, root, keep);
+        if (ignored.GetComponentInChildren<DynamicBoneChain>() != null)
+            throw new Exception("A PhysBone that ignores its own root must omit the whole chain");
+
+        var skirt = Child(avatar, "Skirt");
+        var left = Child(skirt, "Left");
+        var tipLeft = Child(left, "Tip left");
+        // These authored bones have zero length, so FrooxEngine skips them during setup.
+        tipLeft.AddSlot("Coincident end").AddSlot("Coincident tip");
+        var right = Child(skirt, "Right");
+        var curve = new VrmToResonitePackage.Expressions.ExpressionCurve();
+        curve.Keys.Add(new(0f, 0f, 1f, 1f));
+        curve.Keys.Add(new(1f, 1f, 1f, 1f));
+        var source = new VrchatAvatar();
+        var pbSkirt = new VrchatPhysBone { RootBoneName = skirt.Name, IgnoreMultiChild = true, Radius = .02f,
+            BuildRadiusCurve = levels => levels == 5 ? curve : throw new Exception("Incorrect authored level count") };
+        source.PhysBones.Add(pbSkirt);
+        const float radius = 1f / 2048;
+        var capsule = new VrchatPhysBoneCollider { AttachBoneName = left.Name, Radius = radius };
+        var center = new System.Numerics.Vector3(.03f, 0, 0);
+        var direction = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitY,
+            new System.Numerics.Quaternion(0, 0, .06975647f, .9975641f)); // 8 degrees around Z
+        capsule.SetCapsule(center, direction, 4 * radius);
+        pbSkirt.Colliders.Add(capsule);
+        var physBone = VrchatModelAdapter.ToVrmModel(source);
+        var order = new Dictionary<Slot, IReadOnlyList<Slot>> { [skirt] = new[] { right, left } };
+        var attach = SpringBoneSetup.Prepare(avatar, physBone, metersPerUnit: _ => .01f, childOrder: order);
+        Child(left, "Generated anchor");
+        var pivot = left.AddSlot("Generated pivot");
+        tipLeft.SetParent(pivot, true);
+        attach();
+        var skirtChain = Expect(skirt, right, left, tipLeft);
+        if (skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f)
+            throw new Exception("Incorrect skirt motion");
+        var modifiers = skirtChain.Bones.Select(b => b.RadiusModifier.Value).ToArray();
+        if (skirtChain.BaseBoneRadius.Value != 2f || !modifiers.SequenceEqual([.25f, .25f, .5f]))
+            throw new Exception($"Incorrect PhysBone radii with omitted tips: base {skirtChain.BaseBoneRadius.Value}, modifiers {string.Join(", ", modifiers)}");
+        var spheres = skirtChain.StaticColliders.Cast<DynamicBoneSphereCollider>().ToArray();
+        float[] offsets = [0f, -radius, 0f, radius];
+        if (spheres.Length != offsets.Length)
+            throw new Exception($"Expected four spheres for the rotated PhysBone capsule, found {spheres.Length}");
+        for (int i = 0; i < spheres.Length; i++)
+        {
+            var expected = (float3)((center + direction * offsets[i]) / .01f);
+            if (spheres[i].Radius.Value != radius / .01f || MathX.Distance(spheres[i].Slot.LocalPosition, expected) > .0001f)
+                throw new Exception("Incorrect PhysBone capsule sphere position or radius");
+        }
 
         var decoy = Child(avatar, "Accessory");
         Child(decoy, "Collider");
@@ -50,18 +100,201 @@ internal static class SpringBoneChecks
         legacy.SpringColliders.Add(new VrmSpringCollider { NodeIndex = 1, Radius = .01f,
             Offset = new System.Numerics.Vector3(0, .04f, 0) });
         SpringBoneSetup.Apply(avatar, legacy, new Dictionary<int, Slot> { [0] = first, [1] = second });
-        Expect(second, second, end);
-        if (first.GetComponent<DynamicBoneChain>().StaticColliders.Count != 1 ||
+        var firstChain = Expect(first, first);
+        var secondChain = Expect(second, second, end);
+        if (firstChain.StaticColliders.Count != 1 ||
             second.GetComponentInChildren<DynamicBoneSphereCollider>() == null)
             throw new Exception("Missing cross-chain collider");
+        var hair = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "hair");
+        await Settle();
+        var skirtTemplate = avatar.GetComponentsInChildren<DynamicBoneChain>().Single(c => c.Slot.Name == "skirt");
+        if (skirtChain.Bones.Any(b => !b.IsValid))
+            throw new Exception("Reordering the skirt chain disconnected a simulated bone");
+        if (skirtTemplate.Damping.Value != 50f || skirtTemplate.Elasticity.Value != 600f ||
+            skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f ||
+            hair.Damping.Value != 7f || secondChain.Damping.Value != 7f)
+            throw new Exception("Linking template names changed the VRChat skirt or VRM hair preset");
+        await CheckTemplateCopy(hair, firstChain, secondChain);
+        avatar.Destroy();
+        await CheckSharedPhysBoneRoot(parent);
+        CheckBranchedRadiusUnits(parent);
+        await CheckProxyUnits(parent);
+    }
+
+    private static void CheckBranchedRadiusUnits(Slot parent)
+    {
+        var avatar = parent.AddSlot("Mixed unit branches");
+        var root = avatar.AddSlot("Branch root");
+        var deep = root.AddSlot("Deep branch");
+        foreach (string name in new[] { "Left fork", "Right fork" })
+        {
+            var fork = deep.AddSlot(name);
+            fork.AddSlot("First leaf").LocalPosition = float3.Up;
+            fork.AddSlot("Second leaf").LocalPosition = float3.Right;
+        }
+        var shallow = root.AddSlot("Shallow branch");
+        shallow.LocalScale = float3.One * .01f;
+        shallow.AddSlot("First leaf").LocalPosition = float3.Up;
+        shallow.AddSlot("Second leaf").LocalPosition = float3.Right;
+        var source = new VrchatAvatar();
+        source.PhysBones.Add(new() { RootBoneName = root.Name, Radius = .02f, IgnoreMultiChild = true });
+        SpringBoneSetup.Apply(avatar, VrchatModelAdapter.ToVrmModel(source), metersPerUnit: slot => slot.Parent == shallow ? .01f : 1f);
+        var chain = root.GetComponentInChildren<DynamicBoneChain>();
+        if (chain.Bones.Count != 6 || chain.Bones[0].BoneSlot.Target.Parent == shallow || Math.Abs(chain.BaseBoneRadius.Value - 2f) > .0001f)
+            throw new Exception("Branched PhysBone radius must use the shallow simulation root's units");
         avatar.Destroy();
     }
 
-    private static void Expect(Slot root, params Slot[] expected)
+    private static async Task CheckSharedPhysBoneRoot(Slot parent)
     {
-        var chain = root.GetComponent<DynamicBoneChain>();
+        var avatar = parent.AddSlot("Shared root fixture");
+        var root = avatar.AddSlot("Joint");
+        foreach (string name in new[] { "A1", "A2", "B1", "B2", "Shared" })
+            root.AddSlot(name).LocalPosition = new float3(.1f, 0, 0);
+        var skirt = avatar.AddSlot("Skirt controls").AddSlot("Settings");
+        var hair = avatar.AddSlot("Hair controls").AddSlot("Settings");
+        skirt.Parent.ActiveSelf = false;
+        var ear = avatar.AddSlot("Ear");
+        var ribbon = avatar.AddSlot("Ribbon");
+        var overlappingRoot = avatar.AddSlot("Overlapping roots");
+        var source = new VrchatAvatar();
+        var skirtOwner = new VrchatBoneTarget(null, skirt.Name, PrefabGuid: "fixture", TransformFileId: 1);
+        var hairOwner = skirtOwner with { TransformFileId = 2 };
+        source.PhysBones.Add(new() { RootBoneName = root.Name, ComponentOwner = skirtOwner, Enabled = false,
+            IgnoreMultiChild = true, IgnoreBoneNames = { "B1", "B2" } });
+        source.PhysBones.Add(new() { RootBoneName = root.Name, ComponentOwner = hairOwner,
+            IgnoreMultiChild = true, IgnoreBoneNames = { "A1", "A2" } });
+        source.PhysBones.Add(new() { RootBoneName = ear.Name, ComponentOwner = skirtOwner });
+        source.PhysBones.Add(new() { RootBoneName = ribbon.Name, ComponentOwner = skirtOwner with { TransformFileId = 3 },
+            ComponentOwnerTemplate = "tail" });
+        source.PhysBones.Add(new() { RootBoneName = overlappingRoot.Name, ComponentOwner = skirtOwner });
+        source.PhysBones.Add(new() { RootBoneName = overlappingRoot.Name, ComponentOwner = hairOwner });
+        var model = VrchatModelAdapter.ToVrmModel(source);
+        var owners = model.NodeTargets.Where(pair => pair.Value == skirtOwner || pair.Value == hairOwner)
+            .ToDictionary(pair => pair.Key, pair => pair.Value == skirtOwner ? skirt : hair);
+        SpringBoneSetup.Apply(avatar, model, owners);
+        await Settle();
+        var chains = root.Children.Select(s => s.GetComponent<DynamicBoneChain>()).Where(c => c != null)
+            .ToDictionary(c => c.Slot.GetComponent<ValueField<string>>().Value.Value);
+        if (chains.Count != 2 || chains["skirt"].Enabled || !chains["hair"].Enabled ||
+            chains["skirt"].Damping.Value != 50f || chains["hair"].Damping.Value != 16.2f ||
+            !chains["skirt"].Bones.Select(b => b.BoneSlot.Target.Name).ToHashSet().SetEquals(["A1", "A2"]) ||
+            !chains["hair"].Bones.Select(b => b.BoneSlot.Target.Name).ToHashSet().SetEquals(["B1", "B2", "Shared"]) ||
+            Expect(ear, ear).Slot.GetComponent<ValueField<string>>().Value.Value != "ear" ||
+            Expect(ribbon, ribbon).Slot.GetComponent<ValueField<string>>().Value.Value != "tail")
+            throw new Exception("Incorrect template or branches for PhysBones with separate component owners");
+        var earController = Expect(ear, ear).Slot;
+        if (Expect(overlappingRoot, overlappingRoot).Slot.GetComponent<ValueField<string>>().Value.Value != "hair")
+            throw new Exception("An inactive owner claimed bones needed by an initially active PhysBone.");
+        if (earController.IsActive || chains["skirt"].Slot.IsActive || !chains["hair"].Slot.IsActive)
+            throw new Exception("Controller did not inherit its separate owner's inactive ancestor.");
+        skirt.Parent.ActiveSelf = true;
+        await Settle();
+        if (!earController.IsActive || !chains["skirt"].Slot.IsActive || chains["skirt"].Enabled)
+            throw new Exception("Reactivating the owner must preserve the component's own enabled flag.");
+        skirt.ActiveSelf = false;
+        await Settle();
+        if (earController.IsActive || !chains["hair"].Slot.IsActive)
+            throw new Exception("Turning off the owner must only deactivate its own controllers.");
+        avatar.Destroy();
+    }
+
+    private static async Task CheckProxyUnits(Slot parent)
+    {
+        var root = parent.AddSlot("Physics units");
+        var avatar = new VrchatAvatar { FbxGuid = "cm", FbxImportScale = .01f };
+        var target = root.AddSlot("Centimeter rig");
+        target.LocalScale = float3.One * .01f;
+        var mesh = root.AddSlot("Static copy");
+        mesh.LocalScale = float3.One * .01f;
+        var attachment = mesh.AddSlot("Compensated child");
+        attachment.LocalScale = float3.One * 100f;
+        avatar.MeshCopies.Add(new VrchatMeshCopy("cm", mesh.Name, mesh.Name, true, true)
+            { IsSkinned = false, Transform = new VrchatPrefabTransform { GameObjectKey = "mesh" } });
+        var skin = root.AddSlot("Skinned copy");
+        avatar.MeshCopies.Add(new VrchatMeshCopy("cm", skin.Name, skin.Name, true, true)
+            { Transform = new VrchatPrefabTransform { GameObjectKey = "skin" } });
+        var sources = new Dictionary<Slot, string> { [root] = "cm", [target] = "cm", [mesh] = "cm", [skin] = "cm" };
+        var model = new VrmModel { Source = ModelSource.VrchatFbx };
+        var nodes = new Dictionary<int, Slot>();
+        foreach (bool matchScale in new[] { false, true })
+        {
+            var proxy = root.AddSlot("Proxy " + matchScale);
+            proxy.LocalScale = float3.One * 2f;
+            var owner = proxy.AddSlot("Collider owner");
+            int index = nodes.Count;
+            nodes.Add(index, owner);
+            model.NodeTargets.Add(index, new VrchatBoneTarget(null, owner.Name, PrefabGuid: "fixture", TransformFileId: index + 1));
+            avatar.ModularBoneProxies.Add(new() { SourceName = proxy.Name, TargetName = target.Name, MatchScale = matchScale });
+            model.SpringChains.Add(new() { RootNodes = { index }, HitRadius = .05f, ColliderIndices = { index } });
+            model.SpringColliders.Add(new() { NodeIndex = index, Radius = .03f, Offset = new(.04f, 0, 0) });
+        }
+        var copies = new Dictionary<string, Slot> { ["mesh"] = mesh, ["skin"] = skin };
+        var units = VrchatSceneSetup.CaptureTransformUnits(root, avatar, sources, copies);
+        if (units(mesh) != .01f || units(attachment) != 1f || units(skin) != 1f)
+            throw new Exception("Incorrect coordinate units on a prefab mesh copy or its attachment");
+        await VrchatSceneSetup.ApplyModularAvatar(root, avatar, metersPerUnit: units);
+        SpringBoneSetup.Apply(root, model, nodes, units);
+        foreach (var (index, owner) in nodes)
+        {
+            float scale = index == 0 ? 2f : 1f;
+            var chain = Expect(owner, owner);
+            var sphere = chain.StaticColliders.Cast<DynamicBoneSphereCollider>().Single();
+            if (owner.Parent.Parent != target || Math.Abs(owner.GlobalScale.x - scale) > .0001f ||
+                Math.Abs(chain.BaseBoneRadius.Value * owner.GlobalScale.x - .05f * scale) > .0001f ||
+                Math.Abs(sphere.Radius.Value * sphere.Slot.GlobalScale.x - .03f * scale) > .0001f ||
+                Math.Abs(MathX.Distance(sphere.Slot.GlobalPosition, owner.GlobalPosition) - .04f * scale) > .0001f)
+                throw new Exception("Bone Proxy changed meter-based physics dimensions, matchScale=" + (index == 1));
+        }
+        root.Destroy();
+    }
+
+    internal static async Task CheckTemplateCopy(DynamicBoneChain original, DynamicBoneChain selected, DynamicBoneChain other)
+    {
+        float oldDamping = original.Damping.Value;
+        var copy = original.Slot.Duplicate(original.Slot.Parent);
+        copy.Name = "bangs";
+        var selection = selected.Slot.GetComponent<ValueField<string>>().Value;
+        selection.Value = copy.Name;
+        await Settle();
+        var variables = copy.GetComponents<Component>().OfType<IDynamicVariable>();
+        var expected = selected.Slot.Children
+            .Select(s => "modular_avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
+        if (expected.Count == 0 || !expected.IsSubsetOf(variables.Select(v => v.VariableName)))
+            throw new Exception("Copied template did not generate the DV names from its new slot name");
+
+        var copiedChain = copy.GetComponent<DynamicBoneChain>();
+        if (copiedChain.Damping.Value != oldDamping || selected.Damping.Value != oldDamping)
+            throw new Exception("A renamed template lost its damping while linking");
+        copiedChain.Damping.Value = oldDamping + 2f;
+        await Settle();
+        if (selected.Damping.Value != oldDamping + 2f || other.Damping.Value != oldDamping ||
+            original.Damping.Value != oldDamping)
+            throw new Exception("Editing a renamed template did not isolate the selected chain");
+        selection.Value = original.Slot.Name;
+        await Settle();
+        if (selected.Damping.Value != oldDamping)
+            throw new Exception("Reselecting the original template did not restore its settings");
+        copy.Destroy();
+    }
+
+    private static async Task Settle()
+    {
+        for (int i = 0; i < 12; i++) await default(NextUpdate);
+    }
+
+    private static DynamicBoneChain Expect(Slot root, params Slot[] expected)
+    {
+        var controller = root.Children.Single(s => s.Tag == "modular_avatar/dynamic_bone_controller");
+        var chain = controller.GetComponent<DynamicBoneChain>();
+        if (controller.Name != "Dynamic Bone" ||
+            controller.Components.ToArray() is not [ValueField<string>, DynamicBoneChain, ..] ||
+            root.GetComponent<DynamicBoneChain>() != null || controller.Children.Count != 21 ||
+            controller.Children.Any(s => !s.GetComponents<Component>().OfType<IDynamicVariable>().Any()))
+            throw new Exception("Unexpected Dynamic Bone controller layout on " + root.Name);
         if (chain == null || !chain.Bones.Select(b => b.BoneSlot.Target).SequenceEqual(expected))
             throw new Exception("Unexpected dynamic bones on " + root.Name + ": " +
                 string.Join(", ", chain?.Bones.Select(b => b.BoneSlot.Target?.Name) ?? []));
+        return chain;
     }
 }

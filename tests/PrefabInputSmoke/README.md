@@ -45,6 +45,8 @@ names, ambiguous/missing source entries, and original-index renamed/null overrid
 `ShortenedSkinBoneChecks` reads an FBX with an unused bone between two weighted
 bones. Short/reordered prefab arrays recover exact source indices through direct
 and stripped model references, including separate mesh-template occurrences.
+A binary FBX adds a namesake in another branch and checks that only the joint
+connected to the mesh can recover the shortened array.
 Missing weighted bones, duplicate/null references, other FBXs and local namesakes
 remain errors; full-length arrays retain indexed overrides and source files stay unchanged.
 

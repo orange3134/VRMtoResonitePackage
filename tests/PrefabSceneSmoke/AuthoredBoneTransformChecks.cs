@@ -50,8 +50,14 @@ internal static class AuthoredBoneTransformChecks
                 if (MathX.Distance(bone.LocalPointToGlobal(point / units), oracleBone.LocalPointToGlobal(point)) > .00001f)
                     throw new Exception($"Authored local pose lost hierarchy, FBX units or helper collapse: units={units}, root={retainedRoot}, point={point}, actual={bone.LocalPointToGlobal(point / units)}, expected={oracleBone.LocalPointToGlobal(point)}");
             var before = bone.LocalToGlobal;
-            VrchatSceneSetup.ApplyAuthoredBoneTransforms(avatar, sources, paths);
-            if (before != bone.LocalToGlobal || skin.Bones[0] != bone || untouched.LocalPosition != new float3(3, 4, 5))
+            var mount = bone.AddSlot("Mount").AddSlot("Shared");
+            mount.LocalPosition = float3.Up * .08f / units;
+            var mountPosition = mount.LocalPosition;
+            avatar.AuthoredBoneTransforms[new("model", "Shared", "Armature/Shared", "mount", 31)] =
+                new(new Vec3(0, .08f, 0), null, null);
+            VrchatSceneSetup.ApplyAuthoredBoneTransforms(avatar, sources, paths, new Dictionary<string, Slot> { ["mount:31"] = mount });
+            if (before != bone.LocalToGlobal || mount.LocalPosition != mountPosition ||
+                skin.Bones[0] != bone || untouched.LocalPosition != new float3(3, 4, 5))
                 throw new Exception("Authored pose must preserve skin references, namesakes and repeated application.");
             root.Destroy();
         }

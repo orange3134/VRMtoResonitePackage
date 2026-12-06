@@ -20,15 +20,16 @@ PrefabInstance:
     m_Modifications:
 {{modifications}}
 """;
-        string Scale(long id, string guid, string axis, string value) => $$"""
+        string Change(long id, string guid, string property, string value) => $$"""
     - target: {fileID: {{id}}, guid: {{guid}}}
-      propertyPath: m_LocalScale.{{axis}}
+      propertyPath: {{property}}
       value: {{value}}
       objectReference: {fileID: 0}
 """;
         string wrapper = asset("Assets/ModelScales.prefab", wrapperGuid,
-            Instance(10, modelGuid, Scale(bone, modelGuid, "x", "1.05") + "\n" +
-                Scale(bone, modelGuid, "y", "0.9") + "\n" + Scale(root, modelGuid, "x", "2")) + $$"""
+            Instance(10, modelGuid, string.Join("\n", Change(bone, modelGuid, "m_LocalScale.x", "1.05"),
+                Change(bone, modelGuid, "m_LocalScale.y", "0.9"), Change(root, modelGuid, "m_LocalScale.x", "2"),
+                Change(bone, modelGuid, "m_LocalPosition.z", "0.15"), Change(bone, modelGuid, "m_LocalRotation.w", "0.8"))) + $$"""
 
 --- !u!4 &90 stripped
 Transform:
@@ -37,7 +38,7 @@ Transform:
 """);
         string original = File.ReadAllText(wrapper);
         string input = asset("Assets/ModelScalesVariant.prefab", variantGuid,
-            Instance(20, wrapperGuid, Scale(90, wrapperGuid, "x", "1") + "\n" + Scale(90, wrapperGuid, "z", "-1")) +
+            Instance(20, wrapperGuid, Change(90, wrapperGuid, "m_LocalScale.x", "1") + "\n" + Change(90, wrapperGuid, "m_LocalScale.z", "-1")) +
             Instance(30, wrapperGuid));
         using var package = UnityPackage.Open(input);
         var avatar = new VrchatAvatar { FbxGuid = modelGuid };
@@ -49,6 +50,10 @@ Transform:
             !scales.Values.Contains(new(1.05f, .9f, null)) || !scales.Values.Contains(new(1, .9f, -1)) ||
             File.ReadAllText(wrapper) != original)
             throw new Exception("Model scales must fold individual axes per occurrence, retain explicit one and skip model root placement.");
+        if (avatar.ModelObjectPoses.Count != 2 || avatar.ModelObjectPoses.Any(entry =>
+                entry.Key.Path != "RootNode/Left/Shared" || entry.Value.Position.Count != 1 ||
+                entry.Value.Position[2] != .15f || entry.Value.Rotation.Count != 1 || entry.Value.Rotation[3] != .8f))
+            throw new Exception("Partial child translations and rotations must retain their target occurrence and axes.");
         Console.WriteLine("PASS: nested model scale overrides preserve axes, stripped references and occurrence scope");
     }
 }

@@ -24,7 +24,8 @@ FBXの単位換算には既存のAssimp依存を使用し、自作メッシュ�
 登録アバターのFBX、インポート設定、骨配列、検証出力はローカル検証だけに使用する。
 FBXの頂点ウェイト処理は、自作スキンをUnity 2022.3.22f1に取り込んだ実測値を基に独立実装した。
 テスト用FBXの生成には既存参照のAssimpを使用する。追加の配布依存・第三者通知はない。
-短い骨配列の判定は同じウェイト処理を再利用する。一括変換と口形照合の回帰試験にも自作の入力を使用した。
+短い骨配列の判定は同じウェイト処理と既存のFBX接続解析を再利用する。同名の骨の回帰試験は
+自作モデルにテスト内で枝を追加し、既存のAssimpで出力する。一括変換と口形照合の回帰試験にも自作の入力を使用した。
 カスタム表情の名前衝突と未配置メッシュの接続は自作VRMで、LocalDBの鍵回復は一時フォルダの模擬鍵で検証する。
 FBXの単精度配列・初期ウェイトと視点比較の部分的な採取欠落は、既存の自作FBX・視点データの値を変えて検証する。
 VRMのmeshとprimitiveに分かれたモーフ名の補完は既存の名前解決処理を拡張し、自作のGLBで検証する。
@@ -35,6 +36,7 @@ GLBチャンクの読み書きは既存のVRM処理を共通化し、埋め込�
 名前と番号による口形・まぶたの解決、および再採取時の構造比較の検証は、既存のテストシーンと自作JSONで行う。追加の外部コード・素材は取り込まない。
 Prefabの材質スロット数・空参照・FBXからの継承の回帰試験には、自作のPrefabと材質を使う。追加の第三者通知はない。
 FBX配置の表示状態とウェイト配列の縮小・再拡張も、同じリポジトリの自作Prefab・FBXを使って確認する。
+モデルルートと同名の子を区別する fileID の回帰試験は、この自作 FBX とメタデータにノードと ID を追加している。
 
 VRMのリグと一人称表示の実変換確認には、Polygonal Mind制作の
 [100Avatars](https://github.com/PolygonalMind/100Avatars/tree/ff07c2ad0017819c4e5366656ee1e5bcc4029bd4)
@@ -85,6 +87,44 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 `Resonite~/ResoniteHook/MA.Gadgets/resources/loading_standin.resonitepackage` 内の画像とバイト一致する。
 SHA-256 は `30a0bc21f298c2e75427245468405849b6c7ea67eb9ced14ecbc5dc1ef3eabb3`。
 生成アバターへのライセンスコメント追加は行わず、出典と許諾文はソース・配布物側に保持する。
+
+PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプセルの球配置は
+modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
+`Editor/SerializeAvatar/Dynamics.cs` と `Puppeteer/conversion/Dynamics.cs` を参照した。
+半径カーブの最大深度を求める対象と、回転前の全高からカプセルの球数を決める仕様も
+同じ2ファイルで確認した。コライダーの正の半径は 1 mm 未満でも MA がそのまま使用することを確認した。
+除外 Transform の適用範囲は同版の Unity 側 `CollectBones` で確認し、ResoPon の既存の骨探索に反映した。
+これらの境界値の処理と回帰テストは ResoPon で独自に実装した。
+NDMF `a5b86ee`（MIT）の `VRChatPlatformExtensions.cs` では PhysBone の設定項目の対応を確認した。
+PhysBone の有効状態は同ファイルと MA の `AvatarSerializer.cs`、`Puppeteer/conversion/Dispatch.cs`
+で受け渡しを確認した。Unity YAML の読み込みと共有骨の割り当て順は ResoPon の独自実装である。
+同ファイルで仮想末端がある場合のキー時刻の補正を、MA の `Dynamics.cs` で部位判定に使う
+2つの階層の優先順を確認した。補間・階層解決と回帰テストには ResoPon の既存実装を使用した。
+カーブ評価は既存の ResoPon の補間処理を再利用する。ユーザーの Plum prefab とワールドの値は
+ローカル比較に使用し、配布物とコミットにはアバターデータを含めない。
+Collider の所有 Transform の追跡は、同じ prefab の Bone Proxy と保存パッケージで確認し、
+既存の PhysBone 参照解決を共用した。追加の外部コード・素材は取り込んでいない。
+兄弟ボーンの登録順は同版の MA の親パスによる並べ替えと Plum の保存結果で比較した。
+半径の基準骨はインストール済み FrooxEngine Beta 2026.11.30.1384 の `EnsureValidData` と
+`Simulate` で確認した。変換処理とテストは独自実装で、エンジンのコードは同梱しない。
+テンプレート名から動的変数名を生成する構成は同版の `Dynamics.cs`、
+テンプレートの有効状態を駆動する部分は `Puppeteer/filters/DynBoneAutoEnableFilter.cs` を参照した。
+生成するコンポーネント構成は既存の Modular Avatar for Resonite の MIT 通知に含める。
+DV 名の初期化順序への対処は、保存値の比較をもとに ResoPon で実装した。
+実行環境の FrooxEngine にある `ValueTextFormatDriver<string>` を使用する。
+実ボーン側の `Dynamic Bone` という子スロット名は同版の `Dynamics.cs` でも確認した。
+選択フィールドと各バインディングの直下への配置は、指定された階層に合わせて実装した。
+単位の異なる Bone Proxy の検証では Modular Avatar `54197df5` の
+`Editor/BoneProxyProcessor.cs` で親変更と `matchScale` の動作を確認した。
+FBX 単位の補正処理と回帰用の階層は ResoPon で独自に実装した。
+PhysBone の所有元に連動する有効状態は、実行環境の FrooxEngine の
+`MultiBoolConditionDriver` と `Slot.ActiveSelf_Field` を使った独自実装である。
+FBX 配置の合成と生成コライダーの判別はリポジトリ内の解析・比較処理と合成 prefab で検証した。
+子ボーンの上書きは既存の Unity オブジェクト ID 解決とインポート時のパスを使って実装した。
+unpack 済みの骨の照合と、有効なコライダーの配置に関する回帰試験は既存の自作 FBX・prefab を拡張した。
+EditorOnly の所有元を持つコライダーの扱いは、既存の prefab インスタンス解析と自作の入れ子 prefab で検証した。
+無効なコライダーの扱いはインストール済み FrooxEngine.dll の `DynamicBoneChain.Simulate`
+による静的参照の読み取りを確認した。エンジンの実装コードは取り込んでいない。
 
 `Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。

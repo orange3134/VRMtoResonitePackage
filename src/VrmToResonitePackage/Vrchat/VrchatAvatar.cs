@@ -157,6 +157,7 @@ public sealed class VrchatAvatar
 
     /// <summary>Authored local scale axes on internal model nodes; unset axes retain imported values.</summary>
     public Dictionary<VrchatBoneTarget, VrchatModelScaleOverride> ModelObjectScales { get; } = new();
+    internal Dictionary<VrchatBoneTarget, VrchatModelPoseOverride> ModelObjectPoses { get; } = new();
 
     /// <summary>Saved local poses of unpacked model bones, including unweighted skeleton ancestors.</summary>
     public Dictionary<VrchatBoneTarget, VrchatAuthoredBoneTransform> AuthoredBoneTransforms { get; } = new();
@@ -216,6 +217,7 @@ public sealed class VrchatFbxAsset
     public string InstanceName { get; set; }
     public string ParentFbxGuid { get; set; }
     public string ParentNodeName { get; set; }
+    internal string ParentNodePath { get; set; }
     public string TransformNodeName { get; set; }
     public Vec3 LocalPosition { get; set; }
     public System.Numerics.Quaternion LocalRotation { get; set; } = System.Numerics.Quaternion.Identity;
@@ -241,6 +243,7 @@ public sealed class VrchatPhysicsPlacement
 {
     public string ParentFbxGuid { get; set; }
     public string ParentName { get; set; }
+    internal string ParentNodePath { get; set; }
     public List<VrchatPrefabTransform> Transforms { get; } = new();
 }
 
@@ -249,6 +252,12 @@ public sealed record VrchatGameObjectReference(string FbxGuid, string Name);
 public sealed record VrchatHierarchyOrder(VrchatBoneTarget Parent, IReadOnlyList<VrchatBoneTarget> Children);
 
 public readonly record struct VrchatModelScaleOverride(float? X = null, float? Y = null, float? Z = null);
+
+internal sealed class VrchatModelPoseOverride
+{
+    public Dictionary<int, float> Position { get; } = new();
+    public Dictionary<int, float> Rotation { get; } = new();
+}
 
 public sealed record VrchatAuthoredBoneTransform(Vec3? Position, System.Numerics.Quaternion? Rotation, Vec3? Scale);
 
@@ -283,6 +292,7 @@ public sealed record VrchatMeshCopy(string FbxGuid, string SourceName, string Na
     public VrchatPrefabTransform Transform { get; set; }
     public string ParentFbxGuid { get; set; }
     public string ParentName { get; set; }
+    internal string ParentNodePath { get; set; }
     public List<VrchatPrefabTransform> ParentTransforms { get; } = new();
     public Dictionary<int, VrchatBoneTarget> BoneTargets { get; } = new();
     public List<string> SourceBoneNames { get; } = new();
@@ -365,8 +375,11 @@ public sealed class VrchatBlink
 
 public sealed class VrchatPhysBone
 {
+    public bool Enabled { get; set; } = true;
     public string RootBoneName { get; set; }
     public VrchatBoneTarget RootBoneTarget { get; set; }
+    internal VrchatBoneTarget ComponentOwner { get; set; }
+    internal string ComponentOwnerTemplate { get; set; }
     public List<string> IgnoreBoneNames { get; } = new();
     public List<VrchatBoneTarget> IgnoreBoneTargets { get; } = new();
 
@@ -377,23 +390,48 @@ public sealed class VrchatPhysBone
     public float GravityFalloff { get; set; }
     public float Immobile { get; set; }
     public float Radius { get; set; }
+    internal Func<int, Expressions.ExpressionCurve> BuildRadiusCurve { get; set; }
+    internal bool IgnoreMultiChild { get; set; }
 
     public List<VrchatPhysBoneCollider> Colliders { get; } = new();
+    internal IEnumerable<VrchatPhysBoneCollider> EnabledColliders => Colliders.Where(collider => collider.Enabled);
 }
 
 public sealed class VrchatPhysBoneCollider
 {
-    /// <summary>The imported bone the collider is attached under (its parent in the prefab).</summary>
+    public bool Enabled { get; set; } = true;
+    private (Vec3 Center, Vec3 Direction, float Height, Vec3 Start, Vec3? End, float Radius)? authoredCapsule;
+    /// <summary>The explicit rootTransform or the collider's own transform.</summary>
     public string AttachBoneName { get; set; }
     public VrchatBoneTarget AttachBoneTarget { get; set; }
 
-    /// <summary>Collider centre (sphere) or first endpoint (capsule), in the attach bone's local space.</summary>
+    /// <summary>Sphere centre or first capsule endpoint in the attach bone's local space.</summary>
     public Vec3 Offset { get; set; }
 
-    /// <summary>Capsule second endpoint in the attach bone's local space; null for spheres.</summary>
+    /// <summary>Second capsule endpoint, or null for a sphere.</summary>
     public Vec3? Tail { get; set; }
 
-    public float Radius { get; set; }
+    /// <summary>Authored radius in meters. Use 1 mm when the input has no usable radius.</summary>
+    public float Radius { get; set => field = float.IsFinite(value) && value > 0f ? value : 0.001f; } = 0.001f;
+
+    internal void SetCapsule(Vec3 center, Vec3 direction, float height)
+    {
+        // Keep the public endpoint representation. For conversion use the authored
+        // height directly, including short capsules and offsets subject to rounding.
+        float halfSpan = Math.Max(0f, height * .5f - Radius);
+        Offset = center - direction * halfSpan;
+        Tail = halfSpan > 0 ? center + direction * halfSpan : null;
+        authoredCapsule = (center, direction, height, Offset, Tail, Radius);
+    }
+
+    internal (Vec3 Center, Vec3 Direction, float Height) Geometry()
+    {
+        if (authoredCapsule is { Height: > 0f } shape && (Offset, Tail, Radius) == (shape.Start, shape.End, shape.Radius))
+            return (shape.Center, shape.Direction, shape.Height);
+        if (Tail is not { } end || end == Offset) return (Offset, Vec3.Zero, 0f);
+        Vec3 span = end - Offset;
+        return (Offset + span * .5f, Vec3.Normalize(span), span.Length() + 2f * Radius);
+    }
 }
 
 public sealed class VrchatRendererMaterials

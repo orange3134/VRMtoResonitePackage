@@ -1,4 +1,5 @@
 using VrmToResonitePackage.Unity;
+using VrmToResonitePackage.Vrchat;
 
 internal static class PrefabGraphChecks
 {
@@ -89,12 +90,9 @@ SkinnedMeshRenderer:
             Require(reference.Guid == outerGuid && reference.FileID == 901 &&
                 view.PrefabGraph.Identity(reference.Guid, reference.FileID.Value) == new UnityObjectId(outerGuid, 901),
                 "An outer variant's local object reference retains its declaring scene");
-            var parser = typeof(VrmToResonitePackage.Vrchat.VrchatAvatarParser);
-            var placementType = parser.GetNestedType("FbxPlacement", System.Reflection.BindingFlags.NonPublic)!;
-            var placement = Activator.CreateInstance(placementType)!;
-            parser.GetMethod("CaptureLocalPlacementParents", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-                .Invoke(null, new object[] { view, leaves[0].Scene, leaves[0].Guid, 4L, placement, null, null, false, null });
-            var parents = (List<VrmToResonitePackage.Vrchat.VrchatPrefabTransform>)placementType.GetProperty("ParentTransforms")!.GetValue(placement)!;
+            var placement = new VrchatAvatarParser.FbxPlacement();
+            VrchatAvatarParser.CaptureLocalPlacementParents(view, leaves[0].Guid, 4, placement);
+            var parents = placement.ParentTransforms;
             Require(parents.Select(p => p.Name).SequenceEqual(new[] { "ExternalTarget", "Body" }) &&
                 parents[0].Key == outerGuid + ":901",
                 "Hierarchy extraction follows an overridden parent reference into the declaring outer scene");

@@ -90,7 +90,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             await NativeMeshSceneChecks.CheckReal(root, nativePrefab, nativeOutput, avatarName, primarySkinPackage);
             return;
         }
-        SpringBoneChecks.Run(root);
+        await SpringBoneChecks.Run(root);
         SkeletonModelRendererChecks.Run(root);
         WrapperCleanupChecks.Run(root);
         ViewpointChecks.Run(root);
@@ -258,35 +258,62 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         additionalSources[nestedRoot] = "nested";
         additionalPaths[nestedRoot] = "RootNode";
         Check((Slot)Call("VrmToResonitePackage.Converter", "ResolvePrefabParent", root,
-            "additional", "RootNode", new List<VrchatPrefabTransform>(), additionalRoots,
+            new VrchatBoneTarget("additional", "RootNode"), new List<VrchatPrefabTransform>(), additionalRoots,
             new Dictionary<string, Slot>(), additionalSources, additionalPaths, 1f) == additionalNode,
             "A nested FBX root cannot claim attachments belonging to the renamed parent model");
         var localBone = additionalNode.AddSlot("Head");
         additionalSources[localBone] = "additional";
         additionalPaths[localBone] = "Head";
+        var nestedHead = nestedRoot.AddSlot("Head");
+        additionalSources[nestedHead] = "nested";
+        additionalPaths[nestedHead] = "RootNode/Head";
+        Slot LegacyParent(string name) => (Slot)Call("VrmToResonitePackage.Converter", "ResolvePrefabParent", root,
+            new VrchatBoneTarget("additional", name), new List<VrchatPrefabTransform>(), additionalRoots,
+            new Dictionary<string, Slot>(), additionalSources, additionalPaths, 1f);
+        Check(LegacyParent("Head") == localBone, "A name-only placement resolves within its own FBX occurrence");
         var localParents = new List<VrchatPrefabTransform> {
             new() { Key = "prefab:head", Active = false, ImportedBone = new VrchatBoneTarget("additional", "Head", "Head") },
             new() { Key = "prefab:attachment", Name = "Attachment", LocalPosition = new System.Numerics.Vector3(1, 0, 0) } };
         var localSlots = new Dictionary<string, Slot>();
         var attachment = (Slot)Call("VrmToResonitePackage.Converter", "ResolvePrefabParent", root,
-            null, null, localParents, additionalRoots, localSlots, additionalSources, additionalPaths, 1f);
+            null, localParents, additionalRoots, localSlots, additionalSources, additionalPaths, 1f);
         Check(attachment.Parent == localBone && localSlots["prefab:head"] == localBone && attachment.LocalPosition.x == 1,
             "Unpacked attachment shares the imported skin bone and preserves its local placement");
         Check(!localBone.ActiveSelf && !attachment.IsActive,
             "Reused imported bone applies authored inactive state to its attachment hierarchy");
         var physicsOnlyAvatar = new VrchatAvatar { FbxGuid = "wrapped" };
+        foreach (string side in new[] { "Left", "Right" })
+        {
+            var joint = additionalNode.AddSlot(side).AddSlot("Shared");
+            additionalSources[joint] = "additional";
+            additionalPaths[joint] = $"RootNode/{side}/Shared";
+            var placement = new VrchatPhysicsPlacement { ParentFbxGuid = "additional", ParentName = "Shared",
+                ParentNodePath = additionalPaths[joint] };
+            placement.Transforms.Add(new() { Key = "physics:" + side, Name = "PB_Collider" });
+            physicsOnlyAvatar.PhysicsPlacements.Add(placement);
+        }
+        try
+        {
+            LegacyParent("Shared");
+            throw new Exception("An ambiguous name-only placement attached to an arbitrary bone");
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException error &&
+            error.Message.Contains("additional/Shared", StringComparison.Ordinal)) { }
         var physicsPlacement = new VrchatPhysicsPlacement();
         physicsPlacement.Transforms.Add(new VrchatPrefabTransform { Key = "physics:1", Name = "Physics only",
             LocalPosition = new System.Numerics.Vector3(0, 2, 0) });
         physicsPlacement.Transforms.Add(new VrchatPrefabTransform { Key = "physics:2", Name = "Tip",
             LocalPosition = new System.Numerics.Vector3(0, 1, 0) });
         physicsOnlyAvatar.PhysicsPlacements.Add(physicsPlacement);
-        object[] hierarchyArgs = { root, physicsOnlyAvatar, new Dictionary<string, Slot>(),
-            wrapperSources, wrapperPaths, null, null, null };
+        object[] hierarchyArgs = { root, physicsOnlyAvatar, additionalRoots,
+            additionalSources, additionalPaths, null, null, null };
         typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Converter")!
             .GetMethod("ApplyVrchatPrefabHierarchy", BindingFlags.NonPublic | BindingFlags.Static)!
             .Invoke(null, hierarchyArgs);
         var physicsOnlySlots = (Dictionary<string, Slot>)hierarchyArgs[6];
+        Check(physicsOnlySlots["physics:Left"].Parent.Parent.Name == "Left" &&
+              physicsOnlySlots["physics:Right"].Parent.Parent.Name == "Right",
+            "Each PB_Collider attaches to the specified same-named FBX joint");
         var physicsOnlyTarget = new VrchatBoneTarget(null, "Physics only", "", "physics", 1);
         Check((Slot)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ResolveImportedTarget",
                   physicsOnlyTarget, wrapperSources, wrapperPaths, physicsOnlySlots) == physicsOnlySlots["physics:1"] &&
@@ -1098,11 +1125,11 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         var physicsNodes = physicsModel.NodeTargets.ToDictionary(entry => entry.Key, entry =>
             (Slot)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ResolveImportedTarget",
                 entry.Value, physicsSources, physicsPaths, authoredPhysicsSlots));
-        typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.SpringBoneSetup")!
-            .GetMethod("Apply")!.Invoke(null, new object[] { physicsRoot, physicsModel, physicsNodes });
-        Check(leftJoint.GetComponents<DynamicBoneChain>().Count() == 1 &&
-              rightJoint.GetComponents<DynamicBoneChain>().Count() == 1,
-            "Repeated instances attach one PhysBone chain to each same-named joint");
+        VrmToResonitePackage.SpringBoneSetup.Apply(physicsRoot, physicsModel, physicsNodes);
+        Check(new[] { leftJoint, rightJoint }.All(joint =>
+            joint.Children.Where(s => s.Name == "Dynamic Bone").Single()
+                .GetComponents<DynamicBoneChain>().Single().Bones[0].BoneSlot.Target == joint),
+            "Repeated instances give each same-named joint its own PhysBone controller");
         Check(sameA.Bones.Count > 0 && sameA.Bones[0] == null && sameB.Bones[0] == null,
             "Same-named renderer copies apply authored bone overrides");
         Check(originalSlot.GetComponent<SkinnedMeshRenderer>() == null && !originalSlot.IsDestroyed,
@@ -1322,8 +1349,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             if ((name as DataTreeValue)?.Extract<string>() == rendererName)
             {
                 objects++;
-                var componentTypes = (List<string>)Call("VrmToResonitePackage.PackageInspector", "ComponentTypeNames", slot, types);
-                renderers += componentTypes.Count(type => type.Contains("MeshRenderer"));
+                renderers += VrmToResonitePackage.PackageInspector.Components(slot, types).Count(c => c.Type.Contains("MeshRenderer"));
             }
             if (slot.TryGetNode("Children") is DataTreeList children)
                 foreach (var child in children.Children.OfType<DataTreeDictionary>()) Walk(child);

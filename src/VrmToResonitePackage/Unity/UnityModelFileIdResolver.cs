@@ -11,12 +11,15 @@ namespace VrmToResonitePackage.Unity;
 public sealed class UnityModelFileIdResolver
 {
     private readonly Dictionary<long, string> _names = new();
+    private readonly HashSet<long> _metadataRootIds = new();
     internal bool ImportBlendShapes { get; private set; } = true;
     internal IReadOnlyDictionary<long, string> ShapeGeometryNames { get; private set; }
     private bool _importBlendShapeDeformPercent = true;
     private readonly Dictionary<long, int> _classes = new();
     internal int ClassId(long fileId) => _classes.GetValueOrDefault(fileId);
     internal IReadOnlyList<UnityModelNode> Hierarchy { get; private set; }
+    private ILookup<string, UnityModelNode> _nodesByUnityPath;
+    private HashSet<string> _skinBonePaths;
     internal IReadOnlyDictionary<string, string[]> SourceSkinBonePaths { get; private set; }
     private string _authoredRootPath;
     private string _unpackedRootPath;
@@ -58,7 +61,12 @@ public sealed class UnityModelFileIdResolver
         AddMetaMappings(model);
         if (model.Extension == ".fbx")
         {
+            // Capture explicit metadata before adding inferred names from FBX hashes.
+            long[] authoredRootNodeIds = _names.Where(entry => entry.Value == "RootNode" &&
+                    ClassId(entry.Key) is 1 or 4 && !_metadataRootIds.Contains(entry.Key))
+                .Select(entry => entry.Key).ToArray();
             AddFbxMappings(model.DiskPath);
+            IndexAuthoredRootNodePaths(authoredRootNodeIds);
         }
     }
 
@@ -88,7 +96,7 @@ public sealed class UnityModelFileIdResolver
            fileId == Compute("Transform", "//RootNode/root/Transform", 0);
 
     public bool IsRootFileId(long fileId)
-        => fileId == 0 || fileId == Compute("GameObject", "//RootNode", 0) ||
+        => fileId == 0 || _metadataRootIds.Contains(fileId) || fileId == Compute("GameObject", "//RootNode", 0) ||
            fileId == Compute("Transform", "//RootNode/Transform", 0) ||
            (_authoredRootPath == null && IsLowercaseRootId(fileId));
 
@@ -103,12 +111,25 @@ public sealed class UnityModelFileIdResolver
            ResolveNodePath(fileId) is string path && _subtreeRenderers.TryGetValue(path, out var nodes)
                ? nodes : Array.Empty<string>();
     public string ResolveNodePath(long fileId)
-        => _authoredRootPath != null && IsLowercaseRootId(fileId) ? _authoredRootPath :
+        => _metadataRootIds.Contains(fileId) ? Hierarchy?.FirstOrDefault()?.Path :
+           _authoredRootPath != null && IsLowercaseRootId(fileId) ? _authoredRootPath :
            _nodePathsById.TryGetValue(fileId, out var paths)
             ? paths.Count == 1 ? paths.Single() : null
             : UniquePath(ResolveName(fileId));
     public bool IsUniqueNodeName(string name) => UniquePath(name) != null;
-    internal string UniqueNodePath(string name) => UniquePath(NormalizeName(name));
+    // Assimp's palette can differ from FBX cluster order. Keep all candidates for
+    // each palette entry so callers can distinguish membership from a unique joint.
+    internal IEnumerable<IEnumerable<string>> MeshBonePathCandidates(string meshPath)
+    {
+        if (!MeshBoneNamesByPath.TryGetValue(meshPath, out var names)) yield break;
+        var connected = SourceSkinBonePaths?.GetValueOrDefault(meshPath)?
+            .Distinct(StringComparer.Ordinal).ToLookup(NodeName, StringComparer.Ordinal);
+        foreach (string name in names)
+        {
+            if (connected?.Contains(name) == true) yield return connected[name];
+            else yield return _pathsByName.GetValueOrDefault(NormalizeName(name)) ?? Enumerable.Empty<string>();
+        }
+    }
 
     // Unity can replace a sole identity model container with the prefab root when
     // unpacking. Preserve the complete imported path; never match arbitrary suffixes.
@@ -118,6 +139,41 @@ public sealed class UnityModelFileIdResolver
         string path = _unpackedRootPath == null ? name : _unpackedRootPath + "/" + name;
         return NodePathsUnder(0).Count(candidate => UnityModelPath.Normalize(candidate) == path) == 1 ? path : null;
     }
+
+    internal IEnumerable<UnityModelNode> NodesAtPath(string path)
+    {
+        if (Hierarchy == null) return [];
+        _nodesByUnityPath ??= Hierarchy.ToLookup(node => UnityModelPath.Normalize(node.Path), StringComparer.Ordinal);
+        return _nodesByUnityPath[UnityModelPath.Normalize(path)];
+    }
+
+    internal bool IsUnpackedSkeletonNode(string path, bool includeAncestors)
+    {
+        var matches = NodesAtPath(path);
+        if (matches.Count() != 1) return false;
+        var node = matches.First();
+        if (node.ParentPath.Length == 0) return false;
+
+        _skinBonePaths ??= CollectSkinBonePaths();
+        if (_skinBonePaths.Contains(node.Path) || includeAncestors && _subtreeNodes[node.Path].Overlaps(_skinBonePaths))
+            return true;
+        // Unweighted ends/helpers below a skin bone belong to the imported skeleton too.
+        if (node.HasMesh) return false;
+        for (int separator = node.Path.LastIndexOf('/'); separator > 0; separator = node.Path.LastIndexOf('/', separator - 1))
+            if (_skinBonePaths.Contains(node.Path[..separator])) return true;
+        return false;
+    }
+
+    private HashSet<string> CollectSkinBonePaths()
+    {
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string meshPath in MeshBoneNamesByPath.Keys)
+            foreach (var candidates in MeshBonePathCandidates(meshPath))
+                paths.UnionWith(candidates);
+        paths.Remove(Hierarchy[0].Path);
+        return paths;
+    }
+
     /// <summary>Owner path for a renderer or MeshFilter component; never a whole subtree.</summary>
     public string ResolveRendererComponentPath(long fileId)
         => _rendererComponentIds.Contains(fileId) ? ResolveNodePath(fileId) : null;
@@ -181,6 +237,7 @@ public sealed class UnityModelFileIdResolver
                         classId is 23 or 33 or 137)
                         _rendererComponentIds.Add(fileId);
                     if (int.TryParse(entry["first"].Map.Keys.FirstOrDefault(), out classId)) _classes[fileId] = classId;
+                    if (classId is 1 or 4 && name == "//RootNode") _metadataRootIds.Add(fileId);
                 }
             }
         }
@@ -195,10 +252,25 @@ public sealed class UnityModelFileIdResolver
                 {
                     _names[fileId] = NormalizeName(value.AsString());
                     _classes[fileId] = (int)(fileId / 100000);
+                    if (_classes[fileId] is 1 or 4 && value.AsString() == "//RootNode") _metadataRootIds.Add(fileId);
                     // Legacy imported file IDs encode the class in their leading digits.
                     if (fileId / 100000 is 23 or 33 or 137) _rendererComponentIds.Add(fileId);
                 }
             }
+        }
+    }
+
+    private void IndexAuthoredRootNodePaths(long[] rootNodeIds)
+    {
+        if (rootNodeIds.Length == 0 || Hierarchy is not { Count: > 0 }) return;
+        var authoredPaths = Hierarchy.Skip(1).Where(node => node.Name == "RootNode").Select(node => node.Path).ToArray();
+        foreach (long id in rootNodeIds)
+        {
+            // A plain RootNode names an authored node. A path-based ID can distinguish
+            // two such nodes, while a legacy name alone cannot.
+            var matches = _nodePathsById.TryGetValue(id, out var candidates)
+                ? authoredPaths.Where(candidates.Contains).ToArray() : authoredPaths;
+            _nodePathsById[id] = matches.Length == 1 ? [matches[0]] : [];
         }
     }
 

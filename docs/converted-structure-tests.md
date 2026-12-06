@@ -223,9 +223,18 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 2. `transforms` の対応候補と `unmappedSlots` を確認する。完全なルート相対名前パスを
    変換後パスの末尾と照合する。変換用ラッパーの挿入を許容するが、同名の候補が複数なら
    `ambiguous` とし、自動選択しない。名前中の `/` は区切らず親IDからパスを復元する。
-   Avatar Settings の Dynamic Bone Settings に生成する無効なテンプレートチェーンとその子は、
-   自動対応の候補から外す。Legnia 4P では、Unity の `EditorOnly` の衣装と物理設定テンプレートが
+   実ボーン下の生成済み `Dynamic Bone` と、Avatar Settings の Dynamic Bone Settings に生成する
+   テンプレートチェーンは、子も含めて自動対応の候補から外す。`--structure` が `avatarSettingsRoots` に記録するのは
+   `modular_avatar/AvatarSettingsRoot` が参照するスロットの ID。改名後もこの ID からテンプレートを特定する。
+   解決済みの参照がない場合や旧スナップショットでは、アバター直下の標準名を使う。有効化されたテンプレートは
+   スロット上の `DynamicField` と子の `(Internal) Bindings` で識別する。改名されたコントローラーは
+   タグ、チェーン、選択フィールド、直下のバインディングで識別する。旧形式では実ボーン上に独自の
+   フィールドがあっても骨を候補に残し、`Template Name` と `Bindings` の生成部分木を除く。
+   Legnia 4P では、Unity の `EditorOnly` の衣装と物理設定テンプレートが
    同じ `skirt` という名前を持つ。対応先が見つからない衣装は未対応として残す。
+   変換が生成した球は `ResoPon.DynamicBoneCollider` タグで識別し、自動照合の候補から外す。
+   旧パッケージでは、タグも子もなく、`DynamicBoneSphereCollider` が1個だけ付いた
+   `DB Collider` を生成球と判定する。空の同名 Transform は候補に残る。
 3. `unmappedSubtrees` で連続した未対応部分木を数え、`referencedBy` で利用箇所を追う。
    `sameNameSourceIds` は調査用で、対応判定には使わない。表情・装着・素材用の生成スロットも
    含まれる。参照がないことだけを削除理由にしない。

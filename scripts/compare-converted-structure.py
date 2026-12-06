@@ -101,6 +101,9 @@ def validate_structure(data):
                         (status == 'null' and target is None and raw is None) or
                         (status == 'unresolved' and target is None and isinstance(raw, str) and raw not in serialized),
                         'invalid bone reference')
+    settings = data.get('avatarSettingsRoots', [])
+    require(isinstance(settings, list) and all(isinstance(s, str) and s in slots for s in settings),
+            'invalid avatar settings root reference')
     return slots
 
 
@@ -399,18 +402,50 @@ def compare(unity, parser, converted, overrides=None):
     by_path = collections.defaultdict(list)
     for sid in sources:
         by_path[source_path(sid)].append(sid)
-    suffixes = collections.defaultdict(list)
-    template_slots = set()
+    slot_children = collections.defaultdict(list)
     for slot in slots.values():
-        # SpringBoneSetup creates disabled template chains under the avatar's settings.
-        # A template or its bindings can have the same name as an excluded Unity object.
+        slot_children[slot['parent']].append(slot)
+    settings_roots = set(converted.get('avatarSettingsRoots', ())) or {
+        s['id'] for s in slot_children['r'] if s['path'][-1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')}
+    template_containers = {c['id'] for root in settings_roots for c in slot_children[root]
+                           if c['path'][-1] == 'Dynamic Bone Settings'}
+
+    def has_dynamic_field(slot):
+        return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
+
+    suffixes = collections.defaultdict(list)
+    generated_physics_slots = set()
+    selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
+    for slot in slots.values():
         path = slot['path']
-        if slot['parent'] in template_slots or (
-                len(path) == 4 and path[1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')
-                and path[2] == 'Dynamic Bone Settings' and any(
-                    c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain' and c.get('enabled') is False
-                    for c in slot['components'])):
-            template_slots.add(slot['id'])
+        if slot['parent'] in generated_physics_slots or slot['id'] in generated_physics_slots:
+            generated_physics_slots.add(slot['id'])
+            continue
+        chain = next((c for c in slot['components'] if c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain'), None)
+        children = slot_children.get(slot['id'], ())
+        # Older ResoPon packages emitted one sphere component on a dedicated leaf.
+        # An authored Transform may share its name and must remain a candidate.
+        if slot.get('tag') == 'ResoPon.DynamicBoneCollider' or (
+                not slot.get('tag') and path[-1] == 'DB Collider' and not children and
+                [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']):
+            continue
+        if chain and slot.get('tag') == 'modular_avatar/dynamic_bone_controller':
+            local_selector = any(c['type'] == selector_type for c in slot['components'])
+            selectors = [c['id'] for c in children if c['path'][-1] == 'Template Name'
+                         and any(field['type'] == selector_type for field in c['components'])]
+            wrappers = [c['id'] for c in children if c['path'][-1] == 'Bindings'
+                        and any(has_dynamic_field(f) for f in slot_children.get(c['id'], ()))]
+            direct = any(has_dynamic_field(c) for c in children)
+            if selectors and (wrappers or not local_selector or not direct):
+                # Legacy packages tag the authored bone. Only its generated children are excluded.
+                generated_physics_slots.update(selectors + wrappers)
+            elif local_selector and (direct or path[-1] == 'Dynamic Bone'):
+                generated_physics_slots.add(slot['id'])
+        elif chain and slot['parent'] in template_containers:
+            has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
+            if has_bindings or chain.get('enabled') is False:
+                generated_physics_slots.add(slot['id'])
+        if slot['id'] in generated_physics_slots:
             continue
         for length in range(1, len(slot['path'])):
             suffixes[tuple(slot['path'][-length:])].append(slot['id'])
@@ -569,9 +604,6 @@ def compare(unity, parser, converted, overrides=None):
                                           for r in unity['sections']['renderers'] if r['type'] in supported_renderers)
     optional_counts = collections.Counter((r['transform'], supported_renderers[r['type']])
                                           for r in unity['sections']['renderers'] if r['id'] in exclusions and r['type'] in supported_renderers)
-    children = collections.defaultdict(list)
-    for slot in slots.values():
-        children[slot['parent']].append(slot)
     renderer_slots = {}
     for sid, target in (mapping | retained_editor_only).items():
         for kind in supported_renderers.values():
@@ -580,9 +612,9 @@ def compare(unity, parser, converted, overrides=None):
             if count == 1 and not any(c['type'] == kind for c in owner['components']):
                 # An imported FBX can keep its same-named mesh directly below the
                 # prefab object or under RootNode. Never claim another mapped object.
-                candidates = [s for s in children[target] if s['id'] not in reverse]
+                candidates = [s for s in slot_children[target] if s['id'] not in reverse]
                 wrappers = [s for s in candidates if s['path'][-1] == 'RootNode']
-                candidates.extend(s for w in wrappers for s in children[w['id']] if s['id'] not in reverse)
+                candidates.extend(s for w in wrappers for s in slot_children[w['id']] if s['id'] not in reverse)
                 matches = [s for s in candidates if s['path'][-1] == sources[sid]['name']
                            and s['activeInHierarchy'] == owner['activeInHierarchy']
                            and any(c['type'] == kind for c in s['components'])]

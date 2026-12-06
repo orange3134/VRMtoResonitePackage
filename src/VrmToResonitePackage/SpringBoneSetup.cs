@@ -18,14 +18,35 @@ internal static class SpringBoneSetup
     // ResoNamespaces so chains authored by either tool share the same DynamicVariable space.
     private const string DynBoneTemplatePrefix = "modular_avatar/dynamic_bone_template.";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
+    private const string GeneratedColliderTag = "ResoPon.DynamicBoneCollider";
 
-    public static void Apply(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null)
+    internal static string TemplateFromHierarchy(IEnumerable<string> names) =>
+        names.Where(name => name != null).Select(TemplateFromObjectName).FirstOrDefault(template => template != null);
+
+    private static string TemplateFromObjectName(string name)
     {
-        if (vrm.SpringChains.Count == 0)
-        {
-            return;
-        }
-        new Converter(root, resolvedNodes).Run(vrm);
+        name = name.ToLowerInvariant();
+        if (name.Contains("pony") || name.Contains("twin")) return "long_hair";
+        if (name.Contains("hair") || name.Contains("髪")) return "hair";
+        if (name.Contains("tail") || name.Contains("尻尾") || name.Contains("しっぽ")) return "tail";
+        if (name.Contains("ear") || name.Contains("kemono") || name.Contains("mimi") || name.Contains("耳")) return "ear";
+        // VRoid names breast bones "Bust".
+        if (name.Contains("breast") || name.Contains("bust") || name.Contains("胸") || name.Contains("おっぱい")) return "breast";
+        if (name.Contains("skirt") || name.Contains("スカート")) return "skirt";
+        return null;
+    }
+
+    public static void Apply(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
+        Func<Slot, float> metersPerUnit = null)
+        => Prepare(root, vrm, resolvedNodes, metersPerUnit)();
+
+    // VRChat avatar setup inserts eye pivots, anchors and other slots under the rig.
+    // Capture the prefab topology now, then attach drivers after the rig is ready.
+    internal static Action Prepare(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
+        Func<Slot, float> metersPerUnit = null, IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> childOrder = null)
+    {
+        if (vrm.SpringChains.Count == 0) return () => { };
+        return new Converter(root, resolvedNodes, metersPerUnit).Prepare(vrm, childOrder);
     }
 
     /// <summary>
@@ -37,25 +58,28 @@ internal static class SpringBoneSetup
         private readonly Slot _root;
         private readonly Dictionary<string, Slot> _slotsByName;
         private readonly IReadOnlyDictionary<int, Slot> _resolvedNodes;
+        private readonly Func<Slot, float> _metersPerUnit;
         private readonly Dictionary<int, List<IDynamicBoneCollider>> _colliderCache = new();
         private readonly HashSet<string> _generatedTemplates = new();
 
         private Slot _settingsRoot;
         private Slot _templateRoot;
 
-        public Converter(Slot root, IReadOnlyDictionary<int, Slot> resolvedNodes)
+        public Converter(Slot root, IReadOnlyDictionary<int, Slot> resolvedNodes, Func<Slot, float> metersPerUnit)
         {
             _root = root;
             _resolvedNodes = resolvedNodes;
+            _metersPerUnit = metersPerUnit;
             _slotsByName = SlotIndex.Build(root);
         }
 
-        public void Run(VrmModel vrm)
+        public Action Prepare(VrmModel vrm, IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> childOrder)
         {
-            var chains = new List<(DynamicBoneChain Chain, VrmSpringChain Source)>();
+            var chains = new List<PreparedChain>();
             foreach (VrmSpringChain chain in vrm.SpringChains)
             {
                 Predicate<Slot> include = null;
+                HashSet<Slot> ignoredRoots = null;
                 if (chain.JointNodes.Count > 0)
                 {
                     var joints = chain.JointNodes.Select(index => ResolveNode(vrm, index)).ToHashSet();
@@ -68,10 +92,8 @@ internal static class SpringBoneSetup
                 }
                 else if (chain.ExcludedRootNodes.Count > 0)
                 {
-                    // FrooxEngine still visits children when the filter rejects their parent.
-                    var excluded = chain.ExcludedRootNodes.Select(index => ResolveNode(vrm, index))
-                        .Where(slot => slot != null).SelectMany(slot => slot.GetAllChildren().Prepend(slot)).ToHashSet();
-                    include = slot => !excluded.Contains(slot);
+                    ignoredRoots = chain.ExcludedRootNodes.Select(index => ResolveNode(vrm, index)).ToHashSet();
+                    include = slot => !ignoredRoots.Contains(slot);
                 }
                 foreach (int rootNode in chain.RootNodes)
                 {
@@ -81,23 +103,65 @@ internal static class SpringBoneSetup
                         UniLog.Warning($"揺れものボーンのノードが見つかりません: {vrm.GetNodeName(rootNode) ?? rootNode.ToString()}");
                         continue;
                     }
-                    DynamicBoneChain dynamicChain = boneRoot.AttachComponent<DynamicBoneChain>();
-                    dynamicChain.SetupFromChildren(boneRoot, false, include);
-                    if (dynamicChain.Bones.Count == 0)
+                    var depths = new OrderedDictionary<Slot, int>();
+                    Include(boneRoot, 0);
+                    VisitChildren(boneRoot, 1);
+                    var owner = chain.ComponentOwnerNode is int index ? ResolveNode(vrm, index) : null;
+                    chains.Add(new(boneRoot, owner, chain, depths));
+
+                    void Include(Slot slot, int depth)
                     {
-                        dynamicChain.Destroy();
-                        continue;
+                        if ((include == null || include(slot)) && (!chain.IgnoreMultiChild ||
+                            slot.Children.Count(child => include == null || include(child)) <= 1))
+                            depths.Add(slot, depth);
                     }
 
-                    dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, chain.HitRadius);
-                    chains.Add((dynamicChain, chain));
+                    void VisitChildren(Slot parent, int depth)
+                    {
+                        // Only an ignored transform reached from this chain's root prunes a branch.
+                        if (ignoredRoots?.Contains(parent) == true) return;
+                        // Record siblings together while their authored hierarchy is intact.
+                        var children = childOrder?.GetValueOrDefault(parent) ?? parent.Children;
+                        foreach (Slot child in children) Include(child, depth);
+                        foreach (Slot child in children) VisitChildren(child, depth + 1);
+                    }
                 }
             }
+            return () => Attach(vrm, chains);
+        }
 
-            // A collider can live under another chain. Finish collecting every bone
-            // before creating any collider slots or template controls in those subtrees.
-            foreach (var (dynamicChain, source) in chains)
+        private sealed record PreparedChain(Slot Root, Slot Owner, VrmSpringChain Source, OrderedDictionary<Slot, int> Depths)
+        {
+            public bool InitiallyActive => Source.Enabled && Root.IsActive && (Owner?.IsActive ?? true);
+        }
+
+        private void Attach(VrmModel vrm, List<PreparedChain> chains)
+        {
+            int count = 0;
+            // SetupFromChildren claims position and rotation drives even for a disabled chain.
+            // Reserve shared bones for enabled chains first, preserving source order within each group.
+            foreach (var (root, owner, source, depths) in chains.OrderByDescending(c => c.InitiallyActive)
+                         .ThenByDescending(c => c.Source.Enabled))
             {
+                if (root.IsDestroyed || depths.Count == 0) continue;
+                Slot controller = root.AddSlot("Dynamic Bone");
+                // The Inspector lists components in attachment order.
+                controller.AttachComponent<ValueField<string>>();
+                var dynamicChain = controller.AttachComponent<DynamicBoneChain>();
+                dynamicChain.Enabled = source.Enabled;
+                dynamicChain.SetupFromChildren(root, false, depths.ContainsKey);
+                if (dynamicChain.Bones.Count == 0)
+                {
+                    controller.Destroy();
+                    continue;
+                }
+                if (vrm.Source == ModelSource.VrchatFbx)
+                {
+                    ApplyPhysBoneOrder(dynamicChain, depths.Keys);
+                    SetPhysBoneRadii(dynamicChain, depths, source);
+                }
+                else
+                    dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, source.HitRadius);
                 foreach (int colliderIndex in source.ColliderIndices.Distinct())
                 {
                     foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
@@ -107,10 +171,74 @@ internal static class SpringBoneSetup
                 }
 
                 EnsureSettingsRoots();
-                GenerateTemplateControls(dynamicChain, GuessTemplateName(dynamicChain.Slot));
+                if (owner != null && owner != root && !root.IsChildOf(owner))
+                    BindOwnerActivity(root, owner, controller);
+                string template = GuessTemplateName(root) ?? (owner != null ? GuessTemplateName(owner) : source.ComponentOwnerTemplate);
+                GenerateTemplateControls(dynamicChain, template, vrm.Source);
                 dynamicChain.Slot.Tag = DynBoneControllerTag;
+                count++;
             }
-            UniLog.Log($"揺れものを {chains.Count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+            UniLog.Log($"揺れものを {count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+        }
+
+        private static void BindOwnerActivity(Slot bone, Slot owner, Slot controller)
+        {
+            // The bone already inherits activity from their common ancestors. Bind
+            // the remaining owner-side fields after all converter reparenting.
+            // The drive lives outside the slot that it needs to reactivate.
+            var drive = bone.AttachComponent<MultiBoolConditionDriver>();
+            drive.Mode.Value = MultiBoolConditionDriver.ConditionMode.All;
+            for (var slot = owner; slot != null && slot != bone && !bone.IsChildOf(slot); slot = slot.Parent)
+                drive.Conditions.Add().Field.Target = slot.ActiveSelf_Field;
+            controller.ActiveSelf = owner.IsActive;
+            drive.Target.Target = controller.ActiveSelf_Field;
+        }
+
+        private static void ApplyPhysBoneOrder(DynamicBoneChain db, IEnumerable<Slot> authoredOrder)
+        {
+            if (db.Bones.Count < 2) return;
+            // Keep FrooxEngine's choice of drivable, non-coincident slots.
+            var collected = db.Bones.Select(bone => bone.BoneSlot.Target).ToArray();
+            var selected = collected.ToHashSet();
+            var ordered = authoredOrder.Where(selected.Contains).ToArray();
+            if (collected.SequenceEqual(ordered)) return;
+            db.Bones.Clear();
+            foreach (Slot slot in ordered) db.Bones.Add().Assign(slot);
+        }
+
+        private void SetPhysBoneRadii(DynamicBoneChain db, IReadOnlyDictionary<Slot, int> sourceDepths, VrmSpringChain chain)
+        {
+            float radius = chain.HitRadius;
+            if (_metersPerUnit != null)
+            {
+                Slot anchor = db.Bones[0].BoneSlot.Target;
+                if (anchor != db.Slot.Parent)
+                {
+                    // When the root is filtered out, the first collected branch need not
+                    // anchor the simulation. Match DynamicBoneChain's depth sort, including ties.
+                    var slots = db.Bones.Select(bone => bone.BoneSlot.Target).ToArray();
+                    Array.Sort(slots, (a, b) => a.HierachyDepth.CompareTo(b.HierachyDepth));
+                    anchor = slots[0];
+                }
+                radius /= _metersPerUnit(anchor);
+            }
+            db.BaseBoneRadius.Value = radius;
+            if (chain.BuildRadiusCurve == null) return;
+
+            // SetupFromChildren can omit coincident bones. They still define the authored curve domain and peak.
+            int deepest = sourceDepths.Values.Max();
+            var curve = chain.BuildRadiusCurve(deepest + 1);
+            if (curve == null) return;
+            int maxDepth = Math.Max(1, deepest);
+            var factorsByDepth = sourceDepths.Values.Distinct().ToDictionary(depth => depth,
+                depth => Math.Max(0f, curve.Sample((float)depth / maxDepth)));
+            float peak = factorsByDepth.Values.Max();
+            db.BaseBoneRadius.Value = radius * peak;
+            foreach (var bone in db.Bones)
+            {
+                int depth = sourceDepths[bone.BoneSlot.Target];
+                bone.RadiusModifier.Value = peak > 0 ? factorsByDepth[depth] / peak : 0f;
+            }
         }
 
         /// <summary>
@@ -135,36 +263,29 @@ internal static class SpringBoneSetup
         /// the opinionated defaults and exposes them as template DynamicVariables, while the member
         /// chain reads those same variables back. Both sides key off the template name.
         /// </summary>
-        private void GenerateTemplateControls(DynamicBoneChain db, string templateName)
+        private void GenerateTemplateControls(DynamicBoneChain db, string templateName, ModelSource source)
         {
             if (string.IsNullOrWhiteSpace(templateName))
             {
                 templateName = "generic";
             }
 
-            const string intron = ".";
-
-            SetTemplateDefaultConfig(db, templateName);
+            SetTemplateDefaultConfig(db, templateName, source);
 
             Slot templateRoot = null;
             DynamicBoneChain templateChain = null;
             Slot templateBindings = null;
-            if (!_generatedTemplates.Contains(templateName))
+            if (_generatedTemplates.Add(templateName))
             {
                 templateRoot = _templateRoot.AddSlot(templateName);
                 templateChain = templateRoot.AttachComponent<DynamicBoneChain>();
                 templateChain.Enabled = false;
-                _generatedTemplates.Add(templateName);
-
                 templateBindings = templateRoot.AddSlot("(Internal) Bindings");
-                SetTemplateDefaultConfig(templateChain, templateName);
+                SetTemplateDefaultConfig(templateChain, templateName, source);
             }
 
-            Slot templateNameNode = db.Slot.AddSlot("Template Name");
-            IField<string> templateNameField = templateNameNode.AttachComponent<ValueField<string>>().Value;
+            IField<string> templateNameField = db.Slot.GetComponent<ValueField<string>>().Value;
             templateNameField.Value = templateName;
-
-            Slot bindingsNode = db.Slot.AddSlot("Bindings");
 
             BindField(chain => chain.Inertia);
             BindField(chain => chain.InertiaForce);
@@ -188,6 +309,15 @@ internal static class SpringBoneSetup
             BindField(chain => chain.GrabTerminalBones);
             BindField(chain => chain.GrabVibration);
 
+            if (templateRoot != null)
+            {
+                // MA gives even its bone-less templates a separate activation group.
+                var activator = templateRoot.AttachComponent<DynamicValueVariableDriver<bool>>();
+                activator.VariableName.Value = "modular_avatar/dynamic_bone_activator.DBGroup_" + Guid.NewGuid();
+                activator.DefaultValue.Value = false;
+                activator.Target.Target = templateChain.EnabledField;
+            }
+
             void BindField<T>(Func<DynamicBoneChain, Sync<T>> getField)
             {
                 Sync<T> field = getField(db);
@@ -199,36 +329,29 @@ internal static class SpringBoneSetup
                     Sync<T> templateField = getField(templateChain);
                     templateBinding.OverrideOnLink.Value = true;
                     templateBinding.TargetField.Value = templateField.ReferenceID;
-                    templateBinding.VariableName.Value = BuildTemplateVariableName(templateName, field.Name, intron);
+                    DriveTemplateVariableName(templateBindings, templateRoot.Name_Field, field.Name, templateBinding.VariableName);
                 }
 
                 // Member side: read the variable back into this chain's field.
-                Slot fieldBindingNode = bindingsNode.AddSlot(field.Name);
+                Slot fieldBindingNode = db.Slot.AddSlot(field.Name);
                 DynamicField<T> binding = fieldBindingNode.AttachComponent<DynamicField<T>>();
                 binding.TargetField.Value = field.ReferenceID;
                 binding.OverrideOnLink.Value = false;
-                StringConcatNode(fieldBindingNode, templateNameField, field.Name, binding.VariableName,
-                    DynBoneTemplatePrefix, intron);
+                DriveTemplateVariableName(fieldBindingNode, templateNameField, field.Name, binding.VariableName);
             }
         }
 
-        private static string BuildTemplateVariableName(string templateName, string fieldName, string intron)
-        {
-            return DynBoneTemplatePrefix + templateName + intron + fieldName;
-        }
-
         /// <summary>
-        /// Builds "prefix" + templateName + "." + fieldName into <paramref name="target"/> via a
-        /// StringConcatenationDriver, driving the middle segment from the template name field.
+        /// Read the name directly. A concatenation fed by a separate ValueCopy can publish
+        /// the same incomplete key for every template before the first copy update.
         /// </summary>
-        private static void StringConcatNode(Slot host, IField<string> templateName, string fieldName,
-            IField<string> target, string prefix, string intron)
+        private static void DriveTemplateVariableName(Slot host, IField<string> templateName, string fieldName,
+            IField<string> target)
         {
-            StringConcatenationDriver driver = host.AttachComponent<StringConcatenationDriver>();
-            driver.TargetString.Target = target;
-            driver.Strings.Add().Value = prefix;
-            driver.Strings.Add().DriveFrom(templateName);
-            driver.Strings.Add().Value = intron + fieldName;
+            var driver = host.AttachComponent<ValueTextFormatDriver<string>>();
+            driver.Source.Target = templateName;
+            driver.Format.Value = DynBoneTemplatePrefix + "{0}." + fieldName;
+            driver.Text.Target = target;
         }
 
         /// <summary>
@@ -237,60 +360,48 @@ internal static class SpringBoneSetup
         /// All templates explicitly set DynamicPlayerCollision/CollideWithOwnBody to this
         /// project's verified avatar conventions.
         /// </summary>
-        private static void SetTemplateDefaultConfig(DynamicBoneChain db, string templateName)
+        private static void SetTemplateDefaultConfig(DynamicBoneChain db, string templateName, ModelSource source)
         {
-            switch (templateName)
+            // PhysBone templates follow modular-avatar-resonite's Dynamics.cs. Its generic
+            // template keeps the runtime defaults. VRM spring bones use the existing presets.
+            if (source == ModelSource.VrchatFbx)
             {
-                case "skirt":
-                    // Skirts lack angle constraints and clip easily, so keep them stiff and slow.
-                    db.Inertia.Value = 0.7f;
-                    db.InertiaForce.Value = -7.0f;
-                    db.Damping.Value = 14f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.75f;
-                    break;
-                case "breast":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.92f;
-                    break;
-                case "hair":
-                case "long_hair":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.92f;
-                    break;
-                case "ear":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.9f;
-                    break;
-                case "tail":
-                    db.Inertia.Value = 0.4f;
-                    db.InertiaForce.Value = -4.0f;
-                    db.Damping.Value = 7.0f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.55f;
-                    break;
-                default:
-                    db.Inertia.Value = 0.7f;
-                    db.InertiaForce.Value = -7.0f;
-                    db.Damping.Value = 14f;
-                    db.Elasticity.Value = 100f;
-                    db.Stiffness.Value = 0.75f;
-                    break;
+                switch (templateName)
+                {
+                    case "skirt": SetMotion(0.8f, 2f, 50f, 600f, 0.75f); break;
+                    case "breast": SetMotion(0.9f, 0.75f, 10f, 100f, 0.67f); break;
+                    case "hair":
+                    case "long_hair": SetMotion(0.34f, 2f, 16.2f, 100f, 0.2f); break;
+                    case "ear": SetMotion(0.5f, 2f, 12.43f, 100f, 0.2f); break;
+                    case "tail": SetMotion(0.2f, 2f, 5f, 100f, 0.2f); break;
+                }
+            }
+            else
+            {
+                switch (templateName)
+                {
+                    case "breast":
+                    case "hair":
+                    case "long_hair": SetMotion(0.4f, -4f, 7f, 100f, 0.92f); break;
+                    case "ear": SetMotion(0.4f, -4f, 7f, 100f, 0.9f); break;
+                    case "tail": SetMotion(0.4f, -4f, 7f, 100f, 0.55f); break;
+                    default: SetMotion(0.7f, -7f, 14f, 100f, 0.75f); break;
+                }
             }
 
             // This project's verified convention; set explicitly even when matching Resonite defaults.
             db.IsGrabbable.Value = templateName != "generic";
             db.DynamicPlayerCollision.Value = true;
             db.CollideWithOwnBody.Value = false;
+
+            void SetMotion(float inertia, float inertiaForce, float damping, float elasticity, float stiffness)
+            {
+                db.Inertia.Value = inertia;
+                db.InertiaForce.Value = inertiaForce;
+                db.Damping.Value = damping;
+                db.Elasticity.Value = elasticity;
+                db.Stiffness.Value = stiffness;
+            }
         }
 
         /// <summary>
@@ -300,32 +411,7 @@ internal static class SpringBoneSetup
         /// </summary>
         private static string GuessTemplateName(Slot boneRoot)
         {
-            var segments = boneRoot.EnumerateParents().Reverse().Append(boneRoot)
-                .Select(s => s.Name)
-                .Where(s => s != null)
-                .ToList();
-            foreach (string segment in segments)
-            {
-                string template = TemplateFromObjectName(segment);
-                if (template != null)
-                {
-                    return template;
-                }
-            }
-            return "generic";
-        }
-
-        private static string TemplateFromObjectName(string name)
-        {
-            name = name.ToLowerInvariant();
-            if (name.Contains("pony") || name.Contains("twin")) return "long_hair";
-            if (name.Contains("hair") || name.Contains("髪")) return "hair";
-            if (name.Contains("tail") || name.Contains("尻尾") || name.Contains("しっぽ")) return "tail";
-            if (name.Contains("ear") || name.Contains("kemono") || name.Contains("mimi") || name.Contains("耳")) return "ear";
-            // VRoid names breast bones "Bust".
-            if (name.Contains("breast") || name.Contains("bust") || name.Contains("胸") || name.Contains("おっぱい")) return "breast";
-            if (name.Contains("skirt") || name.Contains("スカート")) return "skirt";
-            return null;
+            return TemplateFromHierarchy(boneRoot.EnumerateParents().Reverse().Append(boneRoot).Select(s => s.Name));
         }
 
         private List<IDynamicBoneCollider> GetOrCreateColliders(VrmModel vrm, int colliderIndex)
@@ -347,8 +433,20 @@ internal static class SpringBoneSetup
                 return result;
             }
             // Resonite's sphere collider has no offset field; the slot position is the offset.
-            float3 offset = vrm.ToImportedBoneOffset(collider.Offset);
-            result.Add(CreateSphere(slot, offset, collider.Radius));
+            float units = _metersPerUnit?.Invoke(slot) ?? 1f;
+            float3 offset = (float3)vrm.ToImportedBoneOffset(collider.Offset) / units;
+            float radius = collider.Radius / units;
+            result.Add(CreateSphere(slot, offset, radius));
+            if (collider.CapsuleHeight > 0f)
+            {
+                // MA places the first sphere at the center and the rest at interior
+                // divisions of the full capsule height. Bound expansion on extreme inputs.
+                float height = collider.CapsuleHeight;
+                int count = 1 + (int)Math.Clamp(Math.Ceiling(Math.Max(0f, height - collider.Radius) / collider.Radius), 0, 255);
+                float3 axis = (float3)collider.CapsuleDirection * (height / units);
+                for (int i = 1; i < count; i++)
+                    result.Add(CreateSphere(slot, offset + axis * ((float)i / count - 0.5f), radius));
+            }
             if (collider.Tail.HasValue)
             {
                 // VRM1 capsule: approximate with extra spheres along the capsule axis.
@@ -366,6 +464,7 @@ internal static class SpringBoneSetup
         private static IDynamicBoneCollider CreateSphere(Slot parent, float3 localPosition, float radius)
         {
             Slot colliderSlot = parent.AddSlot("DB Collider");
+            colliderSlot.Tag = GeneratedColliderTag;
             colliderSlot.LocalPosition = localPosition;
             DynamicBoneSphereCollider sphere = colliderSlot.AttachComponent<DynamicBoneSphereCollider>();
             sphere.Radius.Value = radius;

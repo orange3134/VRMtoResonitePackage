@@ -48,6 +48,7 @@ static void Run()
     CheckUnityChanMainTexture();
     VrmToResonitePackage.ResoniteLocator.InstallAssemblyResolver(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite");
+    CheckCapsuleEndpoints();
     MaterialEquivalenceChecks.Run();
     MaterialBakeResolutionChecks.Run();
     System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(
@@ -374,7 +375,7 @@ AnimatorState:
     string clothingPrefab = new('4', 32);
     Asset("Assets/Body.fbx", bodyModel, "");
     string branchesGuid = "1234567890abcdef1234567890abcdef";
-    Asset("Assets/Branches.fbx", branchesGuid, """
+    string branchesFile = Asset("Assets/Branches.fbx", branchesGuid, """
 ; FBX 7.4.0 project file
 FBXHeaderExtension: {
     FBXHeaderVersion: 1003
@@ -387,6 +388,7 @@ Objects: {
     Model: 4, "Model::Shared", "Null" { }
     Model: 5, "Model::Body", "Mesh" { }
     Model: 6, "Model::Body", "Mesh" { }
+    Model: 8, "Model::RootNode", "Null" { }
     Geometry: 7, "Geometry::Triangle", "Mesh" {
         Vertices: *9 { a: 0,0,0,1,0,0,0,1,0 }
         PolygonVertexIndex: *3 { a: 0,1,-3 }
@@ -401,11 +403,40 @@ Connections: {
     C: "OO",6,4
     C: "OO",7,5
     C: "OO",7,6
+    C: "OO",8,2
 }
 """);
+    long rightRootId = UnityModelFileIdResolver.Compute("GameObject", "//RootNode/Right/RootNode", 0);
+    string rootMetadata = $$"""
+ModelImporter:
+  fileIDToRecycleName:
+    400042: Shared
+    400000: //RootNode
+    400044: RootNode
+  internalIDToNameTable:
+  - first: {1: {{rightRootId}}}
+    second: RootNode
+
+""";
+    File.AppendAllText(branchesFile + ".meta", rootMetadata);
+    const string duplicateRootGuid = "65862ddcb9c04d66ada71875ab304eda";
+    string duplicateRootFile = Asset("Assets/DuplicateRootNodes.fbx", duplicateRootGuid,
+        File.ReadAllText(branchesFile)
+            .Replace("Objects: {", "Objects: {\n    Model: 9, \"Model::RootNode\", \"Null\" { }")
+            .Replace("Connections: {", "Connections: {\n    C: \"OO\",9,1"));
+    File.AppendAllText(duplicateRootFile + ".meta", rootMetadata);
     using (var package = UnityPackage.Open(selected))
     {
         var resolver = new UnityModelFileIdResolver(package.ByGuid(branchesGuid));
+        Check(resolver.IsRootFileId(400000) && !resolver.IsRootFileId(400044),
+            "A legacy model root marker stays distinct from a child named RootNode");
+        Check(resolver.ResolveNodePath(400044) == "RootNode/Right/RootNode" &&
+              resolver.ResolveNodePath(400000) == "RootNode",
+            "Legacy file IDs resolve the authored RootNode and the synthetic model root separately");
+        var duplicateRoots = package.ModelFileIds(duplicateRootGuid);
+        Check(duplicateRoots.ResolveNodePath(400044) == null && duplicateRoots.ResolveNodePath(400000) == "RootNode" &&
+              duplicateRoots.ResolveNodePath(rightRootId) == "RootNode/Right/RootNode",
+            "Two authored RootNode children require a matching path-based ID");
         long leftId = (long)typeof(UnityModelFileIdResolver).GetMethod("Compute",
             System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(null, new object[] { "GameObject", "//RootNode/Left/Shared", 0 })!;
@@ -576,7 +607,7 @@ Transform:
               copy.ParentTransforms.Single().Name == "CopyParent" && copy.ReplaceSourceRenderer,
             "Regular descriptor prefab collects authored renderer placement and replaces the imported template");
     }
-    ReviewRegressionChecks.Run(Asset, regularCopy, branchesGuid);
+    ReviewRegressionChecks.Run(Asset, regularCopy, branchesGuid, duplicateRootGuid);
     RendererRemovalChecks.Run(Asset, regularCopy);
     InheritedVariantRemovalChecks.Run(Asset, regularCopy);
     SceneInstanceSelectionChecks.Run(Asset, regularCopy);
@@ -1110,6 +1141,12 @@ MonoBehaviour:
   m_Script: {fileID: 1661641543, guid: 2a2c05204084d904aa4945ccff20d8e5}
   rootTransform: {fileID: 2}
   pull: 0.7
+  m_Enabled: 0
+  endpointPosition: {x: 0, y: 0.1, z: 0}
+  radiusCurve:
+    m_Curve:
+    - {time: 0, value: 0, inSlope: 0, outSlope: 2, weightedMode: 2, outWeight: 0.2}
+    - {time: 1, value: 1, inSlope: 1, outSlope: 0, weightedMode: 1, inWeight: 0.6}
   colliders:
   - {fileID: 8}
 --- !u!1 &7
@@ -1125,6 +1162,7 @@ Transform:
 MonoBehaviour:
   m_GameObject: {fileID: 7}
   rootTransform: {fileID: 11}
+  position: {x: 0, y: 0.25, z: 0}
   radius: 0.1
 --- !u!1 &10
 GameObject:
@@ -1144,6 +1182,7 @@ MonoBehaviour:
     asset("Assets/PhysicsOutside.prefab", outsideGuid, leaf.Replace("HairRoot", "OutsideRoot"));
     string Instance(long id, string guid, long parent) => $"\n--- !u!1001 &{id}\nPrefabInstance:\n  m_SourcePrefab: {{fileID: 100100000, guid: {guid}}}\n  m_Modification:\n    m_TransformParent: {{fileID: {parent}}}\n";
     asset("Assets/PhysicsWrapper.prefab", wrapperGuid, Instance(20, leafGuid, 0));
+    // Collider 8 is also referenced by the outer PhysBone through instances 20 and 100.
     string rootText = File.ReadAllText(regularCopy).Replace("  - {fileID: 31}", "  - {fileID: 31}\n  - {fileID: 401}") + """
 
 --- !u!114 &300
@@ -1151,6 +1190,8 @@ MonoBehaviour:
   m_GameObject: {fileID: 32}
   m_Script: {fileID: 1661641543, guid: 2a2c05204084d904aa4945ccff20d8e5}
   rootTransform: {fileID: 33}
+  colliders:
+  - {fileID: 120}
 --- !u!1 &400
 GameObject:
   m_Name: EditorOnlyParent
@@ -1167,11 +1208,19 @@ Transform:
         return VrchatAvatarParser.Parse(package);
     }
     var parsed = Read();
+    Check(!parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Enabled &&
+          parsed.PhysBones.Single(p => p.RootBoneName == "CopyParent").Enabled,
+        "A serialized disabled PhysBone stays disabled and an omitted enabled flag defaults to true");
     Check(parsed.PhysBones.Count == 2 && parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Pull == 0.7f &&
           parsed.PhysBones.Count(p => p.RootBoneName == "CopyParent") == 1,
         "Regular prefab imports nested PhysBones and local PhysBones exactly once within the selected subtree");
     Check(parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").RootBoneTarget.FbxGuid == null,
         "Physics-only prefab root must not alias the primary FBX root");
+    var explicitCollider = parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Colliders.Single();
+    Check(explicitCollider.AttachBoneTarget.TransformFileId == 11 && explicitCollider.Offset.Y == 0.25f,
+        "Collider with an explicit root keeps the offset in the referenced transform's space");
+    Check(parsed.PhysBones.Single(p => p.RootBoneName == "CopyParent").Colliders.Single().AttachBoneTarget == explicitCollider.AttachBoneTarget,
+        "A PhysBone in an outer prefab can reference a visible collider in a nested instance");
     var hairPlacement = parsed.PhysicsPlacements.Single(p => p.Transforms.Last().Key == $"{leafGuid}:2");
     Check(hairPlacement.Transforms.Last().LocalPosition.Y == 2 &&
           hairPlacement.Transforms.Any(t => t.Name == "CopyParent") &&
@@ -1179,11 +1228,28 @@ Transform:
         "Physics-only prefab retains its enclosing placement, local transform and chain descendants");
     Check(parsed.ModularBoneProxies.Count == 1 && parsed.ModularBoneProxies[0].SourceName == "HairRoot",
         "Nested Modular Avatar operations are included while EditorOnly and unrelated prefab instances are excluded");
+    string excludeCollider = $$"""
+    m_Modifications:
+    - target: {fileID: 7, guid: {{leafGuid}}}
+      propertyPath: m_TagString
+      value: EditorOnly
+""";
+    File.WriteAllText(input, rootText.Replace("    m_TransformParent: {fileID: 33}\n",
+        "    m_TransformParent: {fileID: 33}\n" + excludeCollider + "\n"));
+    var excludedCollider = Read();
+    var hair = excludedCollider.PhysBones.Single(p => p.RootBoneName == "HairRoot");
+    Check(excludedCollider.EditorOnlyPrefabObjects[hair.RootBoneTarget.PrefabGuid].Contains(7) &&
+          excludedCollider.PhysBones.All(p => p.Colliders.Count == 0) &&
+          VrchatModelAdapter.ToVrmModel(excludedCollider).SpringColliders.Count == 0,
+        "A visible bone must not restore a collider whose component owner is EditorOnly");
     string modifications = $$"""
     m_Modifications:
     - target: {fileID: 3, guid: {{leafGuid}}}
       propertyPath: rootTransform
       objectReference: {fileID: 11, guid: {{leafGuid}}}
+    - target: {fileID: 3, guid: {{leafGuid}}}
+      propertyPath: m_Enabled
+      value: 1
     - target: {fileID: 8, guid: {{leafGuid}}}
       propertyPath: rootTransform
       objectReference: {fileID: 0}
@@ -1192,8 +1258,33 @@ Transform:
         "    m_TransformParent: {fileID: 33}\n" + modifications + "\n"));
     parsed = Read();
     var physics = parsed.PhysBones.Single(p => p.RootBoneName == "OverrideBone");
-    Check(physics.Colliders.Single().AttachBoneName == "HairRoot" && physics.Colliders.Single().Offset.X == 1,
+    Check(physics.Enabled, "A nested instance can re-enable a disabled source PhysBone");
+    Check(physics.ComponentOwner is { Name: "HairRoot", TransformFileId: 2 } &&
+          physics.ComponentOwner.PrefabGuid == leafGuid && physics.ComponentOwnerTemplate == "hair",
+        "Nested root override keeps the separate component owner's identity for template selection");
+    // Halfway along this weighted Bezier segment after scaling the key times by 3/4.
+    Check(Math.Abs(physics.BuildRadiusCurve(3).Sample(.2625f) - .44375f) < .00002f,
+        "Virtual endpoint scales key times before evaluating the authored weights and tangents");
+    var collider = physics.Colliders.Single();
+    Check(collider.AttachBoneName == "Collider" && collider.AttachBoneTarget.TransformFileId == 9 &&
+          collider.Offset == new System.Numerics.Vector3(0, 0.25f, 0),
         "Nested PhysBone root override honors external GUID and null collider override restores its local attachment");
+    foreach (bool enabled in new[] { false, true })
+    {
+        string colliderChange = modifications + "\n" + $$"""
+    - target: {fileID: 8, guid: {{leafGuid}}}
+      propertyPath: m_Enabled
+      value: {{(enabled ? 1 : 0)}}
+""";
+        File.WriteAllText(input, rootText.Replace("    m_TransformParent: {fileID: 33}\n",
+            "    m_TransformParent: {fileID: 33}\n" + colliderChange + "\n"));
+        var changed = Read();
+        var springs = VrchatModelAdapter.ToVrmModel(changed);
+        Check(changed.PhysBones.Single(p => p.RootBoneName == "OverrideBone").Colliders.Single().Enabled == enabled &&
+              springs.SpringColliders.Count == (enabled ? 1 : 0) &&
+              springs.SpringChains.Single(c => c.Name == "OverrideBone").ColliderIndices.Count == (enabled ? 1 : 0),
+            "Collider overrides control both sphere generation and static collider references");
+    }
     string Removal(string guid, long id) => $"    m_RemovedComponents:\n    - {{fileID: {id}, guid: {guid}}}\n";
     void RemoveFromWrapper(string removal)
     {
@@ -1279,10 +1370,8 @@ Transform:
   m_GameObject: {fileID: 9}
   m_Father: {fileID: 8}
 """);
-    var method = typeof(VrchatAvatarParser).GetMethod("ResolveCopiedBoneTarget",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-    VrchatBoneTarget? Resolve(UnityPackage package, string guid, long id) => (VrchatBoneTarget?)method.Invoke(null,
-        new object[] { package, guid, id, primaryGuid, new Dictionary<string, UnityModelFileIdResolver>(), new HashSet<(string, long)>() });
+    VrchatBoneTarget? Resolve(UnityPackage package, string guid, long id) =>
+        VrchatAvatarParser.ResolveCopiedBoneTarget(package, guid, id, primaryGuid);
     using (var package = UnityPackage.Open(prefab))
     {
         var left = Resolve(package, prefabGuid, 6)!;
@@ -1468,10 +1557,7 @@ PolygonVertexIndex: *6 { a: 0,1,-3,0,1,-3 }
         "FBX source bones retain duplicate names in bone-index order");
     var avatar = new VrchatAvatar { FbxGuid = guid };
     var scene = package.ReadScene(package.InputPrefab);
-    typeof(VrchatAvatarParser).GetMethod("CollectAuthoredMeshCopy",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
-        .Invoke(null, new object[] { package, package.InputPrefab.Guid, scene, scene.Doc(2), avatar,
-            new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver }, new Dictionary<string, UnityScene>(), false });
+    VrchatAvatarParser.CollectAuthoredMeshCopy(package, package.InputPrefab.Guid, scene, scene.Doc(2), avatar);
     Check(avatar.MeshCopies.Single().BoneTargets.Count == 2,
         "Authored copied renderer accepts the full bone array without collapsing identical source names");
     // Local unpacked bones must serve both skin bindings and accessory placement.
@@ -1509,16 +1595,13 @@ MeshRenderer:
     }
     using var accessoryPackage = UnityPackage.Open(accessoryFile);
     var accessoryScene = accessoryPackage.ReadScene(accessoryPackage.InputPrefab);
-    var placementType = typeof(VrchatAvatarParser).GetNestedType("FbxPlacement", System.Reflection.BindingFlags.NonPublic)!;
-    var placement = Activator.CreateInstance(placementType)!;
-    typeof(VrchatAvatarParser).GetMethod("CaptureLocalPlacementParents", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
-        .Invoke(null, new object[] { accessoryPackage, accessoryScene, accessoryPackage.InputPrefab.Guid, 151L,
-            placement, guid, new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver }, false, null });
-    var parents = (List<VrchatPrefabTransform>)placementType.GetProperty("ParentTransforms")!.GetValue(placement)!;
+    var placement = new VrchatAvatarParser.FbxPlacement();
+    VrchatAvatarParser.CaptureLocalPlacementParents(accessoryPackage, accessoryPackage.InputPrefab.Guid, 151, placement, guid);
+    var parents = placement.ParentTransforms;
     Check(parents.Count == 2 && parents[0].ImportedBone?.Path == "Left/Shared" &&
           parents[0].ImportedBone.TransformFileId == 121 && parents[1].Name == "Attachment",
         "Unpacked accessory uses the imported bone path and retains only its authored attachment");
-    Check((string)placementType.GetField("ParentFbxGuid")!.GetValue(placement)! == guid,
+    Check(placement.ParentFbxGuid == guid,
         "Imported bone parent carries its model identity for static import scale correction");
     Check(!parents[0].Active, "Imported bone parent preserves authored inactive state");
     foreach (bool removed in new[] { false, true })
@@ -1833,12 +1916,9 @@ MeshRenderer:
         Check(transforms.Any(t => t.Name == "PhysicsHelper" && t.ImportedBone == null && t.LocalPosition.Y == 2),
             "Baked accessory eyes preserve unrelated authored physics helpers");
     }
-    var collect = typeof(VrchatAvatarParser).GetMethod("CollectAuthoredMeshCopy",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
     var accessoryAvatar = new VrchatAvatar { FbxGuid = guid };
-    collect.Invoke(null, new object[] { accessoryPackage, accessoryPackage.InputPrefab.Guid, accessoryScene,
-        accessoryScene.Doc(203), accessoryAvatar, new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver },
-        new Dictionary<string, UnityScene>(), false });
+    VrchatAvatarParser.CollectAuthoredMeshCopy(accessoryPackage, accessoryPackage.InputPrefab.Guid, accessoryScene,
+        accessoryScene.Doc(203), accessoryAvatar);
     var staticCopy = accessoryAvatar.MeshCopies.Single();
     Check(!staticCopy.IsSkinned && staticCopy.ParentTransforms.Count == 2 &&
           staticCopy.ParentTransforms[0].ImportedBone?.Path == "Left/Shared",
@@ -1853,9 +1933,8 @@ MeshRenderer:
             nestedScene.GameObjects.Where(go => go.FileId != 900).Select(go => go.FileId).ToHashSet() })!;
     var nestedAvatar = new VrchatAvatar { FbxGuid = guid };
     var nestedViewScene = nestedView.ReadScene(nestedView.ByGuid(nestedPackage.InputPrefab.Guid));
-    collect.Invoke(null, new object[] { nestedView, nestedPackage.InputPrefab.Guid, nestedViewScene,
-        nestedViewScene.Doc(2), nestedAvatar, new Dictionary<string, UnityModelFileIdResolver> { [guid] = resolver },
-        new Dictionary<string, UnityScene>(), false });
+    VrchatAvatarParser.CollectAuthoredMeshCopy(nestedView, nestedPackage.InputPrefab.Guid, nestedViewScene,
+        nestedViewScene.Doc(2), nestedAvatar);
     Check(nestedAvatar.MeshCopies.Single().BoneTargets.Values.Select(b => b.Path).SequenceEqual(new[] { "Left/Shared", "Right/Shared" }) &&
           nestedScene.Doc(101).Root["m_Father"].FileID == 901,
         "Selected nested skinned renderer resolves serialized bones without altering its source parent");
@@ -1871,10 +1950,7 @@ MeshRenderer:
     {
         string owner = instance.Root["m_SourcePrefab"].Guid;
         var ownedScene = repeatedView.ReadScene(repeatedView.ByGuid(owner));
-        string ownedModel = ownedScene.RendererMesh(ownedScene.Doc(2)).Guid;
-        collect.Invoke(null, new object[] { repeatedView, owner, ownedScene, ownedScene.Doc(2), repeatedAvatar,
-            new Dictionary<string, UnityModelFileIdResolver> { [ownedModel] = new(repeatedView.ByGuid(ownedModel)) },
-            new Dictionary<string, UnityScene>(), false });
+        VrchatAvatarParser.CollectAuthoredMeshCopy(repeatedView, owner, ownedScene, ownedScene.Doc(2), repeatedAvatar);
     }
     Check(repeatedAvatar.MeshCopies.Count == 2 && repeatedAvatar.MeshCopies.Select(c => c.FbxGuid).Distinct().Count() == 2 &&
           repeatedAvatar.MeshCopies.All(c => c.BoneTargets.Values.All(b => b.FbxGuid == c.FbxGuid)),
@@ -2367,6 +2443,27 @@ static VrchatAvatar ReadFilter(string path)
         new[] { typeof(UnityPackage), typeof(string), typeof(VrchatAvatar) })!
         .Invoke(null, new object[] { package, package.InputPrefab.Guid, avatar });
     return avatar;
+}
+
+static void CheckCapsuleEndpoints()
+{
+    var avatar = new VrchatAvatar();
+    var bone = new VrchatPhysBone { RootBoneName = "Fixture" };
+    avatar.PhysBones.Add(bone);
+    var capsule = new VrchatPhysBoneCollider { AttachBoneName = "Fixture", Radius = .25f };
+    bone.Colliders.Add(capsule);
+    var up = System.Numerics.Vector3.UnitY;
+    capsule.SetCapsule(up, up, 1.5f);
+    Check(capsule.Offset == up * .5f && capsule.Tail == up * 1.5f, "Capsule exposes both public endpoints");
+    capsule.Tail = up * 2;
+    var edited = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    Check(edited.Offset == up * 1.25f && edited.CapsuleDirection == up && edited.CapsuleHeight == 2f,
+        "Endpoint edits reach capsule conversion");
+    capsule.SetCapsule(up, up, .375f);
+    capsule.Offset = up;
+    var shortCapsule = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    Check(capsule.Tail == null && shortCapsule.Offset == up && shortCapsule.CapsuleDirection == up && shortCapsule.CapsuleHeight == .375f,
+        "Short capsules retain their authored height");
 }
 
 static void CheckUnityChanMainTexture()

@@ -1,11 +1,13 @@
 using Elements.Core;
 using Elements.Assets;
 using System.Text.Json;
+using VrmToResonitePackage;
 
 internal static class StructureSnapshotChecks
 {
     public static void Run(string output)
     {
+        CheckDynamicBoneControllers();
         const string rootId = "00000000-0000-0000-0000-000000000000";
         const string firstId = "00000001-0000-0000-0000-000000000000";
         const string lastId = "00000002-0000-0000-0000-000000000000";
@@ -14,8 +16,10 @@ internal static class StructureSnapshotChecks
         var first = Slot(firstId, "Twin", false);
         var last = Slot(lastId, "Twin", true);
         root.AddOrUpdate("Children", List(first, last));
+        var settingsReference = Dict(("Type", Value("[FrooxEngine]FrooxEngine.DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>")),
+            ("Data", Dict(("VariableName", Field(Value("modular_avatar/AvatarSettingsRoot"))), ("Reference", Field(Value(lastId))))));
         root.AddOrUpdate("Components", Field(List(Dict(("Type", Value(0)), ("Data", Dict(
-            ("Enabled", Field(Value(true))), ("Bones", Field(Dict(("Hips", Field(Value(lastId))))))))))));
+            ("Enabled", Field(Value(true))), ("Bones", Field(Dict(("Hips", Field(Value(lastId))))))))), settingsReference)));
         first.AddOrUpdate("Components", Field(List(Dict(("Type", Value(1)), ("Data", Dict(
             ("Enabled", Field(Value(true))), ("BlendShapeWeights", Field(List(Value(0.25f)))),
             ("Bones", Field(List(Field(Value(lastId)), Field(Value(lastId)), Field(Value(rootId)),
@@ -49,6 +53,8 @@ internal static class StructureSnapshotChecks
             List(Provider("empty"), Provider("triangle")));
         using var json = JsonDocument.Parse(File.ReadAllBytes(output));
         var slots = json.RootElement.GetProperty("slots");
+        Check(json.RootElement.GetProperty("avatarSettingsRoots").EnumerateArray().Select(s => s.GetString()).SequenceEqual(["r/1"]),
+            "Resolve the published settings target across slots with duplicate names");
         Check(slots.GetArrayLength() == 3, "slot count");
         Check(slots[1].GetProperty("id").GetString() == "r/0" && slots[2].GetProperty("id").GetString() == "r/1", "duplicate names");
         Check(!slots[1].GetProperty("activeInHierarchy").GetBoolean(), "inactive slot");
@@ -74,6 +80,75 @@ internal static class StructureSnapshotChecks
         }
         catch (IOException) { Check(original.SequenceEqual(File.ReadAllBytes(output)), "output preservation"); }
         Console.WriteLine("Structure snapshot checks passed.");
+    }
+
+    private static void CheckDynamicBoneControllers()
+    {
+        DataTreeDictionary Component(string type, DataTreeDictionary data) =>
+            Dict(("Type", Value("[FrooxEngine]FrooxEngine." + type)), ("Data", data));
+        DataTreeDictionary Selector(string name) => Component("ValueField<string>", Dict(("Value", Field(Value(name)))));
+        var binding = Slot("binding", "Damping", true);
+        binding.AddOrUpdate("Components", Field(List(Component("DynamicField<float>", Dict()))));
+
+        var controller = Slot("controller", "Renamed", true);
+        controller.AddOrUpdate("Components", Field(List(Selector("hair"), Component("DynamicBoneChain", Dict()))));
+        controller.AddOrUpdate("Children", List(binding));
+        Check(PackageInspector.ReadDynamicBoneController(controller, [], "Renamed", "Bangs") == ("Bangs", "hair", 1),
+            "Renaming a controller preserves the reported bone, template and binding count");
+
+        var selector = Slot("selector", "Template Name", true);
+        selector.AddOrUpdate("Components", Field(List(Selector("skirt"))));
+        var wrapper = Slot("wrapper", "Bindings", true);
+        var gravity = Slot("gravity", "Gravity", true);
+        gravity.AddOrUpdate("Components", Field(List(Component("DynamicField<float3>", Dict()))));
+        wrapper.AddOrUpdate("Children", List(binding, gravity, Slot("note", "Note", true)));
+        var bone = Slot("bone", "Dynamic Bone", true);
+        bone.AddOrUpdate("Components", Field(List(Selector("unrelated"), Component("DynamicBoneChain", Dict()))));
+        var authoredField = Slot("authored-field", "Custom", true);
+        authoredField.AddOrUpdate("Components", Field(List(Component("DynamicField<bool>", Dict()))));
+        bone.AddOrUpdate("Children", List(authoredField, selector, wrapper));
+        Check(PackageInspector.ReadDynamicBoneController(bone, [], "Dynamic Bone", "Hips") == ("Dynamic Bone", "skirt", 2),
+            "A legacy bone uses its wrapped selector and counts only field bindings");
+
+        var root = Slot("root", "Avatar", true);
+        var avatarSettings = Slot("avatar-settings", "Avatar Settings", true);
+        var settings = Slot("settings", "Dynamic Bone Settings", true);
+        avatarSettings.AddOrUpdate("Children", List(settings));
+        var unrelatedSettings = Slot("other-settings", "Dynamic Bone Settings", true);
+        var unrelatedChain = Slot("other-chain", "Other", true);
+        unrelatedChain.AddOrUpdate("Components", Field(List(Component("DynamicBoneChain", Dict()))));
+        unrelatedSettings.AddOrUpdate("Children", List(unrelatedChain));
+        root.AddOrUpdate("Children", List(unrelatedSettings, avatarSettings));
+        var template = Slot("template", "skirt", true);
+        template.AddOrUpdate("Components", Field(List(Component("DynamicBoneChain", Dict(("Enabled", Field(Value(false))))))));
+        settings.AddOrUpdate("Children", List(template, Slot("notes", "Notes", true)));
+        const string referenceType = "DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>";
+        DataTreeDictionary Space(string name) => Component("DynamicVariableSpace", Dict(("SpaceName", Field(Value(name)))));
+        DataTreeDictionary Reference(string type, string name, string target) => Component(type,
+            Dict(("VariableName", Field(Value(name))), ("Reference", Field(Value(target)))));
+        const string settingsName = "modular_avatar/AvatarSettingsRoot";
+        var decoys = new[] { Space("Other"), Reference(referenceType, "Other/AvatarSettingsRoot", "avatar-settings"),
+            Reference("DynamicReferenceVariableDriver<[FrooxEngine]FrooxEngine.Slot>", settingsName, "avatar-settings"),
+            Reference(referenceType, settingsName, "missing-slot") };
+        string Report(params DataTreeNode[] components)
+        {
+            avatarSettings.AddOrUpdate("Components", Field(List(components)));
+            using var report = new StringWriter();
+            PackageInspector.ReportDynamicBones(root, [], report);
+            return report.ToString();
+        }
+        string missing = Report(decoys);
+        Check(missing.Contains("DynamicVariableSpace(modular_avatar): なし") && missing.Contains("AvatarSettingsRoot 公開: なし") &&
+            missing.Contains("テンプレート (1): skirt"), "Only the named variable, space and template chains qualify");
+        avatarSettings.AddOrUpdate("Name", Field(Value("Custom Settings")));
+        var decoyRoot = Slot("prop", "Avatar Settings", true);
+        decoyRoot.AddOrUpdate("Children", List(unrelatedSettings));
+        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings));
+        var published = Reference(referenceType, settingsName, "avatar-settings");
+        root.AddOrUpdate("Components", Field(List(published)));
+        string present = Report([.. decoys, Space("modular_avatar")]);
+        Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり") &&
+            present.Contains("テンプレート (1): skirt"), "Find the published settings root after a rename");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
