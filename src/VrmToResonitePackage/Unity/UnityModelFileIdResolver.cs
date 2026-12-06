@@ -11,6 +11,7 @@ namespace VrmToResonitePackage.Unity;
 public sealed class UnityModelFileIdResolver
 {
     private readonly Dictionary<long, string> _names = new();
+    private readonly HashSet<long> _metadataRootIds = new();
     internal bool ImportBlendShapes { get; private set; } = true;
     internal IReadOnlyDictionary<long, string> ShapeGeometryNames { get; private set; }
     private bool _importBlendShapeDeformPercent = true;
@@ -88,7 +89,7 @@ public sealed class UnityModelFileIdResolver
            fileId == Compute("Transform", "//RootNode/root/Transform", 0);
 
     public bool IsRootFileId(long fileId)
-        => fileId == 0 || fileId == Compute("GameObject", "//RootNode", 0) ||
+        => fileId == 0 || _metadataRootIds.Contains(fileId) || fileId == Compute("GameObject", "//RootNode", 0) ||
            fileId == Compute("Transform", "//RootNode/Transform", 0) ||
            (_authoredRootPath == null && IsLowercaseRootId(fileId));
 
@@ -181,6 +182,7 @@ public sealed class UnityModelFileIdResolver
                         classId is 23 or 33 or 137)
                         _rendererComponentIds.Add(fileId);
                     if (int.TryParse(entry["first"].Map.Keys.FirstOrDefault(), out classId)) _classes[fileId] = classId;
+                    if (classId is 1 or 4 && name == "//RootNode") _metadataRootIds.Add(fileId);
                 }
             }
         }
@@ -195,6 +197,7 @@ public sealed class UnityModelFileIdResolver
                 {
                     _names[fileId] = NormalizeName(value.AsString());
                     _classes[fileId] = (int)(fileId / 100000);
+                    if (_classes[fileId] is 1 or 4 && value.AsString() == "//RootNode") _metadataRootIds.Add(fileId);
                     // Legacy imported file IDs encode the class in their leading digits.
                     if (fileId / 100000 is 23 or 33 or 137) _rendererComponentIds.Add(fileId);
                 }

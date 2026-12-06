@@ -721,7 +721,7 @@ internal static class Converter
         // afterward, with Assimp helpers folded but primary placement/unit factors
         // still on its wrapper. A later override would erase those folded factors.
         CollapseAssimpFbxTransformBones(importRoot);
-        Vrchat.VrchatSceneSetup.ApplyModelObjectScales(avatar, importedMeshSources, importedNodePaths);
+        Vrchat.VrchatSceneSetup.ApplyModelObjectTransforms(avatar, importedMeshSources, importedNodePaths);
         Vrchat.VrchatSceneSetup.ApplyAuthoredBoneTransforms(avatar, importedMeshSources, importedNodePaths, slots);
         Slot descriptorRoot = authoredObjects.GetValueOrDefault(avatar.DescriptorRootKey ?? "") ??
             avatar.MeshCopies.SelectMany(copy => copy.ParentTransforms).Where(t => t.GameObjectKey == avatar.DescriptorRootKey)

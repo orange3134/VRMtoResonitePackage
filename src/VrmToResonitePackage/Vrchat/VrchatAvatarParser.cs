@@ -502,7 +502,7 @@ public static partial class VrchatAvatarParser
                         Subtree = new HashSet<long>(),
                         SceneInstanceId = source.Extension == ".unity" ? VariantPrefabInstance(scene, descriptor)?.FileId ?? 0 : 0,
                         FbxGuidOverrides = fbxGuids,
-                        Name = VariantAvatarName(scene, descriptor, source),
+                        Name = VariantAvatarName(package, scene, descriptor, source),
                         HasOwnDescriptor = true,
                     });
                 }
@@ -862,13 +862,15 @@ public static partial class VrchatAvatarParser
         string primaryFbxGuid)
     {
         var result = new Dictionary<string, FbxPlacement>(StringComparer.OrdinalIgnoreCase);
+        var overrides = package.PrefabGraph?.Modifications.ToLookup(m => m.Target.Occurrence, StringComparer.OrdinalIgnoreCase);
         CollectFbxPlacements(package, sourceGuid, null, result,
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0, primaryFbxGuid);
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0, primaryFbxGuid, overrides);
         return result;
     }
 
     private static void CollectFbxPlacements(UnityPackage package, string guid, FbxPlacement inherited,
-        Dictionary<string, FbxPlacement> result, HashSet<string> visited, int depth, string primaryFbxGuid)
+        Dictionary<string, FbxPlacement> result, HashSet<string> visited, int depth, string primaryFbxGuid,
+        ILookup<string, UnityPrefabGraph.Modification> overrides)
     {
         if (string.IsNullOrEmpty(guid) || depth > 8 || !visited.Add(guid))
         {
@@ -904,8 +906,8 @@ public static partial class VrchatAvatarParser
         foreach (YamlDocument instance in scene.Documents.Values.Where(d => d.ClassId == ClassPrefabInstance))
         {
             string childGuid = instance.Root?["m_SourcePrefab"]?.Guid;
-            var placement = PlacementFromInstance(package, scene, guid, instance, primaryFbxGuid, inherited);
-            CollectFbxPlacements(package, childGuid, placement, result, visited, depth + 1, primaryFbxGuid);
+            var placement = PlacementFromInstance(package, scene, guid, instance, primaryFbxGuid, inherited, overrides);
+            CollectFbxPlacements(package, childGuid, placement, result, visited, depth + 1, primaryFbxGuid, overrides);
         }
 
         // Some authored prefabs unpack the model hierarchy and reference FBX meshes directly
@@ -926,21 +928,17 @@ public static partial class VrchatAvatarParser
     }
 
     private static FbxPlacement PlacementFromInstance(UnityPackage package, UnityScene scene,
-        string sceneGuid, YamlDocument instance, string primaryFbxGuid, FbxPlacement enclosing)
+        string sceneGuid, YamlDocument instance, string primaryFbxGuid, FbxPlacement enclosing,
+        ILookup<string, UnityPrefabGraph.Modification> overrides)
     {
         var parent = instance.Root?["m_Modification"]?["m_TransformParent"];
-        var placement = new FbxPlacement
-        {
-            InstanceName = FindLastModificationValue(instance, "m_Name"),
-            Pose = ReadFbxPose(package, instance),
-        };
+        var placement = ReadRootPlacement(package, instance, overrides);
         if ((parent?.FileID ?? 0) == 0 && enclosing != null)
         {
             // A variant and its base describe the same root. A name override, or
             // just mounting the variant, does not replace the base Transform.
             placement.InstanceName = enclosing.InstanceName ?? placement.InstanceName;
-            if (enclosing.Pose != null && !IsUnityRootNodeName(placement.Pose?.NodeName))
-                placement.Pose = enclosing.Pose;
+            placement.Pose ??= enclosing.Pose;
         }
         // Accessories parented to an unpacked rig must reuse its imported bones, just
         // like copied skins and physics. Recreating their ancestors first would put
@@ -1071,138 +1069,76 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private static YamlNode FindPlacementTransformTarget(UnityPackage package, YamlDocument instance)
+    // Unity stores model objects outside the prefab YAML. Fold only the overrides of
+    // this occurrence's root here. Child transforms and names belong to their own slots.
+    private static FbxPlacement ReadRootPlacement(UnityPackage package, YamlDocument instance,
+        ILookup<string, UnityPrefabGraph.Modification> overrides)
     {
-        YamlNode modifications = instance.Root?["m_Modification"]?["m_Modifications"];
-        if (modifications?.Seq == null)
-        {
-            return null;
-        }
+        string guid = instance.Root?["m_SourcePrefab"]?.Guid;
+        var placement = new FbxPlacement();
+        if (package.ByGuid(guid) is not { } asset) return placement;
+        var model = asset.Extension == ".fbx" ? package.ModelFileIds(guid) : null;
+        var scene = asset.Extension is ".prefab" or ".unity" ? package.ReadScene(asset) : null;
+        Vec3 position = Vec3.Zero, scale = Vec3.One;
+        Quat rotation = Quat.Identity;
+        string poseNode = null;
+        bool hasPose = false;
 
-        var groups = new Dictionary<(string Guid, long FileId), List<YamlNode>>();
-        var order = new List<(string Guid, long FileId)>();
-        var modelResolvers = new Dictionary<string, UnityModelFileIdResolver>(
-            StringComparer.OrdinalIgnoreCase);
-        foreach (YamlNode entry in modifications.Seq)
+        foreach (var entry in instance.Root?["m_Modification"]?["m_Modifications"]?.Seq ?? [])
         {
-            string propertyPath = entry?["propertyPath"]?.AsString();
-            if (propertyPath?.StartsWith("m_LocalPosition.", StringComparison.Ordinal) != true &&
-                propertyPath?.StartsWith("m_LocalRotation.", StringComparison.Ordinal) != true &&
-                propertyPath?.StartsWith("m_LocalScale.", StringComparison.Ordinal) != true)
-            {
-                continue;
-            }
-            YamlNode target = entry["target"];
-            (string Guid, long FileId) key = (target?.Guid, target?.FileID ?? 0);
-            if (string.IsNullOrEmpty(key.Guid) || key.FileId == 0)
-            {
-                continue;
-            }
-            if (!groups.TryGetValue(key, out List<YamlNode> entries))
-            {
-                entries = new List<YamlNode>();
-                groups.Add(key, entries);
-                order.Add(key);
-            }
-            entries.Add(entry);
+            var target = entry["target"];
+            if (target?.FileID is not long id || !string.Equals(target.Guid ?? guid, guid, StringComparison.OrdinalIgnoreCase)) continue;
+            // Older unpacked prefab placements can use Unity's synthetic Transform ID
+            // without a corresponding YAML document. It is absent from the composed graph.
+            if (overrides == null || (id == UnityModelRootTransformFileId && scene != null &&
+                package.PrefabGraph.Identity(guid, id).IsNull)) Read(id, entry);
         }
+        if (overrides != null)
+            foreach (var change in overrides[guid]) Read(change.Target.FileId, change.Value);
 
-        (string Guid, long FileId) best = default;
-        int bestScore = int.MinValue;
-        foreach ((string Guid, long FileId) key in order)
+        if (hasPose) placement.Pose = new(poseNode, position, rotation, scale);
+        return placement;
+
+        void Read(long id, YamlNode entry)
         {
-            List<YamlNode> entries = groups[key];
-            var paths = new HashSet<string>(
-                entries.Select(entry => entry?["propertyPath"]?.AsString()),
-                StringComparer.Ordinal);
-            string name = null;
-            UnityAsset asset = package.ByGuid(key.Guid);
-            if (asset?.Extension == ".fbx")
+            string field = entry["propertyPath"]?.AsString();
+            if (id == 0 || field == null) return;
+            bool name = field == "m_Name";
+            if (!name && !IsLocalPoseProperty(field)) return;
+            bool modelRoot = model?.IsRootFileId(id) == true ||
+                (id == UnityModelRootTransformFileId && scene?.Doc(id) == null);
+            if (!modelRoot)
             {
-                if (!modelResolvers.TryGetValue(key.Guid, out UnityModelFileIdResolver resolver))
+                var transform = name ? scene?.TransformOfGameObject(id) : scene?.Doc(id);
+                if (transform?.Stripped != false || transform.Root?["m_Father"]?.FileID != 0) return;
+                if (!name && !hasPose)
                 {
-                    resolver = package.ModelFileIds(asset.Guid);
-                    modelResolvers.Add(key.Guid, resolver);
+                    var authored = scene.GetLocalTransform(transform.Root["m_GameObject"]?.FileID ?? 0);
+                    if (authored.Found) (position, rotation, scale) = (authored.Position, authored.Rotation, authored.Scale);
                 }
-                name = resolver.ResolveName(key.FileId);
             }
+            if (name) placement.InstanceName = entry["value"]?.AsString();
             else
             {
-                (_, name) = ResolveAssetReferenceNode(package, key.Guid, key.FileId, 0);
-            }
-            int score = key.FileId == UnityModelRootTransformFileId
-                ? 200
-                : IsUnityRootNodeName(name) ? 100 : 0;
-            score += CountPresent(paths, "m_LocalPosition.x", "m_LocalPosition.y", "m_LocalPosition.z") * 10;
-            score += CountPresent(paths, "m_LocalRotation.x", "m_LocalRotation.y",
-                "m_LocalRotation.z", "m_LocalRotation.w") * 10;
-            score += CountPresent(paths, "m_LocalScale.x", "m_LocalScale.y", "m_LocalScale.z");
-            if (score > bestScore)
-            {
-                best = key;
-                bestScore = score;
+                float value = entry["value"]?.AsFloat(float.NaN) ?? float.NaN;
+                if (!float.IsFinite(value)) return;
+                poseNode = modelRoot ? "RootNode" : scene.ResolveGameObjectName(id);
+                hasPose = true;
+                int axis = "xyzw".IndexOf(field[^1]);
+                switch (field[..^2])
+                {
+                    case "m_LocalPosition": position[axis] = value; break;
+                    case "m_LocalRotation": rotation[axis] = value; break;
+                    case "m_LocalScale": scale[axis] = value; break;
+                }
             }
         }
-
-        return bestScore == int.MinValue
-            ? null
-            : groups[best][0]?["target"];
     }
 
-    private static int CountPresent(HashSet<string> paths, params string[] propertyPaths)
-        => propertyPaths.Count(paths.Contains);
-
-    private static bool IsUnityRootNodeName(string name)
-        => string.Equals(name, "RootNode", StringComparison.Ordinal) ||
-           string.Equals(name, "//RootNode", StringComparison.Ordinal);
-
-    private static FbxPose ReadFbxPose(UnityPackage package, YamlDocument instance)
-    {
-        var target = FindPlacementTransformTarget(package, instance);
-        if (target == null) return null;
-        var graph = package.PrefabGraph;
-        var identity = graph?.Identity(target.Guid, target.FileID ?? 0) ?? default;
-        var entries = !identity.IsNull
-            ? graph.Modifications.Where(m => m.Target == identity).Select(m => m.Value)
-            : instance.Root["m_Modification"]["m_Modifications"].Seq.Where(entry =>
-                entry["target"]?.FileID == target.FileID &&
-                string.Equals(entry["target"]?.Guid, target.Guid, StringComparison.OrdinalIgnoreCase));
-        var fields = new Dictionary<string, YamlNode>(StringComparer.Ordinal);
-        foreach (var entry in entries)
-        {
-            if (entry["propertyPath"]?.AsString() is string key) fields[key] = entry["value"];
-        }
-        float Field(string path, float fallback = 0f) => fields.GetValueOrDefault(path)?.AsFloat(fallback) ?? fallback;
-        (_, string name) = ResolveAssetReferenceNode(package, target.Guid, target.FileID ?? 0, 0);
-        if (target.FileID == UnityModelRootTransformFileId || name == "//RootNode") name = "RootNode";
-        return new FbxPose(name,
-            new(Field("m_LocalPosition.x"), Field("m_LocalPosition.y"), Field("m_LocalPosition.z")),
-            new(Field("m_LocalRotation.x"), Field("m_LocalRotation.y"), Field("m_LocalRotation.z"), Field("m_LocalRotation.w", 1f)),
-            new(Field("m_LocalScale.x", 1f), Field("m_LocalScale.y", 1f), Field("m_LocalScale.z", 1f)));
-    }
-
-    private static (string Guid, string Name) ResolveAssetReferenceNode(UnityPackage package,
-        string guid, long fileId, int depth)
-    {
-        if (string.IsNullOrEmpty(guid) || fileId == 0 || depth > 8)
-        {
-            return default;
-        }
-        UnityAsset asset = package.ByGuid(guid);
-        if (asset?.Extension == ".fbx")
-        {
-            return (guid, ResolveFbxNodeName(package, asset, fileId));
-        }
-        if (asset?.Extension is ".prefab" or ".unity")
-        {
-            string text = package.ReadText(asset);
-            if (text != null)
-            {
-                return ResolveReferenceNode(package, package.ReadScene(asset), fileId, depth + 1);
-            }
-        }
-        return default;
-    }
+    private static bool IsLocalPoseProperty(string field) => field is
+        "m_LocalPosition.x" or "m_LocalPosition.y" or "m_LocalPosition.z" or
+        "m_LocalRotation.x" or "m_LocalRotation.y" or "m_LocalRotation.z" or "m_LocalRotation.w" or
+        "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z";
 
     private static (string Guid, string Name) ResolveReferenceNode(UnityPackage package, UnityScene scene,
         long fileId, int depth)
@@ -1276,11 +1212,36 @@ public static partial class VrchatAvatarParser
     }
 
     /// <summary>The display name of a variant-of-FBX avatar: the PrefabInstance's m_Name override, else the file name.</summary>
-    private static string VariantAvatarName(UnityScene scene, YamlDocument descriptor, UnityAsset source)
+    private static string VariantAvatarName(UnityPackage package, UnityScene scene, YamlDocument descriptor, UnityAsset source)
     {
         YamlDocument prefabInstance = VariantPrefabInstance(scene, descriptor);
-        string name = prefabInstance != null ? FindModificationValue(prefabInstance, "m_Name") : null;
-        return !string.IsNullOrEmpty(name) ? name : Path.GetFileNameWithoutExtension(source.LogicalPath);
+        string fallback = Path.GetFileNameWithoutExtension(source.LogicalPath);
+        var renames = prefabInstance?.Root?["m_Modification"]?["m_Modifications"]?.Seq
+            .Where(change => change["propertyPath"]?.AsString() == "m_Name").ToArray();
+        if (renames is not { Length: > 0 }) return fallback;
+        var owner = descriptor.Root?["m_GameObject"];
+        string ownerScene = source.Guid;
+        if ((owner?.FileID ?? 0) == 0)
+        {
+            // A stripped scene descriptor can omit its owner. The source descriptor
+            // still identifies the avatar even if an outfit is also renamed.
+            var identity = ResolveObjectIdentity(package, source.Guid, descriptor.FileId);
+            if (package.ByGuid(identity.Guid) is { Extension: ".prefab" or ".unity" } asset)
+            {
+                ownerScene = identity.Guid;
+                owner = package.ReadScene(asset).Doc(identity.Id)?.Root?["m_GameObject"];
+            }
+        }
+        var root = ResolveObjectIdentity(package, owner?.Guid ?? ownerScene, owner?.FileID ?? 0);
+        string name = null;
+        foreach (var change in renames)
+        {
+            var target = change["target"];
+            if (root.Guid != null &&
+                ResolveObjectIdentity(package, target?.Guid ?? prefabInstance.Root["m_SourcePrefab"]?.Guid, target?.FileID ?? 0) == root)
+                name = change["value"]?.AsString();
+        }
+        return !string.IsNullOrEmpty(name) ? name : fallback;
     }
 
     /// <summary>
@@ -1371,24 +1332,6 @@ public static partial class VrchatAvatarParser
             }
         }
         return null;
-    }
-
-    private static string FindLastModificationValue(YamlDocument prefabInstance, string propertyPath)
-    {
-        string result = null;
-        YamlNode modifications = prefabInstance.Root?["m_Modification"]?["m_Modifications"];
-        if (modifications?.Seq == null)
-        {
-            return null;
-        }
-        foreach (YamlNode entry in modifications.Seq)
-        {
-            if (entry?["propertyPath"]?.AsString() == propertyPath)
-            {
-                result = entry["value"]?.AsString();
-            }
-        }
-        return result;
     }
 
     /// <summary>
@@ -2349,16 +2292,25 @@ public static partial class VrchatAvatarParser
             string propertyPath = modification["propertyPath"]?.AsString();
             if (!modelResolvers.TryGetValue(target.Occurrence, out var resolver))
                 modelResolvers[target.Occurrence] = resolver = package.ModelFileIds(target.Occurrence);
-            if (propertyPath is "m_LocalScale.x" or "m_LocalScale.y" or "m_LocalScale.z")
+            if (IsLocalPoseProperty(propertyPath))
             {
-                // Model root placement already applies scale together with import units.
+                // The placement pass consumes only model roots. Apply child overrides
+                // to the imported target in its own coordinate basis, before renaming.
                 if (resolver.IsRootFileId(target.FileId)) continue;
                 string path = resolver.ResolveNodePath(target.FileId);
                 float value = modification["value"]?.AsFloat(float.NaN) ?? float.NaN;
                 if (path == null || !float.IsFinite(value)) continue;
-                var scaleTarget = new VrchatBoneTarget(target.Occurrence, resolver.ResolveName(target.FileId), path);
-                var scale = avatar.ModelObjectScales.GetValueOrDefault(scaleTarget);
-                avatar.ModelObjectScales[scaleTarget] = propertyPath[^1] switch
+                var boneTarget = new VrchatBoneTarget(target.Occurrence, resolver.ResolveName(target.FileId), path);
+                if (!propertyPath.StartsWith("m_LocalScale.", StringComparison.Ordinal))
+                {
+                    if (!avatar.ModelObjectPoses.TryGetValue(boneTarget, out var pose))
+                        avatar.ModelObjectPoses[boneTarget] = pose = new();
+                    var axes = propertyPath.StartsWith("m_LocalPosition.", StringComparison.Ordinal) ? pose.Position : pose.Rotation;
+                    axes["xyzw".IndexOf(propertyPath[^1])] = value;
+                    continue;
+                }
+                var scale = avatar.ModelObjectScales.GetValueOrDefault(boneTarget);
+                avatar.ModelObjectScales[boneTarget] = propertyPath[^1] switch
                 {
                     'x' => scale with { X = value },
                     'y' => scale with { Y = value },
@@ -3440,6 +3392,7 @@ public static partial class VrchatAvatarParser
 
         var collider = new VrchatPhysBoneCollider
         {
+            Enabled = r?["m_Enabled"]?.AsBool(true) ?? true,
             AttachBoneName = attachTarget.Name,
             AttachBoneTarget = attachTarget,
             Radius = radius,

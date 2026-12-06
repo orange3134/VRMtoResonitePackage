@@ -404,10 +404,13 @@ Connections: {
     C: "OO",7,6
 }
 """);
-    File.AppendAllText(branchesFile + ".meta", "ModelImporter:\n  fileIDToRecycleName:\n    400042: Shared\n");
+    File.AppendAllText(branchesFile + ".meta",
+        "ModelImporter:\n  fileIDToRecycleName:\n    400042: Shared\n    400000: //RootNode\n    400044: RootNode\n");
     using (var package = UnityPackage.Open(selected))
     {
         var resolver = new UnityModelFileIdResolver(package.ByGuid(branchesGuid));
+        Check(resolver.IsRootFileId(400000) && !resolver.IsRootFileId(400044),
+            "A legacy model root marker stays distinct from a child named RootNode");
         long leftId = (long)typeof(UnityModelFileIdResolver).GetMethod("Compute",
             System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(null, new object[] { "GameObject", "//RootNode/Left/Shared", 0 })!;
@@ -1221,6 +1224,22 @@ Transform:
     Check(collider.AttachBoneName == "Collider" && collider.AttachBoneTarget.TransformFileId == 9 &&
           collider.Offset == new System.Numerics.Vector3(0, 0.25f, 0),
         "Nested PhysBone root override honors external GUID and null collider override restores its local attachment");
+    foreach (bool enabled in new[] { false, true })
+    {
+        string colliderChange = modifications + "\n" + $$"""
+    - target: {fileID: 8, guid: {{leafGuid}}}
+      propertyPath: m_Enabled
+      value: {{(enabled ? 1 : 0)}}
+""";
+        File.WriteAllText(input, rootText.Replace("    m_TransformParent: {fileID: 33}\n",
+            "    m_TransformParent: {fileID: 33}\n" + colliderChange + "\n"));
+        var changed = Read();
+        var springs = VrchatModelAdapter.ToVrmModel(changed);
+        Check(changed.PhysBones.Single(p => p.RootBoneName == "OverrideBone").Colliders.Single().Enabled == enabled &&
+              springs.SpringColliders.Count == (enabled ? 1 : 0) &&
+              springs.SpringChains.Single(c => c.Name == "OverrideBone").ColliderIndices.Count == (enabled ? 1 : 0),
+            "Collider overrides control both sphere generation and static collider references");
+    }
     string Removal(string guid, long id) => $"    m_RemovedComponents:\n    - {{fileID: {id}, guid: {guid}}}\n";
     void RemoveFromWrapper(string removal)
     {

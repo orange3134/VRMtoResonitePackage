@@ -118,6 +118,9 @@ FBX 単位の補正処理と回帰用の階層は ResoPon で独自に実装し�
 PhysBone の所有元に連動する有効状態は、実行環境の FrooxEngine の
 `MultiBoolConditionDriver` と `Slot.ActiveSelf_Field` を使った独自実装である。
 FBX 配置の合成と生成コライダーの判別はリポジトリ内の解析・比較処理と合成 prefab で検証した。
+子ボーンの上書きは既存の Unity オブジェクト ID 解決とインポート時のパスを使って実装した。
+無効なコライダーの扱いはインストール済み FrooxEngine.dll の `DynamicBoneChain.Simulate`
+による静的参照の読み取りを確認した。エンジンの実装コードは取り込んでいない。
 
 `Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。

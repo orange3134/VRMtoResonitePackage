@@ -157,6 +157,7 @@ public sealed class VrchatAvatar
 
     /// <summary>Authored local scale axes on internal model nodes; unset axes retain imported values.</summary>
     public Dictionary<VrchatBoneTarget, VrchatModelScaleOverride> ModelObjectScales { get; } = new();
+    internal Dictionary<VrchatBoneTarget, VrchatModelPoseOverride> ModelObjectPoses { get; } = new();
 
     /// <summary>Saved local poses of unpacked model bones, including unweighted skeleton ancestors.</summary>
     public Dictionary<VrchatBoneTarget, VrchatAuthoredBoneTransform> AuthoredBoneTransforms { get; } = new();
@@ -251,6 +252,12 @@ public sealed record VrchatGameObjectReference(string FbxGuid, string Name);
 public sealed record VrchatHierarchyOrder(VrchatBoneTarget Parent, IReadOnlyList<VrchatBoneTarget> Children);
 
 public readonly record struct VrchatModelScaleOverride(float? X = null, float? Y = null, float? Z = null);
+
+internal sealed class VrchatModelPoseOverride
+{
+    public Dictionary<int, float> Position { get; } = new();
+    public Dictionary<int, float> Rotation { get; } = new();
+}
 
 public sealed record VrchatAuthoredBoneTransform(Vec3? Position, System.Numerics.Quaternion? Rotation, Vec3? Scale);
 
@@ -391,6 +398,7 @@ public sealed class VrchatPhysBone
 
 public sealed class VrchatPhysBoneCollider
 {
+    public bool Enabled { get; set; } = true;
     private (Vec3 Center, Vec3 Direction, float Height, Vec3 Start, Vec3? End, float Radius)? authoredCapsule;
     /// <summary>The explicit rootTransform or the collider's own transform.</summary>
     public string AttachBoneName { get; set; }

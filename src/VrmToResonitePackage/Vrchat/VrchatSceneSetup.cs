@@ -473,7 +473,7 @@ internal static class VrchatSceneSetup
         if (renamed > 0) UniLog.Log($"Prefab model names: {renamed} object(s) renamed.");
     }
 
-    public static void ApplyModelObjectScales(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
+    public static void ApplyModelObjectTransforms(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
         IReadOnlyDictionary<Slot, string> importedPaths)
     {
         foreach (var (target, scale) in avatar.ModelObjectScales)
@@ -483,6 +483,25 @@ internal static class VrchatSceneSetup
             float3 imported = slot.LocalScale;
             slot.LocalScale = new float3(scale.X ?? imported.x, scale.Y ?? imported.y, scale.Z ?? imported.z);
             UniLog.Log($"Prefab model scale: {target.Path} = {slot.LocalScale} (fbx={target.FbxGuid})");
+        }
+        foreach (var (target, pose) in avatar.ModelObjectPoses)
+        {
+            Slot slot = ResolveImportedTarget(target, sources, importedPaths);
+            if (slot == null) continue;
+            if (pose.Position.Count > 0)
+            {
+                var position = (System.Numerics.Vector3)slot.LocalPosition;
+                float units = avatar.ImportScaleFor(target.FbxGuid);
+                foreach (var (axis, value) in pose.Position) position[axis] = value / units;
+                slot.LocalPosition = position;
+            }
+            if (pose.Rotation.Count > 0)
+            {
+                var q = slot.LocalRotation;
+                var rotation = new System.Numerics.Quaternion(q.x, q.y, q.z, q.w);
+                foreach (var (axis, value) in pose.Rotation) rotation[axis] = value;
+                slot.LocalRotation = new floatQ(rotation.X, rotation.Y, rotation.Z, rotation.W);
+            }
         }
     }
 

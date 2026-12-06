@@ -52,6 +52,23 @@ Transform:
             Instance(40, baseGuid, Change(baseGuid, 90, "m_LocalPosition.y", "3")));
         Check(outerPath, outerGuid, new Vector3(1, .87f, .87f), 0, .6f, .8f, sibling: true);
         if (File.ReadAllText(basePath) != original) throw new Exception("Placement parsing mutated the source prefab.");
+        long child = UnityModelFileIdResolver.Compute("Transform", "//RootNode/Left/Shared/Transform", 0);
+        long childGo = UnityModelFileIdResolver.Compute("GameObject", "//RootNode/Left/Shared", 0);
+        long rootGo = UnityModelFileIdResolver.Compute("GameObject", "//RootNode", 0);
+        string childChanges = Change(modelGuid, child, "m_LocalScale.x", "0.5") +
+            Change(modelGuid, childGo, "m_Name", "ChildChanged");
+        foreach (bool renameRoot in new[] { false, true })
+        {
+            string rootName = renameRoot ? "NamedModel" : null;
+            File.WriteAllText(basePath, Instance(10, modelGuid,
+                (renameRoot ? Change(modelGuid, rootGo, "m_Name", rootName) : "") + childChanges));
+            File.WriteAllText(variantPath, Instance(20, baseGuid, ""));
+            using var source = UnityPackage.Open(variantPath);
+            using var view = UnityPrefabInstances.CreateView(source, variantGuid, null);
+            var placement = VrchatAvatarParser.CollectFbxPlacements(view, variantGuid, null).Values.Single();
+            if (placement.Pose != null || placement.InstanceName != rootName)
+                throw new Exception("A child's overrides changed the enclosing FBX placement or instance name.");
+        }
         Console.WriteLine("PASS: model root placement inherits axes, explicit zero/one, rotation and occurrence identity");
     }
 
