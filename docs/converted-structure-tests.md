@@ -92,6 +92,9 @@ Prefab入力は採取時のプロジェクト依存ファイルも照合する�
 ケース別の `converted.json`、比較可能なら `comparison.json`、全件の `report.json` を出力する。
 VRMは変換時に保存した本番パーサのHumanoidパスとUnity採取ファイルのハッシュを検証し、
 読み直したパッケージのBipedRigを同じUnity基準で再照合する。
+保存後の `LeftEye` と `RightEye` では、元の親と眼球ボーンの間に Resonite の視線制御用スロット
+（左は `Left Eye Pivot`、右は `Right Eye Pivot`）が1つ入った経路も一致とする。
+変換前パーサの経路は Unity と直接照合し、保存後の眼球の位置も他のボーンと同じ基準で比較する。
 既存結果や入力は更新せず、実行DLLと変換時commitの識別情報を引き継ぐ。
 
 Unity/parserが外部プロジェクト依存を補って解析したアーカイブは、通常変換のアーカイブ単独入力と

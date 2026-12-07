@@ -10,6 +10,9 @@ from avatar_geometry import values, world
 from avatar_registry import sha256
 
 
+EYE_PIVOTS = {"LeftEye": "Left Eye Pivot", "RightEye": "Right Eye Pivot"}
+
+
 def prepare(case, registry_dir, input_hash):
     capture = case.get("unityVrmCollection", {})
     if capture.get("status") != "captured":
@@ -103,7 +106,11 @@ def compare(reference, slots, input_hash, validate_unity):
                 continue
             bone = expected[role]
             path = bone["path"]
-            if actual != prefix + expected_paths[role]:
+            expected_path = prefix + expected_paths[role]
+            allowed_paths = [expected_path]
+            if source == "package" and role in EYE_PIVOTS and expected_paths[role]:
+                allowed_paths.append([*expected_path[:-1], EYE_PIVOTS[role], expected_path[-1]])
+            if actual not in allowed_paths:
                 differences.append(dict(kind=source + "-bone-path", role=role, expected=path, actual=actual))
             if source == "package" and role in targets:
                 if path_counts[tuple(actual)] > 1:

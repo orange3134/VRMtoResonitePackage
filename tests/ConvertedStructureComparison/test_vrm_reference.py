@@ -71,6 +71,42 @@ class VrmReferenceTests(unittest.TestCase):
         self.assertEqual("different", result["parserStatus"])
         self.assertEqual({"parser-bone-path", "package-bone-path"}, {d["kind"] for d in result["differences"]})
 
+    def test_saved_eye_pivots_preserve_humanoid_paths(self):
+        transforms = self.unity["sections"]["transforms"]
+        rig = self.slots["r"]["components"][0]["rigBones"]
+        for index, side in enumerate(("Left", "Right")):
+            role = side + "Eye"
+            name = "Eye." + side[0]
+            source_id = f"r/1/{index}"
+            path = ["Cranium", name]
+            transforms.append(dict(transforms[1], id=source_id, parent="r/1", siblingIndex=index,
+                                   name=name, path="/".join(path)))
+            self.bones["bones"].append(dict(role=role, path="/".join(path), world=dict(x=0, y=1, z=0)))
+            self.parser["bones"][side.lower() + "Eye"] = path
+            pivot = ["Avatar", "Cranium", side + " Eye Pivot"]
+            self.slots[source_id] = dict(self.slots["r/0"], id=source_id, parent="r/1", path=pivot)
+            eye_id = source_id + "/0"
+            self.slots[eye_id] = dict(self.slots["r/0"], id=eye_id, parent=source_id, path=pivot + [name])
+            rig[role] = dict(status="resolved", target=eye_id, serializedId="saved:" + eye_id)
+        self.assertEqual("matched-covered-fields", self.compare()["status"])
+
+        left = self.slots[rig["LeftEye"]["target"]]
+        for path, differences in [
+            (["Cranium", "Eye.L"], []),
+            (["Cranium", "Right Eye Pivot", "Eye.L"], ["package-bone-path"]),
+            (["Cranium", "Left Eye Pivot", "Left Eye Pivot", "Eye.L"], ["package-bone-path"]),
+            (["Left Eye Pivot", "Cranium", "Eye.L"], ["package-bone-path"]),
+        ]:
+            with self.subTest(path=path):
+                left["path"] = ["Avatar", *path]
+                self.assertEqual(differences, [d["kind"] for d in self.compare()["differences"]])
+
+        left["path"] = ["Avatar", "Cranium", "Left Eye Pivot", "Eye.L"]
+        left["localPosition"] = [1, 0, 0]
+        self.parser["bones"]["leftEye"] = left["path"][1:]
+        self.assertEqual({"parser-bone-path", "package-bone-position"},
+                         {d["kind"] for d in self.compare()["differences"]})
+
     def test_mismatched_or_modified_evidence_cannot_pass(self):
         self.parser["inputSha256"] = "b" * 64
         with self.assertRaisesRegex(ValueError, "mismatched"):
