@@ -10,6 +10,9 @@ from avatar_geometry import values, world
 from avatar_registry import sha256
 
 
+EYE_PIVOTS = {"LeftEye": "Left Eye Pivot", "RightEye": "Right Eye Pivot"}
+
+
 def prepare(case, registry_dir, input_hash):
     capture = case.get("unityVrmCollection", {})
     if capture.get("status") != "captured":
@@ -88,6 +91,12 @@ def compare(reference, slots, input_hash, validate_unity):
             differences.append(dict(kind="package-unresolved-bone", role=role, serializedId=ref["serializedId"]))
     targets = {role: slots[ref["target"]] for role, ref in saved.items() if ref["status"] == "resolved"}
     saved_paths = {role: slot["path"] for role, slot in targets.items()}
+    eye_driver_roots = {
+        ref["target"]
+        for slot in slots.values() for component in slot["components"]
+        if component["type"] == "[FrooxEngine]FrooxEngine.CommonAvatar.EyeRotationDriver"
+        for ref in component["slotReferences"] if re.fullmatch(r"Eyes\[\d+\]\.Root", ref["field"])
+    }
     path_counts = Counter(tuple(slot["path"]) for slot in slots.values())
     distances, unverified = [], []
     for source, paths in (("parser", parser_paths), ("package", saved_paths)):
@@ -103,7 +112,12 @@ def compare(reference, slots, input_hash, validate_unity):
                 continue
             bone = expected[role]
             path = bone["path"]
-            if actual != prefix + expected_paths[role]:
+            expected_path = prefix + expected_paths[role]
+            allowed_paths = [expected_path]
+            if (source == "package" and role in EYE_PIVOTS and expected_paths[role]
+                    and role in targets and targets[role]["parent"] in eye_driver_roots):
+                allowed_paths.append([*expected_path[:-1], EYE_PIVOTS[role], expected_path[-1]])
+            if actual not in allowed_paths:
                 differences.append(dict(kind=source + "-bone-path", role=role, expected=path, actual=actual))
             if source == "package" and role in targets:
                 if path_counts[tuple(actual)] > 1:

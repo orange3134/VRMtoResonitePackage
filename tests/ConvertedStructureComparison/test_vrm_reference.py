@@ -71,6 +71,64 @@ class VrmReferenceTests(unittest.TestCase):
         self.assertEqual("different", result["parserStatus"])
         self.assertEqual({"parser-bone-path", "package-bone-path"}, {d["kind"] for d in result["differences"]})
 
+    def add_eye_pivots(self):
+        transforms = self.unity["sections"]["transforms"]
+        rig_component = self.slots["r"]["components"][0]
+        rig_component.update(id="r:0", slotReferences=[])
+        rig = rig_component["rigBones"]
+        eye_roots = []
+        self.slots["r"]["components"].append(dict(
+            id="r:1", type="[FrooxEngine]FrooxEngine.CommonAvatar.EyeRotationDriver", slotReferences=eye_roots))
+        for index, side in enumerate(("Left", "Right")):
+            role = side + "Eye"
+            name = "Eye." + side[0]
+            source_id = f"r/1/{index}"
+            path = ["Cranium", name]
+            transforms.append(dict(transforms[1], id=source_id, parent="r/1", siblingIndex=index,
+                                   name=name, path="/".join(path)))
+            self.bones["bones"].append(dict(role=role, path="/".join(path), world=dict(x=0, y=1, z=0)))
+            self.parser["bones"][side.lower() + "Eye"] = path
+            pivot = ["Avatar", "Cranium", side + " Eye Pivot"]
+            self.slots[source_id] = dict(self.slots["r/0"], id=source_id, parent="r/1", path=pivot,
+                                         siblingIndex=index, serializedId="saved:" + source_id)
+            eye_id = source_id + "/0"
+            self.slots[eye_id] = dict(self.slots["r/0"], id=eye_id, parent=source_id, path=pivot + [name],
+                                      serializedId="saved:" + eye_id)
+            rig[role] = dict(status="resolved", target=eye_id, serializedId="saved:" + eye_id)
+            eye_roots.append(dict(field=f"Eyes[{index}].Root", target=source_id))
+        return self.slots[rig["LeftEye"]["target"]], eye_roots
+
+    def test_saved_eye_pivot_must_be_the_slot_referenced_by_the_driver(self):
+        left, eye_roots = self.add_eye_pivots()
+        pivot = self.slots[left["parent"]]
+        other = "r/1/2"
+        self.slots[other] = dict(pivot, id=other, siblingIndex=2, serializedId="saved:" + other)
+        eye_roots[0]["target"] = other
+        eye_roots.append(dict(field="Eyes[0].Target", target=pivot["id"]))
+        comparison.validate_structure(dict(format="resopon.converted-structure", schemaVersion=1,
+                                           packageSha256=self.digest, slots=list(self.slots.values())))
+        self.assertEqual([("LeftEye", "package-bone-path")],
+                         [(d["role"], d["kind"]) for d in self.compare()["differences"]])
+
+    def test_saved_eye_pivots_preserve_humanoid_paths(self):
+        left, _ = self.add_eye_pivots()
+        self.assertEqual("matched-covered-fields", self.compare()["status"])
+        for path, differences in [
+            (["Cranium", "Eye.L"], []),
+            (["Cranium", "Right Eye Pivot", "Eye.L"], ["package-bone-path"]),
+            (["Cranium", "Left Eye Pivot", "Left Eye Pivot", "Eye.L"], ["package-bone-path"]),
+            (["Left Eye Pivot", "Cranium", "Eye.L"], ["package-bone-path"]),
+        ]:
+            with self.subTest(path=path):
+                left["path"] = ["Avatar", *path]
+                self.assertEqual(differences, [d["kind"] for d in self.compare()["differences"]])
+
+        left["path"] = ["Avatar", "Cranium", "Left Eye Pivot", "Eye.L"]
+        left["localPosition"] = [1, 0, 0]
+        self.parser["bones"]["leftEye"] = left["path"][1:]
+        self.assertEqual({"parser-bone-path", "package-bone-position"},
+                         {d["kind"] for d in self.compare()["differences"]})
+
     def test_mismatched_or_modified_evidence_cannot_pass(self):
         self.parser["inputSha256"] = "b" * 64
         with self.assertRaisesRegex(ValueError, "mismatched"):

@@ -1,7 +1,7 @@
 # アバター変換の共通実装
 
 VRM・VRChatの両経路で使う `AvatarSetup.cs`、`SpringBoneSetup.cs`、`MeshLoadingSetup.cs`、
-`LoadingStandInSetup.cs` と、`Converter.cs` からの呼び出し順を扱う。
+`LoadingStandInSetup.cs` と、`Converter.Vrm.cs`・`Converter.Vrchat.cs` からの呼び出し順を扱う。
 入力形式ごとの解析・前処理・マテリアル変換は
 [VRM変換](vrm-conversion.md)と[VRChat変換](vrchat-conversion.md)を参照する。
 
@@ -38,7 +38,7 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 
 ## 入力形式別のオプション対応
 
-`Program.CliOptions`、`GuiApp.SettingsWindow` と `Converter` の両変換経路を基準にする。
+`CliOptions`、`SettingsWindow` と `Converter` の両変換経路を基準にする。
 ○は対応、—は対象外。対応は設定を適用する処理があることを示し、任意のモデルでの完全再現を保証しない。
 UnityPackageとUnityプロジェクト内のPrefabは同じVRChat変換経路を使う。
 Prefabには所属プロジェクトと関連アセットが必要で、単独ファイルでは変換できない。
@@ -178,7 +178,7 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
   オフセットは頭から上に約 0.05236、表示は Y180 度の両面・透過 `UnlitMaterial` の Quad。
   大きさは公開済み `HumanBonePose.head` の原点の Y 座標 × 0.25 を各軸へ設定する。
 - `GetActiveUserSelf` → `UserUserID` → `CloudUserInfo.UserId` からプロフィール画像を取得する。
-  `IconURL` が null なら `Resources/LoadingFallback.png` を使う。通常の画像リソースとしてLocalDBへインポートする。
+  `IconURL` が null なら `Conversion/Avatar/LoadingFallback.png` を使う。通常の画像リソースとしてLocalDBへインポートする。
   LocalDB は `local:` または `resdb:` URI を返すため、生成時に `resdb:` 固定とは仮定しない。
   画像 URI は texture と fallback 定数の両方に設定し、出力パッケージへのアセット収集対象にする。
 - `AvatarWorn` かつ `IsLocalUser` の場合だけ `RenderTransformOverride(UserView).ScaleOverride=0`。

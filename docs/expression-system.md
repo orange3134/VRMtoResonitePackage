@@ -55,7 +55,7 @@ VRChatの元Animatorから取り込む64セルは従来の割り当てを使う�
 
 左右どちらの手からも共通の `Expressions` メニューを開く。
 ルートにはneutral用、`Reset` にはリセット用のアイコンを設定する。
-画像の定義とSprite生成は `Expressions/ExpressionMenuIcons.cs` に集約している。
+画像の定義とSprite生成は `Conversion/Expressions/ExpressionMenuIcons.cs` に集約している。
 VRMから取り込んだ標準の感情表情には、表情直接選択でプリセット別のアイコンを設定する。
 表示名ではなく正規化した標準プリセットで判定し、カスタム表情やunitypackage由来の表情には自動で付けない。
 例外として、VRM0のカスタム表情 `Surprised`（大文字小文字を区別しない）には驚きアイコンを付ける。

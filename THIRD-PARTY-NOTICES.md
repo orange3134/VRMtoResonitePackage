@@ -118,7 +118,7 @@ SOFTWARE.
 
 ## lilToon
 
-VrchatMainTextureBaker adapts lilToon color correction, gradation, alpha-mask
+VrchatMaterialBuilder.MainTexture.cs adapts lilToon color correction, gradation, alpha-mask
 and layer-blending behavior for CPU texture baking, including logic from
 Assets/lilToon/Shader/Includes/lil_common_functions.hlsl.
 VrchatMaterialBuilder adapts the two-shadow color ramp from lilToon 2.4.1

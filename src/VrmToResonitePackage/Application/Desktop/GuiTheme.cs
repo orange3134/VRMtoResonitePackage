@@ -5,7 +5,7 @@ namespace VrmToResonitePackage;
 
 /// <summary>
 /// Loads the shared control styles (rounded, app-themed buttons / fields / dropdowns / checkboxes)
-/// from the embedded <c>Theme/ControlStyles.xaml</c> and merges them into a window's resources.
+/// from the embedded <c>ControlStyles.xaml</c> and merges them into a window's resources.
 /// Parsed at runtime with <see cref="XamlReader"/> rather than WPF markup-compiled, so the build
 /// doesn't have to resolve the full Resonite DLL reference closure.
 /// </summary>

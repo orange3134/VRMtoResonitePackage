@@ -8,9 +8,9 @@ namespace VrmToResonitePackage.Vrchat;
 /// and prints the humanoid map, visemes, blink, PhysBones and material assignments. Lets the
 /// parsing layer be verified without booting FrooxEngine.
 /// </summary>
-internal static class VrchatDump
+internal static class VrchatAvatarReport
 {
-    public static int Dump(string packagePath, string avatarOverride, AvatarCandidateId id = null)
+    public static int Write(string packagePath, string avatarOverride, AvatarCandidateId id = null)
     {
         Console.WriteLine($"### VRChat dump: {packagePath}");
         void Log(object m) => Console.WriteLine(m);

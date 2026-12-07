@@ -174,7 +174,7 @@ FaceExpressionDetectionChecks、MixedExpressionClipChecksなどで確認する�
 
 ## 実装の参照先
 
-- [VrchatExpressionParser.cs](../src/VrmToResonitePackage/Vrchat/VrchatExpressionParser.cs)：FX入力とカーブ。
-- [VrchatFaceEmoExpressionImporter.cs](../src/VrmToResonitePackage/Vrchat/VrchatFaceEmoExpressionImporter.cs)：通常・CAC候補の抽出。
-- [VrchatExpressionDetection.cs](../src/VrmToResonitePackage/Vrchat/VrchatExpressionDetection.cs)：実メッシュ照合と先頭セットの確定。
-- [FaceEmoGestureConditions.cs](../src/VrmToResonitePackage/Vrchat/FaceEmoGestureConditions.cs)：検出済み候補へのハンド割り当て。
+- [VrchatExpressionParser.cs](../src/VrmToResonitePackage/Formats/Vrchat/Expressions/VrchatExpressionParser.cs)：FX入力とカーブ。
+- [VrchatFaceEmoExpressionImporter.cs](../src/VrmToResonitePackage/Formats/Vrchat/Expressions/VrchatFaceEmoExpressionImporter.cs)：通常・CAC候補の抽出。
+- [VrchatExpressionDetection.cs](../src/VrmToResonitePackage/Formats/Vrchat/Expressions/VrchatExpressionDetection.cs)：実メッシュ照合と先頭セットの確定。
+- [FaceEmoGestureConditions.cs](../src/VrmToResonitePackage/Formats/Vrchat/Expressions/FaceEmoGestureConditions.cs)：検出済み候補へのハンド割り当て。
