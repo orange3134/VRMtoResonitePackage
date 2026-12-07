@@ -119,6 +119,70 @@ internal static class SpringBoneChecks
         await CheckSharedPhysBoneRoot(parent);
         CheckBranchedRadiusUnits(parent);
         await CheckProxyUnits(parent);
+        await CheckAngleLimitedEndpoint(parent);
+    }
+
+    private static async Task CheckAngleLimitedEndpoint(Slot parent)
+    {
+        var arm = parent.AddSlot("Angle limit fixture");
+        arm.LocalScale = float3.One * .01f;
+        var joint = arm.AddSlot("Cuff");
+        joint.LocalPosition = new float3(0, 2, 0);
+        var rest = joint.LocalRotation = floatQ.Euler(15f, 25f, 5f);
+        var ribbon = joint.AddSlot("Ribbon");
+        ribbon.LocalPosition = float3.Forward;
+        var input = new VrchatAvatar();
+        input.PhysBones.Add(new VrchatPhysBone
+        {
+            RootBoneName = joint.Name,
+            IgnoreBoneNames = { ribbon.Name },
+            AngleSegment = new(new(.08f, 0, 0), 6f, .5f)
+        });
+        var fixedJoint = arm.AddSlot("Fixed cuff");
+        var wideJoint = arm.AddSlot("Wide cuff");
+        var linkedJoint = arm.AddSlot("Two joints");
+        var linkedChild = linkedJoint.AddSlot("Second joint");
+        linkedChild.LocalPosition = float3.Up;
+        foreach (var (slot, angle) in new[] { (fixedJoint, 0f), (wideJoint, 90f), (linkedJoint, 6f) })
+            input.PhysBones.Add(new() { RootBoneName = slot.Name, AngleSegment = new(new(0, .05f, 0), angle, -.25f) });
+        SpringBoneSetup.Apply(arm, VrchatModelAdapter.ToVrmModel(input), metersPerUnit: _ => .01f);
+        var chain = joint.GetComponentInChildren<DynamicBoneChain>();
+        var fixedChain = fixedJoint.GetComponentInChildren<DynamicBoneChain>();
+        var wideChain = wideJoint.GetComponentInChildren<DynamicBoneChain>();
+        var linkedChain = linkedJoint.GetComponentInChildren<DynamicBoneChain>();
+        if (fixedChain.Stiffness.Value != 1f || Math.Abs(wideChain.Stiffness.Value - .5f) > .00001f ||
+            wideChain.Gravity.Value != new float3(0, .25f, 0) ||
+            linkedChain.Bones.Count != 2 || linkedChain.Bones[1].BoneSlot.Target != linkedChild)
+            throw new Exception("Angle endpoints must use their own limits and leave multi-joint chains intact.");
+        if (chain.Bones.Count != 2 || chain.Bones[0].BoneSlot.Target != joint ||
+            chain.Bones[1].BoneSlot.Target.Parent != joint || chain.Bones[1].BoneSlot.Target.Tag != "ResoPon.PhysBoneEndpoint" ||
+            chain.Bones.Any(b => b.BoneSlot.Target == ribbon) ||
+            MathX.Distance(chain.Bones[1].OrigPosition.Value, 8f * float3.Right) > .0001f)
+            throw new Exception("A single segment must use the authored endpoint in the imported bone's units.");
+        if (arm.GetComponentsInChildren<FrooxEngine.ProtoFlux.ProtoFluxNode>().Any() ||
+            chain.SimulateTerminalBones.Value || Math.Abs(chain.Stiffness.Value - .947736f) > .00001f ||
+            chain.Gravity.Value != new float3(0, -.5f, 0))
+            throw new Exception("The native chain must retain the authored gravity, stiffness and explicit endpoint.");
+
+        bool fullUpdates = arm.World.ForceFullUpdateCycle;
+        arm.World.ForceFullUpdateCycle = true;
+        try
+        {
+            float peak = 0f;
+            for (int frame = 0; frame < 80; frame++)
+            {
+                if (frame == 30) arm.LocalRotation = floatQ.Euler(0f, 0f, 60f);
+                await default(NextUpdate);
+                peak = Math.Max(peak, MathX.Angle(rest, joint.LocalRotation));
+            }
+            if (!(peak > .1f && peak <= 6.05f))
+                throw new Exception($"Expected secondary motion within 6 degrees of the parent's rest pose, observed {peak}.");
+        }
+        finally
+        {
+            arm.World.ForceFullUpdateCycle = fullUpdates;
+            arm.Destroy();
+        }
     }
 
     private static void CheckBranchedRadiusUnits(Slot parent)

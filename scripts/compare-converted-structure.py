@@ -425,7 +425,7 @@ def compare(unity, parser, converted, overrides=None):
         children = slot_children.get(slot['id'], ())
         # Older ResoPon packages emitted one sphere component on a dedicated leaf.
         # An authored Transform may share its name and must remain a candidate.
-        if slot.get('tag') == 'ResoPon.DynamicBoneCollider' or (
+        if slot.get('tag') in ('ResoPon.DynamicBoneCollider', 'ResoPon.PhysBoneEndpoint') or (
                 not slot.get('tag') and path[-1] == 'DB Collider' and not children and
                 [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']):
             continue

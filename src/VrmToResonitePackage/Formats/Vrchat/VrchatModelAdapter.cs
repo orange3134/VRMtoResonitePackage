@@ -122,7 +122,8 @@ public static class VrchatModelAdapter
                 continue;
             }
             var chain = new VrmSpringChain { Name = pb.RootBoneName, Enabled = pb.Enabled, HitRadius = MathX.Max(0f, pb.Radius),
-                BuildRadiusCurve = pb.BuildRadiusCurve, IgnoreMultiChild = pb.IgnoreMultiChild };
+                BuildRadiusCurve = pb.BuildRadiusCurve, IgnoreMultiChild = pb.IgnoreMultiChild,
+                AngleSegment = pb.AngleSegment };
             if (pb.ComponentOwner is { } owner)
             {
                 chain.ComponentOwnerNode = NodeFor(owner.Name, owner);

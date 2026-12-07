@@ -589,6 +589,15 @@ class ComparisonTests(unittest.TestCase):
                 slot.update(tag='', components=[])
                 self.assertEqual('r/0', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
 
+    def test_only_generated_endpoint_is_excluded_from_source_bone_matches(self):
+        unity, converted = fixtures(('Authored Endpoint', 'Mesh'))
+        slot = converted['slots'][1]
+        slot['tag'] = 'ResoPon.PhysBoneEndpoint'
+        report = comparison.compare(unity, unity, converted, {'r': 'r'})
+        self.assertEqual('unmapped', report['transforms'][1]['status'])
+        slot['tag'] = ''
+        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])
+
     def test_bone_order_and_repeated_entries_preserved(self):
         unity, converted = fixtures()
         converted['slots'][-1]['components'][0]['bones'].reverse()

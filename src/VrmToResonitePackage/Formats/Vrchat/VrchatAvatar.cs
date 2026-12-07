@@ -1,5 +1,6 @@
 using Vec3 = System.Numerics.Vector3;
 using VrmToResonitePackage.Unity;
+using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage.Vrchat;
 
@@ -392,6 +393,7 @@ public sealed class VrchatPhysBone
     public float Radius { get; set; }
     internal Func<int, Expressions.ExpressionCurve> BuildRadiusCurve { get; set; }
     internal bool IgnoreMultiChild { get; set; }
+    internal VrmSpringAngleSegment? AngleSegment { get; set; }
 
     public List<VrchatPhysBoneCollider> Colliders { get; } = new();
     internal IEnumerable<VrchatPhysBoneCollider> EnabledColliders => Colliders.Where(collider => collider.Enabled);

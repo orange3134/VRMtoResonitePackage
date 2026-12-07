@@ -209,10 +209,14 @@ public sealed class VrmSpringChain
     internal int? ComponentOwnerNode { get; set; }
     internal string ComponentOwnerTemplate { get; set; }
     internal bool IgnoreMultiChild { get; set; }
+    internal VrmSpringAngleSegment? AngleSegment { get; set; }
 
     /// <summary>Indices into VrmModel.SpringColliders (already flattened from collider groups).</summary>
     public List<int> ColliderIndices { get; } = new();
 }
+
+internal readonly record struct VrmSpringAngleSegment(System.Numerics.Vector3 EndpointPosition, float LimitDegrees,
+    float Gravity);
 
 public sealed class VrmSpringCollider
 {

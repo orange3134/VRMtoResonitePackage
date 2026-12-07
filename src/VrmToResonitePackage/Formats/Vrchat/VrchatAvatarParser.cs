@@ -2,6 +2,7 @@ using Elements.Core;
 using Vec3 = System.Numerics.Vector3;
 using Quat = System.Numerics.Quaternion;
 using VrmToResonitePackage.Unity;
+using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage.Vrchat;
 
@@ -3218,6 +3219,28 @@ public static partial class VrchatAvatarParser
                 BuildRadiusCurve = ReadRadiusCurve(r?["radiusCurve"], ReadVec3(r?["endpointPosition"]).LengthSquared() > 0f),
                 IgnoreMultiChild = (r?["multiChildType"]?.AsInt() ?? 0) == 0,
             };
+            if (r?["limitType"]?.AsInt() == 1)
+            {
+                Vec3 endpoint = ReadVec3(r?["endpointPosition"]);
+                Vec3 limitRotation = ReadVec3(r?["limitRotation"]);
+                float limit = r?["maxAngleX"]?.AsFloat(float.NaN) ?? float.NaN;
+                bool hasAngleCurve = HasCurveKeys(r?["maxAngleXCurve"]);
+                bool hasRotationCurve = HasCurveKeys(r?["limitRotationXCurve"]) ||
+                    HasCurveKeys(r?["limitRotationYCurve"]) || HasCurveKeys(r?["limitRotationZCurve"]);
+                bool hasSegmentCurve = HasCurveKeys(r?["pullCurve"]) || HasCurveKeys(r?["springCurve"]) ||
+                    HasCurveKeys(r?["stiffnessCurve"]) || HasCurveKeys(r?["gravityCurve"]) ||
+                    HasCurveKeys(r?["immobileCurve"]);
+                bool invalidRadiusCurve = HasCurveKeys(r?["radiusCurve"]) &&
+                    bone.BuildRadiusCurve?.Invoke(1) == null;
+                if (float.IsFinite(endpoint.X) && float.IsFinite(endpoint.Y) && float.IsFinite(endpoint.Z) &&
+                    float.IsFinite(endpoint.LengthSquared()) && endpoint.LengthSquared() > 0f &&
+                    limitRotation == Vec3.Zero && !hasAngleCurve && !hasRotationCurve &&
+                    !hasSegmentCurve && !invalidRadiusCurve && float.IsFinite(bone.Radius) && bone.Radius >= 0f &&
+                    float.IsFinite(bone.Gravity) && limit is >= 0f and <= 90f)
+                    bone.AngleSegment = new VrmSpringAngleSegment(endpoint, limit, bone.Gravity);
+                else if (endpoint.LengthSquared() > 0f)
+                    UniLog.Warning($"PhysBone の Angle 制限は単純な静止姿勢中心の単一セグメントとして扱えません: {rootBone}");
+            }
             YamlNode ignore = r?["ignoreTransforms"];
             if (ignore?.Seq != null)
             {
@@ -3252,6 +3275,8 @@ public static partial class VrchatAvatarParser
             UniLog.Log($"PhysBone を {parsedCount} 個取得しました。");
         }
     }
+
+    private static bool HasCurveKeys(YamlNode node) => node?["m_Curve"]?.Seq is { Count: > 0 };
 
     private static Func<int, Expressions.ExpressionCurve> ReadRadiusCurve(YamlNode node, bool hasEndpoint)
     {

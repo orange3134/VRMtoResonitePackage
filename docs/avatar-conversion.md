@@ -231,6 +231,11 @@ PhysBone の `m_Enabled` は実チェーンの `Enabled` に引き継ぐ。複�
 コンポーネント・所有元・実ボーンがすべて有効なチェーンから順に駆動できる骨を割り当てる。
 全ての対象骨が割り当て済みのチェーンは生成しない。
 
+除外後にルート骨だけが残り、PhysBone に末端位置と 0°～90° の一定の Angle 制限がある場合は、
+対象骨の子に末端を作る。このチェーンの `Stiffness`、`Gravity`、`SimulateTerminalBones` は
+個別に設定する。他の係数は引き続き部位別テンプレートで調整できる。
+適用条件と角度の換算は [PhysBone の変換](vrchat-prefab-hierarchy.md#physbone) を参照する。
+
 VRChat の部位別テンプレートと実チェーンには modular-avatar-resonite の揺れの係数を適用する。
 `generic` は実行中の FrooxEngine の既定値を使う。変換後は
 `Avatar Settings / Dynamic Bone Settings` にある各テンプレートで同じ部位を一括調整できる。
