@@ -121,7 +121,7 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 未編集のプロパティは入力バッファ上の範囲をそのまま保存し、書き換える配列だけに新しい格納領域を割り当てる。圧縮・非圧縮の両方で
 インデックスと頂点差分を照合し、空配列と切り詰めた入力も確認する。
 工程全体の効果は `fbx-fileids:<asset>` とモーフ補正を実行する入力で個別に測る。
-[FBX既定値](../src/VrmToResonitePackage/Unity/Fbx/UnityFbxBlendShapeDefaults.cs)・[FBXモーフ補正](../src/VrmToResonitePackage/Unity/Fbx/UnityFbxMorphSeams.cs)
+[FBX既定値](../src/VrmToResonitePackage/Formats/Unity/Fbx/UnityFbxBlendShapeDefaults.cs)・[FBXモーフ補正](../src/VrmToResonitePackage/Formats/Unity/Fbx/UnityFbxMorphSeams.cs)
 
 ### VRMの頂点ループから4バイトの一時配列を除く
 
@@ -129,11 +129,11 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 `BinaryPrimitives.WriteSingleLittleEndian` を使い、対象バッファへfloatを直接書き込む。
 頂点のストライド、書き換える成分、符号付きゼロを含むビット表現は維持する。
 比較する場合は同じ入力から生成したimport用GLBをバイト単位で照合できる。
-[GLB前処理](../src/VrmToResonitePackage/Vrm/GlbPreprocessor.cs)
+[GLB前処理](../src/VrmToResonitePackage/Formats/Vrm/GlbPreprocessor.cs)
 
 ### GUIの子プロセス結果を一度に取得する
 
-[MainWindow.RunConversionProcessAsync](../src/VrmToResonitePackage/Desktop/MainWindow.cs) がジョブ単位で変換を依頼する。
+[MainWindow.RunConversionProcessAsync](../src/VrmToResonitePackage/Application/Desktop/MainWindow.cs) がジョブ単位で変換を依頼する。
 [ConversionProcess.RunBatch](../src/VrmToResonitePackage/Conversion/ConversionProcess.cs) はワーカーの標準出力と標準エラーを並行して読み取り、終了を待つ。
 [ConversionRunResult](../src/VrmToResonitePackage/Conversion/ConversionRunResult.cs) は両ストリームの全文をメモリに保持し、終了コードと出力ファイルからジョブの成否を判定する。
 

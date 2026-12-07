@@ -105,7 +105,7 @@ dotnet build src/VrmToResonitePackage -c Release -p:ResonitePath="D:\Games\Reson
 
 ### UIの言語を追加する
 
-UIの翻訳は `src/VrmToResonitePackage/Locales/` に言語ごとのJSONファイルとして分離されています。
+UIの翻訳は `src/VrmToResonitePackage/Application/Desktop/Locales/` に言語ごとのJSONファイルとして分離されています。
 新しい言語を追加するには、`en.json` をコピーして一意なBCP 47言語コード（例: `fr`、`pt-BR`）、
 その言語での表示名、各文字列の翻訳を記述してください。追加したファイルはビルド時に自動で埋め込まれ、
 設定画面の言語一覧に表示されます。翻訳がないキーは英語で表示されます。

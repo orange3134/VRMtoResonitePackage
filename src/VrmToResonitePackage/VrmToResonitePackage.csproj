@@ -11,7 +11,7 @@
     <RootNamespace>VrmToResonitePackage</RootNamespace>
     <Product>ResoPon</Product>
     <Description>VRM and VRChat avatar package converter for Resonite.</Description>
-    <ApplicationIcon>Resources\ResoPon.ico</ApplicationIcon>
+    <ApplicationIcon>Application\Desktop\Images\ResoPon.ico</ApplicationIcon>
     <!-- Version is derived from the build date/time (yyyy.MM.dd.HHmm) so every build/release is
          uniquely identifiable in logs and bug reports. Can be overridden with -p:Version=... -->
     <Version Condition="'$(Version)' == ''">$([System.DateTime]::Now.ToString(yyyy.MM.dd.HHmm))</Version>
@@ -29,17 +29,17 @@
   <ItemGroup>
     <EmbeddedResource Include="../../THIRD-PARTY-NOTICES.md" LogicalName="ResoPon.ThirdPartyNotices" />
     <None Include="../../THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <EmbeddedResource Include="Resources\LoadingFallback.png" />
-    <EmbeddedResource Include="Resources\logo.svg" />
-    <EmbeddedResource Include="Resources\loading.svg" />
-    <EmbeddedResource Include="Resources\arrow.svg" />
-    <EmbeddedResource Include="Resources\ResoPon.png" />
-    <EmbeddedResource Include="Locales\*.json" />
+    <EmbeddedResource Include="Conversion\Avatar\LoadingFallback.png" LogicalName="VrmToResonitePackage.Resources.LoadingFallback.png" />
+    <EmbeddedResource Include="Application\Desktop\Images\logo.svg" LogicalName="VrmToResonitePackage.Resources.logo.svg" />
+    <EmbeddedResource Include="Application\Desktop\Images\loading.svg" LogicalName="VrmToResonitePackage.Resources.loading.svg" />
+    <EmbeddedResource Include="Application\Desktop\Images\arrow.svg" LogicalName="VrmToResonitePackage.Resources.arrow.svg" />
+    <EmbeddedResource Include="Application\Desktop\Images\ResoPon.png" LogicalName="VrmToResonitePackage.Resources.ResoPon.png" />
+    <EmbeddedResource Include="Application\Desktop\Locales\*.json" LogicalName="VrmToResonitePackage.Locales.%(Filename)%(Extension)" />
     <!-- Themed control styles are parsed at runtime with XamlReader (see GuiTheme.cs). Kept out of
          WPF markup compilation (Page) so it doesn't force resolving the Resonite DLL reference
          closure, which the markup compiler can't satisfy (e.g. Elements.Quantity). -->
-    <Page Remove="Theme\ControlStyles.xaml" />
-    <EmbeddedResource Include="Theme\ControlStyles.xaml" />
+    <Page Remove="Application\Desktop\Theme\ControlStyles.xaml" />
+    <EmbeddedResource Include="Application\Desktop\Theme\ControlStyles.xaml" LogicalName="VrmToResonitePackage.Theme.ControlStyles.xaml" />
   </ItemGroup>
 
   <ItemGroup>

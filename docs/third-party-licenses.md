@@ -136,7 +136,7 @@ EditorOnly の所有元を持つコライダーの扱いは、既存の prefab �
 無効なコライダーの扱いはインストール済み FrooxEngine.dll の `DynamicBoneChain.Simulate`
 による静的参照の読み取りを確認した。エンジンの実装コードは取り込んでいない。
 
-`Resources/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
+`Application/Desktop/Images/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。
 
 ## Unity参照データの採取ツール
@@ -320,11 +320,11 @@ Resonite.UnityShaders のシェーダーソースやテクスチャ、NDMF の�
 この一覧はソース・素材・配布ファイルの調査結果であり、利用許諾全般の確定判断ではない。
 別途確認する箇所は次のとおり。
 
-- [AvatarSetup](../src/VrmToResonitePackage/Avatar/AvatarSetup.cs) の `SetupAwayIndicator` は、
+- [AvatarSetup](../src/VrmToResonitePackage/Conversion/Avatar/AvatarSetup.cs) の `SetupAwayIndicator` は、
   ローカルの逆コンパイル済み `AvatarCreator.SetupAwayIndicator` と処理手順・接続が一致する。
   `SetupVoiceOutput` にも元処理を明示するコメントがある。
   Resonite本体由来のコードの利用条件は、UnitySDKのMITライセンスとは分けて確認する。
-- [VrchatExpressionDetection](../src/VrmToResonitePackage/Vrchat/Expressions/VrchatExpressionDetection.cs) の
+- [VrchatExpressionDetection](../src/VrmToResonitePackage/Formats/Vrchat/Expressions/VrchatExpressionDetection.cs) の
   `Approximately` は Unity Mathf.Approximately と同じ比較式を使う。
   [Unity Reference-Only License](https://unity.com/legal/licenses/unity-reference-only-license) は
   一般的なOSSの改変・再配布許諾ではない。一行の数式を用いた互換実装がソースの転載・改変に当たるかは、

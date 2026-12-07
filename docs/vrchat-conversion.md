@@ -1,6 +1,6 @@
 # VRChatアバターの変換
 
-この資料は `Unity/`、`Vrchat/`、および `Converter.ConvertVrchat` を変更するときに読む。
+この資料は `Formats/Unity/`、`Formats/Vrchat/`、および `Converter.ConvertVrchat` を変更するときに読む。
 
 リグ・追跡設定、装着者判定、FirstPersonの描画制御、読み込み中の表示、揺れものの共通出力は
 [アバター変換の共通実装](avatar-conversion.md)を参照する。

@@ -146,8 +146,8 @@ AnalogFist・Strength、ViveのOptional.Eye、原版の表情ウェイト合成�
 
 ## 検証と実装
 
-[ExpressionSystemSetup.GestureInput.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.GestureInput.cs)が判定表を、
-[ExpressionSystemSetup.Input.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.Input.cs)が受付・送信を生成する。
+[ExpressionSystemSetup.GestureInput.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionSystemSetup.GestureInput.cs)が判定表を、
+[ExpressionSystemSetup.Input.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionSystemSetup.Input.cs)が受付・送信を生成する。
 ExpressionInputEventChecksはセンサー出力を置き換え、Touch全128入力、Indexの2値姿勢と5指3状態、
 Cosmos全16コード、Vive・MRの8方向を左右で照合する。境界、設定変更、Timeout中の破棄、
 VR終了、切断・再接続、許可、左右独立性も検証する。

@@ -1,6 +1,6 @@
 # VRM変換の実装資料
 
-この資料は `Vrm/`、`MaterialTuner.cs` と、アバター設定・揺れもののVRM固有処理を変更するときに読む。
+この資料は `Formats/Vrm/`、`MaterialTuner.cs` と、アバター設定・揺れもののVRM固有処理を変更するときに読む。
 リグ・追跡設定、装着者判定、FirstPersonの描画制御、読み込み中の表示、揺れものの共通出力は
 [アバター変換の共通実装](avatar-conversion.md)を参照する。
 

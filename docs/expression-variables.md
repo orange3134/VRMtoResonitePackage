@@ -167,9 +167,9 @@ StabilitySecondsは「最後の変化から安定するまで待ち直す時間�
 
 ## 実装の参照先
 
-- [ExpressionSpaces.cs](../src/VrmToResonitePackage/Expressions/ExpressionSpaces.cs)：空間名。
-- [ExpressionSystemSetup.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.cs)：Clip・Output・対応表の生成。
-- [ExpressionFlux.cs](../src/VrmToResonitePackage/Expressions/ExpressionFlux.cs)：変数配置と参照・書き込み。
-- [ExpressionBindingNames.cs](../src/VrmToResonitePackage/Expressions/ExpressionBindingNames.cs)：出力キー生成。
-- [ExpressionSystemSetup.Playback.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.Playback.cs)：選択と出力合成。
-- [ExpressionSystemSetup.Input.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.Input.cs)：入力設定とメニュー。
+- [ExpressionSpaces.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionSpaces.cs)：空間名。
+- [ExpressionSystemSetup.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionSystemSetup.cs)：Clip・Output・対応表の生成。
+- [ExpressionFlux.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionFlux.cs)：変数配置と参照・書き込み。
+- [ExpressionBindingNames.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionBindingNames.cs)：出力キー生成。
+- [ExpressionSystemSetup.Playback.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionSystemSetup.Playback.cs)：選択と出力合成。
+- [ExpressionSystemSetup.Input.cs](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionSystemSetup.Input.cs)：入力設定とメニュー。
