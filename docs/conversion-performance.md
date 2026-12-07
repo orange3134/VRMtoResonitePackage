@@ -121,7 +121,7 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 未編集のプロパティは入力バッファ上の範囲をそのまま保存し、書き換える配列だけに新しい格納領域を割り当てる。圧縮・非圧縮の両方で
 インデックスと頂点差分を照合し、空配列と切り詰めた入力も確認する。
 工程全体の効果は `fbx-fileids:<asset>` とモーフ補正を実行する入力で個別に測る。
-[FBX既定値](../src/VrmToResonitePackage/Unity/UnityFbxBlendShapeDefaults.cs)・[FBXモーフ補正](../src/VrmToResonitePackage/Unity/UnityFbxMorphSeams.cs)
+[FBX既定値](../src/VrmToResonitePackage/Unity/Fbx/UnityFbxBlendShapeDefaults.cs)・[FBXモーフ補正](../src/VrmToResonitePackage/Unity/Fbx/UnityFbxMorphSeams.cs)
 
 ### VRMの頂点ループから4バイトの一時配列を除く
 
@@ -133,15 +133,9 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 
 ### GUIの子プロセス結果を一度に取得する
 
-`GuiApp.RunConversionProcessAsync` の起動、標準出力・標準エラーの並行読み取り、
-終了待ちには、.NET 11の `Process.RunAndCaptureTextAsync(ProcessStartInfo, ...)` を使う。
-UTF-8の開始設定を渡し、結果の両ストリームと終了コードを、出力ファイルの特定と
-失敗ログに引き継ぐ。これは保守性の改善で、APIは引き続き出力全文をメモリに保持する。
-[GUIの変換処理](../src/VrmToResonitePackage/GuiApp.cs)
-
-APIの仕様はMicrosoft Learnと.NET 11.0.0の公開APIを参照した。検証には自作の合成データを使い、
-外部の実装・素材・追加パッケージの取り込みはない。
-[Microsoft Learn の .NET 11 ライブラリ変更点](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-11/libraries)
+[MainWindow.RunConversionProcessAsync](../src/VrmToResonitePackage/Desktop/MainWindow.cs) がジョブ単位で変換を依頼する。
+[ConversionProcess.RunBatch](../src/VrmToResonitePackage/Conversion/ConversionProcess.cs) はワーカーの標準出力と標準エラーを並行して読み取り、終了を待つ。
+[ConversionRunResult](../src/VrmToResonitePackage/Conversion/ConversionRunResult.cs) は両ストリームの全文をメモリに保持し、終了コードと出力ファイルからジョブの成否を判定する。
 
 ## ログの読み違いを避ける
 

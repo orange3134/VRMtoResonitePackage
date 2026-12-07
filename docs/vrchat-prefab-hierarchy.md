@@ -138,7 +138,7 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   を呼び、Unity由来の子を先に、残る生成Slotを元の相対順で後ろへ配置する。眼球Pivotや
   Aligned Handを挟む場合はその枝ごと並べる。親・TRS・SkinnedMeshRenderer.Bonesは変更しない。
   未解決対象と、複数の元兄弟が同一の枝へ統合されて並べられない群はログに記録する。
-  FBX内部は `VrchatHierarchyState` が元の階層と `ModelImporter.meshes.sortHierarchyByName`
+  FBX内部は `VrchatAvatarParser.HierarchyState.cs` が元の階層と `ModelImporter.meshes.sortHierarchyByName`
   （省略時true）から順序を採取する。falseなら元FBXの順序を保持し、明示的なPrefabの
   `m_Children` を後から優先する。改名後の表示名で再ソートせず、元pathを照合キーにする。
   順序指定は既存Slotだけに適用し、除外対象の子を新規生成しない。残っているtemplateの子も、

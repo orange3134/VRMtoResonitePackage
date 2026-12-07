@@ -9,9 +9,9 @@ namespace VrmToResonitePackage;
 /// Assimp produces different attachment counts per primitive, which crashes
 /// FrooxEngine's submesh merge.
 /// </summary>
-internal static class AssimpDump
+internal static class AssimpMorphTargetReport
 {
-    public static void Dump(string file)
+    public static void Write(string file)
     {
         Console.WriteLine($"### Assimp dump: {file}");
         string glbPath = file;

@@ -171,5 +171,5 @@ StabilitySecondsは「最後の変化から安定するまで待ち直す時間�
 - [ExpressionSystemSetup.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.cs)：Clip・Output・対応表の生成。
 - [ExpressionFlux.cs](../src/VrmToResonitePackage/Expressions/ExpressionFlux.cs)：変数配置と参照・書き込み。
 - [ExpressionBindingNames.cs](../src/VrmToResonitePackage/Expressions/ExpressionBindingNames.cs)：出力キー生成。
-- [ExpressionPlaybackSetup.cs](../src/VrmToResonitePackage/Expressions/ExpressionPlaybackSetup.cs)：選択と出力合成。
-- [ExpressionInputSetup.cs](../src/VrmToResonitePackage/Expressions/ExpressionInputSetup.cs)：入力設定とメニュー。
+- [ExpressionSystemSetup.Playback.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.Playback.cs)：選択と出力合成。
+- [ExpressionSystemSetup.Input.cs](../src/VrmToResonitePackage/Expressions/ExpressionSystemSetup.Input.cs)：入力設定とメニュー。

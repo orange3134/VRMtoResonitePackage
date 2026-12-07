@@ -56,8 +56,8 @@ Notion側で画像やリンクがどう取り込まれるかは、実際のイ�
 
 本文を更新するときは次を確認する。API・内部構造の詳細は利用者向けページへ転載しない。
 
-- 画面項目: `src/VrmToResonitePackage/Locales/ja.json` / `en.json` と `GuiApp.cs`
-- アプリの「？」から開く公開リンク: `src/VrmToResonitePackage/HelpWindow.cs`。
+- 画面項目: `src/VrmToResonitePackage/Locales/ja.json` / `en.json` と [メイン画面](../../src/VrmToResonitePackage/Desktop/MainWindow.cs)・[設定画面](../../src/VrmToResonitePackage/Desktop/SettingsWindow.cs)
+- アプリの「？」から開く公開リンク: `src/VrmToResonitePackage/Desktop/HelpWindow.cs`。
   [Issue #51](https://github.com/orange3134/VRMtoResonitePackage/issues/51)の6件を掲載し、
   日英のガイドはUI言語にかかわらず両方表示する。公開先を変更した場合はここも更新する。
 - 必要環境: `src/VrmToResonitePackage/VrmToResonitePackage.csproj`

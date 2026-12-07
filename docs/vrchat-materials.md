@@ -144,7 +144,7 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   メイン画像をベイクした場合も、材質バリアントの継承・上書きを解決した元のメイン設定を使う。
   法線の強度 `_BumpScale` は別に `NormalScale` へ渡す。
 - `_Main2ndTex` / `_Main3rdTex` はXiexeToonに対応slotがないため、静的UV0レイヤーを
-  `VrchatMainTextureBaker` でmain → 2nd → 3rdの順に焼き込む。lilToonの `lilBlendColor` と
+  `VrchatMaterialBuilder.MainTexture.cs` でmain → 2nd → 3rdの順に焼き込む。lilToonの `lilBlendColor` と
   Resonite.UnitySDKのmain texture bakeを参考に、Normal/Add/Screen/Multiply、color、texture alpha、
   blend mask、scale/offset/angle、cutout/transparentのlayer alpha modeを反映する。
   RGBはlinear空間で合成してsRGBへ戻し、alphaはgamma変換しない。
@@ -245,7 +245,7 @@ Lyphos の頬が使う UTS2 の `NoOutline/ToonColor_DoubleShadeWithFeather_Tran
   この変換の対象は照明に応じた影色で、UV位置で変わる `_Shadow2ndColorTex` の模様は含まない。
 - MatCapはAdd modeかつblend maskなしの場合だけ変換し、color alphaとtexture alphaをRGBへ焼き込む。
 - lilToon emissionは `_EmissionBlendMask` がある、または `_EmissionMainStrength>0` で
-  main画像がある場合に `VrchatEmissionTextureBaker` でCPU合成する。
+  main画像がある場合に `VrchatMaterialBuilder.EmissionTexture.cs` でCPU合成する。
   `_EmissionMap` 単独なら既存画像・ST・UVを保持し、不要な再ベイクをしない。
   main画像は成功したmainベイクの画素を再利用し、HSVG・2nd/3rd・alpha maskの結果を含める。
   その場合はベイク済み MainTexture のオフセット、補間とラップを使う。
@@ -318,7 +318,7 @@ lilToonの `_OutlineDeleteMesh=1` は、マスク適用後の幅がほぼ0の頂
 描画しない。XiexeToonは幅0でも反転した面を描画するため、目の裏面などが暗い面として
 表に出ることがある。幅を0にするだけでは防げない。
 
-`VrchatOutlineExclusions` は明示されたこの設定をmaterial variantから継承し、
+`VrchatMaterialBuilder.OutlineExclusions.cs` は明示されたこの設定をmaterial variantから継承し、
 main UVのscale/offsetと、lilToonのlinear-repeat・LOD 0サンプリングで判定する。
 メッシュのUVは左下原点なので、上から並ぶデコード画像の行を読む際にVを反転する。
 `abs(_OutlineWidth * 0.01 * mask.r) < 0.000001` となる頂点を含む三角形を、
