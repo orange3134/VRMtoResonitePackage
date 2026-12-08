@@ -745,6 +745,8 @@ class ComparisonTests(unittest.TestCase):
 class RunnerTests(unittest.TestCase):
     def run_case(self, scenario):
         unity, converted = fixtures()
+        if scenario == 'review-unverified':
+            unity['blink'] = {'status': 'captured', 'bindings': []}
         temporary_root = ROOT / '.tmp_verify'
         temporary_root.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=temporary_root) as directory:
@@ -770,7 +772,8 @@ class RunnerTests(unittest.TestCase):
                 elif Path(command[1]).name == 'UnityReferenceDump.dll':
                     if scenario == 'parser-failure':
                         return SimpleNamespace(returncode=1)
-                    Path(command[4]).write_text(json.dumps(unity), encoding='utf-8')
+                    parser = dict(unity, blink={'status': 'unverified', 'bindings': []}) if scenario == 'review-unverified' else unity
+                    Path(command[4]).write_text(json.dumps(parser), encoding='utf-8')
                 elif Path(command[1]).name == 'ResoPon.dll' and command[2] != '--inspect':
                     target = Path(command[-1])
                     target.mkdir()
@@ -785,13 +788,19 @@ class RunnerTests(unittest.TestCase):
             with mock.patch.object(runner.subprocess, 'run', side_effect=execute), \
                     mock.patch.object(runner.subprocess, 'check_output', return_value='synthetic-head\n'):
                 args = [str(coverage), '--case', 'synthetic', '--output', str(output)]
-                if scenario in ('mapped', 'stale', 'review', 'tampered'):
+                if scenario in ('mapped', 'stale', 'review', 'review-unverified', 'tampered'):
                     mapping = work / 'mapping.json'
                     mapping.write_text(json.dumps(dict(unitySha256=comparison.sha256(expected),
                         packageSha256='0' * 64 if scenario == 'stale' else hashlib.sha256(b'converted package').hexdigest(),
                         transforms={'r': 'r'})), encoding='utf-8')
-                    if scenario in ('review', 'tampered'):
+                    if scenario in ('review', 'review-unverified', 'tampered'):
                         self.assertEqual(1, runner.main(args))
+                        if scenario == 'review-unverified':
+                            parity = json.loads((output / 'parser-comparison.json').read_bytes())
+                            self.assertFalse(parity['equal'])
+                            self.assertEqual([], parity['differences'])
+                            self.assertEqual('unverified', parity['blinkComparison']['status'])
+                            self.assertEqual('unverified', json.loads((output / 'report.json').read_bytes())['stages']['parserParity'])
                         if scenario == 'tampered':
                             (output / 'converted.json').write_text('{}')
                         reviewed = work / 'reviewed'
@@ -827,6 +836,13 @@ class RunnerTests(unittest.TestCase):
         code, report, calls = self.run_case('tampered')
         self.assertEqual((1, 'failed', []), (code, report['status'], calls))
         self.assertIn('Saved comparison input changed', report['errors'])
+
+    def test_completed_unverified_parity_can_be_reviewed(self):
+        code, report, calls = self.run_case('review-unverified')
+        self.assertEqual((1, 'needs-review', []), (code, report['status'], calls))
+        self.assertEqual('unverified', report['stages']['parserParity'])
+        self.assertIn('previousRun', report)
+        self.assertFalse(report['errors'])
 
     def test_input_changes_during_conversion_invalidate_successful_stages(self):
         code, report, _ = self.run_case('input-changed')

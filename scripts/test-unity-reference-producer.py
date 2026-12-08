@@ -54,9 +54,18 @@ def main():
     actual_path = output / "actual.json"
     check(run(expected_path, actual_path, "capture.log") == 0, "v2 producer succeeds")
     actual = comparison.load_snapshot(actual_path)
-    differences = comparison.compare(expected, actual)
-    replay.write_json(output / "comparison.json", {"equal": not differences, "differences": differences})
-    check(not differences, "all Unity fixture fields match")
+    parity = comparison.compare_report(expected, actual)
+    replay.write_json(output / "comparison.json", parity)
+    check(not parity["differences"], "Unity fixture hierarchy, renderer and physics fields match")
+    # Neither smoke prefab contains an avatar descriptor. Older Unity captures omit blink.
+    blink = parity["blinkComparison"]
+    check(blink["actual"] is not None and blink["actual"]["status"] == "unverified",
+          "descriptor-free fixture has no verified parser blink")
+    if "blink" in expected:
+        check(blink["expected"]["status"] == blink["status"] == "unverified" and not parity["equal"],
+              "fixture blink comparison stays unverified")
+    else:
+        check(blink["status"] == "not-captured" and parity["equal"], "legacy fixture matches its captured fields")
 
     # Deliberately feed wrong expected values. The resulting actual file must remain
     # byte-identical, and comparison must detect the false expectation.
@@ -68,7 +77,9 @@ def main():
     independent = output / "independent.json"
     check(run(changed_path, independent, "independence.log") == 0, "producer accepts selection metadata independently of field values")
     check(actual_path.read_bytes() == independent.read_bytes(), "actual values do not depend on expected fields")
-    check(bool(comparison.compare(changed, actual)), "incorrect expectation is detected")
+    wrong = comparison.compare_report(changed, actual)
+    check(not wrong["equal"] and any(d.startswith("$.sections.transforms.r.localScale.x:") for d in wrong["differences"]),
+          "incorrect root scale expectation is detected")
     before = actual_path.read_bytes()
     check(run(expected_path, actual_path, "overwrite.log") != 0, "existing actual output is rejected")
     check(actual_path.read_bytes() == before, "existing actual output is preserved")

@@ -74,9 +74,10 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
             report = vrm_reference.compare(unity, slots, case['inputSha256'], comparison.unity_compare.validate_snapshot)
             require(comparison.sha256(source) == case['inputSha256'] and comparison.sha256(package) == case['packageSha256'],
                     'VRM input or package changed during comparison')
-            result.update(projection=report['projection'], parserStatus=report['parserStatus'])
+            result.update(projection=report['projection'], parserStatus=report['parserStatus'],
+                          blinkComparison=report['blinkComparison'])
             return record(report)
-        if unity.get('status') not in ('matched', 'different'):
+        if unity.get('status') not in ('matched', 'different', 'incomplete'):
             return dict(result, reason='No verified same-input Unity/parser pair',
                         unityReason=unity.get('error', unity.get('reason', unity.get('status'))))
         if unity.get('dependencyScope'):
@@ -103,6 +104,7 @@ def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=N
         replay.verify_project_files(records[0])
         require(comparison.sha256(package) == case['packageSha256'], 'Package changed during comparison')
         result['parserStatus'] = report['parserParity']['status']
+        result['blinkComparison'] = report['parserParity']['blinkComparison']
         return record(report)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         result.update(status='failed', error=str(error))

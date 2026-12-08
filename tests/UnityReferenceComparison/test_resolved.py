@@ -25,6 +25,37 @@ def snapshot():
 
 
 class ResolvedTests(unittest.TestCase):
+    def test_blink_targets_compare_by_renderer_shape_index_and_eye(self):
+        expected = snapshot()
+        left = dict(path="Face/Body", shape="Eye_Close_L", index=1, side="Left")
+        right = dict(path="Face/Body", shape="Eye_Close_R", index=2, side="Right")
+        expected["blink"] = dict(status="captured", bindings=[left, right])
+        actual = copy.deepcopy(expected)
+        actual["blink"]["bindings"].reverse()
+        self.assertEqual([], comparison.compare(expected, actual))
+        for key, value in (("path", "Body"), ("index", 3), ("shape", "Wink"), ("side", "Combined")):
+            with self.subTest(key=key):
+                changed = copy.deepcopy(actual)
+                changed["blink"]["bindings"][0][key] = value
+                diffs = comparison.compare(expected, changed)
+                self.assertEqual(2, len(diffs))
+                self.assertIn("missing Right", diffs[0])
+                self.assertIn("unexpected", diffs[1])
+
+    def test_absent_blink_compares_only_if_captured(self):
+        absent = dict(status="captured", bindings=[])
+        unknown = dict(status="unverified", reason="No Animator", bindings=[])
+        assigned = dict(status="captured", bindings=[dict(path="", shape="Blink", index=0, side="Combined")])
+        compare = comparison.blink_reference.compare
+        self.assertEqual("matched", compare(absent, absent)["status"])
+        self.assertEqual("different", compare(assigned, absent)["status"])
+        self.assertEqual("different", compare(absent, assigned)["status"])
+        self.assertEqual("unverified", compare(assigned, None)["status"])
+        self.assertEqual("unverified", compare(unknown, absent)["status"])
+        self.assertEqual("not-captured", compare(None, assigned)["status"])
+        with self.assertRaises(ValueError):
+            compare(absent, dict(status="captured", bindings=assigned["bindings"] * 2))
+
     def test_renderer_enabled_is_ignored_across_capture_versions(self):
         for fixture in (authored, snapshot):
             older = fixture()

@@ -91,6 +91,8 @@ internal sealed class ModelSnapshot
         return path != null && identities.TryGetValue((path, type), out long id) ? id : fileId;
     }
 
+    public string RendererPath(long rendererId) => rendererPaths.GetValueOrDefault(rendererId);
+
     public string ResolveMeshPath(long meshId, long rendererId)
     {
         if (!meshPaths.TryGetValue(meshId, out var paths)) return null;

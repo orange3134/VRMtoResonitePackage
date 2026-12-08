@@ -16,6 +16,14 @@
 
 ## 解決済みデータの採取（v2）
 
+### まばたきの差分
+
+新しく採取した v2 の `blink` には、Unity で確認したまぶたの Renderer パス、シェイプ名、インデックス、左右区分（`Combined`・`Left`・`Right`）が入る。差分検証は、同じアバターを本番パーサで解析した接続先とこの4項目を照合する。左右を入れ替えた場合や、片側だけ失われた場合も差分になる。
+
+VRChat では Descriptor の有効なまぶたの割り当てを採取する。割り当てがない場合、独立したプレビュー上で FX の既定状態を毎秒30回、120秒間サンプリングする。`Face_Changing` が定義されていれば切り替え時の開閉も調べる。空の `bindings` を持つ `captured` は、この採取範囲で確認した接続先が0件だったことを表す。骨で動くまぶたや、どの顔を動かしたか特定できない場合は `unverified` になる。
+
+個別の `comparison.json` と再比較の `report.json` で `blinkComparison` を確認する。`matched` は両側の接続先が一致、`different` は不一致で、`differences` に不足・余分な対象が入る。旧 Unity データに `blink` がない場合は `not-captured` として既存項目の比較を継続する。採取を試みても片側を解決できなかった場合は `unverified` となり、そのケースの比較は完了扱いにならない。保存パッケージに入力を与えて測る検査は[ローカルアバターのまばたき検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)を参照。
+
 ### プロジェクト内Prefabから採取と比較を一括実行する
 
 `scripts/check-prefab-unity.py` に保存済みPrefabを渡すと、そのプロジェクトでUnity参照値を採取し、
@@ -126,9 +134,7 @@ Prefabではなく `.unity` に選択対象がある場合は、バッチmanifes
 
 アバターと同梱依存物の利用条件を確認し、VRChat SDK・シェーダー等を揃えた信頼できる
 プロジェクトを使う。導入済みの依存物を旧版で上書きしない。
-[tools/unity/Editor](../tools/unity/Editor/) の3つの `.cs` を `Assets/Editor/` にコピーする。
-`ResoPonReferenceExporter.cs` に加え `ResoPonResolvedReference.cs` が必要で、
-一括採取には `ResoPonResolvedReferenceBatch.cs` も必要。
+[tools/unity/Editor](../tools/unity/Editor/) 内の `.cs` をすべて `Assets/Editor/` にコピーする。
 
 同じプロジェクトを別のEditorで開いていない状態で実行する。
 
@@ -313,7 +319,7 @@ python scripts/test-unity-reference-producer.py path/to/variant.prefab path/to/f
   --output .tmp_verify/unity-reference/producer-check
 ```
 
-全項目一致に加え、期待値の数値を意図的に変えても実値JSONが変わらないこと、変更した期待値は
+階層・Renderer・物理設定の一致に加え、期待値の数値を意図的に変えても実値JSONが変わらないこと、変更した期待値は
 不一致になること、既存出力・期待値の上書き拒否、入力資産の不変を検査する。
 
 FBXを含むfixtureは、既存のAssimpライブラリで自作三角形モデルを書き出してからUnityへ読み込む。
@@ -401,7 +407,7 @@ Resoniteのインストールが必要だが、UnityやFrooxEngineの起動は�
 
 1. 依存関係（VRChat SDK、必要なシェーダー・アセット等）を揃えた信頼できる
    Unityプロジェクトに、対象の `.unitypackage` をインポートする。
-   `tools/unity/Editor/` の3つの `.cs` を
+   `tools/unity/Editor/` のすべての `.cs` を
    プロジェクト内の `Assets/Editor/` にコピーする。
 2. Unityを起動するシェルで、対象Prefab（`Assets/` からの相対パス）と出力先を指定する。
    次を実行するか、同じ環境変数を継承してEditorを起動し、Edit Modeで

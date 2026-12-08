@@ -279,7 +279,7 @@ class PrefabCaptureTests(unittest.TestCase):
             (directory / source.name).write_bytes(source.read_bytes())
         code, _ = self.run_capture()
         self.assertEqual(0, code)
-        self.assertEqual(3, len(list(directory.glob("*.cs"))))
+        self.assertEqual({p.name for p in capture.EXPORTERS.glob("*.cs")}, {p.name for p in directory.glob("*.cs")})
 
     def test_changed_temporary_script_is_not_deleted(self):
         def modified(command, **kwargs):

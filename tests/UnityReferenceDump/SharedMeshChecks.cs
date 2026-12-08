@@ -1,5 +1,6 @@
 using System.Text.Json;
 using VrmToResonitePackage.Unity;
+using VrmToResonitePackage.Vrchat;
 
 // Self-authored FBX/YAML: two distinct renderer paths share one mesh subasset.
 internal static class SharedMeshChecks
@@ -111,6 +112,28 @@ PrefabInstance:
         }
         File.WriteAllText(Path.Combine(directory, "snapshot.json"), snapshot.ToString());
         Console.WriteLine("PASS: shared FBX mesh, distinct renderer identities and independent blendshape overrides");
+
+        var avatar = new VrchatAvatar {
+            DescriptorRootKey = modelGuid + ":" + UnityModelFileIdResolver.Compute("GameObject", "//RootNode/root", 0),
+            Blink = new VrchatBlink { MeshGameObjectPath = "Left/Shared", Preset = "blinkLeft",
+                BlendShapeName = "Smile", BlendShapeIndex = -1 },
+        };
+        avatar.AdditionalBlinks.Add(new VrchatBlink { MeshGameObjectPath = "Right/Shared", Preset = "blinkRight",
+            BlendShapeName = "Smile", BlendShapeIndex = -1 });
+        JsonElement CaptureBlink() => JsonSerializer.SerializeToElement(
+            ResolvedSnapshot.Capture(view, prefabGuid, parseAvatar: () => avatar)).GetProperty("blink");
+        var blink = CaptureBlink();
+        var bindings = blink.GetProperty("bindings").EnumerateArray().ToArray();
+        Require(blink.GetProperty("status").GetString() == "captured" && bindings.Length == 2 &&
+            bindings.Select(b => b.GetProperty("path").GetString()).SequenceEqual(new[] { "Left/Shared", "Right/Shared" }) &&
+            bindings.Select(b => b.GetProperty("side").GetString()).SequenceEqual(new[] { "Left", "Right" }) &&
+            bindings.All(b => b.GetProperty("shape").GetString() == "Smile" && b.GetProperty("index").GetInt32() == 0),
+            "both eye bindings retain their renderer path, side and channel");
+        avatar.AdditionalBlinks[0].MeshGameObjectPath = "Shared";
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0 &&
+            !string.IsNullOrWhiteSpace(blink.GetProperty("reason").GetString()), "a missing second target cannot pass as a single-eye capture");
+        Console.WriteLine("PASS: shared-mesh blink sides and incomplete multi-target capture");
     }
 
     private static void Require(bool condition, string message)

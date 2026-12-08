@@ -376,7 +376,9 @@ def compare(unity, parser, converted, overrides=None):
         require(parser['schemaVersion'] == 2 and unity['prefabGuid'] == parser['prefabGuid'],
                 'selected prefab or schema mismatch')
     slots = validate_structure(converted)
-    before_diffs = unity_compare.compare(unity, parser) if parser is not None else None
+    parity = unity_compare.compare_report(unity, parser) if parser is not None else None
+    before_diffs = parity["differences"] if parity else None
+    parser_status = "unverified" if not parity else "matched" if parity["equal"] else "different" if before_diffs else "unverified"
     sources = {t['id']: t for t in unity['sections']['transforms']}
     source_paths = {}
 
@@ -758,14 +760,15 @@ def compare(unity, parser, converted, overrides=None):
         differences.append({'kind': 'viseme-bindings', **visemes})
     elif visemes['status'] == 'unverified' and 'lipSync' in unity:
         unverified.append({'kind': 'viseme-bindings', **visemes})
-    review = parser is None or bool(before_diffs or differences or unverified or extras or unmatched_sources
+    review = parser_status != "matched" or bool(differences or unverified or extras or unmatched_sources
                                     or any(r.get('weighted') is not False for r in unresolved))
     bone_counts = collections.Counter(r['boneTargets']['status'] if 'boneTargets' in r else
                                      'excluded' if r['status'] == 'excluded' else 'unpaired'
                                      for r in renderer_rows if r['sourceId'] in source_skins)
     return {'format': 'resopon.structure-comparison', 'schemaVersion': 1,
             'status': 'needs-review' if review else 'matched-covered-fields',
-            'parserParity': {'status': 'unverified' if parser is None else 'different' if before_diffs else 'matched', 'differences': before_diffs},
+            'parserParity': {'status': parser_status, 'differences': before_diffs,
+                             'blinkComparison': parity['blinkComparison'] if parity else {'status': 'not-run'}},
             'visemes': visemes,
             'summary': {'visemeStatus': visemes['status'], 'skinScale': dict(skin_counts), 'boneTargets': dict(bone_counts),
                         'unityTransforms': len(sources), 'convertedSlots': len(slots),

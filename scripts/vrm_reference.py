@@ -1,4 +1,4 @@
-"""Compare the humanoid projection of UniVRM, the production parser and the saved BipedRig."""
+"""Compare UniVRM's humanoid and blink captures with the parser, and bones with the saved rig."""
 from collections import Counter
 import hashlib
 import json
@@ -8,6 +8,7 @@ import re
 
 from avatar_geometry import values, world
 from avatar_registry import sha256
+import blink_reference
 
 
 EYE_PIVOTS = {"LeftEye": "Left Eye Pivot", "RightEye": "Right Eye Pivot"}
@@ -21,7 +22,12 @@ def prepare(case, registry_dir, input_hash):
         raise ValueError("UniVRM capture and conversion input checksums differ")
     result = dict(projection="vrm-humanoid", inputSha256=input_hash,
                   unityVersion=capture["unityVersion"], uniVrmVersion=capture["uniVrmVersion"])
-    for key in ("structure", "bonesAndVisibility"):
+    keys = ["structure", "bonesAndVisibility"]
+    if "blinkPath" in capture or "blinkSha256" in capture:
+        if not capture.get("blinkPath") or not capture.get("blinkSha256"):
+            raise ValueError("A registered UniVRM blink capture requires its path and SHA-256")
+        keys.append("blink")
+    for key in keys:
         path = (registry_dir / capture[key + "Path"]).resolve()
         digest = sha256(path)
         if capture.get(key + "Sha256", digest) != digest:
@@ -134,9 +140,24 @@ def compare(reference, slots, input_hash, validate_unity):
                 distances.append(distance)
                 if distance > 0.0001:
                     differences.append(dict(kind="package-bone-position", role=role, errorMeters=distance))
+    blink = None
+    if "blinkPath" in reference:
+        capture = checked_json(reference, "blink")
+        if (capture.get("format") != "resopon.univrm-blink" or capture.get("schemaVersion") != 1
+                or capture.get("inputSha256") != input_hash or capture.get("unityVersion") != reference["unityVersion"]
+                or capture.get("uniVrmVersion") != reference["uniVrmVersion"] or "blink" not in capture):
+            raise ValueError("Invalid or mismatched UniVRM blink evidence")
+        blink = capture["blink"]
+    blink_comparison = blink_reference.compare(blink, parser.get("blink"))
+    if blink_comparison["status"] == "different":
+        differences.append(dict(kind="parser-blink-bindings"))
+    elif blink_comparison["status"] != "matched":
+        unverified.append(dict(kind="parser-blink-bindings", status=blink_comparison["status"]))
     status = "different" if differences else "needs-review" if unverified else "matched-covered-fields"
+    parser_status = ("different" if any(d["kind"].startswith("parser-") for d in differences)
+                     else "needs-review" if blink_comparison["status"] != "matched" else "matched")
     return dict(status=status, projection="vrm-humanoid",
-                parserStatus="different" if any(d["kind"].startswith("parser-") for d in differences) else "matched",
+                parserStatus=parser_status, blinkComparison=blink_comparison,
                 summary=dict(unityBones=len(expected), parserBones=len(parser_paths), savedBones=len(targets),
                              maxBonePositionErrorMeters=max(distances, default=None)), differences=differences, unverified=unverified)
 

@@ -197,7 +197,7 @@ class UnityBatchTests(BatchFixture, unittest.TestCase):
         self.reference = {"id": "case-0", "inputPath": str(self.input), "status": "captured",
                           "inputSha256": batch.sha256(self.input)}
         self.parity = "matched"
-        self.replay_metadata = {}
+        self.replay_metadata = {"blinkComparison": {"status": "matched"}}
         self.replayed = []
 
     def invoke(self, command, *, cwd, **kwargs):
@@ -237,6 +237,14 @@ class UnityBatchTests(BatchFixture, unittest.TestCase):
         self.assertEqual("passed", report["conversionStatus"])
         self.assertEqual("failed", report["status"])
         self.assertTrue(Path(report["cases"][0]["outputPackage"]).is_file())
+
+    def test_legacy_baseline_preserves_field_match_and_marks_validation_incomplete(self):
+        self.replay_metadata["blinkComparison"] = {"status": "not-captured"}
+        code, report = self.compare()
+        self.assertEqual(1, code)
+        self.assertEqual({"matched": 1}, report["unityComparisonSummary"])
+        self.assertEqual({"not-captured": 1}, report["blinkComparisonSummary"])
+        self.assertEqual({"incomplete": 1}, report["validationSummary"])
 
     def test_external_dependency_match_is_incomplete_for_the_converted_archive(self):
         self.replay_metadata["dependencyScope"] = "archive plus captured project dependencies"

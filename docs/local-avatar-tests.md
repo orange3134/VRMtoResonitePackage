@@ -159,6 +159,16 @@ python -B scripts/convert-all-local-avatars.py --jobs 3
 
 ### まばたきの有無を全件の解析結果に記録する
 
+一括変換は `--blink-smoke` の有無にかかわらず、Unity と ResoPon の解析段階の接続先を `unityComparison.blinkComparison` で照合する。全件の `blinkComparisonSummary` は一致・不一致・未採取・未検証などの件数を示す。VRChat の採取範囲は[まばたきの差分](unity-reference-tests.md#まばたきの差分)を参照。
+
+VRM は UniVRM の `Blink`、`BlinkLeft`、`BlinkRight` に対応するモーフ割り当てを採取する。対象の UniVRM プロジェクトの `Assets/Editor/` に [ResoPonVrmBlinkReference.cs](../tools/univrm/Editor/ResoPonVrmBlinkReference.cs) を配置する。既定は VRM 0.x。VRM 1.0 用プロジェクトでは `RESOPON_VRM1` を Scripting Define Symbols に設定する。`cases` に入力 VRM と新規出力 JSON の絶対パスを指定した manifest を作り、同じ Editor を `-batchmode -projectPath <UniVRMプロジェクト> -executeMethod ResoPonVrmBlinkReference.Run -resoponVrmBlink <manifest.json>` で起動する。採取処理が終了時に Editor を閉じる。
+
+```json
+{"cases":[{"input":"C:/avatars/sample.vrm","output":"C:/captures/sample-blink.json"}]}
+```
+
+採取したファイルのパスと SHA-256 を、そのケースの `unityVrmCollection.blinkPath` と `blinkSha256` に登録する。照合時には VRM 本体の SHA-256 と Unity・UniVRM の版も確認する。
+
 一括変換に `--blink-smoke` で ExpressionSmoke の EXE を渡すと、各ケースの保存パッケージをヘッドレス環境に読み込み、開眼 → 左目を閉じる → 右目を閉じる → 両目を閉じる → 再開眼の順に入力する。単体で試す場合は、次の1行目で新しい結果ディレクトリと検査するパッケージを指定する。同じランナーが現行ソースから固定パスの EXE をビルドする。
 
 ```powershell

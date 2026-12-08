@@ -11,6 +11,8 @@ import re
 import sys
 from pathlib import Path
 
+import blink_reference
+
 FORMAT = "resopon.unity-reference"
 SECTIONS = ("renderers", "physBones", "colliders")
 PROJECTION = "selected-prefab-authored-components"
@@ -114,6 +116,8 @@ def validate_snapshot(data):
 
 
 def _validate_resolved(data):
+    if "blink" in data:
+        blink_reference.validate(data["blink"])
     if data.get("projection") != "unity-resolved-prefab":
         raise ValueError("expected resolved projection")
     if not isinstance(data.get("prefabGuid"), str) or not re.fullmatch(r"[0-9a-fA-F]{32}", data["prefabGuid"]):
@@ -197,8 +201,7 @@ def _validate_resolved(data):
                     raise ValueError("invalid physics parameters")
 
 
-def compare(expected, actual, abs_tol=1e-6, rel_tol=1e-6):
-    """Return deterministic field-level differences. All non-record arrays are ordered."""
+def compare_report(expected, actual, abs_tol=1e-6, rel_tol=1e-6):
     validate_snapshot(expected)
     validate_snapshot(actual)
     if expected["schemaVersion"] != actual["schemaVersion"]:
@@ -236,6 +239,8 @@ def compare(expected, actual, abs_tol=1e-6, rel_tol=1e-6):
     # Unity alone can measure posed vertices. Repeated captures may compare the
     # measurement, while parser parity covers only their common projection.
     excluded = {"sections"}
+    if expected["schemaVersion"] == 2:
+        excluded.add("blink")
     if expected["schemaVersion"] == 2 and ("skinBindings" not in expected or "skinBindings" not in actual):
         excluded.add("skinBindings")  # Mesh palette evidence is collected by Unity.
     if expected["schemaVersion"] == 2 and ("skinSizes" not in expected or "skinSizes" not in actual):
@@ -258,7 +263,17 @@ def compare(expected, actual, abs_tol=1e-6, rel_tol=1e-6):
     for section in expected["sections"]:
         walk(indexed_records(expected["sections"][section], section),
              indexed_records(actual["sections"][section], section), "$.sections." + section)
-    return differences
+    report = {"differences": differences}
+    if expected["schemaVersion"] == 2:
+        blink = blink_reference.compare(expected.get("blink"), actual.get("blink"))
+        report["blinkComparison"] = blink
+        differences.extend(blink["differences"])
+    report["equal"] = not differences and report.get("blinkComparison", {}).get("status") != "unverified"
+    return report
+
+
+def compare(expected, actual, abs_tol=1e-6, rel_tol=1e-6):
+    return compare_report(expected, actual, abs_tol, rel_tol)["differences"]
 
 
 def main(argv=None):
@@ -274,18 +289,24 @@ def main(argv=None):
             raise ValueError("tolerances must be finite and nonnegative")
         expected = load_snapshot(args.expected)
         actual = load_snapshot(args.actual)
-        differences = compare(expected, actual, args.abs_tol, args.rel_tol)
+        report = compare_report(expected, actual, args.abs_tol, args.rel_tol)
+        differences = report["differences"]
+        if "blinkComparison" in report:
+            print("Blink comparison: " + report["blinkComparison"]["status"])
         if args.report:
             inputs = {Path(args.expected).resolve(), Path(args.actual).resolve()}
             if Path(args.report).resolve() in inputs:
                 raise ValueError("report must not overwrite an input")
             with Path(args.report).open("x", encoding="utf-8") as stream:
-                json.dump({"equal": not differences, "differences": differences}, stream, ensure_ascii=False, indent=2)
+                json.dump(report, stream, ensure_ascii=False, indent=2)
                 stream.write("\n")
         if differences:
             print("FAIL: " + str(len(differences)) + " difference(s)")
             for difference in differences:
                 print(difference)
+            return 1
+        if not report["equal"]:
+            print("INCOMPLETE: blink evidence unavailable")
             return 1
         print("PASS: all captured fields match (not a conversion or runtime equivalence test)")
         return 0

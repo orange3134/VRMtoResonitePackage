@@ -84,7 +84,7 @@ def compare_unity(case, input_path, directory, build, repo, timeout):
             raise ValueError("Unity replay case/converter identity mismatch")
         if run.returncode != 0 and result["status"] == "matched":
             raise ValueError("Unity replay failed despite a matched case")
-        verified = reference if result["status"] in ("matched", "different") else None
+        verified = reference if result["status"] in ("matched", "different", "incomplete") else None
         return dict(result, **provenance, reportPath=str(report_path), exitCode=run.returncode), verified
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         return dict(provenance, status="failed", error=str(error)), None
@@ -94,7 +94,7 @@ def validation_status(conversion, comparison):
     unity = comparison["status"]
     if conversion == "failed" or unity in ("different", "failed", "producer-failed", "missing-dependency", "selection-mismatch"):
         return "failed"
-    if comparison.get("dependencyScope"):
+    if comparison.get("dependencyScope") or comparison.get("blinkComparison", {}).get("status") != "matched":
         return "incomplete"
     return "passed" if unity == "matched" else "incomplete"
 
@@ -235,7 +235,7 @@ def main():
                 result = check_package(item, directory / "vrm-comparison", root / "package-dump/PackageRegressionDump.dll",
                                        args.timeout)
                 unity.update(status="matched" if result["status"] == "matched-covered-fields" else result["status"],
-                             **{k: result[k] for k in ("comparisonPath", "parserStatus", "summary", "error", "reason")
+                             **{k: result[k] for k in ("comparisonPath", "parserStatus", "blinkComparison", "summary", "error", "reason")
                                 if k in result})
         except Exception as error:
             item.update(status="failed", error=str(error))
@@ -259,6 +259,8 @@ def main():
     report["failed"] = len(cases) - report["passed"]
     report["conversionStatus"] = "passed" if report["failed"] == 0 else "failed"
     report["unityComparisonSummary"] = dict(Counter(c["unityComparison"]["status"] for c in report["cases"]))
+    report["blinkComparisonSummary"] = dict(Counter(
+        c["unityComparison"].get("blinkComparison", {}).get("status", "not-run") for c in report["cases"]))
     if args.blink_smoke:
         report["blinkSummary"] = dict(Counter(c["blink"]["status"] for c in report["cases"]))
     report["validationSummary"] = dict(Counter(c["validationStatus"] for c in report["cases"]))

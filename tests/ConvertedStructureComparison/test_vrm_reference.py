@@ -26,19 +26,45 @@ class VrmReferenceTests(unittest.TestCase):
         self.bones = dict(version="Unity", importer="UniVRM", bones=[
             dict(role="Hips", path="Pelvis", world=dict(x=0, y=0, z=0)),
             dict(role="Head", path="Cranium", world=dict(x=0, y=1, z=0))])
+        self.blink = dict(format="resopon.univrm-blink", schemaVersion=1, inputSha256=self.digest,
+                          unityVersion="Unity", uniVrmVersion="UniVRM", blink=dict(status="captured", bindings=[]))
         self.parser = dict(format="resopon.vrm-humanoid", schemaVersion=1, inputSha256=self.digest,
-                           bones=dict(hips=["Pelvis"], head=["Cranium"]))
+                           bones=dict(hips=["Pelvis"], head=["Cranium"]), blink=dict(status="captured", bindings=[]))
         self.capture = dict(status="captured", inputSha256=self.digest, unityVersion="Unity", uniVrmVersion="UniVRM",
                             structurePath="structure", bonesAndVisibilityPath="bones")
 
     def compare(self):
         for name, data in (("structure", self.unity), ("bones", self.bones)):
             (self.directory / name).write_text(json.dumps(data))
+        if self.blink is not None:
+            path = self.directory / "blink.json"
+            path.write_text(json.dumps(self.blink))
+            self.capture.update(blinkPath=str(path), blinkSha256=comparison.sha256(path))
         reference = vrm_reference.prepare({"unityVrmCollection": self.capture}, self.directory, self.digest)
         path = self.directory / "parser.json"
         path.write_text(json.dumps(self.parser))
         reference.update(parserPath=str(path), parserSha256=comparison.sha256(path))
         return vrm_reference.compare(reference, self.slots, self.digest, comparison.unity_compare.validate_snapshot)
+
+    def test_legacy_bones_capture_does_not_establish_absence_of_blink(self):
+        self.blink = None
+        result = self.compare()
+        self.assertEqual("not-captured", result["blinkComparison"]["status"])
+        self.assertEqual("needs-review", result["status"])
+
+    def test_separate_blink_evidence_must_belong_to_same_vrm(self):
+        self.blink["inputSha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "mismatched UniVRM blink"):
+            self.compare()
+
+    def test_swapped_blink_side_fails_even_if_all_bones_match(self):
+        self.blink["blink"]["bindings"] = [dict(path="Face", shape="Close", index=3, side="Left")]
+        self.parser["blink"]["bindings"] = [dict(path="Face", shape="Close", index=3, side="Right")]
+        result = self.compare()
+        self.assertEqual("different", result["status"])
+        self.assertEqual("different", result["parserStatus"])
+        self.assertEqual("different", result["blinkComparison"]["status"])
+        self.assertEqual(["parser-blink-bindings"], [d["kind"] for d in result["differences"]])
 
     def test_slash_in_bone_name_is_one_path_segment(self):
         self.bones["bones"][1]["path"] = "Arm/Head"

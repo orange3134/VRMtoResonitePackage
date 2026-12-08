@@ -354,4 +354,5 @@ PhysBone の単一末端と Angle 制限の変換は、点と直線の距離と�
 FX によるまばたきの検証には、登録済みのアバターとローカルの Unity Editor を使用した。
 `com.vrchat.avatars` 3.10.6 の右手用 Avatar Mask は参照 GUID と Transform の対象リストを、
 `proxy_stand_still.anim` は参照 GUID とヒューマノイドのカーブを照合した。
+まばたきの差分採取は Unity 2022.3 の Editor・Playable API と UniVRM 0.128.3（MIT、VRM Consortium）の公開 API を使った独立実装。開発用の採取コード、SDK・UniVRM のアセット、実アバターの期待値は製品 EXE に同梱しない。
 変換処理と合成テストは独立実装で、コントローラー、クリップ、マスク、採取データは同梱しない。
