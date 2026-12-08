@@ -128,7 +128,7 @@ DV 名の初期化順序への対処は、保存値の比較をもとに ResoPon
 `Editor/BoneProxyProcessor.cs` で親変更と `matchScale` の動作を確認した。
 FBX 単位の補正処理と回帰用の階層は ResoPon で独自に実装した。
 PhysBone の所有元に連動する有効状態は、実行環境の FrooxEngine の
-`MultiBoolConditionDriver` と `Slot.ActiveSelf_Field` を使った独自実装である。
+`MultiBoolConditionDriver` で所有元側の `Slot.ActiveSelf_Field` を読み、`DynamicBoneChain.EnabledField` を駆動する独自実装である。
 FBX 配置の合成と生成コライダーの判別はリポジトリ内の解析・比較処理と合成 prefab で検証した。
 子ボーンの上書きは既存の Unity オブジェクト ID 解決とインポート時のパスを使って実装した。
 unpack 済みの骨の照合と、有効なコライダーの配置に関する回帰試験は既存の自作 FBX・prefab を拡張した。

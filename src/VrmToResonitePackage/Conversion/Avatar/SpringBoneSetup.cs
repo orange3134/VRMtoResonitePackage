@@ -220,8 +220,8 @@ internal static class SpringBoneSetup
                     chain.StaticColliders.Add().Target = collider;
 
             EnsureSettingsRoots();
-            if (owner != null && owner != root && !root.IsChildOf(owner))
-                BindOwnerActivity(root, owner, controller);
+            if (source.Enabled && owner != null && owner != root && !root.IsChildOf(owner))
+                BindOwnerActivity(root, owner, chain);
             string template = GuessTemplateName(root) ?? (owner != null ? GuessTemplateName(owner) : source.ComponentOwnerTemplate);
             GenerateTemplateControls(chain, template, vrm.Source, pinAngleSegment);
             controller.Tag = DynBoneControllerTag;
@@ -241,17 +241,16 @@ internal static class SpringBoneSetup
             chain.Bones[1].RadiusModifier.Value = peak > 0f ? tipRadius / peak : 0f;
         }
 
-        private static void BindOwnerActivity(Slot bone, Slot owner, Slot controller)
+        private static void BindOwnerActivity(Slot bone, Slot owner, DynamicBoneChain chain)
         {
             // The bone already inherits activity from their common ancestors. Bind
             // the remaining owner-side fields after all converter reparenting.
-            // The drive lives outside the slot that it needs to reactivate.
             var drive = bone.AttachComponent<MultiBoolConditionDriver>();
             drive.Mode.Value = MultiBoolConditionDriver.ConditionMode.All;
             for (var slot = owner; slot != null && slot != bone && !bone.IsChildOf(slot); slot = slot.Parent)
                 drive.Conditions.Add().Field.Target = slot.ActiveSelf_Field;
-            controller.ActiveSelf = owner.IsActive;
-            drive.Target.Target = controller.ActiveSelf_Field;
+            chain.Enabled = owner.IsActive;
+            drive.Target.Target = chain.EnabledField;
         }
 
         private static void ApplyPhysBoneOrder(DynamicBoneChain db, IEnumerable<Slot> authoredOrder)
