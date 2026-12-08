@@ -15,6 +15,7 @@ public static class VrchatAnimatorFaceParser
         var unsupportedVisemes = new HashSet<int>();
         var blinks = new HashSet<Shape>();
         var blinkLoops = new List<VrchatBlinkLoop>();
+        var stateBlinks = new List<VrchatBlinkLoop>();
         var neutralBlinks = new List<VrchatBlinkLoop>();
         var recoveredBlinks = new List<VrchatBlinkLoop>();
         foreach (YamlNode layer in descriptor?["baseAnimationLayers"]?.Seq ?? new())
@@ -114,18 +115,38 @@ public static class VrchatAnimatorFaceParser
                 }
                 if (avatar.Blink == null)
                 {
-                    initialStates.TryGetValue(animatorLayer["m_StateMachine"]?.FileID ?? 0, out YamlNode state);
+                    long machineId = animatorLayer["m_StateMachine"]?.FileID ?? 0;
+                    var machine = controller.Doc(machineId)?.Root;
+                    initialStates.TryGetValue(machineId, out YamlNode state);
                     YamlNode clip = Clip(state?["m_Motion"]);
                     var loop = VrchatBlinkLoop.Read(clip);
-                    bool neutral = loop == null;
-                    loop ??= VrchatBlinkLoop.ReadNeutral(clip);
-                    bool missingMotion = clip == null;
-                    if (missingMotion && (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
-                        (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0 &&
-                        (animatorLayer["m_SyncedLayerIndex"]?.AsInt() ?? -1) < 0)
-                        loop = VrchatBlinkLoop.RecoverMissingMotion(package, asset, controller,
-                            controller.Doc(animatorLayer["m_StateMachine"]?.FileID ?? 0)?.Root, state?["m_Motion"],
-                            avatar.VisemeRendererPath);
+                    var candidates = blinkLoops;
+                    bool unmasked = (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
+                        (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0;
+                    bool independent = (animatorLayer["m_SyncedLayerIndex"]?.AsInt() ?? -1) < 0;
+                    if (loop == null && independent && unmasked)
+                    {
+                        candidates = stateBlinks;
+                        loop = VrchatBlinkLoop.ReadTimed(controller, machine, defaults, Clip, avatar) ??
+                            VrchatBlinkLoop.ReadConnected(controller, state, defaults, Clip) ??
+                            (state == null ? VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip) : null);
+                    }
+                    if (loop == null && independent)
+                    {
+                        candidates = stateBlinks;
+                        loop = VrchatBlinkLoop.ReadPaired(package, animatorLayer, controller, machine, state, Clip, defaults);
+                    }
+                    if (loop == null && clip != null)
+                    {
+                        candidates = neutralBlinks;
+                        loop = VrchatBlinkLoop.ReadNeutral(clip);
+                    }
+                    if (loop == null && clip == null && independent && unmasked)
+                    {
+                        candidates = recoveredBlinks;
+                        loop = VrchatBlinkLoop.RecoverMissingMotion(package, asset, controller, machine,
+                            state?["m_Motion"], avatar.VisemeRendererPath);
+                    }
                     if (loop != null)
                     {
                         // Earlier face layers may share these curves: the active blink layer
@@ -152,9 +173,7 @@ public static class VrchatAnimatorFaceParser
                                     b.Path == c["path"]?.AsString() && "blendShape." + b.Shape == c["attribute"]?.AsString()));
                         });
                         if (overwritten) UniLog.Log($"Animator blink skipped: {state?["m_Name"]?.AsString()} is overridden or has an unresolved later layer.");
-                        else if (missingMotion) recoveredBlinks.Add(loop);
-                        else if (neutral) neutralBlinks.Add(loop);
-                        else blinkLoops.Add(loop);
+                        else candidates.Add(loop);
                     }
                     var shapes = ActiveShapes(clip, requireOpen: true);
                     if (clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() == true &&
@@ -267,6 +286,11 @@ public static class VrchatAnimatorFaceParser
                             bindings.Add((path, attribute["blendShape.".Length..]));
                     }
                     if (clip != null) return true;
+                    // The VRChat SDK proxy_stand_still clip has only humanoid muscle curves.
+                    // Unity packages may omit it; an included asset must still be inspected.
+                    if (reference.FileID == 7400000 &&
+                        reference.Guid?.Equals("91e5518865a04934b82b8aba11398609", StringComparison.OrdinalIgnoreCase) == true &&
+                        package.ByGuid(reference.Guid)?.HasContent != true) return true;
                     if (reference.Guid != null)
                     {
                         var source = package.ByGuid(reference.Guid);
@@ -294,16 +318,16 @@ public static class VrchatAnimatorFaceParser
             avatar.Visemes.Add(new VrchatViseme { ResonitePreset = preset, MeshGameObjectPath = shape.Renderer,
                 MeshGameObjectName = shape.Renderer.Split('/').Last(), BlendShapeName = shape.Name });
         }
-        bool useNeutral = blinkLoops.Count == 0 && blinks.Count == 0 && neutralBlinks.Count == 1;
-        bool useRecovered = blinkLoops.Count == 0 && blinks.Count == 0 && neutralBlinks.Count == 0 && recoveredBlinks.Count == 1;
-        if (avatar.Blink == null && (blinkLoops.Count == 1 || useNeutral || useRecovered))
+        var (preferred, source) = blinkLoops.Count > 0 || blinks.Count > 0 ? (blinkLoops, "Animator blink loop") :
+            stateBlinks.Count > 0 ? (stateBlinks, "Animator blink states") :
+            neutralBlinks.Count > 0 ? (neutralBlinks, "Animator neutral blink fallback") :
+            (recoveredBlinks, "Missing Animator motion: inferred blink from packaged pose");
+        if (avatar.Blink == null && preferred.Count == 1)
         {
-            var loop = useRecovered ? recoveredBlinks[0] : useNeutral ? neutralBlinks[0] : blinkLoops[0];
+            var loop = preferred[0];
             avatar.Blink = loop.Bindings[0];
             avatar.AdditionalBlinks.AddRange(loop.Bindings.Skip(1));
             foreach (var entry in loop.InitialValues) avatar.BlinkInitialValues.Add(entry.Key, entry.Value);
-            string source = useRecovered ? "Missing Animator motion: inferred blink from packaged pose" :
-                useNeutral ? "Animator neutral blink fallback" : "Animator blink loop";
             UniLog.Log(source + ": " + string.Join(", ", loop.Bindings.Select(b =>
                 $"{b.MeshGameObjectPath}/{b.BlendShapeName} -> {b.Preset}")) +
                 $"; {loop.InitialValues.Count} open/reset values. Animator timing and parameter gates are replaced by native blinking.");

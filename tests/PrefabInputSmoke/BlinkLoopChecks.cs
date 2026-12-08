@@ -28,6 +28,42 @@ internal static class BlinkLoopChecks
             Curve("blink", 0, 101, 0), pulses + Curve("まばたき", 0) })
             Check(Read(curves) == null, "unrelated/closed/partial/non-returning/duplicate curves rejected");
         Check(Read(pulses, false) == null, "non-loop rejected");
+        var toggle = UnityScene.Parse("""
+--- !u!1107 &1
+AnimatorStateMachine:
+  m_DefaultState: {fileID: 10}
+  m_ChildStates:
+  - m_State: {fileID: 10}
+  - m_State: {fileID: 11}
+--- !u!1102 &10
+AnimatorState:
+  m_Motion: {fileID: 20}
+  m_Transitions:
+  - {fileID: 30}
+--- !u!1102 &11
+AnimatorState:
+  m_Motion: {fileID: 21}
+  m_Transitions:
+  - {fileID: 31}
+--- !u!1101 &30
+AnimatorStateTransition:
+  m_DstState: {fileID: 11}
+  m_Conditions:
+  - m_ConditionMode: 1
+    m_ConditionEvent: Pause
+--- !u!1101 &31
+AnimatorStateTransition:
+  m_DstState: {fileID: 10}
+  m_Conditions:
+  - m_ConditionMode: 2
+    m_ConditionEvent: Pause
+""");
+        VrchatBlinkLoop Switchable(int paused, string idle) => VrchatBlinkLoop.ReadSwitchable(toggle,
+            toggle.Doc(1).Root, UnityYaml.ParseFlatDocument($"m_AnimatorParameters:\n- m_Name: Pause\n  m_Type: 4\n  m_DefaultBool: {paused}"),
+            motion => UnityYaml.ParseFlatDocument(Clip(motion.FileID == 20 ? Curve("vrc_blink", 0, 100, 0) : idle)));
+        Check(Switchable(0, "")?.Bindings.Single().BlendShapeName == "vrc_blink", "authored blink loop can be paused and resumed");
+        Check(Switchable(1, "") == null && Switchable(0, Curve("Smile", 100)) == null,
+            "an initially disabled loop or a facial expression on the other side of the switch is not an idle blink");
         Check(Read(pulses + "  - attribute: m_IsActive\n    path: Face\n    classID: 1\n") == null,
             "ancestor visibility rejected");
         Check(Read(pulses + "  - attribute: m_IsActive\n    path: Other\n    classID: 1\n") != null,

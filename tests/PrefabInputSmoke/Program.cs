@@ -142,6 +142,8 @@ AnimationClip:
     AnimatorFaceConflictChecks.Run(Asset, selected);
     VoiceVisemeChecks.Run();
     BlinkLoopChecks.Run(Asset, selected);
+    TimedBlinkChecks.Run(Asset, selected);
+    PairedBlinkChecks.Run(Asset, selected);
     ConnectedBlinkChecks.Run(Asset, selected);
     ExpressionDefaultChecks.Run(Asset, selected);
     ModularArmatureChecks.Run(Asset);

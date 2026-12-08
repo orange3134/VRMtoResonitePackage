@@ -57,6 +57,7 @@ AnimatorState:
   m_Motion: {fileID: 7400000, guid: {{openGuid}}}
   m_Transitions:
   - {fileID: 203}
+  - {fileID: 204}
 --- !u!1101 &201
 AnimatorStateTransition:
   m_Conditions:
@@ -68,13 +69,23 @@ AnimatorStateTransition:
 --- !u!1101 &202
 AnimatorStateTransition:
   m_Conditions:
-  - m_ConditionMode: 2
+  - m_ConditionMode: 1
     m_ConditionEvent: Face_Changing
   m_DstState: {fileID: 103}
 --- !u!1101 &203
 AnimatorStateTransition:
-  m_Conditions: []
+  m_Conditions:
+  - m_ConditionMode: 2
+    m_ConditionEvent: Face_Changing
   m_DstState: {fileID: 101}
+--- !u!1101 &204
+AnimatorStateTransition:
+  m_Conditions:
+  - m_ConditionMode: 1
+    m_ConditionEvent: Face_Changing
+  - m_ConditionMode: 2
+    m_ConditionEvent: Face_Sleep
+  m_DstState: {fileID: 102}
 """;
 
         VrchatAvatar Parse(string source, bool descriptor = false)
@@ -90,6 +101,22 @@ AnimatorStateTransition:
             return avatar;
         }
 
+        string AddCondition(string source, int transition, string parameter, int mode)
+        {
+            string marker = $"--- !u!1101 &{transition}\nAnimatorStateTransition:\n";
+            int start = source.IndexOf(marker, StringComparison.Ordinal);
+            int destination = source.IndexOf("  m_DstState:", start, StringComparison.Ordinal);
+            return source.Insert(destination,
+                $"  - m_ConditionMode: {mode}\n    m_ConditionEvent: {parameter}\n");
+        }
+
+        string Shadow(string source, int transition, int shadow, int mode, int destination) =>
+            source.Replace($"  - {{fileID: {transition}}}",
+                $"  - {{fileID: {shadow}}}\n  - {{fileID: {transition}}}") +
+            $"\n--- !u!1101 &{shadow}\nAnimatorStateTransition:\n  m_Conditions:\n" +
+            $"  - m_ConditionMode: {mode}\n    m_ConditionEvent: Face_Changing\n" +
+            $"  m_DstState: {{fileID: {destination}}}\n";
+
         var detected = Parse(controller);
         Check(detected.Blink?.BlendShapeName == "vrc.blink" && detected.Blink.MeshGameObjectPath == "Body" &&
             detected.BlinkInitialValues.Count == 1 && detected.BlinkInitialValues.Single().Value == 0,
@@ -102,8 +129,12 @@ AnimatorStateTransition:
             "an unconnected named blink pose is not imported");
         Check(Parse(controller.Replace("  - {fileID: 202}", "")).Blink == null,
             "a closed state without its open transition is not imported");
-        Check(Parse(controller.Replace("  m_DstState: {fileID: 102}",
-            "  m_Mute: 1\n  m_DstState: {fileID: 102}")).Blink == null,
+        Check(Parse(controller.Replace("  - {fileID: 203}", "")).Blink == null,
+            "an open state without a gated return to idle is not imported");
+        Check(Parse(controller.Replace("  - {fileID: 204}", "")).Blink == null,
+            "an open state without a repeated close route is not a blink cycle");
+        Check(Parse(controller.Replace("  m_DstState: {fileID: 102}\n--- !u!1101 &202",
+            "  m_Mute: 1\n  m_DstState: {fileID: 102}\n--- !u!1101 &202")).Blink == null,
             "a muted entry transition cannot supply a blink");
         asset("Assets/ConnectedOpen.anim", openGuid, Clip(Curve("vrc.blink", 0, "Other/Body")));
         Check(Parse(controller).Blink == null, "the open pose must reset the same renderer");
@@ -112,6 +143,36 @@ AnimatorStateTransition:
             Clip(Curve("E_Blink", 0) + Curve("Smile", 100) + Curve("vrc.blink", 100)));
         Check(Parse(controller).Blink == null, "a mixed facial expression is not an eyelid-only blink");
         asset("Assets/ConnectedClosed.anim", closedGuid, closed);
+        Check(Parse(controller.Replace("  m_Name: Empty\n  m_Motion: {fileID: 0}",
+            $"  m_Name: Empty\n  m_Motion: {{fileID: 7400000, guid: {closedGuid}}}")).Blink == null,
+            "a startup pose that already closes the eyelid cannot supply an open blink baseline");
+        foreach (int edge in new[] { 201, 202, 203, 204 })
+            Check(Parse(AddCondition(controller, edge, "Face_Changing", edge == 203 ? 1 : 2)).Blink == null,
+                $"contradictory bool conditions on edge {edge} cannot form a blink cycle");
+        Check(Parse(controller.Replace("m_DefaultBool: 0\n  m_AnimatorLayers:",
+            "m_DefaultBool: 1\n  m_AnimatorLayers:")).Blink == null,
+            "a non-gate parameter must retain its effective default");
+        string mixedGates = controller.Replace(
+            "m_ConditionEvent: Face_Changing\n  m_DstState: {fileID: 103}",
+            "m_ConditionEvent: Face_Sleep\n  m_DstState: {fileID: 103}")
+            .Replace("m_ConditionEvent: Face_Changing\n  m_DstState: {fileID: 101}",
+                "m_ConditionEvent: Face_Sleep\n  m_DstState: {fileID: 101}");
+        Check(Parse(mixedGates).Blink == null,
+            "different bool parameters cannot supply separate edges of one blink cycle");
+        foreach (var (edge, shadow, mode, destination) in new[]
+        {
+            (201, 205, 1, 101), (202, 206, 1, 101),
+            (203, 207, 2, 103), (204, 208, 1, 101)
+        })
+            Check(Parse(Shadow(controller, edge, shadow, mode, destination)).Blink == null,
+                $"a higher-priority active transition shadows blink edge {edge}");
+        string anyStateShadow = controller.Replace("  m_DefaultState: {fileID: 101}\n",
+            "  m_DefaultState: {fileID: 101}\n  m_AnyStateTransitions:\n  - {fileID: 209}\n") +
+            "\n--- !u!1101 &209\nAnimatorStateTransition:\n  m_Conditions:\n" +
+            "  - m_ConditionMode: 1\n    m_ConditionEvent: Face_Changing\n" +
+            "  m_CanTransitionToSelf: 1\n  m_DstState: {fileID: 101}\n";
+        Check(Parse(anyStateShadow).Blink == null,
+            "an active Any State transition shadows the state-local blink edges");
         Console.WriteLine("PASS: connected FX blink states and rejection cases");
     }
 

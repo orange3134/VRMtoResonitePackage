@@ -350,3 +350,8 @@ Resoniteの実装コードを製品と生成パッケージに取り込まない
 PhysBone の単一末端と Angle 制限の変換は、点と直線の距離とインストール済み FrooxEngine の
 `DynamicBoneChain` API を使った独立実装。NoraMiaree 1.0.0 の設定と変換結果はローカルの照合に使い、
 配布物とテストにはアバター素材を含めない。追加の依存関係・第三者通知はない。
+
+FX によるまばたきの検証には、登録済みのアバターとローカルの Unity Editor を使用した。
+`com.vrchat.avatars` 3.10.6 の右手用 Avatar Mask は参照 GUID と Transform の対象リストを、
+`proxy_stand_still.anim` は参照 GUID とヒューマノイドのカーブを照合した。
+変換処理と合成テストは独立実装で、コントローラー、クリップ、マスク、採取データは同梱しない。

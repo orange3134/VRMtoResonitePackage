@@ -4,11 +4,26 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
-/// <summary>Recognizes eyelid pulses in an active startup loop, not arbitrary face poses.</summary>
-internal sealed class VrchatBlinkLoop
+/// <summary>Resolves native eyelid bindings from Animator clips and state transitions.</summary>
+internal sealed partial class VrchatBlinkLoop
 {
     public List<VrchatBlink> Bindings { get; } = new();
     public Dictionary<ExpressionBinding, float> InitialValues { get; } = new();
+
+    private static VrchatBlinkLoop FromOpenBindings(params ExpressionBinding[] bindings)
+    {
+        var loop = new VrchatBlinkLoop();
+        foreach (var binding in bindings)
+        {
+            loop.Bindings.Add(new VrchatBlink
+            {
+                MeshGameObjectPath = binding.Path, MeshGameObjectName = binding.Path.Split('/').Last(),
+                BlendShapeName = binding.Shape, BlendShapeIndex = -1, Preset = SidePreset(binding.Shape),
+            });
+            loop.InitialValues.Add(binding, 0);
+        }
+        return loop;
+    }
 
     // Some avatars only hold a neutral face in their startup loop. A unique,
     // explicitly named binocular blink at zero can opt into native blinking.

@@ -204,7 +204,19 @@ FXレイヤーの `m_AvatarMask` または `m_Mask` がAvatarMaskを参照する
 瞬きがないアバターを再変換するだけで接続先が増えるとは限らない。
 取り込み後の接続順は[表情システムへの接続](avatar-conversion.md#表情システムへの接続)を参照する。
 
-登録ケース `noramiaree-100` では、選択 Prefab の Eye Look が無効で、FX の `L5_FX.controller` が `Blinking` と `Blink End` のステートから開閉用のクリップを参照する。Unity の `Body` には `vrc.blink` がある。変換版 `00ae7ca` は入力の瞬きを「なし」と解析し、保存後のネイティブ割り当ても0件だった。[まばたきの全件検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)でこのケースを再確認できる。
+### FX のステート間で開閉するまぶた
+
+Descriptor にまばたきの割り当てがなくても、FX の遷移とカーブから開閉を特定できる場合は、対応するシェイプを Resonite のまぶた入力に接続する。変換後の開閉タイミングは Resonite が決める。
+
+| 登録ケース | Unity Editor で確認した開閉 | 接続先 |
+|---|---|---|
+| NoraMiaree | Eye Look は無効。`Face_Changing` を切り替えると `Face Change Blink` で閉じて再び開く。既定状態の120秒間には開閉なし | `Body/vrc.blink` |
+| Rengyo | 有効・停止を切り替える FX の既定状態で反復 | `Body/vrc_blink` |
+| GameVketChan | `Blink` から `Idle` に入ると、待機クリップで左右のまぶたが同時に開閉 | `Body/Eye_Close_L` と `Body/Eye_Close_R` |
+| Fyuett Hina | `Auto_Blink` が待機と閉眼を繰り返す | `Body/vrc.blink` |
+| Nagiya Ruri | `Blink_Control` が待機から単発の閉眼クリップに遷移して戻る | `Body/B_まばたき` |
+
+Plum・Marycia・Ricorine の選択 Prefab では手のジェスチャーに閉眼表情があり、Kipfel を含むこの4件では既定状態の FX を120秒再生しても自動の開閉を観測しなかった。これらのケースのまぶた入力は未割り当てとなる。保存後の接続とウェイトは[まばたきの全件検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)で再確認できる。
 
 ## FX基底レイヤーの中立表情
 
@@ -240,9 +252,8 @@ Tolassの `Hands` レイヤーは `Idle L / Idle R` のどちらも `exp_Niko` �
   Even constant visibility curves can differ from prefab defaults; face drivers cannot
   reproduce them. Sibling/child activation and ancestor renderer enable curves do not
   control the target renderer and do not disqualify its face binding.
-- Automatic blink inference requires both a fully open (0) key value and a fully closed
-  (100) peak. A looping constant closed-eye pose or partially open curve must not install
-  a driver that overrides the authored eye state between blinks.
+- 開閉アニメーションからの推定には開眼（0）と閉眼（100）の両方が必要になる。
+  時間遷移する FX では、閉眼キーが再生区間内にあることを確認する。空のクリップで Write Defaults を使う場合、待機時の開眼値は対象シェイプの初期ウェイトで確認する。
 - Animatorのbinding pathはdescriptor root基準で解決する。追加layerの部分weightは、
   full-weightのdriverへ誤変換しないよう推論対象から除く。
   Additive layerも最終的な絶対weightを表さないため、viseme・blinkの推論対象から除く。
