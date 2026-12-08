@@ -258,19 +258,19 @@ internal static class SpringBoneChecks
             Expect(ear, ear).Slot.GetComponent<ValueField<string>>().Value.Value != "ear" ||
             Expect(ribbon, ribbon).Slot.GetComponent<ValueField<string>>().Value.Value != "tail")
             throw new Exception("Incorrect template or branches for PhysBones with separate component owners");
-        var earController = Expect(ear, ear).Slot;
+        var earChain = Expect(ear, ear);
         if (Expect(overlappingRoot, overlappingRoot).Slot.GetComponent<ValueField<string>>().Value.Value != "hair")
             throw new Exception("An inactive owner claimed bones needed by an initially active PhysBone.");
-        if (earController.IsActive || chains["skirt"].Slot.IsActive || !chains["hair"].Slot.IsActive)
-            throw new Exception("Controller did not inherit its separate owner's inactive ancestor.");
+        if (earChain.Enabled || !earChain.Slot.IsActive || !chains["skirt"].Slot.IsActive)
+            throw new Exception("An inactive owner ancestor must disable the chain and keep its controller slot active.");
         skirt.Parent.ActiveSelf = true;
         await Settle();
-        if (!earController.IsActive || !chains["skirt"].Slot.IsActive || chains["skirt"].Enabled)
-            throw new Exception("Reactivating the owner must preserve the component's own enabled flag.");
+        if (!earChain.Enabled || chains["skirt"].Enabled)
+            throw new Exception("Reactivating the owner must enable only PhysBones enabled in the source.");
         skirt.ActiveSelf = false;
         await Settle();
-        if (earController.IsActive || !chains["hair"].Slot.IsActive)
-            throw new Exception("Turning off the owner must only deactivate its own controllers.");
+        if (earChain.Enabled || !earChain.Slot.IsActive || !chains["hair"].Enabled)
+            throw new Exception("Turning off the owner must disable only its chains and keep their slots active.");
         avatar.Destroy();
     }
 
