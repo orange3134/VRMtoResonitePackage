@@ -139,7 +139,9 @@ internal static class SpringBoneChecks
             AngleSegment = new(new(.08f, 0, 0), 6f, .5f)
         });
         var fixedJoint = arm.AddSlot("Fixed cuff");
-        var wideJoint = arm.AddSlot("Wide cuff");
+        var wideParent = arm.AddSlot("Wide cuff parent");
+        wideParent.LocalPosition = new float3(0, 150, 0);
+        var wideJoint = wideParent.AddSlot("Wide cuff");
         var linkedJoint = arm.AddSlot("Two joints");
         var linkedChild = linkedJoint.AddSlot("Second joint");
         linkedChild.LocalPosition = float3.Up;
@@ -150,7 +152,7 @@ internal static class SpringBoneChecks
         var fixedChain = fixedJoint.GetComponentInChildren<DynamicBoneChain>();
         var wideChain = wideJoint.GetComponentInChildren<DynamicBoneChain>();
         var linkedChain = linkedJoint.GetComponentInChildren<DynamicBoneChain>();
-        if (fixedChain.Stiffness.Value != 1f || Math.Abs(wideChain.Stiffness.Value - .5f) > .00001f ||
+        if (fixedChain.Stiffness.Value != 1f || Math.Abs(wideChain.Stiffness.Value - .500076f) > .00001f ||
             wideChain.Gravity.Value != new float3(0, .25f, 0) ||
             linkedChain.Bones.Count != 2 || linkedChain.Bones[1].BoneSlot.Target != linkedChild)
             throw new Exception("Angle endpoints must use their own limits and leave multi-joint chains intact.");
@@ -171,9 +173,18 @@ internal static class SpringBoneChecks
             float peak = 0f;
             for (int frame = 0; frame < 80; frame++)
             {
+                if (frame == 15) wideParent.LocalRotation = new floatQ(0f, 0f, 1f, 0f);
                 if (frame == 30) arm.LocalRotation = floatQ.Euler(0f, 0f, 60f);
                 await default(NextUpdate);
                 peak = Math.Max(peak, MathX.Angle(rest, joint.LocalRotation));
+                if (frame >= 15 && frame < 30)
+                {
+                    var tip = wideChain.Bones[1].BoneSlot.Target;
+                    float length = MathX.Distance(wideJoint.GlobalPosition, tip.GlobalPosition);
+                    float angle = MathX.Angle(floatQ.Identity, wideJoint.LocalRotation);
+                    if (!(Math.Abs(length - .05f) < .0001f && angle <= 90.05f))
+                        throw new Exception($"The 90 degree cuff reversed or collapsed: length={length}, angle={angle}.");
+                }
             }
             if (!(peak > .1f && peak <= 6.05f))
                 throw new Exception($"Expected secondary motion within 6 degrees of the parent's rest pose, observed {peak}.");

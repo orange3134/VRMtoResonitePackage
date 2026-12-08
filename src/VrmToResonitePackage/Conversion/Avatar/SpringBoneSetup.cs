@@ -207,7 +207,8 @@ internal static class SpringBoneSetup
             FinishChain(vrm, root, owner, source, controller, chain, pinAngleSegment: true);
             chain.SimulateTerminalBones.Value = false;
             chain.Gravity.Value = new float3(0f, -segment.Gravity, 0f);
-            chain.Stiffness.Value = 1f - 0.5f * MathF.Sin(float.DegreesToRadians(segment.LimitDegrees));
+            float limitDegrees = Math.Min(segment.LimitDegrees, 89f);
+            chain.Stiffness.Value = 1f - 0.5f * MathF.Sin(float.DegreesToRadians(limitDegrees));
             return true;
         }
 

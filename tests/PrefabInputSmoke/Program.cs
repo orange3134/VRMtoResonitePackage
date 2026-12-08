@@ -1230,6 +1230,20 @@ Transform:
         Check(Read().PhysBones.Single(p => p.RootBoneName == "CopyParent").AngleSegment == null,
             "Other limit shapes, missing endpoints, tilted axes and authored angle curves retain the existing chain");
     }
+    foreach (string field in new[] { "gravityFalloff", "maxStretch", "maxSquish", "stretchMotion" })
+    {
+        string settings = $$"""
+            maxAngleX: 6
+              {{field}}: 0.5
+              {{field}}Curve:
+                m_Curve:
+                - {time: 0, value: 1}
+                - {time: 1, value: 0}
+            """;
+        File.WriteAllText(input, rootText.Replace("maxAngleX: 6", settings));
+        Check(Read().PhysBones.Single(p => p.RootBoneName == "CopyParent").AngleSegment == null,
+            $"A keyed {field} curve keeps the existing PhysBone chain");
+    }
     File.WriteAllText(input, rootText);
     Check(!parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Enabled &&
           parsed.PhysBones.Single(p => p.RootBoneName == "CopyParent").Enabled,

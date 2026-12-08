@@ -3229,7 +3229,9 @@ public static partial class VrchatAvatarParser
                     HasCurveKeys(r?["limitRotationYCurve"]) || HasCurveKeys(r?["limitRotationZCurve"]);
                 bool hasSegmentCurve = HasCurveKeys(r?["pullCurve"]) || HasCurveKeys(r?["springCurve"]) ||
                     HasCurveKeys(r?["stiffnessCurve"]) || HasCurveKeys(r?["gravityCurve"]) ||
-                    HasCurveKeys(r?["immobileCurve"]);
+                    HasCurveKeys(r?["gravityFalloffCurve"]) || HasCurveKeys(r?["immobileCurve"]) ||
+                    HasCurveKeys(r?["maxStretchCurve"]) || HasCurveKeys(r?["maxSquishCurve"]) ||
+                    HasCurveKeys(r?["stretchMotionCurve"]);
                 bool invalidRadiusCurve = HasCurveKeys(r?["radiusCurve"]) &&
                     bone.BuildRadiusCurve?.Invoke(1) == null;
                 if (float.IsFinite(endpoint.X) && float.IsFinite(endpoint.Y) && float.IsFinite(endpoint.Z) &&
