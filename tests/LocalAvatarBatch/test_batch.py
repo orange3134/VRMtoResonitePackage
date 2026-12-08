@@ -55,7 +55,7 @@ class BatchFixture:
             (output / "Avatar.resonitepackage").write_bytes(b"package fixture")
         return subprocess.CompletedProcess(command, 0)
 
-    def run_batch(self, paths, metadata=None):
+    def run_batch(self, paths, metadata=None, extra_args=()):
         registry = self.repo / ".local/avatar-tests.json"
         batch.write_json(registry, {"version": 1, "cases": [
             {"id": f"case-{index}", "inputPath": path, "arguments": [], **(metadata or {})}
@@ -64,7 +64,7 @@ class BatchFixture:
         with (mock.patch.object(batch, "__file__", str(self.repo / "scripts/batch.py")),
               mock.patch.object(batch.subprocess, "run", side_effect=self.invoke),
               mock.patch.object(batch.subprocess, "check_output", return_value=""),
-              mock.patch("sys.argv", ["batch.py", "--jobs", "1"]),
+              mock.patch("sys.argv", ["batch.py", "--jobs", "1", *extra_args]),
               contextlib.chdir(self.caller), contextlib.redirect_stdout(io.StringIO())):
             code = batch.main()
         self.assertEqual(original, registry.read_bytes())
@@ -73,6 +73,28 @@ class BatchFixture:
 
 
 class BatchInputTests(BatchFixture, unittest.TestCase):
+    def test_blink_summary_distinguishes_absence_from_an_unreadable_package(self):
+        smoke = self.root / "ExpressionSmoke.exe"
+        smoke.touch()
+        invoke = self.invoke
+
+        def run(command, **kwargs):
+            if command[0] != str(smoke):
+                return invoke(command, **kwargs)
+            _, mode, output, package = command
+            self.assertEqual("--blink", mode)
+            if "case-1__" in Path(package).name:
+                raise subprocess.CalledProcessError(1, command)
+            batch.write_json(Path(output) / "blink.json", {
+                "status": "absent", "bindings": [], "packageSha256": batch.sha256(package)})
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(self, "invoke", side_effect=run):
+            code, report = self.run_batch([str(self.input)] * 2, extra_args=["--blink-smoke", str(smoke)])
+        self.assertEqual((1, "passed", "failed"), (code, report["conversionStatus"], report["status"]))
+        self.assertEqual({"absent": 1, "unverified": 1}, report["blinkSummary"])
+        self.assertEqual("failed", report["cases"][1]["validationStatus"])
+
     def test_saved_registry_describes_the_executed_arguments(self):
         # Simulate an editor replacing the working registry after parsing and before
         # the run directory is created. Keep that edit visible until build starts.

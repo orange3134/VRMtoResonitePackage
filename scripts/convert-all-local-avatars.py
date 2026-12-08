@@ -99,13 +99,37 @@ def validation_status(conversion, comparison):
     return "passed" if unity == "matched" else "incomplete"
 
 
+def inspect_blink(item, directory, smoke, timeout):
+    if item["status"] != "passed":
+        return {"status": "unverified", "reason": "Conversion or inspection failed"}
+    try:
+        directory.mkdir()
+        with (directory / "smoke.log").open("xb") as log:
+            subprocess.run([str(smoke), "--blink", str(directory), item["outputPackage"]],
+                           stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=True)
+        report = json.loads((directory / "blink.json").read_bytes())
+        if report["packageSha256"] != item["packageSha256"]:
+            raise ValueError("Blink report and inspected package checksums differ")
+        bindings = report["bindings"]
+        if not isinstance(bindings, list) or report["status"] != ("verified" if bindings else "absent"):
+            raise ValueError("Blink result does not describe the inspected bindings")
+        return report
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        return {"status": "unverified", "reason": str(error), "log": str(directory / "smoke.log")}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=1800, help="Seconds per conversion/inspection")
+    parser.add_argument("--blink-smoke", type=Path, help="ExpressionSmoke executable for saved blink motion checks")
     args = parser.parse_args()
     if args.jobs < 1 or args.timeout < 1:
         parser.error("Jobs and timeout must be positive")
+    if args.blink_smoke:
+        args.blink_smoke = args.blink_smoke.resolve()
+        if not args.blink_smoke.is_file():
+            parser.error("ExpressionSmoke executable not found")
     repo = Path(__file__).resolve().parents[1]
     registry_path = repo / ".local/avatar-tests.json"
     registry_bytes = registry_path.read_bytes()
@@ -216,6 +240,10 @@ def main():
         except Exception as error:
             item.update(status="failed", error=str(error))
         item["validationStatus"] = validation_status(item["status"], item["unityComparison"])
+        if args.blink_smoke:
+            item["blink"] = inspect_blink(item, directory / "blink", args.blink_smoke, args.timeout)
+            if item["blink"]["status"] == "unverified":
+                item["validationStatus"] = "failed"
         item["finishedUtc"] = datetime.now(timezone.utc).isoformat()
         write_json(directory / "result.json", item)
         print(f"{item['status']}: {case_id}", flush=True)
@@ -231,6 +259,8 @@ def main():
     report["failed"] = len(cases) - report["passed"]
     report["conversionStatus"] = "passed" if report["failed"] == 0 else "failed"
     report["unityComparisonSummary"] = dict(Counter(c["unityComparison"]["status"] for c in report["cases"]))
+    if args.blink_smoke:
+        report["blinkSummary"] = dict(Counter(c["blink"]["status"] for c in report["cases"]))
     report["validationSummary"] = dict(Counter(c["validationStatus"] for c in report["cases"]))
     report["status"] = next((s for s in ("failed", "incomplete") if report["validationSummary"].get(s)), "passed")
     report["finishedUtc"] = datetime.now(timezone.utc).isoformat()

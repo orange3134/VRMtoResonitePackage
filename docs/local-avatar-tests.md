@@ -157,6 +157,19 @@ PowerShellの単体検証は同じ絶対パスでハッシュ計算と実行を�
 python -B scripts/convert-all-local-avatars.py --jobs 3
 ```
 
+### まばたきの有無を全件の解析結果に記録する
+
+一括変換に `--blink-smoke` で ExpressionSmoke の EXE を渡すと、各ケースの保存パッケージをヘッドレス環境に読み込み、開眼 → 左目を閉じる → 右目を閉じる → 両目を閉じる → 再開眼の順に入力する。単体で試す場合は、次の1行目で新しい結果ディレクトリと検査するパッケージを指定する。同じランナーが現行ソースから固定パスの EXE をビルドする。
+
+```powershell
+.\scripts\run-agent-build.ps1 ExpressionSmoke --blink .tmp_verify/blink-example path/to/avatar.resonitepackage
+python -B scripts/convert-all-local-avatars.py --jobs 3 --blink-smoke .tmp_verify/smoke-build/ExpressionSmoke/ExpressionSmoke.exe
+```
+
+各ケースの `result.json` と全件の `report.json` に `blink.status` が入る。`verified` は目の開閉入力で対象メッシュのウェイトが変わり、開眼値に戻ったことを示す。`bindings` に左右の区分、Renderer、シェイプ名・番号、5回の実測値を保存する。`absent` は読み込んだアバターにネイティブのまばたき割り当てが0件、`unverified` は変換・再読込または開閉検査の失敗を示す。外観や自動まばたきの発生間隔はクライアントで確認する。
+
+### 一括変換の出力と Unity 照合
+
 現在の `UnityReferenceDump` と本番変換DLLを一度のReleaseビルドで生成し、
 ケースごとにビルド出力と一時ディレクトリを分離する。
 並行数の既定値は2。`--timeout` は変換・inspectそれぞれの制限秒数で、既定値は1800。

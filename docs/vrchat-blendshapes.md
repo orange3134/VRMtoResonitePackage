@@ -204,6 +204,8 @@ FXレイヤーの `m_AvatarMask` または `m_Mask` がAvatarMaskを参照する
 瞬きがないアバターを再変換するだけで接続先が増えるとは限らない。
 取り込み後の接続順は[表情システムへの接続](avatar-conversion.md#表情システムへの接続)を参照する。
 
+登録ケース `noramiaree-100` では、選択 Prefab の Eye Look が無効で、FX の `L5_FX.controller` が `Blinking` と `Blink End` のステートから開閉用のクリップを参照する。Unity の `Body` には `vrc.blink` がある。変換版 `00ae7ca` は入力の瞬きを「なし」と解析し、保存後のネイティブ割り当ても0件だった。[まばたきの全件検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)でこのケースを再確認できる。
+
 ## FX基底レイヤーの中立表情
 
 PrefabのBlendShape値は、VRChatで実行されるFX基底レイヤーの初期値と異なる場合がある。
