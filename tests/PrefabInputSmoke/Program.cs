@@ -1190,6 +1190,10 @@ MonoBehaviour:
   m_GameObject: {fileID: 32}
   m_Script: {fileID: 1661641543, guid: 2a2c05204084d904aa4945ccff20d8e5}
   rootTransform: {fileID: 33}
+  endpointPosition: {x: 0, y: 0.1, z: 0}
+  limitType: 1
+  maxAngleX: 6
+  gravity: -0.25
   colliders:
   - {fileID: 120}
 --- !u!1 &400
@@ -1208,6 +1212,39 @@ Transform:
         return VrchatAvatarParser.Parse(package);
     }
     var parsed = Read();
+    Check(parsed.PhysBones.Single(p => p.RootBoneName == "CopyParent").AngleSegment is { } segment &&
+          segment.EndpointPosition == new System.Numerics.Vector3(0, .1f, 0) &&
+          segment.LimitDegrees == 6f && segment.Gravity == -.25f &&
+          parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").AngleSegment == null,
+        "Only an authored Angle limit with an explicit endpoint defines a bounded segment");
+    foreach (string variant in new[] {
+        rootText.Replace("limitType: 1", "limitType: 2"),
+        rootText.Replace("maxAngleX: 6", "maxAngleX: 91"),
+        rootText.Replace("maxAngleX: 6", "maxAngleX: invalid"),
+        rootText.Replace("endpointPosition: {x: 0, y: 0.1, z: 0}", "endpointPosition: {x: 0, y: 0, z: 0}"),
+        rootText.Replace("maxAngleX: 6", "maxAngleX: 6\n  limitRotation: {x: 0, y: 20, z: 0}"),
+        rootText.Replace("maxAngleX: 6", "maxAngleX: 6\n  maxAngleXCurve:\n    m_Curve:\n    - {time: 0, value: 1}")
+    })
+    {
+        File.WriteAllText(input, variant);
+        Check(Read().PhysBones.Single(p => p.RootBoneName == "CopyParent").AngleSegment == null,
+            "Other limit shapes, missing endpoints, tilted axes and authored angle curves retain the existing chain");
+    }
+    foreach (string field in new[] { "gravityFalloff", "maxStretch", "maxSquish", "stretchMotion" })
+    {
+        string settings = $$"""
+            maxAngleX: 6
+              {{field}}: 0.5
+              {{field}}Curve:
+                m_Curve:
+                - {time: 0, value: 1}
+                - {time: 1, value: 0}
+            """;
+        File.WriteAllText(input, rootText.Replace("maxAngleX: 6", settings));
+        Check(Read().PhysBones.Single(p => p.RootBoneName == "CopyParent").AngleSegment == null,
+            $"A keyed {field} curve keeps the existing PhysBone chain");
+    }
+    File.WriteAllText(input, rootText);
     Check(!parsed.PhysBones.Single(p => p.RootBoneName == "HairRoot").Enabled &&
           parsed.PhysBones.Single(p => p.RootBoneName == "CopyParent").Enabled,
         "A serialized disabled PhysBone stays disabled and an omitted enabled flag defaults to true");

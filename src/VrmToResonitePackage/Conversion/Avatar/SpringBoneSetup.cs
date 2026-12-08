@@ -19,6 +19,7 @@ internal static class SpringBoneSetup
     private const string DynBoneTemplatePrefix = "modular_avatar/dynamic_bone_template.";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
     private const string GeneratedColliderTag = "ResoPon.DynamicBoneCollider";
+    private const string PhysBoneEndpointTag = "ResoPon.PhysBoneEndpoint";
 
     internal static string TemplateFromHierarchy(IEnumerable<string> names) =>
         names.Where(name => name != null).Select(TemplateFromObjectName).FirstOrDefault(template => template != null);
@@ -107,7 +108,9 @@ internal static class SpringBoneSetup
                     Include(boneRoot, 0);
                     VisitChildren(boneRoot, 1);
                     var owner = chain.ComponentOwnerNode is int index ? ResolveNode(vrm, index) : null;
-                    chains.Add(new(boneRoot, owner, chain, depths));
+                    bool isLeaf = !(childOrder?.GetValueOrDefault(boneRoot) ?? boneRoot.Children)
+                        .Any(child => include == null || include(child));
+                    chains.Add(new(boneRoot, owner, chain, depths, isLeaf));
 
                     void Include(Slot slot, int depth)
                     {
@@ -130,7 +133,8 @@ internal static class SpringBoneSetup
             return () => Attach(vrm, chains);
         }
 
-        private sealed record PreparedChain(Slot Root, Slot Owner, VrmSpringChain Source, OrderedDictionary<Slot, int> Depths)
+        private sealed record PreparedChain(Slot Root, Slot Owner, VrmSpringChain Source,
+            OrderedDictionary<Slot, int> Depths, bool IsLeaf)
         {
             public bool InitiallyActive => Source.Enabled && Root.IsActive && (Owner?.IsActive ?? true);
         }
@@ -140,10 +144,18 @@ internal static class SpringBoneSetup
             int count = 0;
             // SetupFromChildren claims position and rotation drives even for a disabled chain.
             // Reserve shared bones for enabled chains first, preserving source order within each group.
-            foreach (var (root, owner, source, depths) in chains.OrderByDescending(c => c.InitiallyActive)
+            foreach (var (root, owner, source, depths, isLeaf) in chains.OrderByDescending(c => c.InitiallyActive)
                          .ThenByDescending(c => c.Source.Enabled))
             {
                 if (root.IsDestroyed || depths.Count == 0) continue;
+                if (vrm.Source == ModelSource.VrchatFbx && source.AngleSegment is { } segment &&
+                    isLeaf && depths.Count == 1 && depths.ContainsKey(root) && root.Parent != null &&
+                    !root.Position_Field.IsDriven && !root.Rotation_Field.IsDriven &&
+                    AttachAngleSegment(vrm, root, owner, source, segment))
+                {
+                    count++;
+                    continue;
+                }
                 Slot controller = root.AddSlot("Dynamic Bone");
                 // The Inspector lists components in attachment order.
                 controller.AttachComponent<ValueField<string>>();
@@ -162,23 +174,71 @@ internal static class SpringBoneSetup
                 }
                 else
                     dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, source.HitRadius);
-                foreach (int colliderIndex in source.ColliderIndices.Distinct())
-                {
-                    foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
-                    {
-                        dynamicChain.StaticColliders.Add().Target = collider;
-                    }
-                }
-
-                EnsureSettingsRoots();
-                if (owner != null && owner != root && !root.IsChildOf(owner))
-                    BindOwnerActivity(root, owner, controller);
-                string template = GuessTemplateName(root) ?? (owner != null ? GuessTemplateName(owner) : source.ComponentOwnerTemplate);
-                GenerateTemplateControls(dynamicChain, template, vrm.Source);
-                dynamicChain.Slot.Tag = DynBoneControllerTag;
+                FinishChain(vrm, root, owner, source, controller, dynamicChain);
                 count++;
             }
             UniLog.Log($"揺れものを {count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
+        }
+
+        private bool AttachAngleSegment(VrmModel vrm, Slot root, Slot owner, VrmSpringChain source,
+            VrmSpringAngleSegment segment)
+        {
+            float units = _metersPerUnit?.Invoke(root) ?? 1f;
+            if (!float.IsFinite(units) || units <= 0f) return false;
+            float3 endpoint = (float3)vrm.ToImportedBoneOffset(segment.EndpointPosition) / units;
+            if (!float.IsFinite(endpoint.x) || !float.IsFinite(endpoint.y) || !float.IsFinite(endpoint.z) ||
+                endpoint.x == 0f && endpoint.y == 0f && endpoint.z == 0f) return false;
+
+            Slot tip = root.AddSlot("Authored Endpoint");
+            tip.Tag = PhysBoneEndpointTag;
+            tip.LocalPosition = endpoint;
+            Slot controller = root.AddSlot("Dynamic Bone");
+            controller.AttachComponent<ValueField<string>>();
+            var chain = controller.AttachComponent<DynamicBoneChain>();
+            chain.Enabled = source.Enabled;
+            chain.SetupFromChildren(root, false, slot => slot == root || slot == tip);
+            if (chain.Bones.Count != 2)
+            {
+                controller.Destroy();
+                tip.Destroy();
+                return false;
+            }
+            SetAngleSegmentRadii(chain, source, units);
+            FinishChain(vrm, root, owner, source, controller, chain, pinAngleSegment: true);
+            chain.SimulateTerminalBones.Value = false;
+            chain.Gravity.Value = new float3(0f, -segment.Gravity, 0f);
+            float limitDegrees = Math.Min(segment.LimitDegrees, 89f);
+            chain.Stiffness.Value = 1f - 0.5f * MathF.Sin(float.DegreesToRadians(limitDegrees));
+            return true;
+        }
+
+        private void FinishChain(VrmModel vrm, Slot root, Slot owner, VrmSpringChain source,
+            Slot controller, DynamicBoneChain chain, bool pinAngleSegment = false)
+        {
+            foreach (int colliderIndex in source.ColliderIndices.Distinct())
+                foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
+                    chain.StaticColliders.Add().Target = collider;
+
+            EnsureSettingsRoots();
+            if (owner != null && owner != root && !root.IsChildOf(owner))
+                BindOwnerActivity(root, owner, controller);
+            string template = GuessTemplateName(root) ?? (owner != null ? GuessTemplateName(owner) : source.ComponentOwnerTemplate);
+            GenerateTemplateControls(chain, template, vrm.Source, pinAngleSegment);
+            controller.Tag = DynBoneControllerTag;
+        }
+
+        private static void SetAngleSegmentRadii(DynamicBoneChain chain, VrmSpringChain source, float units)
+        {
+            float radius = source.HitRadius / units;
+            chain.BaseBoneRadius.Value = radius;
+            var curve = source.BuildRadiusCurve?.Invoke(1);
+            if (curve == null) return;
+            float rootRadius = Math.Max(0f, curve.Sample(0f));
+            float tipRadius = Math.Max(0f, curve.Sample(1f));
+            float peak = Math.Max(rootRadius, tipRadius);
+            chain.BaseBoneRadius.Value = radius * peak;
+            chain.Bones[0].RadiusModifier.Value = peak > 0f ? rootRadius / peak : 0f;
+            chain.Bones[1].RadiusModifier.Value = peak > 0f ? tipRadius / peak : 0f;
         }
 
         private static void BindOwnerActivity(Slot bone, Slot owner, Slot controller)
@@ -263,7 +323,8 @@ internal static class SpringBoneSetup
         /// the opinionated defaults and exposes them as template DynamicVariables, while the member
         /// chain reads those same variables back. Both sides key off the template name.
         /// </summary>
-        private void GenerateTemplateControls(DynamicBoneChain db, string templateName, ModelSource source)
+        private void GenerateTemplateControls(DynamicBoneChain db, string templateName, ModelSource source,
+            bool pinAngleSegment = false)
         {
             if (string.IsNullOrWhiteSpace(templateName))
             {
@@ -291,14 +352,14 @@ internal static class SpringBoneSetup
             BindField(chain => chain.InertiaForce);
             BindField(chain => chain.Damping);
             BindField(chain => chain.Elasticity);
-            BindField(chain => chain.Stiffness);
-            BindField(chain => chain.SimulateTerminalBones);
+            BindField(chain => chain.Stiffness, bindMember: !pinAngleSegment);
+            BindField(chain => chain.SimulateTerminalBones, bindMember: !pinAngleSegment);
             BindField(chain => chain.DynamicPlayerCollision);
             BindField(chain => chain.CollideWithOwnBody);
             BindField(chain => chain.HandCollisionVibration);
             BindField(chain => chain.CollideWithHead);
             BindField(chain => chain.CollideWithBody);
-            BindField(chain => chain.Gravity);
+            BindField(chain => chain.Gravity, bindMember: !pinAngleSegment);
             BindField(chain => chain.GravitySpace.UseParentSpace);
             BindField(chain => chain.GravitySpace.Default);
             BindField(chain => chain.UseUserGravityDirection);
@@ -318,7 +379,7 @@ internal static class SpringBoneSetup
                 activator.Target.Target = templateChain.EnabledField;
             }
 
-            void BindField<T>(Func<DynamicBoneChain, Sync<T>> getField)
+            void BindField<T>(Func<DynamicBoneChain, Sync<T>> getField, bool bindMember = true)
             {
                 Sync<T> field = getField(db);
 
@@ -333,11 +394,14 @@ internal static class SpringBoneSetup
                 }
 
                 // Member side: read the variable back into this chain's field.
-                Slot fieldBindingNode = db.Slot.AddSlot(field.Name);
-                DynamicField<T> binding = fieldBindingNode.AttachComponent<DynamicField<T>>();
-                binding.TargetField.Value = field.ReferenceID;
-                binding.OverrideOnLink.Value = false;
-                DriveTemplateVariableName(fieldBindingNode, templateNameField, field.Name, binding.VariableName);
+                if (bindMember)
+                {
+                    Slot fieldBindingNode = db.Slot.AddSlot(field.Name);
+                    DynamicField<T> binding = fieldBindingNode.AttachComponent<DynamicField<T>>();
+                    binding.TargetField.Value = field.ReferenceID;
+                    binding.OverrideOnLink.Value = false;
+                    DriveTemplateVariableName(fieldBindingNode, templateNameField, field.Name, binding.VariableName);
+                }
             }
         }
 
