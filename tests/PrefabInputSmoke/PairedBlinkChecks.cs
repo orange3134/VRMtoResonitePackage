@@ -77,6 +77,18 @@ AnimatorState:
             "partial authored closed pose is rejected");
         Check(Read(idleSource: idle.Replace("m_LoopTime: 0", "m_LoopTime: 1")) == null,
             "looping idle motion is rejected");
+        string WithPlaybackRange(string source, string start, string stop) =>
+            source.Replace("m_LoopTime: 0", $"m_LoopTime: 0\n  m_StartTime: {start}\n  m_StopTime: {stop}");
+        Check(Read(idleSource: WithPlaybackRange(idle, "0", "0.05")) == null,
+            "a pulse after the clip stop time cannot establish a paired blink");
+        Check(Read(idleSource: WithPlaybackRange(idle, "0.15", "0.2")) == null,
+            "a pulse before the clip start time cannot establish a paired blink");
+        Check(Read(idleSource: WithPlaybackRange(idle, "0", "0.15")) == null,
+            "a clip that ends before reopening the eyelids cannot establish a paired blink");
+        string paddedIdle = idle.Replace(Curve("Eye_Close_L", 0, 100, 0), Curve("Eye_Close_L", 0, 0, 100, 0, 0))
+            .Replace(Curve("Eye_Close_R", 0, 100, 0), Curve("Eye_Close_R", 0, 0, 100, 0, 0));
+        Check(Read(idleSource: WithPlaybackRange(paddedIdle, "0.1", "0.3"))?.Bindings.Count == 2,
+            "a complete paired pulse inside a trimmed clip still establishes a blink");
         Check(Read(source: graph.Replace("  m_HasExitTime: 0", "  m_HasExitTime: 1")) == null,
             "timed startup edge is rejected");
         Check(Read(source: graph.Replace("  m_HasExitTime: 0", "  m_HasExitTime: 0\n  m_Mute: 1")) == null,
@@ -102,8 +114,9 @@ AnimatorState:
         const string idleGuid = "584632a489e143b89bc7caf5a8415a5b";
         asset("Assets/PairedClosed.anim", closedGuid, "--- !u!74 &7400000\nAnimationClip:\n  " +
             closed.Replace("\n", "\n  "));
-        asset("Assets/PairedIdle.anim", idleGuid, "--- !u!74 &7400000\nAnimationClip:\n  " +
-            idle.Replace("\n", "\n  "));
+        void WriteIdle(string source) => asset("Assets/PairedIdle.anim", idleGuid, "--- !u!74 &7400000\nAnimationClip:\n  " +
+            source.Replace("\n", "\n  "));
+        WriteIdle(idle);
         VrchatAvatar ParseWithFollowingMotion(string followingGuid)
         {
             string source = """
@@ -140,6 +153,10 @@ AnimatorState:
         Check(withProxy.Blink?.BlendShapeName == "Eye_Close_L" &&
             withProxy.AdditionalBlinks.SingleOrDefault()?.BlendShapeName == "Eye_Close_R",
             "known omitted SDK proxy does not suppress paired eyelids");
+        WriteIdle(WithPlaybackRange(idle, "0", "0.05"));
+        Check(ParseWithFollowingMotion("91e5518865a04934b82b8aba11398609").Blink == null,
+            "Animator face import rejects paired eyelids when the played clip excludes the pulse");
+        WriteIdle(idle);
         Check(ParseWithFollowingMotion("cccccccccccccccccccccccccccccccc").Blink == null,
             "unknown omitted later motion still blocks paired eyelids");
         asset("Assets/PackagedProxy.anim", "91e5518865a04934b82b8aba11398609",

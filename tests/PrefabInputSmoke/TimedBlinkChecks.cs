@@ -16,11 +16,12 @@ internal static class TimedBlinkChecks
         string Clip(string curves, float duration = 3) => "--- !u!74 &7400000\nAnimationClip:\n" +
             $"  m_AnimationClipSettings:\n    m_StartTime: 0\n    m_StopTime: {duration}\n" +
             "  m_FloatCurves:\n" + curves;
-        string Transition(int id, int destination, string conditions = "", bool timed = true, bool muted = false) =>
+        string Transition(int id, int destination, string conditions = "", bool timed = true, bool muted = false,
+            float exitTime = 1) =>
             $"--- !u!1101 &{id}\nAnimatorStateTransition:\n" +
             (conditions.Length == 0 ? "  m_Conditions: []\n" : "  m_Conditions:\n" + conditions) +
             $"  m_DstState: {{fileID: {destination}}}\n  m_HasExitTime: {(timed ? 1 : 0)}\n" +
-            "  m_ExitTime: 1\n  m_TransitionDuration: 0\n" +
+            FormattableString.Invariant($"  m_ExitTime: {exitTime}\n  m_TransitionDuration: 0\n") +
             (muted ? "  m_Mute: 1\n" : "");
         string Condition(int mode, string name, int threshold = 0) =>
             $"  - m_ConditionMode: {mode}\n    m_ConditionEvent: {name}\n    m_EventTreshold: {threshold}\n";
@@ -99,6 +100,29 @@ internal static class TimedBlinkChecks
         Check(pulse.Blink?.BlendShapeName == "B_まばたき" && pulse.BlinkInitialValues.Count == 1 &&
             pulse.BlinkInitialValues.Single().Value == 0 && pulse.AdditionalBlinks.Count == 0,
             "timed pulse returns to neutral and does not copy the accompanying smile curve");
+
+        string CompetingExit(string transition, bool first = false) => nagiya
+            .Replace("  - {fileID: 201}\n  - {fileID: 203}\n", first
+                ? "  - {fileID: 204}\n  - {fileID: 201}\n  - {fileID: 203}\n"
+                : "  - {fileID: 201}\n  - {fileID: 203}\n  - {fileID: 204}\n")
+            .Replace("  - m_State: {fileID: 102}\n", "  - m_State: {fileID: 102}\n  - m_State: {fileID: 103}\n") +
+            State(103, "PermanentIdle", neutralGuid, "    []\n") + transition;
+        Check(Parse(CompetingExit(Transition(204, 103, exitTime: 0.1f))).Blink == null,
+            "a later-listed transition with an earlier exit time preempts the blink cycle");
+        Check(Parse(CompetingExit(Transition(204, 103, exitTime: 1.25f), first: true)).Blink?.BlendShapeName == "B_まばたき",
+            "a first-listed transition with a later exit time does not preempt the blink cycle");
+        Check(Parse(CompetingExit(Transition(204, 103), first: true)).Blink == null &&
+            Parse(CompetingExit(Transition(204, 103))).Blink?.BlendShapeName == "B_まばたき",
+            "transitions with the same exit time follow the serialized order");
+        Check(Parse(CompetingExit(Transition(204, 103, Condition(6, "BlinkRandom", 1), exitTime: 0.1f), first: true))
+            .Blink?.BlendShapeName == "B_まばたき", "a transition whose condition is false cannot preempt the blink cycle");
+        Check(Parse(CompetingExit(Transition(204, 103, muted: true, exitTime: 0.1f), first: true))
+            .Blink?.BlendShapeName == "B_まばたき", "a muted transition cannot preempt the blink cycle");
+        Check(Parse(CompetingExit(Transition(204, 103, exitTime: 1.25f) + "  m_Solo: 1\n")).Blink == null,
+            "a solo transition suppresses the earlier blink exits");
+        Check(Parse(CompetingExit(Transition(204, 103, timed: false))).Blink == null,
+            "an enabled immediate transition preempts a timed blink cycle");
+
         string latePulse = Curve("B_まばたき", 0, 100, 0)
             .Replace("time: 1\n", "time: 0.9\n").Replace("time: 2\n", "time: 1\n");
         asset("Assets/TimedClosed.anim", blinkGuid, Clip(latePulse, 1));

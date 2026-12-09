@@ -88,11 +88,34 @@ AnimatorStateTransition:
   m_DstState: {fileID: 102}
 """;
 
-        VrchatAvatar Parse(string source, bool descriptor = false)
+        VrchatAvatar Parse(string source, bool descriptor = false, float? initialWeight = 0,
+            bool modelRenderer = false)
         {
             asset("Assets/ConnectedBlink.controller", controllerGuid, source);
             using var package = UnityPackage.Open(selected);
             var avatar = new VrchatAvatar();
+            if (modelRenderer)
+            {
+                const string modelGuid = "a8b10000000000000000000000000004";
+                var model = new VrchatModelRendererReference(modelGuid, "RootNode/Body");
+                avatar.ModelBlendShapeNamesByPath[model] = new[] { "vrc.blink" };
+                if (initialWeight is float modelWeight)
+                    avatar.FbxBlendShapeDefaultWeights[model] = new[] { modelWeight };
+                avatar.RendererMaterials.Add(new VrchatRendererMaterials
+                {
+                    FbxGuid = modelGuid, SourcePath = model.Path, RendererGameObjectName = "Body"
+                });
+            }
+            else if (initialWeight is float weight)
+            {
+                avatar.FbxBlendShapeNames["Body"] = new[] { "vrc.blink" };
+                var renderer = new VrchatRendererMaterials
+                {
+                    RendererGameObjectName = "Body", HasAuthoredWeightArray = true
+                };
+                renderer.InitialBlendShapes.Add((0, weight));
+                avatar.RendererMaterials.Add(renderer);
+            }
             if (descriptor)
                 avatar.Blink = new VrchatBlink { MeshGameObjectPath = "Body", MeshGameObjectName = "Body",
                     BlendShapeName = "explicit", BlendShapeIndex = 9 };
@@ -123,6 +146,20 @@ AnimatorStateTransition:
             "connected closed and open FX states identify one eyelid without resetting unrelated shapes");
         Check(VrchatModelAdapter.ToVrmModel(detected).Expressions.Single(e => e.Preset == "blink")
             .Binds.Single().Weight == 1, "connected FX eyelid reaches the avatar model");
+        var closedAtStartup = Parse(controller, initialWeight: 100);
+        Check(closedAtStartup.Blink == null && closedAtStartup.BlinkInitialValues.Count == 0 &&
+            closedAtStartup.RendererMaterials.Single().InitialBlendShapes.Single().Weight == 100,
+            "a motionless startup preserves the authored closed eyelid");
+        Check(Parse(controller, initialWeight: null).Blink == null,
+            "a motionless startup requires a known initial eyelid weight");
+        Check(Parse(controller, initialWeight: null, modelRenderer: true).Blink?.BlendShapeName == "vrc.blink",
+            "a parsed FBX shape with no nonzero source defaults starts open");
+        Check(Parse(controller, initialWeight: 45, modelRenderer: true).Blink == null,
+            "a nonzero FBX default cannot establish an open eyelid baseline");
+        string explicitOpen = controller.Replace("  m_Motion: {fileID: 0}",
+            $"  m_Motion: {{fileID: 7400000, guid: {openGuid}}}");
+        Check(Parse(explicitOpen, initialWeight: 100).Blink?.BlendShapeName == "vrc.blink",
+            "the startup clip can explicitly open a serialized closed eyelid");
         Check(Parse(controller, descriptor: true).Blink?.BlendShapeName == "explicit",
             "descriptor eyelid remains authoritative");
         Check(Parse(controller.Replace("  - {fileID: 201}", "")).Blink == null,

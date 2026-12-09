@@ -188,6 +188,73 @@ class BatchInputTests(BatchFixture, unittest.TestCase):
         self.assertEqual((1, 1), (report["passed"], report["failed"]))
 
 
+class SavedBlinkTests(BatchFixture, unittest.TestCase):
+    def compare(self, capture, saved, *, vrm=False):
+        if not vrm:
+            self.input = self.input.rename(self.input.with_suffix(".unitypackage"))
+        self.smoke, self.saved = self.root / "ExpressionSmoke.exe", saved
+        self.smoke.touch()
+        if capture is None:
+            comparison = {"status": "not-captured"}
+        else:
+            projection = {"status": "captured", "bindings": capture}
+            comparison = {"status": "matched", "blinkComparison": {
+                "status": "matched", "expected": projection, "actual": projection, "differences": []}}
+        if vrm:
+            comparison["projection"] = "vrm-humanoid"
+        with mock.patch.object(batch, "compare_unity", return_value=(comparison, None)):
+            return self.run_batch([str(self.input)], extra_args=["--blink-smoke", str(self.smoke)])
+
+    def invoke(self, command, *, cwd=None, **kwargs):
+        if command[0] != str(self.smoke):
+            return super().invoke(command, cwd=cwd, **kwargs)
+        _, mode, output, package = command
+        self.assertEqual("--blink", mode)
+        bindings = [{"Side": side, "Renderer": "Face", "Shape": shape, "ShapeIndex": index}
+                    for side, shape, index in self.saved]
+        batch.write_json(Path(output) / "blink.json", {"status": "verified" if bindings else "absent",
+                                                       "bindings": bindings, "packageSha256": batch.sha256(package)})
+        return subprocess.CompletedProcess(command, 0)
+
+    def test_missing_saved_blink_fails_even_when_unity_and_parser_match(self):
+        target = dict(path="Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [])
+        item, = report["cases"]
+        self.assertEqual((1, "passed", "failed"), (code, report["conversionStatus"], report["status"]))
+        self.assertEqual("matched", item["unityComparison"]["blinkComparison"]["status"])
+        self.assertEqual("absent", item["blink"]["status"])
+        self.assertEqual("different", item["blink"]["sourceComparison"]["status"])
+
+    def test_motion_on_a_different_shape_does_not_replace_the_expected_blink(self):
+        target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [("Combined", "Unrelated", 1)])
+        item, = report["cases"]
+        self.assertEqual((1, "failed"), (code, report["status"]))
+        self.assertEqual("verified", item["blink"]["status"])
+        self.assertEqual("different", item["blink"]["sourceComparison"]["status"])
+
+    def test_capture_with_no_bindings_matches_a_saved_package_with_no_bindings(self):
+        code, report = self.compare([], [])
+        item, = report["cases"]
+        self.assertEqual((0, "passed"), (code, report["status"]))
+        self.assertEqual("absent", item["blink"]["status"])
+        self.assertEqual("matched", item["blink"]["sourceComparison"]["status"])
+
+    def test_absence_without_a_capture_remains_incomplete(self):
+        code, report = self.compare(None, [])
+        item, = report["cases"]
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
+        self.assertEqual("absent", item["blink"]["status"])
+        self.assertNotIn("sourceComparison", item["blink"])
+
+    def test_vrm_separate_eyes_take_precedence_over_combined(self):
+        capture = [dict(path="Face", shape=shape, index=index, side=side)
+                   for side, shape, index in [("Combined", "Blink", 0), ("Left", "Blink_L", 1), ("Right", "Blink_R", 2)]]
+        code, report = self.compare(capture, [("Left", "Blink_L", 1), ("Right", "Blink_R", 2)], vrm=True)
+        self.assertEqual((0, "passed"), (code, report["status"]))
+        self.assertEqual("matched", report["cases"][0]["blink"]["sourceComparison"]["status"])
+
+
 class UnityBatchTests(BatchFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
