@@ -152,6 +152,35 @@ internal sealed partial class VrchatBlinkLoop
                     (path.Length == 0 || path == b.Path || b.Path.StartsWith(path + "/", StringComparison.Ordinal)));
         });
 
+    public static bool HasSerializedOpenWeight(VrchatAvatar avatar, ExpressionBinding binding)
+    {
+        var candidates = avatar.RendererMaterials.Where(renderer =>
+            renderer.SourcePath != null
+                ? UnityModelPath.Normalize(renderer.SourcePath) == UnityModelPath.Normalize(binding.Path)
+                : binding.Path == renderer.RendererGameObjectName).ToArray();
+        if (candidates.Length != 1) return false;
+        var selected = candidates[0];
+        var names = avatar.BlendShapeNamesFor(selected.FbxGuid, selected.RendererGameObjectName,
+            selected.PrefabObjectKey, selected.SourcePath);
+        if (names == null) return false;
+        int index = -1;
+        for (int i = 0; i < names.Count; i++)
+            if (names[i] == binding.Shape)
+            {
+                if (index >= 0) return false;
+                index = i;
+            }
+        if (index < 0) return false;
+        var weights = selected.InitialBlendShapes.Where(weight => weight.Index == index).ToArray();
+        if (weights.Length == 1) return weights[0].Weight == 0;
+        if (weights.Length != 0 || selected.FbxGuid == null || selected.SourcePath == null) return false;
+        var source = new VrchatModelRendererReference(selected.FbxGuid, selected.SourcePath);
+        if (!avatar.ModelBlendShapeNamesByPath.TryGetValue(source, out var sourceNames) ||
+            index >= sourceNames.Count || sourceNames[index] != binding.Shape) return false;
+        return !avatar.FbxBlendShapeDefaultWeights.TryGetValue(source, out var defaults) ||
+            index < defaults.Count && defaults[index] == 0;
+    }
+
     private static bool IsBlinkName(string name) =>
         name.Contains("blink", StringComparison.OrdinalIgnoreCase) || name.Contains("まばたき") ||
         name.Contains("瞬き") || name.Contains("瞬目");

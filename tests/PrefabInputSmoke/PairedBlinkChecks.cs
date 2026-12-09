@@ -89,6 +89,15 @@ AnimatorState:
             .Replace(Curve("Eye_Close_R", 0, 100, 0), Curve("Eye_Close_R", 0, 0, 100, 0, 0));
         Check(Read(idleSource: WithPlaybackRange(paddedIdle, "0.1", "0.3"))?.Bindings.Count == 2,
             "a complete paired pulse inside a trimmed clip still establishes a blink");
+        string WithBlend(string duration, bool fixedDuration = true) => graph.Replace("  m_HasExitTime: 0",
+            $"  m_HasExitTime: 0\n  m_TransitionDuration: {duration}\n  m_HasFixedDuration: {(fixedDuration ? 1 : 0)}");
+        Check(Read(WithBlend("0.05"), idleSource: paddedIdle)?.Bindings.Count == 2,
+            "a paired pulse after the eyelids fully open following the blend is accepted");
+        Check(Read(WithBlend("0.15"), idleSource: paddedIdle) == null,
+            "a paired closure without a preceding fully weighted open key is rejected");
+        const string twoSecondRange = "m_AnimationClipSettings:\n  m_StartTime: 0\n  m_StopTime: 2\n";
+        Check(Read(WithBlend("0.075", fixedDuration: false), twoSecondRange + closed, paddedIdle) == null,
+            "a normalized startup blend uses the closed source clip duration");
         Check(Read(source: graph.Replace("  m_HasExitTime: 0", "  m_HasExitTime: 1")) == null,
             "timed startup edge is rejected");
         Check(Read(source: graph.Replace("  m_HasExitTime: 0", "  m_HasExitTime: 0\n  m_Mute: 1")) == null,
@@ -158,6 +167,12 @@ AnimatorState:
         Check(withProxy.Blink?.BlendShapeName == "Eye_Close_L" &&
             withProxy.AdditionalBlinks.SingleOrDefault()?.BlendShapeName == "Eye_Close_R",
             "known omitted SDK proxy does not suppress paired eyelids");
+        WriteIdle(paddedIdle);
+        Check(ParseWithFollowingMotion("91e5518865a04934b82b8aba11398609", WithBlend("0.05"))
+            .AdditionalBlinks.Count == 1 &&
+            ParseWithFollowingMotion("91e5518865a04934b82b8aba11398609", WithBlend("0.15")).Blink == null,
+            "Animator face import requires the paired pulse to start with a fully open pose after the startup blend");
+        WriteIdle(idle);
         string offsetIdle = graph.Replace("  m_HasExitTime: 0", "  m_HasExitTime: 0\n  m_TransitionOffset: 0.75");
         Check(ParseWithFollowingMotion("91e5518865a04934b82b8aba11398609", offsetIdle).Blink == null,
             "Animator face import rejects paired eyelids when the idle transition starts after the closure key");

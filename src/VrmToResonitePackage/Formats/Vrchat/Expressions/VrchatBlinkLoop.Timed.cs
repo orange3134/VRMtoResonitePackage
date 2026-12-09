@@ -6,14 +6,15 @@ namespace VrmToResonitePackage.Vrchat;
 internal sealed partial class VrchatBlinkLoop
 {
     public static VrchatBlinkLoop ReadTimed(UnityScene controller, YamlNode machine,
-        IReadOnlyDictionary<string, float> defaults, Func<YamlNode, YamlNode> clip, VrchatAvatar avatar)
+        IReadOnlyDictionary<string, float> defaults, Func<YamlNode, YamlNode> clip,
+        Func<ExpressionBinding, bool> hasOpenBaseline)
     {
         if (machine == null || (machine["m_AnyStateTransitions"]?.Seq?.Count ?? 0) != 0 ||
             (machine["m_EntryTransitions"]?.Seq?.Count ?? 0) != 0) return null;
 
         long current = machine["m_DefaultState"]?.FileID ?? 0;
         var visited = new Dictionary<long, int>();
-        var path = new List<(YamlNode State, YamlNode Clip, ExpressionBinding Raised)>();
+        var path = new List<(YamlNode State, YamlNode Clip, ExpressionBinding Raised, YamlNode Departure, float Exit)>();
         int cycleStart = -1;
         for (int step = 0; step <= (machine["m_ChildStates"]?.Seq?.Count ?? 0); step++)
         {
@@ -32,7 +33,6 @@ internal sealed partial class VrchatBlinkLoop
                 (state["m_CycleOffset"]?.AsFloat() ?? 0) != 0) return null;
             var motion = clip(state["m_Motion"]);
             if (!TryTimedEyelid(motion, out var raised)) return null;
-            path.Add((state, motion, raised));
 
             YamlNode departure = null;
             float earliestExit = float.PositiveInfinity;
@@ -51,7 +51,6 @@ internal sealed partial class VrchatBlinkLoop
                 departure = transition;
             }
             if (departure == null || departure["m_IsExit"]?.AsBool() == true) return null;
-            if (!PlaysTimedState(motion, raised, departure, earliestExit)) return null;
             long destination = departure["m_DstState"]?.FileID ?? 0;
             if (destination == 0) return null;
             if (controller.Doc(destination)?.ClassId != 1102) return null;
@@ -64,14 +63,30 @@ internal sealed partial class VrchatBlinkLoop
                         alternative["m_HasExitTime"]?.AsBool() == true &&
                         (alternative["m_Conditions"]?.Seq?.Count ?? 0) == 0;
                 })) return null;
+            path.Add((state, motion, raised, departure, earliestExit));
             current = destination;
         }
         if (cycleStart < 0 || path.Count - cycleStart < 2) return null;
         var raisedStates = path.Skip(cycleStart).Where(entry => entry.Raised != null).ToArray();
         if (raisedStates.Length != 1) return null;
         ExpressionBinding binding = raisedStates[0].Raised;
-        if (path.Any(entry => entry.Raised == null && !HasTimedNeutral(entry.State, entry.Clip, binding, avatar)) ||
-            path.Take(cycleStart).Any(entry => entry.Raised != null)) return null;
+        for (int index = 0; index < path.Count; index++)
+        {
+            var entry = path[index];
+            float incomingBlendInClipTime = 0;
+            if (entry.Raised != null)
+            {
+                if (index < cycleStart) return null;
+                var previous = index == cycleStart ? path[^1] : path[index - 1];
+                if (!TryIncomingBlendSeconds(previous.Departure, previous.Clip,
+                    previous.State["m_Speed"].AsFloat(), out float blendSeconds)) return null;
+                incomingBlendInClipTime = blendSeconds * entry.State["m_Speed"].AsFloat();
+            }
+            else if (!HasTimedNeutral(entry.State, entry.Clip, binding, hasOpenBaseline)) return null;
+
+            if (!PlaysTimedState(entry.Clip, entry.Raised, entry.Departure, entry.Exit, incomingBlendInClipTime))
+                return null;
+        }
 
         return FromOpenBindings(binding);
     }
@@ -113,9 +128,10 @@ internal sealed partial class VrchatBlinkLoop
 
     private static bool FlatOrStep(float slope) => slope == 0 || float.IsPositiveInfinity(slope);
 
-    private static bool PlaysTimedState(YamlNode clip, ExpressionBinding raised, YamlNode transition, float exit)
+    private static bool PlaysTimedState(YamlNode clip, ExpressionBinding raised, YamlNode transition, float exit,
+        float incomingBlendInClipTime)
     {
-        float blend = transition["m_TransitionDuration"]?.AsFloat(0) ?? 0;
+        float blend = transition["m_TransitionDuration"]?.AsFloat(float.NaN) ?? 0;
         var settings = clip["m_AnimationClipSettings"];
         float start = settings?["m_StartTime"]?.AsFloat(0) ?? 0;
         float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? float.NaN;
@@ -127,23 +143,45 @@ internal sealed partial class VrchatBlinkLoop
                 .Where(float.IsFinite).DefaultIfEmpty(float.NaN).Max();
         if (!float.IsFinite(blend) || blend < 0 ||
             exit == 0 && blend == 0 || !float.IsFinite(start) || !float.IsFinite(stop) || stop <= start) return false;
+        float fullyWeightedFrom = start + incomingBlendInClipTime;
         float playedUntil = start + exit * (stop - start);
-        if (!float.IsFinite(playedUntil)) return false;
+        if (!float.IsFinite(fullyWeightedFrom) || !float.IsFinite(playedUntil)) return false;
         if (raised == null) return true;
         var matches = (clip["m_FloatCurves"]?.Seq ?? new()).Where(candidate =>
             candidate["classID"]?.AsInt() == 137 && candidate["path"]?.AsString() == raised.Path &&
             candidate["attribute"]?.AsString() == "blendShape." + raised.Shape).ToArray();
         if (matches.Length != 1) return false;
         var keys = matches[0]["curve"]?["m_Curve"]?.Seq;
-        if (exit == 0 && blend > 0)
-            return keys != null && keys.Count > 0 && keys.All(key => key["value"]?.AsFloat() == 100 &&
-                FlatOrStep(key["inSlope"]?.AsFloat() ?? 0) && FlatOrStep(key["outSlope"]?.AsFloat() ?? 0));
-        return keys != null && keys.Any(key => key["value"]?.AsFloat() == 100 &&
+        if (keys == null || keys.Count == 0) return false;
+        if (keys.All(key => key["value"]?.AsFloat() == 100 &&
+            FlatOrStep(key["inSlope"]?.AsFloat() ?? 0) && FlatOrStep(key["outSlope"]?.AsFloat() ?? 0)))
+        {
+            // An immediate exit still gives a constant pose full weight at the start of its exit blend.
+            return exit == 0 || fullyWeightedFrom <= stop && fullyWeightedFrom < playedUntil;
+        }
+        return keys.Any(key => key["value"]?.AsFloat() == 100 &&
             key["time"]?.AsFloat(float.NaN) is float time && float.IsFinite(time) &&
-            time >= start && time <= stop && time < playedUntil);
+            time >= fullyWeightedFrom && time <= stop && time < playedUntil);
     }
 
-    private static bool HasTimedNeutral(YamlNode state, YamlNode clip, ExpressionBinding binding, VrchatAvatar avatar)
+    private static bool TryIncomingBlendSeconds(YamlNode transition, YamlNode sourceClip, float sourceSpeed,
+        out float seconds)
+    {
+        seconds = transition["m_TransitionDuration"]?.AsFloat(float.NaN) ?? 0;
+        if (!float.IsFinite(seconds) || seconds < 0) return false;
+        if (seconds == 0) return true;
+        if ((transition["m_InterruptionSource"]?.AsInt() ?? 0) != 0) return false;
+        if (transition["m_HasFixedDuration"]?.AsBool() == true) return true;
+
+        var settings = sourceClip["m_AnimationClipSettings"];
+        float start = settings?["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+        float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? float.NaN;
+        seconds *= (stop - start) / sourceSpeed;
+        return float.IsFinite(seconds) && seconds > 0;
+    }
+
+    private static bool HasTimedNeutral(YamlNode state, YamlNode clip, ExpressionBinding binding,
+        Func<ExpressionBinding, bool> hasOpenBaseline)
     {
         if (HasVisibilityCurves(clip, new[] { binding })) return false;
         var curves = clip["m_FloatCurves"]?.Seq ?? new();
@@ -151,35 +189,6 @@ internal sealed partial class VrchatBlinkLoop
             curve["path"]?.AsString() == binding.Path &&
             curve["attribute"]?.AsString() == "blendShape." + binding.Shape).ToArray();
         return matched.Length == 1 || matched.Length == 0 && curves.Count == 0 &&
-            state["m_WriteDefaultValues"]?.AsBool() == true && HasSerializedOpenWeight(avatar, binding);
-    }
-
-    private static bool HasSerializedOpenWeight(VrchatAvatar avatar, ExpressionBinding binding)
-    {
-        var candidates = avatar.RendererMaterials.Where(renderer =>
-            renderer.SourcePath != null
-                ? UnityModelPath.Normalize(renderer.SourcePath) == UnityModelPath.Normalize(binding.Path)
-                : binding.Path == renderer.RendererGameObjectName).ToArray();
-        if (candidates.Length != 1) return false;
-        var selected = candidates[0];
-        var names = avatar.BlendShapeNamesFor(selected.FbxGuid, selected.RendererGameObjectName,
-            selected.PrefabObjectKey, selected.SourcePath);
-        if (names == null) return false;
-        int index = -1;
-        for (int i = 0; i < names.Count; i++)
-            if (names[i] == binding.Shape)
-            {
-                if (index >= 0) return false;
-                index = i;
-            }
-        if (index < 0) return false;
-        var weights = selected.InitialBlendShapes.Where(weight => weight.Index == index).ToArray();
-        if (weights.Length == 1) return weights[0].Weight == 0;
-        if (weights.Length != 0 || selected.FbxGuid == null || selected.SourcePath == null) return false;
-        var source = new VrchatModelRendererReference(selected.FbxGuid, selected.SourcePath);
-        if (!avatar.ModelBlendShapeNamesByPath.TryGetValue(source, out var sourceNames) ||
-            index >= sourceNames.Count || sourceNames[index] != binding.Shape) return false;
-        return !avatar.FbxBlendShapeDefaultWeights.TryGetValue(source, out var defaults) ||
-            index < defaults.Count && defaults[index] == 0;
+            state["m_WriteDefaultValues"]?.AsBool() == true && hasOpenBaseline(binding);
     }
 }

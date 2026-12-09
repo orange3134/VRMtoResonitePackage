@@ -6,8 +6,11 @@ namespace VrmToResonitePackage.Vrchat;
 internal sealed partial class VrchatBlinkLoop
 {
     public static VrchatBlinkLoop ReadConnected(UnityScene controller, YamlNode startup,
-        Dictionary<string, float> defaults, Func<YamlNode, YamlNode> clip, VrchatAvatar avatar)
+        Dictionary<string, float> defaults, Func<YamlNode, YamlNode> clip,
+        Func<ExpressionBinding, float?> readBaseline,
+        out KeyValuePair<ExpressionBinding, float>? inheritedDefault)
     {
+        inheritedDefault = null;
         if (startup == null) return null;
         var startupMotion = startup["m_Motion"];
         var startupClip = clip(startupMotion);
@@ -22,6 +25,7 @@ internal sealed partial class VrchatBlinkLoop
             .Where(name => name != null).ToHashSet(StringComparer.Ordinal);
         var owners = new VrchatAnimatorGraph(controller).Owners;
         VrchatBlinkLoop found = null;
+        float inheritedWeight = 0;
         foreach (var entryRef in VrchatAnimatorDefaults.ActiveTransitions(controller, startup["m_Transitions"]?.Seq))
         {
             YamlNode entry = controller.Doc(entryRef.FileID ?? 0)?.Root;
@@ -44,15 +48,21 @@ internal sealed partial class VrchatBlinkLoop
                 if (!RouteTo(returnToStartup, startup, gate.Name, !gate.On) ||
                     !RouteTo(returnToClosed, closed, gate.Name, gate.On)) continue;
                 var blink = ReadConnectedPoses(clip(closed["m_Motion"]), clip(opened?["m_Motion"]));
-                if (blink == null) continue;
+                if (blink == null || HasVisibilityCurves(startupClip, blink.InitialValues.Keys)) continue;
                 ExpressionBinding binding = blink.InitialValues.Keys.Single();
-                bool startsOpen = startupValues != null && startupValues.TryGetValue(binding, out float value)
-                    ? value == 0
-                    : HasSerializedOpenWeight(avatar, binding);
-                if (!startsOpen || HasVisibilityCurves(startupClip, blink.InitialValues.Keys)) continue;
+                float? weight = startupValues != null && startupValues.TryGetValue(binding, out float value)
+                    ? (value == 0 ? 0 : null)
+                    : readBaseline(binding);
+                if (weight == null) continue;
                 if (found != null) return null;
+                inheritedWeight = weight.Value;
                 found = blink;
             }
+        }
+        if (found != null && inheritedWeight != 0)
+        {
+            inheritedDefault = new(found.InitialValues.Keys.Single(), inheritedWeight);
+            return null;
         }
         return found;
 

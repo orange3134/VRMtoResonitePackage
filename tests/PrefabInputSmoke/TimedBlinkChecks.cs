@@ -17,11 +17,12 @@ internal static class TimedBlinkChecks
             $"  m_AnimationClipSettings:\n    m_StartTime: 0\n    m_StopTime: {duration}\n" +
             "  m_FloatCurves:\n" + curves;
         string Transition(int id, int destination, string conditions = "", bool timed = true, bool muted = false,
-            float exitTime = 1) =>
+            float exitTime = 1, float duration = 0, bool fixedDuration = true) =>
             $"--- !u!1101 &{id}\nAnimatorStateTransition:\n" +
             (conditions.Length == 0 ? "  m_Conditions: []\n" : "  m_Conditions:\n" + conditions) +
             $"  m_DstState: {{fileID: {destination}}}\n  m_HasExitTime: {(timed ? 1 : 0)}\n" +
-            FormattableString.Invariant($"  m_ExitTime: {exitTime}\n  m_TransitionDuration: 0\n") +
+            FormattableString.Invariant($"  m_ExitTime: {exitTime}\n  m_TransitionDuration: {duration}\n") +
+            $"  m_HasFixedDuration: {(fixedDuration ? 1 : 0)}\n" +
             (muted ? "  m_Mute: 1\n" : "");
         string Condition(int mode, string name, int threshold = 0) =>
             $"  - m_ConditionMode: {mode}\n    m_ConditionEvent: {name}\n    m_EventTreshold: {threshold}\n";
@@ -30,10 +31,10 @@ internal static class TimedBlinkChecks
             "  m_AnimatorLayers:\n  - m_StateMachine: {fileID: 100}\n    m_DefaultWeight: 1\n" + layer +
             "--- !u!1107 &100\nAnimatorStateMachine:\n  m_DefaultState: {fileID: 101}\n" +
             "  m_ChildStates:\n  - m_State: {fileID: 101}\n  - m_State: {fileID: 102}\n" + states + transitions;
-        string State(int id, string name, string guid, string transitions, bool writeDefaults = false) =>
+        string State(int id, string name, string guid, string transitions, bool writeDefaults = false, int speed = 1) =>
             $"--- !u!1102 &{id}\nAnimatorState:\n  m_Name: {name}\n" +
             $"  m_Motion: {{fileID: 7400000, guid: {guid}}}\n" +
-            "  m_Speed: 1\n  m_SpeedParameterActive: 0\n  m_TimeParameterActive: 0\n" +
+            $"  m_Speed: {speed}\n  m_SpeedParameterActive: 0\n  m_TimeParameterActive: 0\n" +
             $"  m_WriteDefaultValues: {(writeDefaults ? 1 : 0)}\n  m_Transitions:\n{transitions}";
         string IntParameter(string name, int value) =>
             $"  - m_Name: {name}\n    m_Type: 3\n    m_DefaultInt: {value}\n";
@@ -67,10 +68,10 @@ internal static class TimedBlinkChecks
         string fyuettStates = State(101, "Off", neutralGuid, "  - {fileID: 201}\n", true) +
             State(102, "Hold", neutralGuid, "  - {fileID: 202}\n", true) +
             State(103, "Closed", blinkGuid, "  - {fileID: 203}\n");
+        string closeEntry = Transition(202, 103, duration: 0.05f);
+        string immediateCloseExit = Transition(203, 102, exitTime: 0, duration: 0.05f);
         string fyuettTransitions = Transition(201, 102, Condition(6, "GestureLeft") + Condition(6, "GestureRight") +
-            Condition(2, "AFK")) + Transition(202, 103) + Transition(203, 102)
-            .Replace("m_ExitTime: 1\n  m_TransitionDuration: 0\n",
-                "m_ExitTime: 0\n  m_TransitionDuration: 0.05\n");
+            Condition(2, "AFK")) + closeEntry + immediateCloseExit;
         string fyuett = Controller(IntParameter("GestureLeft", 0) + IntParameter("GestureRight", 0) +
             "  - m_Name: AFK\n    m_Type: 4\n    m_DefaultBool: 0\n", fyuettStates, fyuettTransitions)
             .Replace("  - m_State: {fileID: 102}\n", "  - m_State: {fileID: 102}\n  - m_State: {fileID: 103}\n");
@@ -83,16 +84,23 @@ internal static class TimedBlinkChecks
         Check(Parse(fyuett, 45).Blink == null, "empty WD clip cannot assume a nonzero eyelid opens");
         Check(Parse(fyuett, null, sourceZero: true).Blink?.BlendShapeName == "vrc.blink",
             "a parsed FBX shape with no nonzero source defaults starts open");
-        Check(Parse(fyuett.Replace("m_ExitTime: 0\n  m_TransitionDuration: 0.05\n",
-            "m_ExitTime: 0\n  m_TransitionDuration: 0\n")).Blink == null,
+        Check(Parse(fyuett.Replace(immediateCloseExit, Transition(203, 102, exitTime: 0))).Blink == null,
             "an instant departure from the closed pose does not establish a blink");
+        string heldClosed = fyuett.Replace(immediateCloseExit, Transition(203, 102, exitTime: 0.25f));
+        Check(Parse(heldClosed).Blink?.BlendShapeName == "vrc.blink",
+            "a single closed key holds its pose after the incoming blend completes and before exit");
+        Check(Parse(heldClosed.Replace(closeEntry, Transition(202, 103, duration: 0.75f))).Blink == null,
+            "a held closure cannot reach full weight before exit if the blend lasts until exit");
 
         string steppedNeutral = Curve("B_まばたき", 0).Replace("value: 0\n",
             "value: 0\n        inSlope: Infinity\n        outSlope: Infinity\n");
         asset("Assets/TimedNeutral.anim", neutralGuid, Clip(steppedNeutral + Curve("Smile", 10)));
         asset("Assets/TimedClosed.anim", blinkGuid, Clip(Curve("B_まばたき", 0, 100, 0) + Curve("Smile", 10, 80, 10)));
-        string nagiyaStates = State(101, "Neutral", neutralGuid, "  - {fileID: 201}\n  - {fileID: 203}\n") +
-            State(102, "Pulse", blinkGuid, "  - {fileID: 202}\n");
+        const string neutralExits = "  - {fileID: 201}\n  - {fileID: 203}\n";
+        const string pulseExit = "  - {fileID: 202}\n";
+        string neutralState = State(101, "Neutral", neutralGuid, neutralExits);
+        string pulseState = State(102, "Pulse", blinkGuid, pulseExit);
+        string nagiyaStates = neutralState + pulseState;
         string nagiyaTransitions = Transition(201, 102, Condition(6, "BlinkRandom")) + Transition(202, 101) +
             Transition(203, 102);
         string nagiya = Controller(IntParameter("BlinkRandom", 0), nagiyaStates, nagiyaTransitions);
@@ -100,6 +108,22 @@ internal static class TimedBlinkChecks
         Check(pulse.Blink?.BlendShapeName == "B_まばたき" && pulse.BlinkInitialValues.Count == 1 &&
             pulse.BlinkInitialValues.Single().Value == 0 && pulse.AdditionalBlinks.Count == 0,
             "timed pulse returns to neutral and does not copy the accompanying smile curve");
+
+        string WithIncomingBlend(float duration, bool fixedDuration = true) => nagiya.Replace(
+            Transition(201, 102, Condition(6, "BlinkRandom")),
+            Transition(201, 102, Condition(6, "BlinkRandom"), duration: duration, fixedDuration: fixedDuration));
+        Check(Parse(WithIncomingBlend(0.5f)).Blink?.BlendShapeName == "B_まばたき",
+            "a timed pulse reaching full closure after its incoming blend is accepted");
+        Check(Parse(WithIncomingBlend(1.1f)).Blink == null,
+            "a timed pulse with its only closure key during its incoming blend is rejected");
+        string normalizedBlend = WithIncomingBlend(0.5f, fixedDuration: false);
+        Check(Parse(normalizedBlend).Blink == null,
+            "a normalized incoming blend uses the source clip duration");
+        Check(Parse(normalizedBlend.Replace(neutralState, State(101, "Neutral", neutralGuid, neutralExits, speed: 2)))
+            .Blink?.BlendShapeName == "B_まばたき", "a faster source shortens its normalized incoming blend");
+        Check(Parse(WithIncomingBlend(0.75f).Replace(pulseState, State(102, "Pulse", blinkGuid, pulseExit, speed: 2)))
+            .Blink == null,
+            "a faster destination can reach its closure key during a fixed incoming blend");
 
         string CompetingExit(string transition, bool first = false) => nagiya
             .Replace("  - {fileID: 201}\n  - {fileID: 203}\n", first

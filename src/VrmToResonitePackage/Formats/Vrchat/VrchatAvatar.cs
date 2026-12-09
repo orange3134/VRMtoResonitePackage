@@ -104,7 +104,7 @@ public sealed class VrchatAvatar
     /// <summary>Blink shape, resolved by blendshape index on a named mesh (VRChat stores an index).</summary>
     public VrchatBlink Blink { get; set; }
     public List<VrchatBlink> AdditionalBlinks { get; } = new();
-    // Startup-loop resets must survive later prefab state restoration and expression release.
+    // Authored eyelid startup values and native blink resets are applied after prefab weights.
     public Dictionary<Expressions.ExpressionBinding, float> BlinkInitialValues { get; } = new();
     // FX's base layer supplies the neutral stream below gesture expressions.
     public Dictionary<Expressions.ExpressionBinding, float> BaseExpressionInitialValues { get; } = new();

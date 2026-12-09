@@ -1,4 +1,5 @@
 using Elements.Core;
+using VrmToResonitePackage.Expressions;
 using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
@@ -18,6 +19,7 @@ public static class VrchatAnimatorFaceParser
         var stateBlinks = new List<VrchatBlinkLoop>();
         var neutralBlinks = new List<VrchatBlinkLoop>();
         var recoveredBlinks = new List<VrchatBlinkLoop>();
+        var inheritedBlinkDefaults = new Dictionary<ExpressionBinding, float>();
         foreach (YamlNode layer in descriptor?["baseAnimationLayers"]?.Seq ?? new())
         {
             // SDK FX layer. Gesture/Action animations must not become always-on face drivers.
@@ -127,9 +129,17 @@ public static class VrchatAnimatorFaceParser
                     if (loop == null && independent && unmasked)
                     {
                         candidates = stateBlinks;
-                        loop = VrchatBlinkLoop.ReadTimed(controller, machine, defaults, Clip, avatar) ??
-                            VrchatBlinkLoop.ReadConnected(controller, state, defaults, Clip, avatar) ??
-                            (state == null ? VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip) : null);
+                        loop = VrchatBlinkLoop.ReadTimed(controller, machine, defaults, Clip,
+                            binding => ReadBlinkBaseline(binding) == 0);
+                        if (loop == null)
+                        {
+                            loop = VrchatBlinkLoop.ReadConnected(controller, state, defaults, Clip, ReadBlinkBaseline,
+                                out var inherited);
+                            if (inherited is { } entry && !LaterLayerWrites([entry.Key]))
+                                inheritedBlinkDefaults[entry.Key] = entry.Value;
+                        }
+                        if (loop == null && state == null)
+                            loop = VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip);
                     }
                     if (loop == null && independent)
                     {
@@ -149,30 +159,9 @@ public static class VrchatAnimatorFaceParser
                     }
                     if (loop != null)
                     {
-                        // Earlier face layers may share these curves: the active blink layer
-                        // overrides them at startup, and exported expressions use the native mixer.
-                        // A later active layer writing any required curve would override the loop.
-                        bool overwritten = animatorLayers.Skip(layerIndex).Any(l =>
-                        {
-                            if ((l["m_DefaultWeight"]?.AsFloat() ?? 0) == 0) return false;
-                            initialStates.TryGetValue(l["m_StateMachine"]?.FileID ?? 0, out var later);
-                            // Unknown startup motion is not evidence of a non-conflicting layer.
-                            if (later == null) return LayerBindings(l).Any(b =>
-                                loop.InitialValues.Keys.Any(k => k.Path == b.Item1 && k.Shape == b.Item2));
-                            var motion = later["m_Motion"];
-                            if ((motion?.FileID ?? 0) == 0) return false;
-                            var laterClip = Clip(motion);
-                            if (laterClip == null)
-                            {
-                                var bindings = MotionBindings(motion, out bool complete);
-                                return !complete || bindings.Any(b =>
-                                    loop.InitialValues.Keys.Any(k => k.Path == b.Item1 && k.Shape == b.Item2));
-                            }
-                            return (laterClip["m_FloatCurves"]?.Seq ?? new()).Any(c =>
-                                c["classID"]?.AsInt() == 137 && loop.InitialValues.Keys.Any(b =>
-                                    b.Path == c["path"]?.AsString() && "blendShape." + b.Shape == c["attribute"]?.AsString()));
-                        });
-                        if (overwritten) UniLog.Log($"Animator blink skipped: {state?["m_Name"]?.AsString()} is overridden or has an unresolved later layer.");
+                        // Later active layers can override the blink layer's curves.
+                        if (LaterLayerWrites(loop.InitialValues.Keys))
+                            UniLog.Log($"Animator blink skipped: {state?["m_Name"]?.AsString()} is overridden or has an unresolved later layer.");
                         else candidates.Add(loop);
                     }
                     var shapes = ActiveShapes(clip, requireOpen: true);
@@ -186,6 +175,54 @@ public static class VrchatAnimatorFaceParser
                 bool HasCompetingBindings(List<Shape> shapes) =>
                     shapes.Any(shape => layerBindings.Where((_, index) => index != layerIndex - 1)
                         .Any(bindings => bindings.Contains((shape.Renderer, shape.Name))));
+
+                float? ReadBlinkBaseline(ExpressionBinding binding)
+                {
+                    float remainingWeight = 1;
+                    for (int i = layerIndex - 2; i >= 0; i--)
+                    {
+                        var earlierLayer = animatorLayers[i];
+                        float weight = i == 0 ? 1 : earlierLayer["m_DefaultWeight"]?.AsFloat() ?? 0;
+                        if (weight == 0) continue;
+                        long earlierMachine = earlierLayer["m_StateMachine"]?.FileID ?? 0;
+                        if (!initialStates.TryGetValue(earlierMachine, out var earlierState) || earlierState == null)
+                        {
+                            if (layerBindings[i].Contains((binding.Path, binding.Shape))) return null;
+                            continue;
+                        }
+                        var motion = earlierState["m_Motion"];
+                        var bindings = MotionBindings(motion, out bool complete);
+                        if (!complete) return null;
+                        if (!bindings.Contains((binding.Path, binding.Shape))) continue;
+                        if ((earlierLayer["m_SyncedLayerIndex"]?.AsInt() ?? -1) >= 0 ||
+                            earlierLayer["m_BlendingMode"]?.AsInt() == 1 ||
+                            (earlierLayer["m_Mask"]?.FileID ?? 0) != 0 ||
+                            (earlierLayer["m_AvatarMask"]?.FileID ?? 0) != 0 ||
+                            !VrchatExpressionDefaults.Read(earlierState, Clip(motion)).TryGetValue(binding, out float value))
+                            return null;
+                        if (weight == 1) return value * remainingWeight;
+                        if (value != 0 || !float.IsFinite(weight) || weight < 0 || weight > 1) return null;
+                        remainingWeight *= 1 - weight;
+                    }
+                    return VrchatBlinkLoop.HasSerializedOpenWeight(avatar, binding) ? 0 : null;
+                }
+
+                bool LaterLayerWrites(IEnumerable<ExpressionBinding> blinkBindings)
+                {
+                    for (int i = layerIndex; i < animatorLayers.Count; i++)
+                    {
+                        var later = animatorLayers[i];
+                        if ((later["m_DefaultWeight"]?.AsFloat() ?? 0) == 0) continue;
+                        if (!initialStates.TryGetValue(later["m_StateMachine"]?.FileID ?? 0, out var laterState) || laterState == null)
+                        {
+                            if (blinkBindings.Any(b => layerBindings[i].Contains((b.Path, b.Shape)))) return true;
+                            continue;
+                        }
+                        var bindings = MotionBindings(laterState["m_Motion"], out bool complete);
+                        if (!complete || blinkBindings.Any(b => bindings.Contains((b.Path, b.Shape)))) return true;
+                    }
+                    return false;
+                }
 
                 YamlNode Destination(YamlNode transition, int viseme, HashSet<long> visited)
                 {
@@ -338,6 +375,8 @@ public static class VrchatAnimatorFaceParser
             avatar.Blink = new VrchatBlink { MeshGameObjectPath = shape.Renderer,
                 MeshGameObjectName = shape.Renderer.Split('/').Last(), BlendShapeName = shape.Name, BlendShapeIndex = -1 };
         }
+        foreach (var entry in inheritedBlinkDefaults)
+            avatar.BlinkInitialValues.TryAdd(entry.Key, entry.Value);
         UniLog.Log($"Animator face bindings: {avatar.Visemes.Count} viseme(s), blink={avatar.Blink?.BlendShapeName ?? "(descriptor/none)"}");
 
         void RecordViseme(int index, List<Shape> shapes)

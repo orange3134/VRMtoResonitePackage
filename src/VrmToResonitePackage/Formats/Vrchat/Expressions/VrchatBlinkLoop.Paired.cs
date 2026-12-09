@@ -32,7 +32,8 @@ internal sealed partial class VrchatBlinkLoop
         var idleSettings = idleClip?["m_AnimationClipSettings"];
         if (idleSettings?["m_LoopTime"]?.AsBool() == true ||
             (idleSettings?["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) != 0 ||
-            !TryReadConstantShapes(closedClip, out var closedShapes))
+            !TryReadConstantShapes(closedClip, out var closedShapes) ||
+            !TryIncomingBlendSeconds(firstEnabled, closedClip, 1, out float blendSeconds))
             return null;
         var raised = closedShapes.Where(shape => shape.Value == 100).ToArray();
         if (raised.Length != 2 || raised[0].Key.Path != raised[1].Key.Path ||
@@ -50,7 +51,7 @@ internal sealed partial class VrchatBlinkLoop
         var leftCurves = curves.Where(curve => Matches(curve, left)).ToArray();
         var rightCurves = curves.Where(curve => Matches(curve, right)).ToArray();
         if (leftCurves.Length != 1 || rightCurves.Length != 1 ||
-            !SynchronizedPulse(leftCurves[0], rightCurves[0], idleSettings) ||
+            !SynchronizedPulse(leftCurves[0], rightCurves[0], idleSettings, blendSeconds) ||
             HasVisibilityCurves(closedClip, new[] { left, right }) ||
             HasVisibilityCurves(idleClip, new[] { left, right })) return null;
 
@@ -83,7 +84,7 @@ internal sealed partial class VrchatBlinkLoop
         curve["classID"]?.AsInt() == 137 && curve["path"]?.AsString() == binding.Path &&
         curve["attribute"]?.AsString() == "blendShape." + binding.Shape;
 
-    private static bool SynchronizedPulse(YamlNode left, YamlNode right, YamlNode settings)
+    private static bool SynchronizedPulse(YamlNode left, YamlNode right, YamlNode settings, float blendSeconds)
     {
         var a = left["curve"]?["m_Curve"]?.Seq;
         var b = right["curve"]?["m_Curve"]?.Seq;
@@ -92,7 +93,9 @@ internal sealed partial class VrchatBlinkLoop
         float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? (a[^1]["time"]?.AsFloat(float.NaN) ?? float.NaN);
         if (!float.IsFinite(start) || !float.IsFinite(stop) || stop <= start) return false;
 
+        float fullyWeightedFrom = start + blendSeconds;
         int firstPlayed = -1, lastPlayed = -1;
+        bool playsOpenKeyAfterBlend = false;
         bool playsClosedKey = false;
         for (int i = 0; i < a.Count; i++)
         {
@@ -109,7 +112,9 @@ internal sealed partial class VrchatBlinkLoop
             if (time < start || time > stop) continue;
             if (firstPlayed < 0) firstPlayed = i;
             lastPlayed = i;
-            playsClosedKey |= value == 100;
+            if (time < fullyWeightedFrom) continue;
+            playsClosedKey |= playsOpenKeyAfterBlend && value == 100;
+            playsOpenKeyAfterBlend |= IsOpen(a[i]);
         }
         return playsClosedKey && IsOpen(a[0]) && IsOpen(a[^1]) && IsOpen(a[firstPlayed]) && IsOpen(a[lastPlayed]);
 

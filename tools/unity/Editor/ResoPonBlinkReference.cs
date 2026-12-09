@@ -106,12 +106,20 @@ internal sealed class ResoPonBlinkReference
         public Binding binding;
         public bool opened;
         public int closedFrame, reopenedFrame;
+        public int lastHiddenFrame;
         public float minimum = float.PositiveInfinity, maximum = float.NegativeInfinity;
         public float Weight => renderer.GetBlendShapeWeight(binding.index);
 
         public void Observe(int frame)
         {
             if (reopenedFrame != 0) return;
+            if (!renderer.enabled || !renderer.gameObject.activeInHierarchy)
+            {
+                lastHiddenFrame = frame;
+                opened = false;
+                closedFrame = 0;
+                return;
+            }
             float value = Weight;
             minimum = Mathf.Min(minimum, value);
             maximum = Mathf.Max(maximum, value);
@@ -246,7 +254,9 @@ internal sealed class ResoPonBlinkReference
                     if (parameter.name != "Face_Changing" || parameter.type != AnimatorControllerParameterType.Bool) continue;
                     controller.SetBool(parameter.nameHash, false);
                     SampleFrames(3 * sampleRate);
-                    var open = signals.Where(s => Eyelid.IsMatch(s.binding.shape) && s.Weight <= 1f).ToArray();
+                    int openFrame = frame;
+                    var open = signals.Where(s => s.lastHiddenFrame < openFrame &&
+                        Eyelid.IsMatch(s.binding.shape) && s.Weight <= 1f).ToArray();
                     controller.SetBool(parameter.nameHash, true);
                     SampleFrames(3 * sampleRate);
                     var raised = ActiveClosedLids(copy, controller, open);
@@ -254,7 +264,8 @@ internal sealed class ResoPonBlinkReference
                     controller.SetBool(parameter.nameHash, false);
                     SampleFrames(3 * sampleRate);
                     // Other FX layers may attenuate a fully closed authored eyelid pose.
-                    foreach (var lid in raised.Where(s => s.Weight <= 1f && s.reopenedFrame == 0))
+                    foreach (var lid in raised.Where(s => s.lastHiddenFrame < openFrame &&
+                        s.Weight <= 1f && s.reopenedFrame == 0))
                     {
                         lid.closedFrame = closedFrame;
                         lid.reopenedFrame = frame;

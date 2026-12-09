@@ -156,10 +156,40 @@ AnimatorStateTransition:
             "a parsed FBX shape with no nonzero source defaults starts open");
         Check(Parse(controller, initialWeight: 45, modelRenderer: true).Blink == null,
             "a nonzero FBX default cannot establish an open eyelid baseline");
+        const string baselineGuid = "a8b10000000000000000000000000006";
+        string baselineLayer = controller.Replace("  - m_StateMachine: {fileID: 100}\n",
+            "  - m_StateMachine: {fileID: 90}\n    m_DefaultWeight: 0\n  - m_StateMachine: {fileID: 100}\n") + $$"""
+
+--- !u!1107 &90
+AnimatorStateMachine:
+  m_DefaultState: {fileID: 92}
+  m_ChildStates:
+  - m_State: {fileID: 92}
+--- !u!1102 &92
+AnimatorState:
+  m_Motion: {fileID: 7400000, guid: {{baselineGuid}}}
+""";
+        asset("Assets/ConnectedBaseline.anim", baselineGuid, Clip(Curve("vrc.blink", 100)));
+        var closedByLayer = Parse(baselineLayer);
+        Check(closedByLayer.Blink == null && closedByLayer.BlinkInitialValues.Single().Value == 1 &&
+            closedByLayer.BaseExpressionInitialValues.Single().Value == 1,
+            "a motionless startup preserves the closed weight from an earlier FX layer without native blink");
+        Check(Parse(baselineLayer.Replace("  - {fileID: 201}", "")).BlinkInitialValues.Count == 0,
+            "a disconnected pose cannot add an initial eyelid override");
+        asset("Assets/ConnectedBaseline.anim", baselineGuid, Clip(Curve("vrc.blink", 0)));
+        Check(Parse(baselineLayer, initialWeight: 100).Blink?.BlendShapeName == "vrc.blink",
+            "an earlier FX layer can establish an open eyelid even when the prefab starts closed");
+        asset("Assets/ConnectedBaseline.anim", baselineGuid, Clip(Curve("vrc.blink", 100, "Other/Body")));
+        Check(Parse(baselineLayer).Blink?.BlendShapeName == "vrc.blink",
+            "an earlier curve on a different renderer leaves the eyelid at its serialized weight");
         string explicitOpen = controller.Replace("  m_Motion: {fileID: 0}",
             $"  m_Motion: {{fileID: 7400000, guid: {openGuid}}}");
         Check(Parse(explicitOpen, initialWeight: 100).Blink?.BlendShapeName == "vrc.blink",
             "the startup clip can explicitly open a serialized closed eyelid");
+        asset("Assets/ConnectedBaseline.anim", baselineGuid, Clip(Curve("vrc.blink", 100)));
+        Check(Parse(baselineLayer.Replace("  m_Motion: {fileID: 0}",
+            $"  m_Motion: {{fileID: 7400000, guid: {openGuid}}}")).Blink?.BlendShapeName == "vrc.blink",
+            "the startup clip can explicitly open an eyelid closed by an earlier FX layer");
         Check(Parse(controller, descriptor: true).Blink?.BlendShapeName == "explicit",
             "descriptor eyelid remains authoritative");
         Check(Parse(controller.Replace("  - {fileID: 201}", "")).Blink == null,
