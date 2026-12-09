@@ -2,9 +2,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using UnityEditor;
-using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Animations;
@@ -129,7 +129,71 @@ internal sealed class ResoPonBlinkReference
     private static readonly Regex Left = new Regex(@"left|左|(?:^|[._ -])l$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Right = new Regex(@"right|右|(?:^|[._ -])r$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private sealed class ParameterDriverHook : IDisposable
+    {
+        private readonly FieldInfo field;
+        private readonly Delegate handler;
+        private readonly Animator animator;
+        private readonly AnimatorControllerPlayable controller;
+        private readonly Dictionary<string, AnimatorControllerParameter> parameters =
+            new Dictionary<string, AnimatorControllerParameter>(StringComparer.Ordinal);
+
+        public ParameterDriverHook(Animator animator, AnimatorControllerPlayable controller)
+        {
+            this.animator = animator;
+            this.controller = controller;
+            for (int i = 0; i < controller.GetParameterCount(); i++)
+            {
+                var parameter = controller.GetParameter(i);
+                parameters[parameter.name] = parameter;
+            }
+            var type = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(a => a.GetType("VRC.SDKBase.VRC_AvatarParameterDriver")).FirstOrDefault(t => t != null);
+            field = type?.GetField("OnApplySettings", BindingFlags.Static | BindingFlags.Public);
+            if (field == null) return;
+            handler = Delegate.CreateDelegate(field.FieldType, this, GetType().GetMethod(nameof(OnApply)));
+            field.SetValue(null, Delegate.Combine(field.GetValue(null) as Delegate, handler));
+        }
+
+        public void OnApply(StateMachineBehaviour behaviour, Animator active)
+        {
+            if (active != animator) return;
+            var commands = new SerializedObject(behaviour).FindProperty("parameters");
+            if (commands == null || !commands.isArray) return;
+            for (int i = 0; i < commands.arraySize; i++)
+            {
+                var command = commands.GetArrayElementAtIndex(i);
+                var type = command.FindPropertyRelative("type");
+                var name = command.FindPropertyRelative("name");
+                var value = command.FindPropertyRelative("value");
+                // VRChat parameter-driver type 0 is Set. Other commands need their own semantics.
+                if (type == null || type.intValue != 0 || name == null || value == null ||
+                    !parameters.TryGetValue(name.stringValue, out var parameter)) continue;
+                switch (parameter.type)
+                {
+                    case AnimatorControllerParameterType.Bool: controller.SetBool(parameter.nameHash, value.floatValue > 0.5f); break;
+                    case AnimatorControllerParameterType.Int: controller.SetInteger(parameter.nameHash, Mathf.RoundToInt(value.floatValue)); break;
+                    case AnimatorControllerParameterType.Float: controller.SetFloat(parameter.nameHash, value.floatValue); break;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            if (field != null) field.SetValue(null, Delegate.Remove(field.GetValue(null) as Delegate, handler));
+        }
+    }
+
     private string SampleFx(Transform root, Transform descriptor, RuntimeAnimatorController fx, HashSet<string> facePaths)
+    {
+        string editorError = SampleFxPass(root, descriptor, fx, facePaths, false);
+        if (bindings.Count != 0) return null;
+        string sdkError = SampleFxPass(root, descriptor, fx, facePaths, true);
+        return bindings.Count != 0 ? null : editorError ?? sdkError;
+    }
+
+    private string SampleFxPass(Transform root, Transform descriptor, RuntimeAnimatorController fx,
+        HashSet<string> facePaths, bool applyParameterDrivers)
     {
         var sourceAnimator = descriptor.GetComponent<Animator>();
         if (sourceAnimator == null || !sourceAnimator.isActiveAndEnabled) return "Avatar Animator missing or inactive";
@@ -156,36 +220,39 @@ internal sealed class ResoPonBlinkReference
                 }
             }
             var graph = PlayableGraph.Create("Blink FX");
+            ParameterDriverHook drivers = null;
             try
             {
                 graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
                 var controller = AnimatorControllerPlayable.Create(graph, fx);
                 AnimationPlayableOutput.Create(graph, "FX", animator).SetSourcePlayable(controller);
+                if (applyParameterDrivers) drivers = new ParameterDriverHook(animator, controller);
                 graph.Play();
+                const int sampleRate = 60;
                 int frame = 0;
                 void SampleFrames(int count)
                 {
                     for (int step = 0; step < count; step++)
                     {
-                        graph.Evaluate(1f / 30f);
+                        graph.Evaluate(1f / sampleRate);
                         frame++;
                         foreach (var signal in signals) signal.Observe(frame);
                     }
                 }
-                SampleFrames(120 * 30);
+                SampleFrames(120 * sampleRate);
                 for (int i = 0; i < controller.GetParameterCount(); i++)
                 {
                     var parameter = controller.GetParameter(i);
                     if (parameter.name != "Face_Changing" || parameter.type != AnimatorControllerParameterType.Bool) continue;
                     controller.SetBool(parameter.nameHash, false);
-                    SampleFrames(90);
+                    SampleFrames(3 * sampleRate);
                     var open = signals.Where(s => Eyelid.IsMatch(s.binding.shape) && s.Weight <= 1f).ToArray();
                     controller.SetBool(parameter.nameHash, true);
-                    SampleFrames(90);
+                    SampleFrames(3 * sampleRate);
                     var raised = ActiveClosedLids(copy, controller, open);
                     int closedFrame = frame;
                     controller.SetBool(parameter.nameHash, false);
-                    SampleFrames(90);
+                    SampleFrames(3 * sampleRate);
                     // Other FX layers may attenuate a fully closed authored eyelid pose.
                     foreach (var lid in raised.Where(s => s.Weight <= 1f && s.reopenedFrame == 0))
                     {
@@ -194,20 +261,25 @@ internal sealed class ResoPonBlinkReference
                     }
                 }
             }
-            finally { graph.Destroy(); }
+            finally
+            {
+                drivers?.Dispose();
+                graph.Destroy();
+            }
 
             var cycles = signals.Where(s => s.reopenedFrame != 0).ToArray();
             var lids = cycles.Where(s => Eyelid.IsMatch(s.binding.shape)).ToArray();
+            var otherRenderers = lids.Select(s => s.binding.path).Where(p => !facePaths.Contains(p)).Distinct().ToArray();
+            lids = lids.Where(s => facePaths.Contains(s.binding.path)).ToArray();
             if (lids.Length == 0)
             {
+                if (otherRenderers.Length != 0)
+                    return "Observed blink only outside descriptor facial renderers: " + string.Join(", ", otherRenderers);
                 if (cycles.Length != 0) return "Unidentified blendshape completed an open-close-open cycle";
                 if (signals.Any(s => Eyelid.IsMatch(s.binding.shape) && s.maximum - s.minimum > 1f))
                     return "Eyelid moved without an identified full closure and reopening";
                 return null;
             }
-            var otherRenderers = lids.Select(s => s.binding.path).Where(p => !facePaths.Contains(p)).Distinct().ToArray();
-            if (otherRenderers.Length != 0)
-                return "Cannot attribute blink on these renderers to the descriptor face: " + string.Join(", ", otherRenderers);
             foreach (var lid in lids)
             {
                 var b = lid.binding;

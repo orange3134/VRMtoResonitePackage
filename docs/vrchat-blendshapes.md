@@ -211,10 +211,14 @@ Descriptor にまばたきの割り当てがなくても、FX の遷移とカー
 | 登録ケース | Unity Editor で確認した開閉 | 接続先 |
 |---|---|---|
 | NoraMiaree | Eye Look は無効。`Face_Changing` を切り替えると `Face Change Blink` で閉じて再び開く。既定状態の120秒間には開閉なし | `Body/vrc.blink` |
-| Rengyo | 有効・停止を切り替える FX の既定状態で反復 | `Body/vrc_blink` |
+| Rengyo | Unity Editor の通常の FX 再生で開閉を繰り返す。SDK の Parameter Driver を反映した初期状態では `blinkStop` が有効になり停止する | `Body/vrc_blink` |
 | GameVketChan | `Blink` から `Idle` に入ると、待機クリップで左右のまぶたが同時に開閉 | `Body/Eye_Close_L` と `Body/Eye_Close_R` |
 | Fyuett Hina | `Auto_Blink` が待機と閉眼を繰り返す | `Body/vrc.blink` |
 | Nagiya Ruri | `Blink_Control` が待機から単発の閉眼クリップに遷移して戻る | `Body/B_まばたき` |
+| Bel Albino | FX の初期ステート `IDLE 0` がまばたきを有効にする。付属キャラクター Al も独立して開閉する | `Body/Blink`（番号0、両目） |
+| Aizara | 同じ初期ステートから有効になる `Blink_Enable` に3本のカーブがあり、選択した Prefab にあるまぶたは1本 | `mesh_Face/Face_Emo_.eye_blink_w`（番号36、両目） |
+
+Bel と Aizara では、`IDLE 0` に設定された VRChat の Parameter Driver が `CN_BLINK_ENABLE` を有効にすると、`BLINK` レイヤーが `DISABLE` から `ENABLE` に遷移する。Aizara の同じクリップに残る `body_face` は選択した Prefab に存在せず、`mesh_Face` に `blendShape2.eye_blink_w` というチャンネルもない。変換後の開閉は、実在する1本のウェイトで確認する。
 
 Plum・Marycia・Ricorine の選択 Prefab では手のジェスチャーに閉眼表情があり、Kipfel を含むこの4件では既定状態の FX を120秒再生しても自動の開閉を観測しなかった。これらのケースのまぶた入力は未割り当てとなる。保存後の接続とウェイトは[まばたきの全件検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)で再確認できる。
 

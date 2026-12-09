@@ -148,6 +148,28 @@ PrefabInstance:
             bindings[0].GetProperty("shape").GetString() == "Smile" &&
             bindings[0].GetProperty("side").GetString() == "Combined",
             "a valid combined target survives nonexistent renderer and shape bindings");
+        avatar.Blink.BlendShapeIndex = 0;
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
+            "a missing descriptor-index target remains unverified");
+        avatar.Blink.BlendShapeIndex = -1;
+        avatar.AdditionalBlinks.RemoveAt(1);
+        avatar.Blink.MeshGameObjectPath = "Right/Shared";
+        avatar.AdditionalBlinks[0].MeshGameObjectPath = "Removed/Shared";
+        blink = CaptureBlink();
+        bindings = blink.GetProperty("bindings").EnumerateArray().ToArray();
+        Require(blink.GetProperty("status").GetString() == "captured" && bindings.Length == 1 &&
+            bindings[0].GetProperty("path").GetString() == "Right/Shared",
+            "valid combined binding survives a stale binding in either order");
+        avatar.AdditionalBlinks[0].MeshGameObjectPath = "Left/Shared";
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "captured" && blink.GetProperty("bindings").GetArrayLength() == 2,
+            "multiple valid combined targets remain independent");
+        avatar.Blink.MeshGameObjectPath = "Removed/Shared";
+        avatar.AdditionalBlinks[0].BlendShapeName = "RemovedShape";
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
+            "all stale Animator bindings remain unverified");
         Console.WriteLine("PASS: shared-mesh blink sides and incomplete multi-target capture");
     }
 

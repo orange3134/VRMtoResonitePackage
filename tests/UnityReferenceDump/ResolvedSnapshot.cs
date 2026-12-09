@@ -222,7 +222,10 @@ internal sealed class ResolvedSnapshot
 
     private object Blink(Func<VrchatAvatar> parseAvatar, List<SkinnedRenderer> renderers)
     {
-        var bindings = new List<object>();
+        var combined = new List<object>();
+        var left = new List<object>();
+        var right = new List<object>();
+        bool staleAnimatorBinding = false;
         static object Unverified(string reason) => new { status = "unverified", reason, bindings = Array.Empty<object>() };
         VrchatAvatar avatar;
         try { avatar = parseAvatar?.Invoke(); }
@@ -234,6 +237,10 @@ internal sealed class ResolvedSnapshot
 
         foreach (var blink in new[] { avatar.Blink }.Concat(avatar.AdditionalBlinks).Where(b => b != null))
         {
+            string side = blink.Preset switch { "blink" => "Combined", "blinkLeft" => "Left", "blinkRight" => "Right", _ => null };
+            if (side == null) return Unverified("Unknown blink preset: " + blink.Preset);
+            bool namedAnimatorBinding = blink.MeshTarget == null && blink.MeshGameObjectPath != null &&
+                blink.BlendShapeIndex < 0 && blink.BlendShapeName != null;
             var target = blink.MeshTarget;
             IEnumerable<SkinnedRenderer> candidates;
             if (blink.MeshGameObjectPath != null)
@@ -246,17 +253,35 @@ internal sealed class ResolvedSnapshot
             else return Unverified("Missing renderer identity for " + blink.MeshGameObjectName);
 
             var matches = candidates.Take(2).ToArray();
-            if (matches.Length != 1) return Unverified("Missing or ambiguous blink renderer: " + blink.MeshGameObjectName);
+            if (matches.Length == 0)
+            {
+                if (!namedAnimatorBinding) return Unverified("Missing blink renderer: " + blink.MeshGameObjectName);
+                staleAnimatorBinding = true;
+                continue;
+            }
+            if (matches.Length > 1) return Unverified("Ambiguous blink renderer: " + blink.MeshGameObjectName);
             var renderer = matches[0];
             if (renderers.Count(r => r.Node.Path == renderer.Node.Path) != 1)
                 return Unverified("Ambiguous blink renderer path: " + renderer.Node.Path);
             var shapes = renderer.Shapes.Where(s => (blink.BlendShapeIndex < 0 || blink.BlendShapeIndex == s.index) &&
                 (blink.BlendShapeName == null || blink.BlendShapeName == s.name)).Take(2).ToArray();
-            string side = blink.Preset switch { "blink" => "Combined", "blinkLeft" => "Left", "blinkRight" => "Right", _ => null };
-            if (side == null || shapes.Length != 1 || blink.BlendShapeIndex < 0 && blink.BlendShapeName == null)
+            if (shapes.Length > 1 || blink.BlendShapeIndex < 0 && blink.BlendShapeName == null)
                 return Unverified($"Unresolved blink binding: {renderer.Node.Path}, {blink.BlendShapeName}, index {blink.BlendShapeIndex}, preset {blink.Preset}");
-            bindings.Add(new { path = renderer.Node.Path, shape = shapes[0].name, index = shapes[0].index, side });
+            if (shapes.Length == 0)
+            {
+                if (!namedAnimatorBinding)
+                    return Unverified($"Missing blink shape: {renderer.Node.Path}, {blink.BlendShapeName}, index {blink.BlendShapeIndex}");
+                staleAnimatorBinding = true;
+                continue;
+            }
+            var binding = new { path = renderer.Node.Path, shape = shapes[0].name, index = shapes[0].index, side };
+            (side == "Combined" ? combined : side == "Left" ? left : right).Add(binding);
         }
+        var bindings = left.Count > 0 && right.Count > 0 ? left.Concat(right).ToArray() : combined.ToArray();
+        if (bindings.Length == 0 && staleAnimatorBinding && left.Count + right.Count == 0)
+            return Unverified("No valid Animator blink binding.");
+        if (bindings.Length == 0 && left.Count + right.Count > 0)
+            return Unverified("Incomplete left/right blink bindings.");
         return new { status = "captured", bindings };
     }
 
