@@ -1762,9 +1762,10 @@ public static partial class VrchatAvatarParser
         var visemeRef = d?["VisemeSkinnedMesh"];
         var descriptorOwner = d?["m_GameObject"];
         var graph = package.PrefabGraph;
-        avatar.VisemeRendererPath = graph?.RendererAnimationPath(
+        string RendererPath(YamlNode renderer) => graph?.RendererAnimationPath(
             graph.Identity(descriptorOwner?.Guid ?? descriptorGuid, descriptorOwner?.FileID ?? 0),
-            graph.Identity(visemeRef?.Guid ?? descriptorGuid, visemeRef?.FileID ?? 0));
+            graph.Identity(renderer?.Guid ?? descriptorGuid, renderer?.FileID ?? 0));
+        avatar.VisemeRendererPath = RendererPath(visemeRef);
         var visemeTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, d?["VisemeSkinnedMesh"], avatar.FbxGuid);
         // FaceEmo selects one face mesh: visemes, eyelids, then the direct Body child.
         var faceReference = ExpressionFaceReference(d);
@@ -1816,20 +1817,23 @@ public static partial class VrchatAvatarParser
             int eyelidType = eye["eyelidType"]?.AsInt(0) ?? 0;
             if (eyelidType == 2)
             {
-                string eyelidMesh = ResolveReferenceGameObjectName(
-                    package, scene, eye["eyelidsSkinnedMesh"]);
+                var renderer = eye["eyelidsSkinnedMesh"];
+                avatar.EyelidRendererPath = RendererPath(renderer);
                 // eyelidsBlendshapes = [Blink, LookingUp, LookingDown]. Resonite drives blink via the
                 // EyeLinearDriver only, so take element [0] (Blink) and deliberately ignore the
                 // LookingUp/LookingDown shapes (they would otherwise be mis-wired as blink).
                 int[] eyelids = VrchatConstants.DecodeIntArray(eye["eyelidsBlendshapes"]);
                 int blinkIndex = eyelids.Length > 0 ? eyelids[0] : -1;
-                if (eyelidMesh != null && blinkIndex >= 0)
+                if (blinkIndex < 0) return;
+                string eyelidMesh = ResolveReferenceGameObjectName(package, scene, renderer);
+                if (eyelidMesh == null)
                 {
-                    avatar.Blink = new VrchatBlink { MeshGameObjectName = eyelidMesh, BlendShapeIndex = blinkIndex,
-                        MeshTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, eye["eyelidsSkinnedMesh"], avatar.FbxGuid),
-                        BlendShapeName = ResolveReferencedBlendShape(package, scene, eye["eyelidsSkinnedMesh"],
-                            blinkIndex, new()) };
+                    avatar.UnresolvedBlinkRenderer = new UnityObjectId(renderer?.Guid ?? descriptorGuid, renderer?.FileID ?? 0);
+                    return;
                 }
+                avatar.Blink = new VrchatBlink { MeshGameObjectName = eyelidMesh, BlendShapeIndex = blinkIndex,
+                    MeshTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, renderer, avatar.FbxGuid),
+                    BlendShapeName = ResolveReferencedBlendShape(package, scene, renderer, blinkIndex, new()) };
             }
         }
     }

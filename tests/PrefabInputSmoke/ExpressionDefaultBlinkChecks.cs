@@ -1,4 +1,5 @@
 using VrmToResonitePackage.Unity;
+using VrmToResonitePackage.Vrm;
 using VrmToResonitePackage.Vrchat;
 
 internal static class ExpressionDefaultBlinkChecks
@@ -86,8 +87,9 @@ baseAnimationLayers:
             "  - curve:\n      m_Curve:\n" + string.Concat(values.Select((value, index) =>
                 $"      - time: {index}\n        value: {value}\n")) +
                 $"    attribute: blendShape.{name}\n    path: Head/Face\n    classID: 137\n";
-        string clip = "--- !u!74 &7400000\nAnimationClip:\n  m_AnimationClipSettings:\n    m_LoopTime: 1\n  m_FloatCurves:\n" +
-            Curve("まばたき", 0, 100, 0, 100, 0) + Curve("eyeBlinkLeft", 0) + Curve("eyeBlinkRight", 0) +
+        string pulse = "--- !u!74 &7400000\nAnimationClip:\n  m_AnimationClipSettings:\n    m_LoopTime: 1\n  m_FloatCurves:\n" +
+            Curve("まばたき", 0, 100, 0, 100, 0);
+        string clip = pulse + Curve("eyeBlinkLeft", 0) + Curve("eyeBlinkRight", 0) +
             Curve("Mouth", 40, 20, 40) + Curve("Pupil", 70);
         string empty = "--- !u!74 &7400000\nAnimationClip:\n  m_AnimationClipSettings:\n    m_StopTime: 1\n  m_FloatCurves: []\n";
         void WriteParameters(int bank, int type = 0) =>
@@ -100,13 +102,14 @@ MonoBehaviour:
     valueType: {{type}}
     defaultValue: {{bank}}
 """);
-        VrchatAvatar Parse(string graph, string motion, string settings)
+        VrchatAvatar Parse(string graph, string motion, string settings, params YamlNode[] mergeAnimators)
         {
             asset("Assets/DefaultFace.controller", controllerGuid, graph);
             asset("Assets/DefaultFace.anim", clipGuid, motion);
             using var package = UnityPackage.Open(selected);
             var avatar = new VrchatAvatar { VisemeRendererPath = "Head/Face" };
-            VrchatAnimatorFaceParser.Apply(package, UnityYaml.ParseFlatDocument(settings), avatar);
+            var source = UnityYaml.ParseFlatDocument(settings);
+            VrchatAnimatorFaceParser.Apply(package, VrchatModularExpressionInputs.Create(source, mergeAnimators), avatar);
             return avatar;
         }
 
@@ -121,6 +124,102 @@ MonoBehaviour:
             "descriptor expression defaults select the authored blink in a mixed startup loop");
         Check(VrchatModelAdapter.ToVrmModel(detected).Expressions.Single(e => e.Preset == "blink")
             .Binds.Single().Weight == 1, "the selected eyelid reaches the avatar adapter at full weight");
+        string disabledFx = "customizeAnimationLayers: 0\n" + descriptor;
+        Check(Parse(controller, clip, disabledFx).Blink == null,
+            "disabled custom playable layers ignore a retained descriptor FX controller");
+        var mergedFx = UnityYaml.ParseFlatDocument($$"""
+m_Script: {guid: {{VrchatModularExpressionInputs.MergeAnimatorGuid}}}
+layerType: 5
+pathMode: 1
+animator: {fileID: 9100000, guid: {{controllerGuid}}}
+""");
+        Check(Parse(controller, clip, disabledFx, mergedFx).Blink?.BlendShapeName == "まばたき",
+            "an MA Merge Animator supplies FX even when the descriptor has disabled its custom layers");
+        string DriverController(string parameter = "BlinkEnabled", string value = "1", int mode = 1,
+            string threshold = "0", int bank = 2) => controller
+            .Replace("  m_AnimatorLayers:", """
+  - m_Name: BlinkEnabled
+    m_Type: 4
+    m_DefaultBool: 0
+  - m_Name: BlinkMode
+    m_Type: 3
+    m_DefaultInt: 0
+  - m_Name: BlinkWeight
+    m_Type: 1
+    m_DefaultFloat: 0
+  m_AnimatorLayers:
+""")
+            .Replace("--- !u!1102 &101\nAnimatorState:", "--- !u!1102 &101\nAnimatorState:\n  m_StateMachineBehaviours:\n  - {fileID: 601}")
+            .Replace("  m_EntryTransitions:\n  - {fileID: 401}\n", "")
+            .Replace("--- !u!1102 &201\nAnimatorState:", "--- !u!1102 &201\nAnimatorState:\n  m_Transitions:\n  - {fileID: 401}")
+            .Replace("--- !u!1109 &401\nAnimatorTransition:", "--- !u!1101 &401\nAnimatorStateTransition:")
+            .Replace("m_DefaultState: {fileID: 301}", "m_DefaultState: {fileID: 302}")
+            .Replace("m_EventTreshold: 2", $"m_EventTreshold: {bank}\n  - m_ConditionMode: {mode}\n" +
+                $"    m_ConditionEvent: {parameter}\n    m_EventTreshold: {threshold}")
+            + "\n" + $$"""
+--- !u!114 &601
+MonoBehaviour:
+  m_Script: {fileID: -706344726, guid: 67cc4cb7839cd3741b63733d5adf0442}
+  parameters:
+  - type: 0
+    name: {{parameter}}
+    value: {{value}}
+""";
+        Check(Parse(DriverController(bank: 0), pulse, descriptor).Blink == null,
+            "a blink cannot combine the controller's face bank with an SDK parameter driver");
+        Check(Parse(DriverController(), pulse, descriptor).Blink?.BlendShapeName == "まばたき",
+            "the SDK uses expression parameters together with its parameter drivers");
+        Check(Parse(DriverController(bank: 0).Replace("m_DefaultBool: 0", "m_DefaultBool: 1"), pulse, descriptor)
+            .Blink?.BlendShapeName == "まばたき", "normal Animator playback uses the controller defaults together");
+        foreach (string value in new[] { "0.25", "0.5" })
+            Check(Parse(DriverController(value: value), pulse, descriptor).Blink == null,
+                $"SDK Bool Set {value} leaves the blink disabled");
+        Check(Parse(DriverController(value: "0.75"), pulse, descriptor).Blink?.BlendShapeName == "まばたき",
+            "SDK Bool Set above 0.5 enables the blink");
+        foreach (string value in new[] { "1.5", "2.5" })
+            Check(Parse(DriverController("BlinkMode", value, 6, "2"), pulse, descriptor).Blink?.BlendShapeName == "まばたき",
+                $"SDK Int Set {value} rounds to the even blink mode 2");
+        Check(Parse(DriverController("BlinkWeight", "0.375", 3, "0.25"), pulse, descriptor).Blink?.BlendShapeName == "まばたき",
+            "SDK Float Set preserves a fractional blink weight");
+        Check(Parse(DriverController("UndeclaredBlink"), pulse, descriptor).Blink == null,
+            "an SDK driver cannot enable a blink with an undeclared Animator parameter");
+        const string editorClipGuid = "74ba0100000000000000000000000006";
+        string editorMotion = $"m_Motion: {{fileID: 7400000, guid: {editorClipGuid}}}";
+        string editorPulse = pulse.Replace("blendShape.まばたき", "blendShape.vrc.blink");
+        string twoBanks = controller.Replace("--- !u!1102 &201\nAnimatorState:\n  m_Motion: {fileID: 0}",
+            "--- !u!1102 &201\nAnimatorState:\n  " + editorMotion);
+        asset("Assets/EditorBank.anim", editorClipGuid, editorPulse);
+        Check(Parse(twoBanks, pulse, descriptor).Blink?.BlendShapeName == "vrc.blink",
+            "normal Animator playback takes precedence when both banks blink with different shapes");
+        string splitBanks = controller.Replace("    m_DefaultWeight: 0", "    m_DefaultWeight: 1")
+            .Replace("  m_DefaultState: {fileID: 501}", "  m_ChildStates:\n  - m_State: {fileID: 501}\n  - m_State: {fileID: 504}\n" +
+                "  m_EntryTransitions:\n  - {fileID: 503}\n  m_DefaultState: {fileID: 501}")
+            .Replace($"m_Motion: {{fileID: 7400000, guid: {overrideGuid}}}", editorMotion) + "\n" + """
+--- !u!1109 &503
+AnimatorTransition:
+  m_DstState: {fileID: 504}
+  m_Conditions:
+  - m_ConditionMode: 6
+    m_ConditionEvent: FaceBank
+    m_EventTreshold: 2
+--- !u!1102 &504
+AnimatorState:
+  m_Motion: {fileID: 0}
+""";
+        Check(Parse(splitBanks, pulse, descriptor).Blink?.BlendShapeName == "vrc.blink",
+            "normal Animator playback also takes precedence across different FX layers");
+        asset("Assets/EditorBank.anim", editorClipGuid, editorPulse.Replace("path: Head/Face", "path: Pet/Face"));
+        foreach (string graph in new[] { twoBanks, splitBanks })
+        {
+            var model = VrchatModelAdapter.ToVrmModel(Parse(graph, pulse, descriptor));
+            var bind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
+            Check(model.MeshBindingPaths[bind.MeshIndex] == "Head/Face" &&
+                bind.Target is MorphTarget.Named("まばたき") && bind.Weight == 1,
+                "the SDK blink drives the descriptor face when normal playback blinks only an accessory");
+        }
+        asset("Assets/EditorBank.anim", editorClipGuid, editorPulse.Replace("value: 100", "value: 0"));
+        Check(Parse(twoBanks, pulse, descriptor).Blink?.BlendShapeName == "まばたき",
+            "a real SDK blink takes precedence over a neutral editor eyelid");
         Check(Parse(controller.Replace("m_DefaultInt: 0", "m_DefaultInt: 2"), clip, descriptor).Blink?.BlendShapeName == "まばたき",
             "matching Animator and expression defaults also select the authored blink");
         Check(Parse(controller, clip, descriptor.Replace("customExpressions: 1", "customExpressions: 0")).Blink == null,

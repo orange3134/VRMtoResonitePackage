@@ -174,7 +174,7 @@ static void Run(string input, string guid, string output, int version, bool veri
         throw new InvalidDataException($"SELECTION_MISMATCH: conversion selects {source.ByGuid(selection.SourceGuid).LogicalPath}, Unity reference selects {selected.LogicalPath}");
     using var view = selection != null ? selection.CreateView(source) : UnityPrefabInstances.CreateView(source, guid, null);
     var snapshot = version == 2
-        ? ResolvedSnapshot.Capture(view, guid, selection?.PrefabChildId != null, ParseBlinkAvatar)
+        ? ResolvedSnapshot.Capture(view, guid, selection?.PrefabChildId != null, ParseSelectedBlinkAvatar)
         : ReferenceSnapshot.Capture(view, guid);
     // CreateNew protects captured expectations and previous test outputs, even when paths
     // alias one another via links or differ only in spelling on the current filesystem.
@@ -187,10 +187,8 @@ static void Run(string input, string guid, string output, int version, bool veri
     file.Write(json);
     file.WriteByte((byte)'\n');
 
-    VrchatAvatar ParseBlinkAvatar()
+    VrchatAvatar ParseSelectedBlinkAvatar()
     {
-        // Scope the parser to the selected source asset while keeping its dependencies.
-        // This also covers standalone GUID-based comparisons in a multi-avatar archive.
         using var selectedSource = source.CreateView(guid);
         return VrchatAvatarParser.Parse(selectedSource, avatarName);
     }

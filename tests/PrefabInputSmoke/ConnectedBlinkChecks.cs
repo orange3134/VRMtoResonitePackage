@@ -169,6 +169,43 @@ AnimatorStateMachine:
 AnimatorState:
   m_Motion: {fileID: 7400000, guid: {{baselineGuid}}}
 """;
+        string laterLayer = baselineLayer.Replace("  - m_StateMachine: {fileID: 90}\n    m_DefaultWeight: 0\n  - m_StateMachine: {fileID: 100}",
+            "  - m_StateMachine: {fileID: 100}\n  - m_StateMachine: {fileID: 90}");
+        string VisibilityKey(int time, int value, string incoming = "Infinity", string outgoing = "Infinity") =>
+            $"      - time: {time}\n        value: {value}\n        inSlope: {incoming}\n        outSlope: {outgoing}\n";
+        string VisibilityClip(string path, string property, int classId, string keys) => Clip(
+            "  - curve:\n      m_Curve:\n" + keys +
+            $"    attribute: {property}\n    path: \"{path}\"\n    classID: {classId}\n");
+        foreach (var (path, property, classId, value, visible) in new[] {
+            ("Body", "m_Enabled", 137, 0, false), ("", "m_IsActive", 1, 0, false),
+            ("Body", "m_Enabled", 137, 1, true), ("Accessory", "m_IsActive", 1, 0, true) })
+        {
+            asset("Assets/ConnectedBaseline.anim", baselineGuid, VisibilityClip(path, property, classId, VisibilityKey(0, value)));
+            Check((Parse(laterLayer).Blink != null) == visible, $"later {path}/{property}={value} controls visible blink");
+            Check((Parse(baselineLayer).Blink != null) == visible, $"earlier {path}/{property}={value} controls visible blink");
+        }
+        foreach (var (outgoing, incoming, endValue, visible) in new[] {
+            ("Infinity", "-8", 1, true), ("-8", "Infinity", 1, true), ("0", "0", 1, true),
+            ("-8", "0", 1, false), ("Infinity", "Infinity", 0, false) })
+        {
+            string clip = VisibilityClip("Body", "m_Enabled", 137,
+                VisibilityKey(0, 1, "-8", outgoing) + VisibilityKey(1, endValue, incoming, "8"));
+            asset("Assets/ConnectedBaseline.anim", baselineGuid, clip);
+            Check((Parse(laterLayer).Blink != null) == visible,
+                $"renderer visibility across 1 to {endValue} with tangents {outgoing}, {incoming}");
+        }
+        const string showGuid = "a8b10000000000000000000000000007";
+        string showLayer = baselineLayer.Replace("--- !u!1107 &100",
+            "  - m_StateMachine: {fileID: 95}\n    m_DefaultWeight: 1\n--- !u!1107 &100") +
+            "\n--- !u!1107 &95\nAnimatorStateMachine:\n  m_DefaultState: {fileID: 96}\n" +
+            "  m_ChildStates:\n  - m_State: {fileID: 96}\n--- !u!1102 &96\nAnimatorState:\n" +
+            $"  m_Motion: {{fileID: 7400000, guid: {showGuid}}}\n";
+        asset("Assets/ConnectedShow.anim", showGuid, VisibilityClip("Body", "m_Enabled", 137, VisibilityKey(0, 1)));
+        asset("Assets/ConnectedBaseline.anim", baselineGuid, VisibilityClip("Body", "m_Enabled", 137, VisibilityKey(0, 0)));
+        Check(Parse(showLayer).Blink?.BlendShapeName == "vrc.blink",
+            "a higher layer can restore the renderer hidden by a lower one");
+        asset("Assets/ConnectedBaseline.anim", baselineGuid, VisibilityClip("", "m_IsActive", 1, VisibilityKey(0, 0)));
+        Check(Parse(showLayer).Blink == null, "showing the renderer cannot reactivate its hidden parent");
         asset("Assets/ConnectedBaseline.anim", baselineGuid, Clip(Curve("vrc.blink", 100)));
         var closedByLayer = Parse(baselineLayer);
         Check(closedByLayer.Blink == null && closedByLayer.BlinkInitialValues.Single().Value == 1 &&

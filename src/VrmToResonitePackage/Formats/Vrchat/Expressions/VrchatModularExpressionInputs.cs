@@ -11,7 +11,8 @@ internal static class VrchatModularExpressionInputs
     internal static YamlNode Create(YamlNode descriptor, IEnumerable<YamlNode> components)
     {
         var result = UnityPropertyOverrides.Clone(descriptor);
-        var layers = (result["baseAnimationLayers"]?.Seq ?? new()).ToList();
+        bool customLayers = descriptor["customizeAnimationLayers"]?.AsBool() != false;
+        var layers = customLayers ? result["baseAnimationLayers"]?.Seq ?? new() : new();
         var merged = new List<(int Priority, YamlNode Layer)>();
         foreach (var component in components)
         {
@@ -31,11 +32,15 @@ internal static class VrchatModularExpressionInputs
 }
 ));
         }
-        if (merged.Count == 0) return descriptor;
+        if (merged.Count == 0 && customLayers) return descriptor;
         // MA uses ascending priority, with appended zero-priority layers after the base controller.
         result.Map["baseAnimationLayers"] = new() { Seq = merged.Where(x => x.Priority < 0).OrderBy(x => x.Priority).Select(x => x.Layer)
             .Concat(layers).Concat(merged.Where(x => x.Priority >= 0).OrderBy(x => x.Priority).Select(x => x.Layer)).ToList() };
-        UniLog.Log($"Expressions: imported {merged.Count} MA Merge Animator FX controller(s) from the selected avatar.");
+        if (merged.Count > 0)
+        {
+            result.Map["customizeAnimationLayers"] = new() { ScalarValue = "1" };
+            UniLog.Log($"Expressions: imported {merged.Count} MA Merge Animator FX controller(s) from the selected avatar.");
+        }
         return result;
     }
 }

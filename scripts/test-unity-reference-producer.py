@@ -57,7 +57,6 @@ def main():
     parity = comparison.compare_report(expected, actual)
     replay.write_json(output / "comparison.json", parity)
     check(not parity["differences"], "Unity fixture hierarchy, renderer and physics fields match")
-    # Neither smoke prefab contains an avatar descriptor. Older Unity captures omit blink.
     blink = parity["blinkComparison"]
     check(blink["actual"] is not None and blink["actual"]["status"] == "unverified",
           "descriptor-free fixture has no verified parser blink")

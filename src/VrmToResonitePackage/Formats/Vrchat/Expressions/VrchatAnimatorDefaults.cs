@@ -2,7 +2,6 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
-/// <summary>Resolves deterministic startup states without running animations or user input.</summary>
 internal static class VrchatAnimatorDefaults
 {
     public static Dictionary<string, (int Type, float Value)> ReadExpressionParameters(UnityPackage package,
@@ -43,7 +42,8 @@ internal static class VrchatAnimatorDefaults
     }
 
     public static Dictionary<long, YamlNode> Resolve(UnityScene controller, YamlNode settings,
-        Dictionary<string, float> parameters, Func<YamlNode, YamlNode> readClip = null)
+        Dictionary<string, float> parameters, IReadOnlyDictionary<string, int> driverParameterTypes,
+        Func<YamlNode, YamlNode> readClip = null)
     {
         var states = new Dictionary<long, YamlNode>();
         var entered = new HashSet<YamlNode>();
@@ -61,7 +61,7 @@ internal static class VrchatAnimatorDefaults
             bool changed = false;
             foreach (YamlNode state in states.Values.Where(s => s != null))
             {
-                if (!entered.Add(state)) continue;
+                if (!entered.Add(state) || driverParameterTypes == null) continue;
                 foreach (YamlNode reference in state["m_StateMachineBehaviours"]?.Seq ?? new())
                 {
                     YamlNode behaviour = controller.Doc(reference.FileID ?? 0)?.Root;
@@ -71,10 +71,19 @@ internal static class VrchatAnimatorDefaults
                     foreach (YamlNode parameter in behaviour["parameters"]?.Seq ?? new())
                     {
                         string name = parameter["name"]?.AsString();
-                        if (name == null) continue;
-                        if (parameter["type"]?.AsInt() == 0)
-                            parameters[name] = parameter["value"]?.AsFloat() ?? 0;
-                        else parameters.Remove(name);
+                        if (name == null || !driverParameterTypes.TryGetValue(name, out int type)) continue;
+                        if (parameter["type"]?.AsInt() != 0)
+                        {
+                            parameters.Remove(name);
+                            continue;
+                        }
+                        float value = parameter["value"]?.AsFloat() ?? 0;
+                        switch (type)
+                        {
+                            case 1: parameters[name] = value; break;
+                            case 3: parameters[name] = (int)MathF.Round(value); break;
+                            case 4: parameters[name] = value > 0.5f ? 1 : 0; break;
+                        }
                     }
                 }
             }
@@ -99,9 +108,8 @@ internal static class VrchatAnimatorDefaults
                 {
                     YamlNode transition = controller.Doc(reference.FileID ?? 0)?.Root;
                     if (!Enabled(transition)) continue;
-                    // Follow only an unopposed timed departure from a known empty clip.
                     if (transition["m_IsExit"]?.AsBool() == true || transition["m_HasExitTime"]?.AsBool() == true &&
-                        (!CanFollowTimedTransition(state, transition) || anyState.Contains(reference) ||
+                        (!CanLeaveEmptyClipAtStart(state, transition) || anyState.Contains(reference) ||
                         transitions.Any(other => other != reference && Enabled(controller.Doc(other.FileID ?? 0)?.Root))))
                     {
                         states[machine] = null;
@@ -125,7 +133,7 @@ internal static class VrchatAnimatorDefaults
         // A startup graph that fails to settle is not safe to turn into a permanent face driver.
         return new();
 
-        bool CanFollowTimedTransition(YamlNode state, YamlNode transition)
+        bool CanLeaveEmptyClipAtStart(YamlNode state, YamlNode transition)
         {
             float exitTime = transition["m_ExitTime"]?.AsFloat(float.NaN) ?? float.NaN;
             float speed = state["m_Speed"]?.AsFloat(float.NaN) ?? 1;

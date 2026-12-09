@@ -171,6 +171,48 @@ PrefabInstance:
         Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
             "all stale Animator bindings remain unverified");
         Console.WriteLine("PASS: shared-mesh blink sides and incomplete multi-target capture");
+
+        string descriptor = Path.Combine(directory, "Assets", "Descriptor.prefab");
+        const string descriptorGuid = "55555555555555555555555555555555";
+        File.WriteAllText(descriptor + ".meta", "guid: " + descriptorGuid);
+        string variant = File.ReadAllText(prefab);
+        JsonElement DescriptorBlink(long renderer, int index)
+        {
+            File.WriteAllText(descriptor, variant + "\n" + $$"""
+--- !u!1 &101 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: {{UnityModelFileIdResolver.Compute("GameObject", "//RootNode/root", 0)}}, guid: {{modelGuid}}, type: 3}
+  m_PrefabInstance: {fileID: 100}
+--- !u!114 &102
+MonoBehaviour:
+  m_GameObject: {fileID: 101}
+  m_Script: {fileID: 542108242, guid: {{VrchatConstants.AvatarDescriptorScriptGuid}}, type: 3}
+  enableEyeLook: 1
+  customEyeLookSettings:
+    eyelidType: 2
+    eyelidsSkinnedMesh: {fileID: {{renderer}}, guid: {{modelGuid}}, type: 3}
+    eyelidsBlendshapes: [{{index}}, -1, -1]
+""");
+            using var source = UnityPackage.Open(descriptor);
+            using var selected = UnityPrefabInstances.CreateView(source, descriptorGuid, null);
+            var parsed = VrchatAvatarParser.Parse(source);
+            return JsonSerializer.SerializeToElement(ResolvedSnapshot.Capture(selected, descriptorGuid, parseAvatar: () => parsed))
+                .GetProperty("blink");
+        }
+        var absent = DescriptorBlink(Renderer("Left"), -1);
+        Require(absent.GetProperty("status").GetString() == "captured" && absent.GetProperty("bindings").GetArrayLength() == 0,
+            "a disabled descriptor blink index captures an empty binding set: " + absent);
+        var valid = DescriptorBlink(Renderer("Left"), 0);
+        var validBindings = valid.GetProperty("bindings");
+        Require(valid.GetProperty("status").GetString() == "captured" && validBindings.GetArrayLength() == 1 &&
+            validBindings[0].GetProperty("path").GetString() == "Left/Shared" &&
+            validBindings[0].GetProperty("shape").GetString() == "Smile" && validBindings[0].GetProperty("index").GetInt32() == 0 &&
+            validBindings[0].GetProperty("side").GetString() == "Combined", "a resolved descriptor blink captures its channel: " + valid);
+        var dangling = DescriptorBlink(999, 1);
+        Require(dangling.GetProperty("status").GetString() == "unverified" && dangling.GetProperty("bindings").GetArrayLength() == 0 &&
+            dangling.GetProperty("reason").GetString().Contains(modelGuid + ":999"),
+            "a descriptor with a configured blink index and a dangling renderer must be unverified: " + dangling);
+        Console.WriteLine("PASS: parsed descriptor blink distinguishes absent, resolved and dangling targets");
     }
 
     private static void Require(bool condition, string message)

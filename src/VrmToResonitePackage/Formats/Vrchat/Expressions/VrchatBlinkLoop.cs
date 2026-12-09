@@ -4,7 +4,6 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
-/// <summary>Resolves native eyelid bindings from Animator clips and state transitions.</summary>
 internal sealed partial class VrchatBlinkLoop
 {
     public List<VrchatBlink> Bindings { get; } = new();
@@ -60,55 +59,76 @@ internal sealed partial class VrchatBlinkLoop
         return ReadPulse(clip, null);
     }
 
-    public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, string facePath)
+    public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, Func<string, bool> isDescriptorFace)
     {
         var settings = clip?["m_AnimationClipSettings"];
         if (settings?["m_LoopTime"]?.AsBool() != true || !UsesUnshiftedPlayback(state) ||
             state["m_Mirror"]?.AsBool() == true || state["m_MirrorParameterActive"]?.AsBool() == true ||
             (settings["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) != 0) return null;
 
-        float start = settings["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
         ExpressionBinding eyelid = null;
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var bindings = new HashSet<ExpressionBinding>();
         foreach (var curve in clip["m_FloatCurves"]?.Seq ?? new())
         {
             string attribute = curve["attribute"]?.AsString();
-            if (curve["classID"]?.AsInt() != 137 || curve["path"]?.AsString() != facePath ||
+            string path = curve["path"]?.AsString();
+            if (curve["classID"]?.AsInt() != 137 || !isDescriptorFace(path) ||
                 attribute?.StartsWith("blendShape.", StringComparison.Ordinal) != true) continue;
             string shape = attribute["blendShape.".Length..];
             if (!IsBlinkName(shape)) continue;
 
             var keys = curve["curve"]?["m_Curve"]?.Seq;
-            if (!names.Add(shape) || keys == null || keys.Count == 0) return null;
+            var binding = new ExpressionBinding(path, shape);
+            if (!bindings.Add(binding) || keys == null || keys.Count == 0) return null;
             if (keys.All(key => key["value"]?.AsFloat(float.NaN) == 0 &&
                 (key["inSlope"]?.AsFloat(float.NaN) ?? 0) == 0 && (key["outSlope"]?.AsFloat(float.NaN) ?? 0) == 0))
                 continue;
-            if (eyelid != null || SidePreset(shape) != "blink" || !IsFullPulse(keys)) return null;
-            eyelid = new(facePath, shape);
+            if (eyelid != null || SidePreset(shape) != "blink" || keys[0]["time"] == null ||
+                !IsFullPulse(PlayedBlinkKeys(keys, settings))) return null;
+            eyelid = binding;
         }
 
         return eyelid != null && !HasVisibilityCurves(clip, [eyelid]) ? FromOpenBindings(eyelid) : null;
+    }
 
-        bool IsFullPulse(List<YamlNode> keys)
+    private static bool IsFullPulse(List<YamlNode> keys) => keys.Count >= 3 &&
+        keys[0]["value"]?.AsFloat(float.NaN) == 0 && keys[^1]["value"]?.AsFloat(float.NaN) == 0 &&
+        keys.All(key => key["value"]?.AsFloat(float.NaN) is >= 0 and <= 100) &&
+        keys.Any(key => key["value"]?.AsFloat(float.NaN) == 100);
+
+    internal static List<YamlNode> PlayedBlinkKeys(List<YamlNode> keys, YamlNode settings)
+    {
+        if (settings?["m_StartTime"] == null && settings?["m_StopTime"] == null &&
+            keys.All(key => key["time"] == null)) return keys;
+
+        float start = settings?["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+        float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? keys[^1]["time"]?.AsFloat(float.NaN) ?? float.NaN;
+        if (!float.IsFinite(start) || !float.IsFinite(stop) || stop <= start) return [];
+        int first = -1, last = -1;
+        float previous = float.NegativeInfinity;
+        for (int i = 0; i < keys.Count; i++)
         {
-            float first = keys[0]["time"]?.AsFloat(float.NaN) ?? float.NaN;
-            float last = keys[^1]["time"]?.AsFloat(float.NaN) ?? float.NaN;
-            float stop = settings["m_StopTime"]?.AsFloat(float.NaN) ?? last;
-            if (keys.Count < 3 || !float.IsFinite(start) || !float.IsFinite(stop) || first < start || last > stop ||
-                keys[0]["value"]?.AsFloat(float.NaN) != 0 || keys[^1]["value"]?.AsFloat(float.NaN) != 0) return false;
+            float time = keys[i]["time"]?.AsFloat(float.NaN) ?? float.NaN;
+            if (!float.IsFinite(time) || time <= previous) return [];
+            previous = time;
+            if (time < start || time > stop) continue;
+            if (first < 0) first = i;
+            last = i;
+        }
+        if (first < 0) return [];
+        if (first == 0 && last == keys.Count - 1) return keys;
+        if (keys[first]["value"]?.AsFloat(float.NaN) != 0 || keys[last]["value"]?.AsFloat(float.NaN) != 0 ||
+            first > 0 && start < keys[first]["time"].AsFloat() && !HoldsOpen(keys[first - 1], keys[first]) ||
+            last + 1 < keys.Count && stop > keys[last]["time"].AsFloat() && !HoldsOpen(keys[last], keys[last + 1]))
+            return [];
+        return keys.GetRange(first, last - first + 1);
 
-            float previous = float.NegativeInfinity;
-            bool fullyClosed = false;
-            foreach (var key in keys)
-            {
-                float time = key["time"]?.AsFloat(float.NaN) ?? float.NaN;
-                float value = key["value"]?.AsFloat(float.NaN) ?? float.NaN;
-                if (!float.IsFinite(time) || time <= previous || !float.IsFinite(value) || value < 0 || value > 100)
-                    return false;
-                fullyClosed |= value == 100;
-                previous = time;
-            }
-            return fullyClosed;
+        static bool HoldsOpen(YamlNode left, YamlNode right)
+        {
+            float outgoing = left["outSlope"]?.AsFloat(float.NaN) ?? 0;
+            float incoming = right["inSlope"]?.AsFloat(float.NaN) ?? 0;
+            return left["value"]?.AsFloat(float.NaN) == 0 && (float.IsPositiveInfinity(outgoing) ||
+                float.IsPositiveInfinity(incoming) || outgoing == 0 && incoming == 0 && right["value"]?.AsFloat(float.NaN) == 0);
         }
     }
 
@@ -156,10 +176,7 @@ internal sealed partial class VrchatBlinkLoop
             if (fallbackFacePath == null && !IsBlinkName(name)) return null;
             var keys = curve["curve"]?["m_Curve"]?.Seq;
             if (keys == null || keys.Count == 0) return null;
-            var values = keys.Select(k => k["value"]?.AsFloat() ?? float.NaN).ToArray();
-            if (values.Any(v => !float.IsFinite(v) || v < 0 || v > 100) ||
-                values[0] != 0 || values[^1] != 0) return null;
-            if (values.All(v => v == 0))
+            if (keys.All(key => key["value"]?.AsFloat(float.NaN) == 0))
             {
                 // Equal endpoints with nonzero slopes can still move between keys.
                 if (keys.Any(k => (k["inSlope"]?.AsFloat() ?? 0) != 0 ||
@@ -170,7 +187,8 @@ internal sealed partial class VrchatBlinkLoop
             }
             else
             {
-                if (values.Max() != 100 || fallbackFacePath != null &&
+                if (!IsFullPulse(fallbackFacePath == null ? PlayedBlinkKeys(keys, clip["m_AnimationClipSettings"]) : keys) ||
+                    fallbackFacePath != null &&
                     (path != fallbackFacePath || SidePreset(name) != "blink" ||
                      !(IsBlinkName(name) || name.Contains("eyelash", StringComparison.OrdinalIgnoreCase) ||
                        name.Contains("eyelid", StringComparison.OrdinalIgnoreCase)))) return null;

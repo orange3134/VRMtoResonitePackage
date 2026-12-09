@@ -9,19 +9,50 @@ public static class VrchatAnimatorFaceParser
 {
     private sealed record Shape(string Renderer, string Name, float Peak);
 
+    private enum BlinkEvidence { None, PackagedPose, NeutralPose, Motion, DescriptorFaceMotion }
+
+    private sealed class StartupBlinks
+    {
+        public HashSet<Shape> Exact { get; } = new();
+        public List<VrchatBlinkLoop> Loops { get; } = new();
+        public List<VrchatBlinkLoop> States { get; } = new();
+        public List<VrchatBlinkLoop> ExpressionLoops { get; } = new();
+        public List<VrchatBlinkLoop> Neutral { get; } = new();
+        public List<VrchatBlinkLoop> Recovered { get; } = new();
+        public Dictionary<ExpressionBinding, float> InheritedDefaults { get; } = new();
+        public BlinkEvidence PreferDescriptorFace(Func<string, bool> isFace)
+        {
+            bool OnFace(VrchatBlinkLoop loop) => loop.Bindings.Any(b => isFace(b.MeshGameObjectPath));
+            if (Loops.Any(OnFace) || States.Any(OnFace) || ExpressionLoops.Any(OnFace) || Exact.Any(s => isFace(s.Renderer)))
+            {
+                Loops.RemoveAll(loop => !OnFace(loop));
+                States.RemoveAll(loop => !OnFace(loop));
+                ExpressionLoops.RemoveAll(loop => !OnFace(loop));
+                Exact.RemoveWhere(s => !isFace(s.Renderer));
+                return BlinkEvidence.DescriptorFaceMotion;
+            }
+            return Exact.Count + Loops.Count + States.Count + ExpressionLoops.Count > 0 ? BlinkEvidence.Motion :
+                Neutral.Count > 0 ? BlinkEvidence.NeutralPose :
+                Recovered.Count > 0 ? BlinkEvidence.PackagedPose : BlinkEvidence.None;
+        }
+    }
+
+    private sealed class MotionWrites
+    {
+        public HashSet<(string Path, string Shape)> Shapes { get; } = new();
+        public HashSet<(string Path, bool Subtree)> CanHide { get; } = new();
+        public HashSet<(string Path, bool Subtree)> Shows { get; } = new();
+    }
+
     public static void Apply(UnityPackage package, YamlNode descriptor, VrchatAvatar avatar)
     {
+        if (descriptor?["customizeAnimationLayers"]?.AsBool() == false) return;
         var clips = new Dictionary<string, YamlNode>(StringComparer.OrdinalIgnoreCase);
         var visemes = new Dictionary<int, HashSet<Shape>>();
         var unsupportedVisemes = new HashSet<int>();
-        var blinks = new HashSet<Shape>();
-        var blinkLoops = new List<VrchatBlinkLoop>();
-        var stateBlinks = new List<VrchatBlinkLoop>();
-        var expressionDefaultBlinks = new List<VrchatBlinkLoop>();
-        var neutralBlinks = new List<VrchatBlinkLoop>();
-        var recoveredBlinks = new List<VrchatBlinkLoop>();
-        var inheritedBlinkDefaults = new Dictionary<ExpressionBinding, float>();
-        var expressionParameters = avatar.Blink == null && avatar.VisemeRendererPath != null
+        var editorBlinks = new StartupBlinks();
+        var sdkBlinks = new StartupBlinks();
+        var expressionParameters = avatar.Blink == null
             ? VrchatAnimatorDefaults.ReadExpressionParameters(package, descriptor) : new();
         foreach (YamlNode layer in descriptor?["baseAnimationLayers"]?.Seq ?? new())
         {
@@ -32,12 +63,15 @@ public static class VrchatAnimatorFaceParser
             if (controller == null) continue;
             YamlNode settings = controller.Documents.Values.FirstOrDefault(d => d.ClassId == 91)?.Root;
             var defaults = new Dictionary<string, float>(StringComparer.Ordinal);
-            var blinkOverrides = new Dictionary<string, float>(StringComparer.Ordinal);
+            var sdkDefaults = new Dictionary<string, float>(StringComparer.Ordinal);
+            var parameterTypes = new Dictionary<string, int>(StringComparer.Ordinal);
+            bool hasExpressionDefaults = false;
             foreach (YamlNode parameter in settings?["m_AnimatorParameters"]?.Seq ?? new())
             {
                 string name = parameter["m_Name"]?.AsString();
                 if (name == null) continue;
                 int type = parameter["m_Type"]?.AsInt() ?? 0;
+                parameterTypes[name] = type;
                 defaults[name] = type switch
                 {
                     4 => parameter["m_DefaultBool"]?.AsBool() == true ? 1 : 0,
@@ -45,16 +79,17 @@ public static class VrchatAnimatorFaceParser
                     _ => parameter["m_DefaultFloat"]?.AsFloat() ?? 0,
                 };
                 if (expressionParameters.TryGetValue(name, out var expression) && expression.Type == type)
-                    blinkOverrides[name] = expression.Value;
+                {
+                    sdkDefaults[name] = expression.Value;
+                    hasExpressionDefaults = true;
+                }
+                else sdkDefaults[name] = defaults[name];
             }
-            Dictionary<long, YamlNode> expressionStates = null;
-            if (blinkOverrides.Count > 0)
-            {
-                var effectiveDefaults = new Dictionary<string, float>(defaults, StringComparer.Ordinal);
-                foreach (var entry in blinkOverrides) effectiveDefaults[entry.Key] = entry.Value;
-                expressionStates = VrchatAnimatorDefaults.Resolve(controller, settings, effectiveDefaults, Clip);
-            }
-            var initialStates = VrchatAnimatorDefaults.Resolve(controller, settings, defaults);
+            var sdkStates = VrchatAnimatorDefaults.Resolve(controller, settings, sdkDefaults,
+                parameterTypes, hasExpressionDefaults ? Clip : null);
+            var initialStates = hasExpressionDefaults
+                ? VrchatAnimatorDefaults.Resolve(controller, settings, new(defaults), parameterTypes) : sdkStates;
+            Dictionary<long, YamlNode> editorStates = null;
             var graph = new VrchatAnimatorGraph(controller);
             var owners = graph.Owners;
             var animatorLayers = settings?["m_AnimatorLayers"]?.Seq ?? new();
@@ -71,7 +106,7 @@ public static class VrchatAnimatorFaceParser
                     avatar.BaseExpressionInitialValues[entry.Key] = entry.Value;
             var layerBindings = animatorLayers.Select((item, index) =>
                 index == 0 || (item["m_DefaultWeight"]?.AsFloat() ?? 0) != 0
-                    ? LayerBindings(item) : new HashSet<(string, string)>()).ToArray();
+                    ? LayerBindings(item) : new MotionWrites()).ToArray();
             int layerIndex = 0;
             foreach (YamlNode animatorLayer in settings?["m_AnimatorLayers"]?.Seq ?? new())
             {
@@ -131,74 +166,83 @@ public static class VrchatAnimatorFaceParser
                 }
                 if (avatar.Blink == null)
                 {
+                    editorStates ??= VrchatAnimatorDefaults.Resolve(controller, settings, defaults,
+                        driverParameterTypes: null, hasExpressionDefaults ? Clip : null);
+                    ReadStartupBlink(editorStates, defaults, editorBlinks);
+                    ReadStartupBlink(sdkStates, sdkDefaults, sdkBlinks);
+                }
+
+                void ReadStartupBlink(Dictionary<long, YamlNode> states, Dictionary<string, float> parameters,
+                    StartupBlinks blinks)
+                {
                     long machineId = animatorLayer["m_StateMachine"]?.FileID ?? 0;
                     var machine = controller.Doc(machineId)?.Root;
-                    initialStates.TryGetValue(machineId, out YamlNode state);
+                    states.TryGetValue(machineId, out YamlNode state);
                     YamlNode clip = Clip(state?["m_Motion"]);
                     var loop = VrchatBlinkLoop.Read(clip);
-                    var candidates = blinkLoops;
+                    var candidates = blinks.Loops;
                     bool unmasked = (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
                         (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0;
                     bool independent = (animatorLayer["m_SyncedLayerIndex"]?.AsInt() ?? -1) < 0;
-                    if (independent && unmasked && expressionStates != null &&
-                        expressionStates.TryGetValue(machineId, out var expressionState) && expressionState != null)
-                    {
-                        var expressionBlink = VrchatBlinkLoop.ReadExpressionDefault(expressionState,
-                            Clip(expressionState["m_Motion"]), avatar.VisemeRendererPath);
-                        if (expressionBlink != null && !LaterLayerWrites(expressionBlink.InitialValues.Keys, expressionStates))
-                            expressionDefaultBlinks.Add(expressionBlink);
-                    }
                     if (loop == null && independent && unmasked)
                     {
-                        candidates = stateBlinks;
-                        loop = VrchatBlinkLoop.ReadTimed(controller, machine, defaults, Clip,
-                            binding => ReadBlinkBaseline(binding) == 0);
+                        candidates = blinks.States;
+                        loop = VrchatBlinkLoop.ReadTimed(controller, machine, parameters, Clip,
+                            binding => ReadBlinkBaseline(binding, states) == 0);
                         if (loop == null)
                         {
-                            loop = VrchatBlinkLoop.ReadConnected(controller, state, defaults, Clip, ReadBlinkBaseline,
-                                out var inherited);
-                            if (inherited is { } entry && !LaterLayerWrites([entry.Key]))
-                                inheritedBlinkDefaults[entry.Key] = entry.Value;
+                            loop = VrchatBlinkLoop.ReadConnected(controller, state, parameters, Clip,
+                                binding => ReadBlinkBaseline(binding, states), out var inherited);
+                            if (inherited is { } entry && !BlocksBlink([entry.Key], states))
+                                blinks.InheritedDefaults[entry.Key] = entry.Value;
                         }
-                        if (loop == null && state == null)
+                        if (loop == null && state == null && blinks == editorBlinks)
                             loop = VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip);
                     }
                     if (loop == null && independent)
                     {
-                        candidates = stateBlinks;
-                        loop = VrchatBlinkLoop.ReadPaired(package, animatorLayer, controller, machine, state, Clip, defaults);
+                        candidates = blinks.States;
+                        loop = VrchatBlinkLoop.ReadPaired(package, animatorLayer, controller, machine, state, Clip, parameters);
+                    }
+                    if (loop == null && hasExpressionDefaults && independent && unmasked && state != null)
+                    {
+                        candidates = blinks.ExpressionLoops;
+                        loop = VrchatBlinkLoop.ReadExpressionDefault(state, clip, IsDescriptorFace);
                     }
                     if (loop == null && clip != null)
                     {
-                        candidates = neutralBlinks;
+                        candidates = blinks.Neutral;
                         loop = VrchatBlinkLoop.ReadNeutral(clip);
                     }
                     if (loop == null && clip == null && independent && unmasked)
                     {
-                        candidates = recoveredBlinks;
+                        candidates = blinks.Recovered;
                         loop = VrchatBlinkLoop.RecoverMissingMotion(package, asset, controller, machine,
                             state?["m_Motion"], avatar.VisemeRendererPath);
                     }
                     if (loop != null)
                     {
-                        // Later active layers can override the blink layer's curves.
-                        if (LaterLayerWrites(loop.InitialValues.Keys))
-                            UniLog.Log($"Animator blink skipped: {state?["m_Name"]?.AsString()} is overridden or has an unresolved later layer.");
-                        else candidates.Add(loop);
+                        if (BlocksBlink(loop.InitialValues.Keys, states))
+                            UniLog.Log($"Animator blink skipped: another layer may hide or override {state?["m_Name"]?.AsString()}.");
+                        else
+                        {
+                            candidates.Add(loop);
+                            return;
+                        }
                     }
                     var shapes = ActiveShapes(clip, requireOpen: true);
                     if (clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() == true &&
                         shapes.Count == 1 && MathF.Abs(shapes[0].Peak - 100) < 0.01f &&
                         string.Equals(shapes[0].Name, "blink", StringComparison.OrdinalIgnoreCase) &&
-                        !HasCompetingBindings(shapes))
-                        blinks.Add(shapes[0]);
+                        !HasCompetingBindings(shapes) && !BlocksBlink([new(shapes[0].Renderer, shapes[0].Name)], states))
+                        blinks.Exact.Add(shapes[0]);
                 }
 
                 bool HasCompetingBindings(List<Shape> shapes) =>
                     shapes.Any(shape => layerBindings.Where((_, index) => index != layerIndex - 1)
-                        .Any(bindings => bindings.Contains((shape.Renderer, shape.Name))));
+                        .Any(bindings => bindings.Shapes.Contains((shape.Renderer, shape.Name))));
 
-                float? ReadBlinkBaseline(ExpressionBinding binding)
+                float? ReadBlinkBaseline(ExpressionBinding binding, Dictionary<long, YamlNode> states)
                 {
                     float remainingWeight = 1;
                     for (int i = layerIndex - 2; i >= 0; i--)
@@ -207,15 +251,15 @@ public static class VrchatAnimatorFaceParser
                         float weight = i == 0 ? 1 : earlierLayer["m_DefaultWeight"]?.AsFloat() ?? 0;
                         if (weight == 0) continue;
                         long earlierMachine = earlierLayer["m_StateMachine"]?.FileID ?? 0;
-                        if (!initialStates.TryGetValue(earlierMachine, out var earlierState) || earlierState == null)
+                        if (!states.TryGetValue(earlierMachine, out var earlierState) || earlierState == null)
                         {
-                            if (layerBindings[i].Contains((binding.Path, binding.Shape))) return null;
+                            if (layerBindings[i].Shapes.Contains((binding.Path, binding.Shape))) return null;
                             continue;
                         }
                         var motion = earlierState["m_Motion"];
                         var bindings = MotionBindings(motion, out bool complete);
                         if (!complete) return null;
-                        if (!bindings.Contains((binding.Path, binding.Shape))) continue;
+                        if (!bindings.Shapes.Contains((binding.Path, binding.Shape))) continue;
                         if ((earlierLayer["m_SyncedLayerIndex"]?.AsInt() ?? -1) >= 0 ||
                             earlierLayer["m_BlendingMode"]?.AsInt() == 1 ||
                             (earlierLayer["m_Mask"]?.FileID ?? 0) != 0 ||
@@ -229,21 +273,29 @@ public static class VrchatAnimatorFaceParser
                     return VrchatBlinkLoop.HasSerializedOpenWeight(avatar, binding) ? 0 : null;
                 }
 
-                bool LaterLayerWrites(IEnumerable<ExpressionBinding> blinkBindings,
-                    Dictionary<long, YamlNode> resolvedStates = null)
+                bool BlocksBlink(IEnumerable<ExpressionBinding> blinkBindings,
+                    Dictionary<long, YamlNode> resolvedStates)
                 {
-                    for (int i = layerIndex; i < animatorLayers.Count; i++)
+                    var shown = new HashSet<(string Path, bool Subtree)>();
+                    for (int i = animatorLayers.Count - 1; i >= 0; i--)
                     {
-                        var later = animatorLayers[i];
-                        if ((later["m_DefaultWeight"]?.AsFloat() ?? 0) == 0) continue;
-                        if (!(resolvedStates ?? initialStates).TryGetValue(later["m_StateMachine"]?.FileID ?? 0,
-                            out var laterState) || laterState == null)
-                        {
-                            if (blinkBindings.Any(b => layerBindings[i].Contains((b.Path, b.Shape)))) return true;
-                            continue;
-                        }
-                        var bindings = MotionBindings(laterState["m_Motion"], out bool complete);
-                        if (!complete || blinkBindings.Any(b => bindings.Contains((b.Path, b.Shape)))) return true;
+                        var layer = animatorLayers[i];
+                        float weight = i == 0 ? 1 : layer["m_DefaultWeight"]?.AsFloat() ?? 0;
+                        if (i == layerIndex - 1 || weight == 0) continue;
+                        resolvedStates.TryGetValue(layer["m_StateMachine"]?.FileID ?? 0, out var state);
+                        bool complete = true;
+                        var writes = state == null ? layerBindings[i] : MotionBindings(state["m_Motion"], out complete);
+                        if (i >= layerIndex && (!complete || blinkBindings.Any(b => writes.Shapes.Contains((b.Path, b.Shape)))))
+                            return true;
+                        if (writes.CanHide.Any(target => !shown.Contains(target) && blinkBindings.Any(b =>
+                            b.Path == target.Path || target.Subtree &&
+                            (target.Path.Length == 0 || b.Path.StartsWith(target.Path + "/", StringComparison.Ordinal)))))
+                            return true;
+                        if (writes.Shows.Count > 0 && weight == 1 && (i == 0 || layer["m_BlendingMode"]?.AsInt() != 1) &&
+                            (layer["m_SyncedLayerIndex"]?.AsInt() ?? -1) < 0 &&
+                            (layer["m_Mask"]?.FileID ?? 0) == 0 && (layer["m_AvatarMask"]?.FileID ?? 0) == 0 &&
+                            Clip(state?["m_Motion"]) != null)
+                            shown.UnionWith(writes.Shows);
                     }
                     return false;
                 }
@@ -309,7 +361,7 @@ public static class VrchatAnimatorFaceParser
 
             bool OverridesVoice(int index, (string Path, string Name)[] channels)
             {
-                if (!channels.Any(layerBindings[index].Contains)) return false;
+                if (!channels.Any(layerBindings[index].Shapes.Contains)) return false;
                 long machine = animatorLayers[index]["m_StateMachine"]?.FileID ?? 0;
                 // An expression may replace the mouth while selected. An empty
                 // resting pose leaves the voice bank active during ordinary speech.
@@ -317,21 +369,21 @@ public static class VrchatAnimatorFaceParser
                     graph.Reachable(machine).Any(id => controller.Doc(id)?.Root?["m_Conditions"]?.Seq?.Any(
                         c => c["m_ConditionEvent"]?.AsString() is "Voice" or "Viseme") == true)) return true;
                 var resting = MotionBindings(state["m_Motion"], out bool complete);
-                return !complete || channels.Any(resting.Contains);
+                return !complete || channels.Any(resting.Shapes.Contains);
             }
 
-            HashSet<(string, string)> LayerBindings(YamlNode animatorLayer)
+            MotionWrites LayerBindings(YamlNode animatorLayer)
             {
-                var bindings = new HashSet<(string, string)>();
+                var bindings = new MotionWrites();
                 foreach (long id in graph.Reachable(animatorLayer["m_StateMachine"]?.FileID ?? 0))
                     if (controller.Doc(id) is { ClassId: 1102 } state)
-                        bindings.UnionWith(MotionBindings(state.Root?["m_Motion"], out _));
+                        MotionBindings(state.Root?["m_Motion"], out _, bindings);
                 return bindings;
             }
 
-            HashSet<(string, string)> MotionBindings(YamlNode motion, out bool complete)
+            MotionWrites MotionBindings(YamlNode motion, out bool complete, MotionWrites bindings = null)
             {
-                var bindings = new HashSet<(string, string)>();
+                bindings ??= new MotionWrites();
                 var active = new HashSet<(string, long)>();
                 complete = VisitMotion(motion, controller, asset.Guid);
                 return bindings;
@@ -342,9 +394,23 @@ public static class VrchatAnimatorFaceParser
                     foreach (var curve in clip?["m_FloatCurves"]?.Seq ?? new())
                     {
                         string attribute = curve["attribute"]?.AsString();
-                        if (curve["classID"]?.AsInt() == 137 && curve["path"]?.AsString() is string path &&
-                            attribute?.StartsWith("blendShape.", StringComparison.Ordinal) == true)
-                            bindings.Add((path, attribute["blendShape.".Length..]));
+                        if (curve["path"]?.AsString() is not string path) continue;
+                        int type = curve["classID"]?.AsInt() ?? 0;
+                        if (type == 137 && attribute?.StartsWith("blendShape.", StringComparison.Ordinal) == true)
+                            bindings.Shapes.Add((path, attribute["blendShape.".Length..]));
+                        else if (type == 137 && attribute == "m_Enabled" || type == 1 && attribute == "m_IsActive")
+                        {
+                            var keys = curve["curve"]?["m_Curve"]?.Seq;
+                            bool staysShown = keys is { Count: > 0 } && keys.All(k => k["value"]?.AsFloat() == 1);
+                            for (int i = 1; staysShown && i < keys.Count; i++)
+                            {
+                                float outgoing = keys[i - 1]["outSlope"]?.AsFloat(float.NaN) ?? 0;
+                                float incoming = keys[i]["inSlope"]?.AsFloat(float.NaN) ?? 0;
+                                staysShown = float.IsPositiveInfinity(outgoing) || float.IsPositiveInfinity(incoming) ||
+                                    outgoing == 0 && incoming == 0;
+                            }
+                            (staysShown ? bindings.Shows : bindings.CanHide).Add((path, type == 1));
+                        }
                     }
                     if (clip != null) return true;
                     // The VRChat SDK proxy_stand_still clip has only humanoid muscle curves.
@@ -379,11 +445,14 @@ public static class VrchatAnimatorFaceParser
             avatar.Visemes.Add(new VrchatViseme { ResonitePreset = preset, MeshGameObjectPath = shape.Renderer,
                 MeshGameObjectName = shape.Renderer.Split('/').Last(), BlendShapeName = shape.Name });
         }
-        var (preferred, source) = blinkLoops.Count > 0 || blinks.Count > 0 ? (blinkLoops, "Animator blink loop") :
-            stateBlinks.Count > 0 ? (stateBlinks, "Animator blink states") :
-            expressionDefaultBlinks.Count > 0 ? (expressionDefaultBlinks, "Animator expression default blink loop") :
-            neutralBlinks.Count > 0 ? (neutralBlinks, "Animator neutral blink fallback") :
-            (recoveredBlinks, "Missing Animator motion: inferred blink from packaged pose");
+        bool IsDescriptorFace(string path) => path != null && (path == avatar.VisemeRendererPath || path == avatar.EyelidRendererPath);
+        var selected = editorBlinks.PreferDescriptorFace(IsDescriptorFace) >= sdkBlinks.PreferDescriptorFace(IsDescriptorFace)
+            ? editorBlinks : sdkBlinks;
+        var (preferred, source) = selected.Loops.Count > 0 || selected.Exact.Count > 0 ? (selected.Loops, "Animator blink loop") :
+            selected.States.Count > 0 ? (selected.States, "Animator blink states") :
+            selected.ExpressionLoops.Count > 0 ? (selected.ExpressionLoops, "Animator expression default blink loop") :
+            selected.Neutral.Count > 0 ? (selected.Neutral, "Animator neutral blink fallback") :
+            (selected.Recovered, "Missing Animator motion: inferred blink from packaged pose");
         if (avatar.Blink == null && preferred.Count == 1)
         {
             var loop = preferred[0];
@@ -394,13 +463,13 @@ public static class VrchatAnimatorFaceParser
                 $"{b.MeshGameObjectPath}/{b.BlendShapeName} -> {b.Preset}")) +
                 $"; {loop.InitialValues.Count} open/reset values. Animator timing and parameter gates are replaced by native blinking.");
         }
-        else if (avatar.Blink == null && blinkLoops.Count == 0 && blinks.Count == 1)
+        else if (avatar.Blink == null && selected.Loops.Count == 0 && selected.Exact.Count == 1)
         {
-            Shape shape = blinks.Single();
+            Shape shape = selected.Exact.Single();
             avatar.Blink = new VrchatBlink { MeshGameObjectPath = shape.Renderer,
                 MeshGameObjectName = shape.Renderer.Split('/').Last(), BlendShapeName = shape.Name, BlendShapeIndex = -1 };
         }
-        foreach (var entry in inheritedBlinkDefaults)
+        foreach (var entry in selected.InheritedDefaults)
             avatar.BlinkInitialValues.TryAdd(entry.Key, entry.Value);
         UniLog.Log($"Animator face bindings: {avatar.Visemes.Count} viseme(s), blink={avatar.Blink?.BlendShapeName ?? "(descriptor/none)"}");
 
@@ -450,9 +519,13 @@ public static class VrchatAnimatorFaceParser
             var keys = curve["curve"]?["m_Curve"]?.Seq;
             // A looping closed-eye pose must not become a driver that opens the eyes.
             // Require an authored fully open value as well as the closed peak.
-            if (requireOpen && (keys == null || keys.Count == 0 ||
-                keys.Any(key => !float.IsFinite(key["value"]?.AsFloat() ?? 0)) ||
-                MathF.Abs(keys.Min(key => key["value"]?.AsFloat() ?? 0)) >= 0.01f)) return new();
+            if (requireOpen)
+            {
+                if (keys == null || keys.Count == 0) return new();
+                keys = VrchatBlinkLoop.PlayedBlinkKeys(keys, clip["m_AnimationClipSettings"]);
+                if (keys.Count == 0 || keys.Any(key => !float.IsFinite(key["value"]?.AsFloat(float.NaN) ?? float.NaN)) ||
+                    MathF.Abs(keys.Min(key => key["value"].AsFloat())) >= 0.01f) return new();
+            }
             if (requireConstant)
             {
                 // Peak weights describe a blink, but a permanent viseme must retain its

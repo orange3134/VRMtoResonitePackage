@@ -234,6 +234,8 @@ internal sealed class ResolvedSnapshot
         if (rootKey?.Length != 2 || !long.TryParse(rootKey[1], out long id) ||
             !owners.TryGetValue(Canonical(new(rootKey[0], id)), out var root) || root.Parent != null)
             return Unverified("The selected avatar descriptor could not be located at the captured root.");
+        if (avatar.UnresolvedBlinkRenderer is {} missing)
+            return Unverified($"Unresolved descriptor eyelid renderer: {missing.Occurrence}:{missing.FileId}");
 
         foreach (var blink in new[] { avatar.Blink }.Concat(avatar.AdditionalBlinks).Where(b => b != null))
         {

@@ -12,8 +12,8 @@ internal static class BlinkLoopChecks
             "  - curve:\n      m_Curve:\n" + string.Concat(values.Select((v, i) =>
                 $"      - time: {i}\n        value: {v}\n")) +
             $"    attribute: blendShape.{name}\n    path: Face/Body\n    classID: 137\n";
-        string Clip(string curves, bool loop = true) =>
-            $"m_AnimationClipSettings:\n  m_LoopTime: {(loop ? 1 : 0)}\nm_FloatCurves:\n" + curves;
+        string Clip(string curves, bool loop = true, string playback = "") =>
+            $"m_AnimationClipSettings:\n  m_LoopTime: {(loop ? 1 : 0)}\n{playback}m_FloatCurves:\n" + curves;
         string pulses = Curve("まばたき左", 0, 100, 0) + Curve("まばたき右", 0, 100, 0) + Curve("まばたき", 0);
         VrchatBlinkLoop Read(string curves, bool loop = true) => VrchatBlinkLoop.Read(UnityYaml.ParseFlatDocument(Clip(curves, loop)));
         var pair = Read(pulses);
@@ -63,14 +63,24 @@ AnimatorStateTransition:
   m_DstState: {fileID: 11}
   m_Conditions: []
 """;
-        VrchatBlinkLoop Switchable(int paused, string idle, string controller = toggle)
+        VrchatBlinkLoop Switchable(int paused, string idle, string controller = toggle, string playingClip = null)
         {
             var scene = UnityScene.Parse(controller);
             return VrchatBlinkLoop.ReadSwitchable(scene, scene.Doc(1).Root,
                 UnityYaml.ParseFlatDocument($"m_AnimatorParameters:\n- m_Name: Pause\n  m_Type: 4\n  m_DefaultBool: {paused}"),
-                motion => UnityYaml.ParseFlatDocument(Clip(motion.FileID == 20 ? Curve("vrc_blink", 0, 100, 0) : idle)));
+                motion => UnityYaml.ParseFlatDocument(motion.FileID == 20
+                    ? playingClip ?? Clip(Curve("vrc_blink", 0, 100, 0)) : Clip(idle)));
         }
         Check(Switchable(0, "")?.Bindings.Single().BlendShapeName == "vrc_blink", "authored blink loop can be paused and resumed");
+        string Trimmed(string shape, string start, string stop, params int[] values) =>
+            Clip(Curve(shape, values), playback: $"  m_StartTime: {start}\n  m_StopTime: {stop}\n");
+        Check(Switchable(0, "", playingClip: Trimmed("vrc_blink", "0", "0.5", 0, 100, 0)) == null,
+            "a switchable clip that stops before closing cannot supply a blink");
+        Check(Switchable(0, "", playingClip: Trimmed("vrc_blink", "1", "3", 25, 0, 100, 0, 25))
+            ?.Bindings.Single().BlendShapeName == "vrc_blink", "a switchable clip plays the complete pulse between its trim points");
+        Check(VrchatBlinkLoop.ReadExpressionDefault(UnityYaml.ParseFlatDocument("m_Speed: 1"),
+            UnityYaml.ParseFlatDocument(Trimmed("vrc_blink", "1", "3", 25, 0, 100, 0, 25)), path => path == "Face/Body")
+            ?.Bindings.Single().BlendShapeName == "vrc_blink", "the expression default plays the complete trimmed pulse");
         Check(Switchable(1, "") == null && Switchable(0, Curve("Smile", 100)) == null,
             "an initially disabled loop or a facial expression on the other side of the switch is not an idle blink");
         string ExtraTransition(int mode, int mute = 0) =>
@@ -137,6 +147,32 @@ AnimatorStateTransition:
         var explicitAvatar = Parse("  - m_StateMachine: {fileID: 100}\n", true);
         Check(explicitAvatar.Blink.BlendShapeName == "explicit" && explicitAvatar.AdditionalBlinks.Count == 0 &&
             explicitAvatar.BlinkInitialValues.Count == 0, "descriptor stays authoritative");
+        VrchatBlink StartupBlink(string source)
+        {
+            asset("Assets/StartupBlink.anim", clipGuid, "--- !u!74 &7400000\nAnimationClip:\n" + Indent(source));
+            return Parse("  - m_StateMachine: {fileID: 100}\n").Blink;
+        }
+        foreach (string shape in new[] { "blink", "BLINK", "eye_blink_1" })
+        {
+            Check(StartupBlink(Trimmed(shape, "0", "0.5", 0, 100, 0)) == null,
+                $"{shape} never closes in the played interval");
+            Check(StartupBlink(Trimmed(shape, "0.5", "2", 0, 100, 0)) == null,
+                $"{shape} starts after the open key");
+            Check(StartupBlink(Trimmed(shape, "0", "1.5", 0, 100, 0)) == null,
+                $"{shape} stops before reopening");
+            Check(StartupBlink(Trimmed(shape, "1", "3", 25, 0, 100, 0, 25))?.BlendShapeName == shape,
+                $"{shape} plays a complete pulse with spare keys outside both trim points");
+        }
+        Check(StartupBlink(Clip(Curve("blink", 0, 100)))?.BlendShapeName == "blink",
+            "an untrimmed single blink shape can reopen on the loop boundary");
+        Check(StartupBlink(Trimmed("blink", "0.5", "3.5", 0, 0, 100, 0, 0))?.BlendShapeName == "blink",
+            "trim points between flat open keys preserve a blink");
+        Check(StartupBlink(Trimmed("blink", "1", "3.5", 25, 0, 100, 0, 25)
+            .Replace("time: 3\n", "time: 3\n        outSlope: Infinity\n"))?.BlendShapeName == "blink",
+            "a stepped curve holds the eyelids open until the end of the played interval");
+        Check(StartupBlink(Trimmed("blink", "0.5", "3.5", 25, 0, 100, 0, 0)) == null &&
+            StartupBlink(Trimmed("blink", "0.5", "3.5", 0, 0, 100, 0, 25)) == null,
+            "the cut edges of a blink must also be open");
         asset("Assets/StartupBlink.anim", clipGuid, "--- !u!74 &7400000\nAnimationClip:\n" + Indent(Clip(Curve("まばたき", 0) + Curve("Smile", 37))));
         const string handIdle = "14980fc5fe40191418954549174fe63e";
         const string laterLayers = "  - m_StateMachine: {fileID: 100}\n  - m_StateMachine: {fileID: 200}\n    m_DefaultWeight: 1\n";
@@ -169,8 +205,8 @@ AnimatorStateTransition:
         const string lost = "abcf1300000000000000000000000005";
         const string pose = "abcf1300000000000000000000000006";
         string eyePulse = Curve("eyelid_sleep", 0, 25, 100, 0) + Curve("Smile", 0);
-        void WritePose(string curves, string directory = "Assets/Face", string guid = pose) =>
-            asset(directory + "/brink_base.anim", guid, "--- !u!74 &7400000\nAnimationClip:\n" + Indent(Clip(curves, false)));
+        void WritePose(string curves, string directory = "Assets/Face", string guid = pose, string playback = "") =>
+            asset(directory + "/brink_base.anim", guid, "--- !u!74 &7400000\nAnimationClip:\n" + Indent(Clip(curves, false, playback)));
         const string recoveryController = "abcf1300000000000000000000000008";
         const string recoveryModel = "abcf1300000000000000000000000009";
         asset("Assets/BlinkMesh.fbx", recoveryModel, "");
@@ -196,7 +232,7 @@ AnimatorStateTransition:
             using var package = UnityPackage.Open(prefab);
             return VrchatAvatarParser.Parse(package);
         }
-        WritePose(eyePulse.Replace("Face/Body", "Body"));
+        WritePose(eyePulse.Replace("Face/Body", "Body"), playback: "  m_StopTime: 0.5\n");
         var recovered = Recover();
         Check(recovered.Blink?.BlendShapeName == "eyelid_sleep" && recovered.BlinkInitialValues.Count == 1,
             "a missing blink motion uses only the pulsing eyelid, leaving other face defaults untouched");
