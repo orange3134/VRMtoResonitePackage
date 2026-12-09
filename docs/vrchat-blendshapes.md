@@ -214,7 +214,7 @@ GameVketChan では、初期の閉眼ステートから、ループしない待�
 
 カスタム FX を無効にした Descriptor に古いコントローラー参照が残っていても、その FX は使わない。Modular Avatar の有効な Merge Animator が追加する FX は別途解析する。
 
-FX の起動条件は、Unity Editor の通常再生と、Expression Parameters の既定値・Parameter Driver を適用した SDK 再生でそれぞれ評価する。通常再生で付属キャラクターだけが開閉し、SDK 再生で Descriptor が指す本体の顔が開閉する場合は、本体のまぶたを割り当てる。
+FX の起動条件は、Unity Editor の通常再生と、Expression Parameters の既定値・Parameter Driver を適用した SDK 再生でそれぞれ評価する。通常再生で付属キャラクターだけが開閉し、SDK 再生で Descriptor が指す本体の顔が開閉する場合は、本体のまぶたを割り当てる。顔のメッシュからシェイプ一覧を取得できた場合はカーブの対象名も照合し、既に削除されたシェイプへのカーブより実在するまぶたを優先する。
 
 Rengyo のように Bool で再生と停止を切り替える場合は、再生中のステートから出る有効な遷移がすべて停止側の値を条件に含むことを確認する。
 

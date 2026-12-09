@@ -170,6 +170,12 @@ PrefabInstance:
         blink = CaptureBlink();
         Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
             "all stale Animator bindings remain unverified");
+        avatar.Blink = null;
+        avatar.AdditionalBlinks.Clear();
+        avatar.HasMissingAnimatorBlinkChannel = true;
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
+            "a missing face channel rejected during parsing remains unverified");
         Console.WriteLine("PASS: shared-mesh blink sides and incomplete multi-target capture");
 
         string descriptor = Path.Combine(directory, "Assets", "Descriptor.prefab");

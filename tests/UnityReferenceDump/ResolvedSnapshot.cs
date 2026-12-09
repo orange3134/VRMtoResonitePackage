@@ -225,7 +225,6 @@ internal sealed class ResolvedSnapshot
         var combined = new List<object>();
         var left = new List<object>();
         var right = new List<object>();
-        bool staleAnimatorBinding = false;
         static object Unverified(string reason) => new { status = "unverified", reason, bindings = Array.Empty<object>() };
         VrchatAvatar avatar;
         try { avatar = parseAvatar?.Invoke(); }
@@ -237,6 +236,7 @@ internal sealed class ResolvedSnapshot
         if (avatar.UnresolvedBlinkRenderer is {} missing)
             return Unverified($"Unresolved descriptor eyelid renderer: {missing.Occurrence}:{missing.FileId}");
 
+        bool staleAnimatorBinding = avatar.HasMissingAnimatorBlinkChannel;
         foreach (var blink in new[] { avatar.Blink }.Concat(avatar.AdditionalBlinks).Where(b => b != null))
         {
             string side = blink.Preset switch { "blink" => "Combined", "blinkLeft" => "Left", "blinkRight" => "Right", _ => null };

@@ -102,12 +102,23 @@ MonoBehaviour:
     valueType: {{type}}
     defaultValue: {{bank}}
 """);
+        string[] faceChannels = null;
         VrchatAvatar Parse(string graph, string motion, string settings, params YamlNode[] mergeAnimators)
         {
             asset("Assets/DefaultFace.controller", controllerGuid, graph);
             asset("Assets/DefaultFace.anim", clipGuid, motion);
             using var package = UnityPackage.Open(selected);
             var avatar = new VrchatAvatar { VisemeRendererPath = "Head/Face" };
+            if (faceChannels != null)
+            {
+                const string model = "74ba0100000000000000000000000091";
+                foreach (string path in new[] { "Pet/Face", "Head/Face" })
+                {
+                    avatar.RendererMaterials.Add(new VrchatRendererMaterials
+                        { FbxGuid = model, SourcePath = path, RendererGameObjectName = "Face" });
+                    avatar.ModelBlendShapeNamesByPath[new(model, path)] = path == "Head/Face" ? faceChannels : ["DeletedBlink"];
+                }
+            }
             var source = UnityYaml.ParseFlatDocument(settings);
             VrchatAnimatorFaceParser.Apply(package, VrchatModularExpressionInputs.Create(source, mergeAnimators), avatar);
             return avatar;
@@ -217,6 +228,24 @@ AnimatorState:
                 bind.Target is MorphTarget.Named("まばたき") && bind.Weight == 1,
                 "the SDK blink drives the descriptor face when normal playback blinks only an accessory");
         }
+        faceChannels = ["まばたき", "vrc.blink"];
+        string deleted = editorPulse.Replace("vrc.blink", "DeletedBlink");
+        asset("Assets/EditorBank.anim", editorClipGuid, deleted);
+        var knownFace = VrchatModelAdapter.ToVrmModel(Parse(twoBanks, pulse, descriptor));
+        var surviving = knownFace.Expressions.Single(e => e.Preset == "blink").Binds.Single();
+        Check(knownFace.MeshBindingPaths[surviving.MeshIndex] == "Head/Face" &&
+            surviving.Target is MorphTarget.Named("まばたき"),
+            "a channel present only on a namesake renderer cannot displace the SDK face blink");
+        var missing = Parse(twoBanks, deleted, descriptor);
+        Check(missing.HasMissingAnimatorBlinkChannel && missing.Blink == null && missing.BlinkInitialValues.Count == 0 &&
+            VrchatModelAdapter.ToVrmModel(missing).Expressions.All(e => e.Preset != "blink"),
+            "two banks whose named channels have disappeared cannot create a blink");
+        asset("Assets/EditorBank.anim", editorClipGuid, deleted + Curve("vrc.blink", 0, 100, 0));
+        var partial = Parse(twoBanks, pulse, descriptor);
+        Check(partial.Blink?.BlendShapeName == "vrc.blink" && partial.AdditionalBlinks.Count == 0 &&
+            partial.BlinkInitialValues.Keys.Single().Shape == "vrc.blink",
+            "normal playback preserves its surviving blink and drops the obsolete channel and reset");
+        faceChannels = null;
         asset("Assets/EditorBank.anim", editorClipGuid, editorPulse.Replace("value: 100", "value: 0"));
         Check(Parse(twoBanks, pulse, descriptor).Blink?.BlendShapeName == "まばたき",
             "a real SDK blink takes precedence over a neutral editor eyelid");

@@ -222,14 +222,19 @@ internal sealed partial class VrchatBlinkLoop
                     (path.Length == 0 || path == b.Path || b.Path.StartsWith(path + "/", StringComparison.Ordinal)));
         });
 
-    public static bool HasSerializedOpenWeight(VrchatAvatar avatar, ExpressionBinding binding)
+    internal static VrchatRendererMaterials FindSourceRenderer(VrchatAvatar avatar, string path)
     {
         var candidates = avatar.RendererMaterials.Where(renderer =>
             renderer.SourcePath != null
-                ? UnityModelPath.Normalize(renderer.SourcePath) == UnityModelPath.Normalize(binding.Path)
-                : binding.Path == renderer.RendererGameObjectName).ToArray();
-        if (candidates.Length != 1) return false;
-        var selected = candidates[0];
+                ? UnityModelPath.Normalize(renderer.SourcePath) == UnityModelPath.Normalize(path)
+                : path == renderer.RendererGameObjectName).Take(2).ToArray();
+        return candidates.Length == 1 ? candidates[0] : null;
+    }
+
+    public static bool HasSerializedOpenWeight(VrchatAvatar avatar, ExpressionBinding binding)
+    {
+        var selected = FindSourceRenderer(avatar, binding.Path);
+        if (selected == null) return false;
         var names = avatar.BlendShapeNamesFor(selected.FbxGuid, selected.RendererGameObjectName,
             selected.PrefabObjectKey, selected.SourcePath);
         if (names == null) return false;

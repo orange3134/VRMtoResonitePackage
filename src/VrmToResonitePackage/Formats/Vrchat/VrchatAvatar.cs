@@ -22,6 +22,7 @@ public sealed class VrchatAvatar
     public string VisemeRendererName { get; set; }
     public string VisemeRendererPath { get; set; }
     public string EyelidRendererPath { get; set; }
+    internal Dictionary<string, IReadOnlyList<string>> DescriptorFaceChannels { get; } = new(StringComparer.Ordinal);
     public List<VrchatPhysicsPlacement> PhysicsPlacements { get; } = new();
     /// <summary>Root prefab GameObject name (also the avatar/display name).</summary>
     public string Name { get; set; }
@@ -105,6 +106,7 @@ public sealed class VrchatAvatar
     /// <summary>Blink shape, resolved by blendshape index on a named mesh (VRChat stores an index).</summary>
     public VrchatBlink Blink { get; set; }
     internal UnityObjectId? UnresolvedBlinkRenderer { get; set; }
+    internal bool HasMissingAnimatorBlinkChannel { get; set; }
     public List<VrchatBlink> AdditionalBlinks { get; } = new();
     // Authored eyelid startup values and native blink resets are applied after prefab weights.
     public Dictionary<Expressions.ExpressionBinding, float> BlinkInitialValues { get; } = new();

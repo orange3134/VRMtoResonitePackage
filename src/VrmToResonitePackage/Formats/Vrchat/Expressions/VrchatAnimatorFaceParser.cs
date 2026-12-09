@@ -52,6 +52,7 @@ public static class VrchatAnimatorFaceParser
         var unsupportedVisemes = new HashSet<int>();
         var editorBlinks = new StartupBlinks();
         var sdkBlinks = new StartupBlinks();
+        var faceChannels = new Dictionary<string, IReadOnlyList<string>>(avatar.DescriptorFaceChannels, StringComparer.Ordinal);
         var expressionParameters = avatar.Blink == null
             ? VrchatAnimatorDefaults.ReadExpressionParameters(package, descriptor) : new();
         foreach (YamlNode layer in descriptor?["baseAnimationLayers"]?.Seq ?? new())
@@ -193,7 +194,7 @@ public static class VrchatAnimatorFaceParser
                         {
                             loop = VrchatBlinkLoop.ReadConnected(controller, state, parameters, Clip,
                                 binding => ReadBlinkBaseline(binding, states), out var inherited);
-                            if (inherited is { } entry && !BlocksBlink([entry.Key], states))
+                            if (inherited is { } entry && !MissingFaceChannel(entry.Key.Path, entry.Key.Shape) && !BlocksBlink([entry.Key], states))
                                 blinks.InheritedDefaults[entry.Key] = entry.Value;
                         }
                         if (loop == null && state == null && blinks == editorBlinks)
@@ -222,6 +223,14 @@ public static class VrchatAnimatorFaceParser
                     }
                     if (loop != null)
                     {
+                        if (loop.Bindings.RemoveAll(b => MissingFaceChannel(b.MeshGameObjectPath, b.BlendShapeName)) > 0 &&
+                            loop.Bindings.Count == 0)
+                        {
+                            avatar.HasMissingAnimatorBlinkChannel = true;
+                            return;
+                        }
+                        foreach (var binding in loop.InitialValues.Keys.Where(b => MissingFaceChannel(b.Path, b.Shape)).ToArray())
+                            loop.InitialValues.Remove(binding);
                         if (BlocksBlink(loop.InitialValues.Keys, states))
                             UniLog.Log($"Animator blink skipped: another layer may hide or override {state?["m_Name"]?.AsString()}.");
                         else
@@ -235,7 +244,10 @@ public static class VrchatAnimatorFaceParser
                         shapes.Count == 1 && MathF.Abs(shapes[0].Peak - 100) < 0.01f &&
                         string.Equals(shapes[0].Name, "blink", StringComparison.OrdinalIgnoreCase) &&
                         !HasCompetingBindings(shapes) && !BlocksBlink([new(shapes[0].Renderer, shapes[0].Name)], states))
-                        blinks.Exact.Add(shapes[0]);
+                    {
+                        if (MissingFaceChannel(shapes[0].Renderer, shapes[0].Name)) avatar.HasMissingAnimatorBlinkChannel = true;
+                        else blinks.Exact.Add(shapes[0]);
+                    }
                 }
 
                 bool HasCompetingBindings(List<Shape> shapes) =>
@@ -446,6 +458,18 @@ public static class VrchatAnimatorFaceParser
                 MeshGameObjectName = shape.Renderer.Split('/').Last(), BlendShapeName = shape.Name });
         }
         bool IsDescriptorFace(string path) => path != null && (path == avatar.VisemeRendererPath || path == avatar.EyelidRendererPath);
+        bool MissingFaceChannel(string path, string shape)
+        {
+            if (!IsDescriptorFace(path)) return false;
+            if (!faceChannels.TryGetValue(path, out var names))
+            {
+                var renderer = VrchatBlinkLoop.FindSourceRenderer(avatar, path);
+                names = renderer?.SourcePath == null && renderer?.PrefabObjectKey == null ? null :
+                    avatar.BlendShapeNamesFor(renderer.FbxGuid, renderer.RendererGameObjectName, renderer.PrefabObjectKey, renderer.SourcePath);
+                faceChannels[path] = names;
+            }
+            return names != null && !names.Contains(shape, StringComparer.Ordinal);
+        }
         var selected = editorBlinks.PreferDescriptorFace(IsDescriptorFace) >= sdkBlinks.PreferDescriptorFace(IsDescriptorFace)
             ? editorBlinks : sdkBlinks;
         var (preferred, source) = selected.Loops.Count > 0 || selected.Exact.Count > 0 ? (selected.Loops, "Animator blink loop") :
