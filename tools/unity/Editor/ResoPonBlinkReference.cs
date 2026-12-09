@@ -132,10 +132,10 @@ internal sealed class ResoPonBlinkReference
         }
     }
 
-    private static readonly Regex Eyelid = new Regex(@"blink|brink|まばたき|瞬き|eye[._ -]*close|close[._ -]*(?:lr|[lr])$",
+    private static readonly Regex Eyelid = new Regex(@"blink|brink|まばたき|瞬き|瞬目|eye[._ -]*close|close[._ -]*(?:lr|[lr])$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex Left = new Regex(@"left|左|(?:^|[._ -])l$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex Right = new Regex(@"right|右|(?:^|[._ -])r$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Left = new Regex(@"left|左|(?:^|[._ -])l(?:$|[._ -])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Right = new Regex(@"right|右|(?:^|[._ -])r(?:$|[._ -])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private sealed class ParameterDriverHook : IDisposable
     {
