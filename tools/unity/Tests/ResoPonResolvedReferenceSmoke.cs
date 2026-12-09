@@ -1,10 +1,12 @@
 #if UNITY_EDITOR
 // Synthetic Unity-authored fixtures; no third-party avatar data.
-// Copy to Assets/Editor with the two exporter files, then invoke Run in batch mode.
+// Copy to Assets/Editor with the Unity exporter scripts, then invoke Run in batch mode.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 
 public static class ResoPonResolvedReferenceSmoke
@@ -109,6 +111,73 @@ public static class ResoPonResolvedReferenceSmoke
         try { ResoPonReferenceExporter.Export(variantPath, one, "resolved"); }
         catch (IOException) { rejected = true; }
         Check(rejected && File.ReadAllText(one) == File.ReadAllText(two), "Existing baseline overwritten");
+        CheckBlinkNames();
+    }
+
+    public static void CheckBlinkNames()
+    {
+        string directory = "Assets/ResoPonBlinkNames_" + Guid.NewGuid().ToString("N");
+        AssetDatabase.CreateFolder("Assets", directory.Substring("Assets/".Length));
+        try
+        {
+            Sample("Japanese", new[] { "瞬目" }, new[] { "Combined" });
+            Sample("Lashes", new[] { "blink_L_lash", "blink_R_lash" }, new[] { "Left", "Right" });
+        }
+        finally { AssetDatabase.DeleteAsset(directory); }
+
+        void Sample(string label, string[] shapes, string[] sides)
+        {
+            var avatar = new GameObject("Avatar", typeof(Animator));
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 } };
+            try
+            {
+                var body = new GameObject("Body", typeof(SkinnedMeshRenderer));
+                body.transform.SetParent(avatar.transform, false);
+                var skin = body.GetComponent<SkinnedMeshRenderer>();
+                var clip = new AnimationClip();
+                var pulse = new AnimationCurve(new Keyframe(0, 0), new Keyframe(.25f, 100), new Keyframe(.5f, 0), new Keyframe(1, 0));
+                foreach (string shape in shapes)
+                {
+                    mesh.AddBlendShapeFrame(shape, 100, new[] { Vector3.up, Vector3.zero, Vector3.zero },
+                        new Vector3[3], new Vector3[3]);
+                    var binding = EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape." + shape);
+                    AnimationUtility.SetEditorCurve(clip, binding, pulse);
+                }
+                skin.sharedMesh = mesh;
+                var settings = AnimationUtility.GetAnimationClipSettings(clip);
+                settings.loopTime = true;
+                AnimationUtility.SetAnimationClipSettings(clip, settings);
+                AssetDatabase.CreateAsset(clip, directory + "/" + label + ".anim");
+                var fx = AnimatorController.CreateAnimatorControllerAtPathWithClip(directory + "/" + label + ".controller", clip);
+
+                var descriptor = avatar.AddComponent(FindType("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor"));
+                var data = new SerializedObject(descriptor);
+                data.FindProperty("enableEyeLook").boolValue = false;
+                data.FindProperty("VisemeSkinnedMesh").objectReferenceValue = skin;
+                data.FindProperty("customizeAnimationLayers").boolValue = true;
+                var layers = data.FindProperty("baseAnimationLayers");
+                layers.arraySize = 1;
+                var layer = layers.GetArrayElementAtIndex(0);
+                var type = layer.FindPropertyRelative("type");
+                type.enumValueIndex = Array.IndexOf(type.enumNames, "FX");
+                layer.FindPropertyRelative("isDefault").boolValue = false;
+                layer.FindPropertyRelative("animatorController").objectReferenceValue = fx;
+                data.ApplyModifiedPropertiesWithoutUndo();
+
+                var capture = ResoPonBlinkReference.Capture(avatar.transform, new List<Component> { descriptor });
+                Check(capture.status == "captured" && capture.bindings.Count == shapes.Length,
+                    label + " blink capture: " + capture.status + " " + capture.reason);
+                for (int i = 0; i < shapes.Length; i++)
+                    Check(capture.bindings.Any(b => b.path == "Body" && b.shape == shapes[i] && b.index == i && b.side == sides[i]),
+                        "Missing " + sides[i] + " blink binding for " + shapes[i]);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(avatar);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
     }
 
     private static void AddRenderer(Transform parent, string name, Mesh mesh, params Material[] materials)
