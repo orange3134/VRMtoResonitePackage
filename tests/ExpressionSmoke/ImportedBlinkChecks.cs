@@ -46,13 +46,14 @@ internal static class ImportedBlinkChecks
                 var renderer = field?.FindNearestParent<SkinnedMeshRenderer>()
                     ?? throw new InvalidDataException("Blink target does not resolve to a skinned mesh");
                 int index = Enumerable.Range(0, renderer.BlendShapeWeights.Count).Single(i => renderer.BlendShapeWeights.GetElement(i) == field);
-                return (eye, field, renderer, index, samples: new List<float>());
+                float tolerance = .005f * Math.Abs(eye.ClosedState.Value - eye.OpenState.Value);
+                return (eye, field, renderer, index, tolerance, samples: new List<float>());
             }).ToArray();
             foreach (var (left, right) in new[] { (0f, 0f), (1f, 0f), (0f, 1f), (1f, 1f), (0f, 0f) })
             {
                 manager.LeftEyeCloseOverride.Value = left; manager.RightEyeCloseOverride.Value = right;
                 for (int i = 0; i < 30; i++) await default(NextUpdate);
-                foreach (var (eye, field, _, _, samples) in targets)
+                foreach (var (eye, field, _, _, tolerance, samples) in targets)
                 {
                     float close = eye.Side.Value switch
                     {
@@ -64,14 +65,14 @@ internal static class ImportedBlinkChecks
                         (eye.MaxInputCloseness.Value - eye.MinInputCloseness.Value), 0, 1);
                     float expected = eye.OpenState.Value + (eye.ClosedState.Value - eye.OpenState.Value) * input;
                     if (!eye.OpenCloseTarget.IsLinkValid || !float.IsFinite(expected) || !float.IsFinite(field.Value) ||
-                        Math.Abs(field.Value - expected) > .005f)
+                        Math.Abs(field.Value - expected) > tolerance)
                         throw new Exception($"Saved {eye.Side.Value} blink did not reach mesh: {field.Value} != {expected}");
                     samples.Add(field.Value);
                 }
             }
-            foreach (var (eye, _, renderer, index, samples) in targets)
+            foreach (var (eye, _, renderer, index, tolerance, samples) in targets)
             {
-                if (Math.Abs(samples[3] - samples[0]) <= .005f || Math.Abs(samples[4] - samples[0]) > .005f)
+                if (Math.Abs(samples[3] - samples[0]) <= tolerance || Math.Abs(samples[4] - samples[0]) > tolerance)
                     throw new InvalidDataException($"Blink weight did not close and reopen on {renderer.Slot.Name}[{index}]");
                 bindings.Add(new(eye.Side.Value.ToString(), renderer.Slot.Name, index, renderer.BlendShapeName(index), samples.ToArray()));
             }

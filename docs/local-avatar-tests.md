@@ -167,7 +167,7 @@ VRM は UniVRM の `Blink`、`BlinkLeft`、`BlinkRight` に対応するモーフ
 {"cases":[{"input":"C:/avatars/sample.vrm","output":"C:/captures/sample-blink.json"}]}
 ```
 
-採取したファイルのパスと SHA-256 を、そのケースの `unityVrmCollection.blinkPath` と `blinkSha256` に登録する。照合時には VRM 本体の SHA-256 と Unity・UniVRM の版も確認する。
+採取したファイルのパスと SHA-256 を、そのケースの `unityVrmCollection.blinkPath` と `blinkSha256` に登録する。照合時には VRM 本体の SHA-256 と Unity・UniVRM の版も確認する。UniVRM の版は Package Manager の情報から取得する。`.unitypackage` で Assets に導入した場合は、UniVRM が公開するバージョン定数を使う。
 
 一括変換に `--blink-smoke` で ExpressionSmoke の EXE を渡すと、各ケースの保存パッケージをヘッドレス環境に読み込み、開眼 → 左目を閉じる → 右目を閉じる → 両目を閉じる → 再開眼の順に入力する。単体で試す場合は、次の1行目で新しい結果ディレクトリと検査するパッケージを指定する。同じランナーが現行ソースから固定パスの EXE をビルドする。
 

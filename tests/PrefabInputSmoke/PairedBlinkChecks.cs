@@ -96,6 +96,11 @@ AnimatorState:
         Check(Read(gesture: 1) == null, "unmatched startup condition is rejected");
         Check(Read(source: graph.Replace("  m_Name: Idle\n  m_Speed: 1", "  m_Name: Idle\n  m_Speed: 2")) == null,
             "rescaled idle motion is rejected");
+        foreach (string clock in new[] { "m_CycleOffset: 0.75", "m_CycleOffsetParameterActive: 1", "m_TimeParameterActive: 1" })
+            Check(Read(source: graph.Replace("  m_Name: Idle", $"  m_Name: Idle\n  {clock}")) == null,
+                $"idle playback with {clock} does not establish a complete paired pulse");
+        Check(Read(idleSource: idle.Replace("m_LoopTime: 0", "m_LoopTime: 0\n  m_CycleOffset: 0.75")) == null,
+            "clip cycle offset can skip the paired pulse");
         Check(Read(layerSource: "m_Mask: {fileID: 31900000, guid: 903ce375d5f609d44b9f00b425d6eda9}") != null,
             "verified omitted SDK hand mask permits eyelid curves");
         Check(Read(layerSource: "m_Mask: {fileID: 31900000, guid: cccccccccccccccccccccccccccccccc}") == null,
@@ -117,7 +122,7 @@ AnimatorState:
         void WriteIdle(string source) => asset("Assets/PairedIdle.anim", idleGuid, "--- !u!74 &7400000\nAnimationClip:\n  " +
             source.Replace("\n", "\n  "));
         WriteIdle(idle);
-        VrchatAvatar ParseWithFollowingMotion(string followingGuid)
+        VrchatAvatar ParseWithFollowingMotion(string followingGuid, string pairedGraph = graph)
         {
             string source = """
 --- !u!91 &91
@@ -133,7 +138,7 @@ AnimatorController:
   - m_Name: Action
     m_StateMachine: {fileID: 20}
     m_DefaultWeight: 1
-""" + "\n" + graph.Replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", closedGuid)
+""" + "\n" + pairedGraph.Replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", closedGuid)
                 .Replace("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", idleGuid) + "\n" + $$"""
 --- !u!1107 &20
 AnimatorStateMachine:
@@ -153,6 +158,9 @@ AnimatorState:
         Check(withProxy.Blink?.BlendShapeName == "Eye_Close_L" &&
             withProxy.AdditionalBlinks.SingleOrDefault()?.BlendShapeName == "Eye_Close_R",
             "known omitted SDK proxy does not suppress paired eyelids");
+        string offsetIdle = graph.Replace("  m_HasExitTime: 0", "  m_HasExitTime: 0\n  m_TransitionOffset: 0.75");
+        Check(ParseWithFollowingMotion("91e5518865a04934b82b8aba11398609", offsetIdle).Blink == null,
+            "Animator face import rejects paired eyelids when the idle transition starts after the closure key");
         WriteIdle(WithPlaybackRange(idle, "0", "0.05"));
         Check(ParseWithFollowingMotion("91e5518865a04934b82b8aba11398609").Blink == null,
             "Animator face import rejects paired eyelids when the played clip excludes the pulse");

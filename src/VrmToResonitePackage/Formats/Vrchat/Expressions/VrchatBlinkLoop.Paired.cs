@@ -16,7 +16,7 @@ internal sealed partial class VrchatBlinkLoop
             (layer?["m_SyncedLayerIndex"]?.AsInt() ?? -1) >= 0) return null;
         YamlNode closedState = controller.Doc(machine?["m_DefaultState"]?.FileID ?? 0)?.Root;
         if (closedState == null || !IsBlinkName(closedState["m_Name"]?.AsString() ?? "") ||
-            !NativeSpeed(closedState) || !NativeSpeed(startup)) return null;
+            !UsesUnshiftedPlayback(closedState) || !UsesUnshiftedPlayback(startup)) return null;
         var transitions = VrchatAnimatorDefaults.ActiveTransitions(controller, closedState["m_Transitions"]?.Seq);
         var firstEnabled = transitions.Select(reference => controller.Doc(reference.FileID ?? 0)?.Root)
             .FirstOrDefault(transition => transition != null &&
@@ -25,11 +25,14 @@ internal sealed partial class VrchatBlinkLoop
                     VrchatAnimatorGraph.Matches(condition, value)));
         if (firstEnabled == null || firstEnabled["m_HasExitTime"]?.AsBool() == true ||
             firstEnabled["m_IsExit"]?.AsBool() == true ||
+            (firstEnabled["m_TransitionOffset"]?.AsFloat(float.NaN) ?? 0) != 0 ||
             controller.Doc(firstEnabled["m_DstState"]?.FileID ?? 0)?.Root != startup) return null;
 
         YamlNode closedClip = clip(closedState["m_Motion"]), idleClip = clip(startup["m_Motion"]);
         var idleSettings = idleClip?["m_AnimationClipSettings"];
-        if (idleSettings?["m_LoopTime"]?.AsBool() == true || !TryReadConstantShapes(closedClip, out var closedShapes))
+        if (idleSettings?["m_LoopTime"]?.AsBool() == true ||
+            (idleSettings?["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) != 0 ||
+            !TryReadConstantShapes(closedClip, out var closedShapes))
             return null;
         var raised = closedShapes.Where(shape => shape.Value == 100).ToArray();
         if (raised.Length != 2 || raised[0].Key.Path != raised[1].Key.Path ||
@@ -64,8 +67,10 @@ internal sealed partial class VrchatBlinkLoop
         }
     }
 
-    private static bool NativeSpeed(YamlNode state) =>
-        (state["m_Speed"]?.AsFloat() ?? 1) == 1 &&
+    private static bool UsesUnshiftedPlayback(YamlNode state) =>
+        (state["m_Speed"]?.AsFloat(float.NaN) ?? 1) == 1 &&
+        (state["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) == 0 &&
+        state["m_CycleOffsetParameterActive"]?.AsBool() != true &&
         state["m_SpeedParameterActive"]?.AsBool() != true &&
         state["m_TimeParameterActive"]?.AsBool() != true;
 

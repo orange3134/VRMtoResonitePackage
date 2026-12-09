@@ -210,6 +210,29 @@ AnimatorStateTransition:
             "  m_CanTransitionToSelf: 1\n  m_DstState: {fileID: 101}\n";
         Check(Parse(anyStateShadow).Blink == null,
             "an active Any State transition shadows the state-local blink edges");
+        string timedOpen = controller.Replace("  m_DstState: {fileID: 103}",
+            "  m_DstState: {fileID: 103}\n  m_HasExitTime: 1\n  m_ExitTime: 0.75");
+        Check(Parse(timedOpen).Blink == null,
+            "a connected blink requires an immediate route to the open pose");
+        string immediateBypass = timedOpen.Replace("  - {fileID: 202}", "  - {fileID: 202}\n  - {fileID: 210}") +
+            "\n--- !u!1101 &210\nAnimatorStateTransition:\n  m_Conditions:\n" +
+            "  - m_ConditionMode: 1\n    m_ConditionEvent: Face_Changing\n" +
+            "  m_DstState: {fileID: 101}\n  m_HasExitTime: 0\n";
+        Check(Parse(immediateBypass).Blink == null,
+            "a later-listed immediate return bypasses the earlier exit-time route to the open pose");
+
+        const string startupGuid = "a8b10000000000000000000000000005";
+        string startupWithVisibility = controller.Replace("  m_Motion: {fileID: 0}",
+            $"  m_Motion: {{fileID: 7400000, guid: {startupGuid}}}").Replace("  m_Name: Blinking\n",
+            "  m_Name: Blinking\n  m_WriteDefaultValues: 0\n").Replace("  m_Name: Blink End\n",
+            "  m_Name: Blink End\n  m_WriteDefaultValues: 0\n");
+        foreach (var (path, attribute, type) in new[] { ("Body", "m_Enabled", 137), ("", "m_IsActive", 1) })
+        {
+            asset("Assets/ConnectedStartup.anim", startupGuid, Clip(Curve("vrc.blink", 0) + Curve("unused", 0, path)
+                .Replace("blendShape.unused", attribute).Replace("classID: 137", $"classID: {type}")));
+            Check(Parse(startupWithVisibility).Blink == null,
+                $"a startup clip with {attribute} on the eyelid's renderer or ancestor is rejected");
+        }
         Console.WriteLine("PASS: connected FX blink states and rejection cases");
     }
 

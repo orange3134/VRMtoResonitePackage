@@ -49,7 +49,7 @@ internal sealed partial class VrchatBlinkLoop
                 bool startsOpen = startupValues != null && startupValues.TryGetValue(binding, out float value)
                     ? value == 0
                     : HasSerializedOpenWeight(avatar, binding);
-                if (!startsOpen) continue;
+                if (!startsOpen || HasVisibilityCurves(startupClip, blink.InitialValues.Keys)) continue;
                 if (found != null) return null;
                 found = blink;
             }
@@ -80,7 +80,7 @@ internal sealed partial class VrchatBlinkLoop
                     float current = parameter == gate ? (value ? 1 : 0) :
                         defaults.TryGetValue(parameter, out float baseline) ? baseline : float.NaN;
                     return float.IsFinite(current) && VrchatAnimatorGraph.Matches(condition, current);
-                })) return transition;
+                })) return transition["m_HasExitTime"]?.AsBool() == true ? null : transition;
             }
             return null;
         }

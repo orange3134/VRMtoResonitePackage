@@ -141,7 +141,7 @@ internal sealed partial class VrchatBlinkLoop
     }
 
     private static bool HasVisibilityCurves(YamlNode clip, IEnumerable<ExpressionBinding> bindings) =>
-        (clip["m_FloatCurves"]?.Seq ?? new()).Any(curve =>
+        (clip?["m_FloatCurves"]?.Seq ?? new()).Any(curve =>
         {
             string path = curve["path"]?.AsString(), attribute = curve["attribute"]?.AsString();
             if (path == null) return false;

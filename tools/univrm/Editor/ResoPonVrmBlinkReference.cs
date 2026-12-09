@@ -57,14 +57,15 @@ public static class ResoPonVrmBlinkReference
         using (var sha = SHA256.Create())
             capture.inputSha256 = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
 #if RESOPON_VRM1
+        var package = PackageInfo.FindForAssembly(typeof(Vrm10Instance).Assembly);
         var instance = await Vrm10.LoadBytesAsync(bytes, canLoadVrm0X: false);
-        capture.uniVrmVersion = PackageInfo.FindForAssembly(typeof(Vrm10Instance).Assembly).version;
 #else
+        var package = PackageInfo.FindForAssembly(typeof(VRMBlendShapeProxy).Assembly);
         var instance = await VrmUtility.LoadBytesAsync(job.input, bytes);
-        capture.uniVrmVersion = PackageInfo.FindForAssembly(typeof(VRMBlendShapeProxy).Assembly).version;
 #endif
         try
         {
+            capture.uniVrmVersion = package?.version ?? UniGLTF.PackageVersion.VERSION;
             var root = instance.transform;
             var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
                 .ToLookup(r => AnimationUtility.CalculateTransformPath(r.transform, root), StringComparer.Ordinal);
