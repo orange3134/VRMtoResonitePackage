@@ -35,26 +35,29 @@ internal sealed partial class VrchatBlinkLoop
             path.Add((state, motion, raised));
 
             YamlNode departure = null;
-            foreach (var reference in VrchatAnimatorDefaults.ActiveTransitions(controller, state["m_Transitions"]?.Seq))
+            float earliestExit = float.PositiveInfinity;
+            var transitions = VrchatAnimatorDefaults.ActiveTransitions(controller, state["m_Transitions"]?.Seq);
+            foreach (var reference in transitions)
             {
                 var transition = controller.Doc(reference.FileID ?? 0)?.Root;
-                if ((transition["m_Conditions"]?.Seq ?? new()).All(condition =>
-                    defaults.TryGetValue(condition["m_ConditionEvent"]?.AsString() ?? "", out float value) &&
-                    VrchatAnimatorGraph.Matches(condition, value)))
-                {
-                    departure = transition;
-                    break;
-                }
+                if (!(transition["m_Conditions"]?.Seq ?? new()).All(condition =>
+                        defaults.TryGetValue(condition["m_ConditionEvent"]?.AsString() ?? "", out float value) &&
+                        VrchatAnimatorGraph.Matches(condition, value))) continue;
+                if (transition["m_HasExitTime"]?.AsBool() != true) return null;
+                float exit = transition["m_ExitTime"]?.AsFloat(float.NaN) ?? float.NaN;
+                if (!float.IsFinite(exit) || exit < 0) return null;
+                if (exit >= earliestExit) continue;
+                earliestExit = exit;
+                departure = transition;
             }
-            if (departure?["m_HasExitTime"]?.AsBool() != true ||
-                departure["m_IsExit"]?.AsBool() == true) return null;
-            if (!PlaysTimedState(motion, raised, departure)) return null;
+            if (departure == null || departure["m_IsExit"]?.AsBool() == true) return null;
+            if (!PlaysTimedState(motion, raised, departure, earliestExit)) return null;
             long destination = departure["m_DstState"]?.FileID ?? 0;
             if (destination == 0) return null;
             if (controller.Doc(destination)?.ClassId != 1102) return null;
             if (TryTimedEyelid(clip(controller.Doc(destination).Root["m_Motion"]), out var nextRaised) &&
                 nextRaised != null && (departure["m_Conditions"]?.Seq?.Count ?? 0) != 0 &&
-                !VrchatAnimatorDefaults.ActiveTransitions(controller, state["m_Transitions"]?.Seq).Any(reference =>
+                !transitions.Any(reference =>
                 {
                     var alternative = controller.Doc(reference.FileID ?? 0)?.Root;
                     return alternative?["m_DstState"]?.FileID == destination &&
@@ -110,9 +113,8 @@ internal sealed partial class VrchatBlinkLoop
 
     private static bool FlatOrStep(float slope) => slope == 0 || float.IsPositiveInfinity(slope);
 
-    private static bool PlaysTimedState(YamlNode clip, ExpressionBinding raised, YamlNode transition)
+    private static bool PlaysTimedState(YamlNode clip, ExpressionBinding raised, YamlNode transition, float exit)
     {
-        float exit = transition["m_ExitTime"]?.AsFloat(float.NaN) ?? float.NaN;
         float blend = transition["m_TransitionDuration"]?.AsFloat(0) ?? 0;
         var settings = clip["m_AnimationClipSettings"];
         float start = settings?["m_StartTime"]?.AsFloat(0) ?? 0;
@@ -123,7 +125,7 @@ internal sealed partial class VrchatBlinkLoop
             stop = (clip["m_FloatCurves"]?.Seq ?? new()).SelectMany(curve => curve["curve"]?["m_Curve"]?.Seq ?? new())
                 .Select(key => key["time"]?.AsFloat(float.NaN) ?? float.NaN)
                 .Where(float.IsFinite).DefaultIfEmpty(float.NaN).Max();
-        if (!float.IsFinite(exit) || exit < 0 || !float.IsFinite(blend) || blend < 0 ||
+        if (!float.IsFinite(blend) || blend < 0 ||
             exit == 0 && blend == 0 || !float.IsFinite(start) || !float.IsFinite(stop) || stop <= start) return false;
         float playedUntil = start + exit * (stop - start);
         if (!float.IsFinite(playedUntil)) return false;
@@ -138,7 +140,7 @@ internal sealed partial class VrchatBlinkLoop
                 FlatOrStep(key["inSlope"]?.AsFloat() ?? 0) && FlatOrStep(key["outSlope"]?.AsFloat() ?? 0));
         return keys != null && keys.Any(key => key["value"]?.AsFloat() == 100 &&
             key["time"]?.AsFloat(float.NaN) is float time && float.IsFinite(time) &&
-            time >= start && time < playedUntil);
+            time >= start && time <= stop && time < playedUntil);
     }
 
     private static bool HasTimedNeutral(YamlNode state, YamlNode clip, ExpressionBinding binding, VrchatAvatar avatar)

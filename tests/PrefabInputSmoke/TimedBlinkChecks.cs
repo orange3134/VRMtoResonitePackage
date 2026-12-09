@@ -129,6 +129,13 @@ internal static class TimedBlinkChecks
         string earlyExit = nagiya.Replace("m_ExitTime: 1\n", "m_ExitTime: 0.1\n");
         Check(Parse(earlyExit).Blink == null,
             "a zero-duration transition before the sole closed key cannot form a blink");
+        string afterClipEnd = nagiya.Replace(Transition(202, 101), Transition(202, 101, exitTime: 2));
+        asset("Assets/TimedClosed.anim", blinkGuid, Clip(latePulse, 0.75f));
+        Check(Parse(afterClipEnd).Blink == null,
+            "an exit time past one cycle cannot make a key beyond the clip stop time playable");
+        asset("Assets/TimedClosed.anim", blinkGuid, Clip(latePulse, 1));
+        Check(Parse(afterClipEnd).Blink?.BlendShapeName == "B_まばたき",
+            "a closed key within the clip can still play before an exit time past one cycle");
         string earlyPulse = latePulse.Replace("time: 0.9\n", "time: 0.05\n");
         asset("Assets/TimedClosed.anim", blinkGuid, Clip(earlyPulse, 1));
         Check(Parse(earlyExit).Blink?.BlendShapeName == "B_まばたき",

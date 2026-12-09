@@ -6,7 +6,7 @@ namespace VrmToResonitePackage.Vrchat;
 internal sealed partial class VrchatBlinkLoop
 {
     public static VrchatBlinkLoop ReadConnected(UnityScene controller, YamlNode startup,
-        Dictionary<string, float> defaults, Func<YamlNode, YamlNode> clip)
+        Dictionary<string, float> defaults, Func<YamlNode, YamlNode> clip, VrchatAvatar avatar)
     {
         if (startup == null) return null;
         var startupMotion = startup["m_Motion"];
@@ -46,7 +46,10 @@ internal sealed partial class VrchatBlinkLoop
                 var blink = ReadConnectedPoses(clip(closed["m_Motion"]), clip(opened?["m_Motion"]));
                 if (blink == null) continue;
                 ExpressionBinding binding = blink.InitialValues.Keys.Single();
-                if (startupValues != null && startupValues.TryGetValue(binding, out float value) && value != 0) continue;
+                bool startsOpen = startupValues != null && startupValues.TryGetValue(binding, out float value)
+                    ? value == 0
+                    : HasSerializedOpenWeight(avatar, binding);
+                if (!startsOpen) continue;
                 if (found != null) return null;
                 found = blink;
             }

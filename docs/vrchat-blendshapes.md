@@ -257,7 +257,10 @@ Tolassの `Hands` レイヤーは `Idle L / Idle R` のどちらも `exp_Niko` �
   reproduce them. Sibling/child activation and ancestor renderer enable curves do not
   control the target renderer and do not disqualify its face binding.
 - 開閉アニメーションからの推定には開眼（0）と閉眼（100）の両方が必要になる。
-  時間遷移する FX では、閉眼キーが再生区間内にあることを確認する。空のクリップで Write Defaults を使う場合、待機時の開眼値は対象シェイプの初期ウェイトで確認する。
+  時間遷移する FX では、既定のパラメーターで先に成立する遷移までに閉眼キーが再生されることを確認する。同じ時刻に成立する遷移は Animator の並び順に従う。
+  左右のカーブを使う待機クリップでは、クリップの再生範囲内で開眼・閉眼・再開眼が揃うことを確認する。
+  閉眼・開眼が別々のステートにある場合、初期ステートがまぶたを操作しなければ、Renderer の初期ウェイトが 0 と確認できた場合に開眼値を設定する。
+  時間遷移の待機ステートが空のクリップで Write Defaults を使う場合も、対象シェイプの初期ウェイトを確認する。
 - Animatorのbinding pathはdescriptor root基準で解決する。追加layerの部分weightは、
   full-weightのdriverへ誤変換しないよう推論対象から除く。
   Additive layerも最終的な絶対weightを表さないため、viseme・blinkの推論対象から除く。

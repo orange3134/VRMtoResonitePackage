@@ -128,7 +128,7 @@ public static class VrchatAnimatorFaceParser
                     {
                         candidates = stateBlinks;
                         loop = VrchatBlinkLoop.ReadTimed(controller, machine, defaults, Clip, avatar) ??
-                            VrchatBlinkLoop.ReadConnected(controller, state, defaults, Clip) ??
+                            VrchatBlinkLoop.ReadConnected(controller, state, defaults, Clip, avatar) ??
                             (state == null ? VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip) : null);
                     }
                     if (loop == null && independent)

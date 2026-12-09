@@ -99,6 +99,25 @@ def validation_status(conversion, comparison):
     return "passed" if unity == "matched" else "incomplete"
 
 
+def compare_saved_blink(unity, bindings):
+    comparison = unity.get("blinkComparison", {})
+    if (unity.get("dependencyScope") or comparison.get("status") != "matched"
+            or comparison.get("expected") is None or comparison.get("actual") is None):
+        return None
+    source = comparison["expected"]["bindings"]
+    if unity.get("projection") == "vrm-humanoid":
+        separate = {"Left", "Right"} <= {binding["side"] for binding in source}
+        selected = {"Left", "Right"} if separate else {"Combined"}
+        source = [binding for binding in source if binding["side"] in selected]
+
+    expected = Counter((b["side"], b["shape"], b["index"]) for b in source)
+    actual = Counter((b["Side"], b["Shape"], b["ShapeIndex"]) for b in bindings)
+    differences = [dict(kind=kind, side=side, shape=shape, index=index, count=count)
+                   for kind, targets in (("missing", expected - actual), ("unexpected", actual - expected))
+                   for (side, shape, index), count in sorted(targets.items())]
+    return dict(status="different" if differences else "matched", differences=differences)
+
+
 def inspect_blink(item, directory, smoke, timeout):
     if item["status"] != "passed":
         return {"status": "unverified", "reason": "Conversion or inspection failed"}
@@ -113,6 +132,9 @@ def inspect_blink(item, directory, smoke, timeout):
         bindings = report["bindings"]
         if not isinstance(bindings, list) or report["status"] != ("verified" if bindings else "absent"):
             raise ValueError("Blink result does not describe the inspected bindings")
+        comparison = compare_saved_blink(item["unityComparison"], bindings)
+        if comparison is not None:
+            report["sourceComparison"] = comparison
         return report
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         return {"status": "unverified", "reason": str(error), "log": str(directory / "smoke.log")}
@@ -242,7 +264,8 @@ def main():
         item["validationStatus"] = validation_status(item["status"], item["unityComparison"])
         if args.blink_smoke:
             item["blink"] = inspect_blink(item, directory / "blink", args.blink_smoke, args.timeout)
-            if item["blink"]["status"] == "unverified":
+            if (item["blink"]["status"] == "unverified"
+                    or item["blink"].get("sourceComparison", {}).get("status") == "different"):
                 item["validationStatus"] = "failed"
         item["finishedUtc"] = datetime.now(timezone.utc).isoformat()
         write_json(directory / "result.json", item)

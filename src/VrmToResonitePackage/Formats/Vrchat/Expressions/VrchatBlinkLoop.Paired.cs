@@ -28,8 +28,9 @@ internal sealed partial class VrchatBlinkLoop
             controller.Doc(firstEnabled["m_DstState"]?.FileID ?? 0)?.Root != startup) return null;
 
         YamlNode closedClip = clip(closedState["m_Motion"]), idleClip = clip(startup["m_Motion"]);
-        if (idleClip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() == true ||
-            !TryReadConstantShapes(closedClip, out var closedShapes)) return null;
+        var idleSettings = idleClip?["m_AnimationClipSettings"];
+        if (idleSettings?["m_LoopTime"]?.AsBool() == true || !TryReadConstantShapes(closedClip, out var closedShapes))
+            return null;
         var raised = closedShapes.Where(shape => shape.Value == 100).ToArray();
         if (raised.Length != 2 || raised[0].Key.Path != raised[1].Key.Path ||
             !raised.Any(shape => SidePreset(shape.Key.Shape) == "blinkLeft") ||
@@ -46,7 +47,7 @@ internal sealed partial class VrchatBlinkLoop
         var leftCurves = curves.Where(curve => Matches(curve, left)).ToArray();
         var rightCurves = curves.Where(curve => Matches(curve, right)).ToArray();
         if (leftCurves.Length != 1 || rightCurves.Length != 1 ||
-            !SynchronizedPulse(leftCurves[0], rightCurves[0]) ||
+            !SynchronizedPulse(leftCurves[0], rightCurves[0], idleSettings) ||
             HasVisibilityCurves(closedClip, new[] { left, right }) ||
             HasVisibilityCurves(idleClip, new[] { left, right })) return null;
 
@@ -77,27 +78,36 @@ internal sealed partial class VrchatBlinkLoop
         curve["classID"]?.AsInt() == 137 && curve["path"]?.AsString() == binding.Path &&
         curve["attribute"]?.AsString() == "blendShape." + binding.Shape;
 
-    private static bool SynchronizedPulse(YamlNode left, YamlNode right)
+    private static bool SynchronizedPulse(YamlNode left, YamlNode right, YamlNode settings)
     {
         var a = left["curve"]?["m_Curve"]?.Seq;
         var b = right["curve"]?["m_Curve"]?.Seq;
         if (a == null || b == null || a.Count != b.Count || a.Count < 3) return false;
-        float peak = 0;
+        float start = settings?["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+        float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? (a[^1]["time"]?.AsFloat(float.NaN) ?? float.NaN);
+        if (!float.IsFinite(start) || !float.IsFinite(stop) || stop <= start) return false;
+
+        int firstPlayed = -1, lastPlayed = -1;
+        bool playsClosedKey = false;
         for (int i = 0; i < a.Count; i++)
         {
             float time = a[i]["time"]?.AsFloat() ?? float.NaN;
             float value = a[i]["value"]?.AsFloat() ?? float.NaN;
             float inSlope = a[i]["inSlope"]?.AsFloat() ?? 0;
             float outSlope = a[i]["outSlope"]?.AsFloat() ?? 0;
-            if (!float.IsFinite(time) || !float.IsFinite(value) || value < -0.01f || value > 100.01f ||
+            if (!float.IsFinite(time) || !float.IsFinite(value) || value < -0.01f || value > 100 ||
                 !float.IsFinite(inSlope) || !float.IsFinite(outSlope) ||
                 time != b[i]["time"]?.AsFloat() || value != b[i]["value"]?.AsFloat() ||
                 inSlope != (b[i]["inSlope"]?.AsFloat() ?? 0) ||
                 outSlope != (b[i]["outSlope"]?.AsFloat() ?? 0) ||
                 i > 0 && time <= a[i - 1]["time"]?.AsFloat()) return false;
-            peak = Math.Max(peak, value);
+            if (time < start || time > stop) continue;
+            if (firstPlayed < 0) firstPlayed = i;
+            lastPlayed = i;
+            playsClosedKey |= value == 100;
         }
-        return MathF.Abs(a[0]["value"].AsFloat()) < 0.01f &&
-            MathF.Abs(a[^1]["value"].AsFloat()) < 0.01f && peak == 100;
+        return playsClosedKey && IsOpen(a[0]) && IsOpen(a[^1]) && IsOpen(a[firstPlayed]) && IsOpen(a[lastPlayed]);
+
+        static bool IsOpen(YamlNode key) => MathF.Abs(key["value"].AsFloat()) < 0.01f;
     }
 }

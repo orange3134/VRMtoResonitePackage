@@ -223,11 +223,13 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
         self.assertEqual((1, "passed", "failed"), (code, report["conversionStatus"], report["status"]))
         self.assertEqual("matched", item["unityComparison"]["blinkComparison"]["status"])
         self.assertEqual("absent", item["blink"]["status"])
-        self.assertEqual("different", item["blink"]["sourceComparison"]["status"])
+        self.assertEqual({"status": "different", "differences": [
+            {"kind": "missing", "side": "Combined", "shape": "Blink", "index": 0, "count": 1}
+        ]}, item["blink"]["sourceComparison"])
 
     def test_motion_on_a_different_shape_does_not_replace_the_expected_blink(self):
         target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
-        code, report = self.compare([target], [("Combined", "Unrelated", 1)])
+        code, report = self.compare([target], [("Combined", "Unrelated", 0)])
         item, = report["cases"]
         self.assertEqual((1, "failed"), (code, report["status"]))
         self.assertEqual("verified", item["blink"]["status"])
