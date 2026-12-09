@@ -59,8 +59,10 @@ internal sealed partial class VrchatBlinkLoop
         return ReadPulse(clip, null);
     }
 
-    public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, Func<string, bool> isDescriptorFace)
+    public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, Func<string, bool> isDescriptorFace,
+        Func<string, string, bool> missingChannel, out bool missingPulse)
     {
+        missingPulse = false;
         var settings = clip?["m_AnimationClipSettings"];
         if (settings?["m_LoopTime"]?.AsBool() != true || !UsesUnshiftedPlayback(state) ||
             state["m_Mirror"]?.AsBool() == true || state["m_MirrorParameterActive"]?.AsBool() == true ||
@@ -79,6 +81,12 @@ internal sealed partial class VrchatBlinkLoop
 
             var keys = curve["curve"]?["m_Curve"]?.Seq;
             var binding = new ExpressionBinding(path, shape);
+            if (missingChannel(path, shape))
+            {
+                if (keys is { Count: > 0 } && SidePreset(shape) == "blink" && keys[0]["time"] != null &&
+                    IsFullPulse(PlayedBlinkKeys(keys, settings))) missingPulse = true;
+                continue;
+            }
             if (!bindings.Add(binding) || keys == null || keys.Count == 0) return null;
             if (keys.All(key => key["value"]?.AsFloat(float.NaN) == 0 &&
                 (key["inSlope"]?.AsFloat(float.NaN) ?? 0) == 0 && (key["outSlope"]?.AsFloat(float.NaN) ?? 0) == 0))

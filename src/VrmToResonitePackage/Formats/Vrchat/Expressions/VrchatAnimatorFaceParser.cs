@@ -208,7 +208,8 @@ public static class VrchatAnimatorFaceParser
                     if (loop == null && hasExpressionDefaults && independent && unmasked && state != null)
                     {
                         candidates = blinks.ExpressionLoops;
-                        loop = VrchatBlinkLoop.ReadExpressionDefault(state, clip, IsDescriptorFace);
+                        loop = VrchatBlinkLoop.ReadExpressionDefault(state, clip, IsDescriptorFace, MissingFaceChannel, out bool missingPulse);
+                        avatar.HasMissingAnimatorBlinkChannel |= missingPulse;
                     }
                     if (loop == null && clip != null)
                     {
@@ -224,7 +225,8 @@ public static class VrchatAnimatorFaceParser
                     if (loop != null)
                     {
                         if (loop.Bindings.RemoveAll(b => MissingFaceChannel(b.MeshGameObjectPath, b.BlendShapeName)) > 0 &&
-                            loop.Bindings.Count == 0)
+                            !loop.Bindings.Any(b => b.Preset == "blink") &&
+                            !(loop.Bindings.Any(b => b.Preset == "blinkLeft") && loop.Bindings.Any(b => b.Preset == "blinkRight")))
                         {
                             avatar.HasMissingAnimatorBlinkChannel = true;
                             return;

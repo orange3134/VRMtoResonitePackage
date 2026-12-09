@@ -79,7 +79,7 @@ AnimatorStateTransition:
         Check(Switchable(0, "", playingClip: Trimmed("vrc_blink", "1", "3", 25, 0, 100, 0, 25))
             ?.Bindings.Single().BlendShapeName == "vrc_blink", "a switchable clip plays the complete pulse between its trim points");
         Check(VrchatBlinkLoop.ReadExpressionDefault(UnityYaml.ParseFlatDocument("m_Speed: 1"),
-            UnityYaml.ParseFlatDocument(Trimmed("vrc_blink", "1", "3", 25, 0, 100, 0, 25)), path => path == "Face/Body")
+            UnityYaml.ParseFlatDocument(Trimmed("vrc_blink", "1", "3", 25, 0, 100, 0, 25)), path => path == "Face/Body", (_, _) => false, out _)
             ?.Bindings.Single().BlendShapeName == "vrc_blink", "the expression default plays the complete trimmed pulse");
         Check(Switchable(1, "") == null && Switchable(0, Curve("Smile", 100)) == null,
             "an initially disabled loop or a facial expression on the other side of the switch is not an idle blink");

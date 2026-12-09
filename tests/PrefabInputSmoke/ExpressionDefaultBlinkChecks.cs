@@ -245,6 +245,27 @@ AnimatorState:
         Check(partial.Blink?.BlendShapeName == "vrc.blink" && partial.AdditionalBlinks.Count == 0 &&
             partial.BlinkInitialValues.Keys.Single().Shape == "vrc.blink",
             "normal playback preserves its surviving blink and drops the obsolete channel and reset");
+        string eyePair = editorPulse.Replace("vrc.blink", "eyeBlinkLeft") + Curve("eyeBlinkRight", 0, 100, 0);
+        asset("Assets/EditorBank.anim", editorClipGuid, eyePair);
+        foreach (string survivingSide in new[] { "eyeBlinkLeft", "eyeBlinkRight" })
+        {
+            faceChannels = ["まばたき", survivingSide, "Mouth"];
+            var fallback = VrchatModelAdapter.ToVrmModel(Parse(twoBanks, pulse, descriptor));
+            Check(fallback.Expressions.Single(e => e.Preset == "blink").Binds.Single().Target is MorphTarget.Named("まばたき") &&
+                fallback.Expressions.All(e => e.Preset is not ("blinkLeft" or "blinkRight")),
+                "a stale half of an editor pair leaves the complete SDK blink in control");
+        }
+        foreach (bool obsoleteFirst in new[] { false, true })
+        {
+            string mixed = (obsoleteFirst ? deleted + Curve("まばたき", 0, 100, 0) : pulse + Curve("DeletedBlink", 0, 100, 0)) +
+                Curve("Mouth", 0, 40, 0);
+            var sdk = Parse(controller, mixed, descriptor);
+            Check(sdk.Blink?.BlendShapeName == "まばたき" && sdk.AdditionalBlinks.Count == 0,
+                "an obsolete curve in the SDK facial expression cannot compete with the real eyelid");
+        }
+        var missingMixed = Parse(controller, deleted + Curve("Mouth", 0, 40, 0), descriptor);
+        Check(missingMixed.Blink == null && missingMixed.HasMissingAnimatorBlinkChannel,
+            "a mixed SDK expression with only an obsolete eyelid still reports the missing channel");
         faceChannels = null;
         asset("Assets/EditorBank.anim", editorClipGuid, editorPulse.Replace("value: 100", "value: 0"));
         Check(Parse(twoBanks, pulse, descriptor).Blink?.BlendShapeName == "まばたき",
