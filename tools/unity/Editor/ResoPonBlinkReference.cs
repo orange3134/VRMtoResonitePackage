@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Animations;
@@ -109,6 +110,8 @@ internal sealed class ResoPonBlinkReference
         public int lastHiddenFrame;
         public float minimum = float.PositiveInfinity, maximum = float.NegativeInfinity;
         public float Weight => renderer.GetBlendShapeWeight(binding.index);
+        public bool IsEyelid => Eyelid.IsMatch(binding.shape) || PairedEyelid.IsMatch(binding.shape) &&
+            Left.IsMatch(binding.shape) != Right.IsMatch(binding.shape);
 
         public void Observe(int frame)
         {
@@ -136,6 +139,10 @@ internal sealed class ResoPonBlinkReference
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Left = new Regex(@"left|左|(?:^|[._ -])l(?:$|[._ -])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Right = new Regex(@"right|右|(?:^|[._ -])r(?:$|[._ -])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex PairedEyelid = new Regex(@"eye.*(?:lid|close)|(?:lid|close).*eye|目.*閉|閉.*目",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex EyeSide = new Regex(@"left|right|左|右|(^|[._ -])[lr](?=$|[._ -])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private sealed class ParameterDriverHook : IDisposable
     {
@@ -194,14 +201,83 @@ internal sealed class ResoPonBlinkReference
 
     private string SampleFx(Transform root, Transform descriptor, RuntimeAnimatorController fx, HashSet<string> facePaths)
     {
-        string editorError = SampleFxPass(root, descriptor, fx, facePaths, false);
+        var gates = ConnectedGates(fx).ToArray();
+        string Sample(bool drivers)
+        {
+            string error = SampleFxPass(root, descriptor, fx, facePaths, drivers, null);
+            foreach (var gate in gates)
+            {
+                string gateError = SampleFxPass(root, descriptor, fx, facePaths, drivers, gate);
+                error = error ?? gateError;
+            }
+            return error;
+        }
+        string editorError = Sample(false);
         if (bindings.Count != 0) return null;
-        string sdkError = SampleFxPass(root, descriptor, fx, facePaths, true);
+        string sdkError = Sample(true);
         return bindings.Count != 0 ? null : editorError ?? sdkError;
     }
 
+    private sealed class ConnectedGate
+    {
+        public int layer, startup, closed, opened;
+        public string parameter;
+        public bool active;
+    }
+
+    private static IEnumerable<ConnectedGate> ConnectedGates(RuntimeAnimatorController runtime)
+    {
+        while (runtime is AnimatorOverrideController overrides) runtime = overrides.runtimeAnimatorController;
+        if (!(runtime is AnimatorController fx)) yield break;
+        var bools = new HashSet<string>(fx.parameters.Where(p => p.type == AnimatorControllerParameterType.Bool)
+            .Select(p => p.name), StringComparer.Ordinal);
+        var layers = fx.layers;
+        for (int layer = 0; layer < layers.Length; layer++)
+        {
+            var paths = new Dictionary<AnimatorState, int>();
+            var any = new Dictionary<AnimatorState, AnimatorStateTransition[]>();
+            void Index(AnimatorStateMachine machine, string path, AnimatorStateTransition[] inherited)
+            {
+                var edges = inherited.Concat(machine.anyStateTransitions).ToArray();
+                foreach (var child in machine.states)
+                {
+                    paths[child.state] = Animator.StringToHash(path + "." + child.state.name);
+                    any[child.state] = edges;
+                }
+                foreach (var child in machine.stateMachines)
+                    Index(child.stateMachine, path + "." + child.stateMachine.name, edges);
+            }
+            Index(layers[layer].stateMachine, layers[layer].name, Array.Empty<AnimatorStateTransition>());
+            foreach (var startup in paths.Keys)
+            foreach (var entry in startup.transitions)
+            {
+                var closed = entry.destinationState;
+                if (entry.mute || entry.hasExitTime || closed == null || !paths.ContainsKey(closed) ||
+                    !Eyelid.IsMatch(closed.name)) continue;
+                foreach (var condition in entry.conditions)
+                {
+                    bool active = condition.mode == AnimatorConditionMode.If;
+                    if ((!active && condition.mode != AnimatorConditionMode.IfNot) || !bools.Contains(condition.parameter)) continue;
+                    bool Uses(AnimatorStateTransition edge, bool value) => !edge.mute && !edge.hasExitTime &&
+                        edge.conditions.Any(c => c.parameter == condition.parameter &&
+                        c.mode == (value ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot));
+                    var exits = closed.transitions.Concat(any[closed]);
+                    foreach (var opened in exits.Where(e => Uses(e, active)).Select(e => e.destinationState).Distinct())
+                    {
+                        if (opened == null || opened == closed || opened == startup || !paths.ContainsKey(opened)) continue;
+                        var returns = opened.transitions.Concat(any[opened]);
+                        if (returns.Any(e => e.destinationState == closed && Uses(e, active)) &&
+                            returns.Any(e => e.destinationState == startup && Uses(e, !active)))
+                            yield return new ConnectedGate { layer = layer, startup = paths[startup], closed = paths[closed],
+                                opened = paths[opened], parameter = condition.parameter, active = active };
+                    }
+                }
+            }
+        }
+    }
+
     private string SampleFxPass(Transform root, Transform descriptor, RuntimeAnimatorController fx,
-        HashSet<string> facePaths, bool applyParameterDrivers)
+        HashSet<string> facePaths, bool applyParameterDrivers, ConnectedGate gate)
     {
         var sourceAnimator = descriptor.GetComponent<Animator>();
         if (sourceAnimator == null || !sourceAnimator.isActiveAndEnabled) return "Avatar Animator missing or inactive";
@@ -236,41 +312,10 @@ internal sealed class ResoPonBlinkReference
                 AnimationPlayableOutput.Create(graph, "FX", animator).SetSourcePlayable(controller);
                 if (applyParameterDrivers) drivers = new ParameterDriverHook(animator, controller);
                 graph.Play();
-                const int sampleRate = 60;
-                int frame = 0;
-                void SampleFrames(int count)
-                {
-                    for (int step = 0; step < count; step++)
-                    {
-                        graph.Evaluate(1f / sampleRate);
-                        frame++;
-                        foreach (var signal in signals) signal.Observe(frame);
-                    }
-                }
-                SampleFrames(120 * sampleRate);
-                for (int i = 0; i < controller.GetParameterCount(); i++)
-                {
-                    var parameter = controller.GetParameter(i);
-                    if (parameter.name != "Face_Changing" || parameter.type != AnimatorControllerParameterType.Bool) continue;
-                    controller.SetBool(parameter.nameHash, false);
-                    SampleFrames(3 * sampleRate);
-                    int openFrame = frame;
-                    var open = signals.Where(s => s.lastHiddenFrame < openFrame &&
-                        Eyelid.IsMatch(s.binding.shape) && s.Weight <= 1f).ToArray();
-                    controller.SetBool(parameter.nameHash, true);
-                    SampleFrames(3 * sampleRate);
-                    var raised = ActiveClosedLids(copy, controller, open);
-                    int closedFrame = frame;
-                    controller.SetBool(parameter.nameHash, false);
-                    SampleFrames(3 * sampleRate);
-                    // Other FX layers may attenuate a fully closed authored eyelid pose.
-                    foreach (var lid in raised.Where(s => s.lastHiddenFrame < openFrame &&
-                        s.Weight <= 1f && s.reopenedFrame == 0))
-                    {
-                        lid.closedFrame = closedFrame;
-                        lid.reopenedFrame = frame;
-                    }
-                }
+                if (gate != null)
+                    SampleConnectedGate(copy, graph, controller, gate, signals);
+                else
+                    SampleDefaultFx(copy, graph, controller, signals);
             }
             finally
             {
@@ -279,7 +324,7 @@ internal sealed class ResoPonBlinkReference
             }
 
             var cycles = signals.Where(s => s.reopenedFrame != 0).ToArray();
-            var lids = cycles.Where(s => Eyelid.IsMatch(s.binding.shape)).ToArray();
+            var lids = cycles.Where(s => s.IsEyelid).ToArray();
             var otherRenderers = lids.Select(s => s.binding.path).Where(p => !facePaths.Contains(p)).Distinct().ToArray();
             lids = lids.Where(s => facePaths.Contains(s.binding.path)).ToArray();
             if (lids.Length == 0)
@@ -287,7 +332,7 @@ internal sealed class ResoPonBlinkReference
                 if (otherRenderers.Length != 0)
                     return "Observed blink only outside descriptor facial renderers: " + string.Join(", ", otherRenderers);
                 if (cycles.Length != 0) return "Unidentified blendshape completed an open-close-open cycle";
-                if (signals.Any(s => Eyelid.IsMatch(s.binding.shape) && s.maximum - s.minimum > 1f))
+                if (signals.Any(s => s.IsEyelid && s.maximum - s.minimum > 1f))
                     return "Eyelid moved without an identified full closure and reopening";
                 return null;
             }
@@ -301,11 +346,117 @@ internal sealed class ResoPonBlinkReference
             // A unilateral expression is insufficient evidence of a bilateral blink.
             if (lids.Any(s => s.binding.side != "Combined" && !lids.Any(other =>
                 other.binding.side == (s.binding.side == "Left" ? "Right" : "Left") &&
+                (Eyelid.IsMatch(s.binding.shape) || s.renderer == other.renderer &&
+                    EyeSide.Replace(s.binding.shape, "$1*") == EyeSide.Replace(other.binding.shape, "$1*")) &&
                 other.closedFrame == s.closedFrame && other.reopenedFrame == s.reopenedFrame))) return "Unpaired unilateral eyelid cycle";
-            bindings.AddRange(lids.Select(s => s.binding));
+            foreach (var lid in lids.Select(s => s.binding))
+                if (!bindings.Any(b => b.path == lid.path && b.index == lid.index)) bindings.Add(lid);
             return null;
         }
         finally { EditorSceneManager.ClosePreviewScene(preview); }
+    }
+
+    private static void SampleDefaultFx(GameObject copy, PlayableGraph graph, AnimatorControllerPlayable controller,
+        List<Signal> signals)
+    {
+        const int sampleRate = 60;
+        int frame = 0;
+        void SampleFrames(int count)
+        {
+            for (int step = 0; step < count; step++)
+            {
+                graph.Evaluate(1f / sampleRate);
+                frame++;
+                foreach (var signal in signals) signal.Observe(frame);
+            }
+        }
+        SampleFrames(120 * sampleRate);
+        for (int i = 0; i < controller.GetParameterCount(); i++)
+        {
+            var parameter = controller.GetParameter(i);
+            if (parameter.name != "Face_Changing" || parameter.type != AnimatorControllerParameterType.Bool) continue;
+            controller.SetBool(parameter.nameHash, false);
+            SampleFrames(3 * sampleRate);
+            int openFrame = frame;
+            var open = signals.Where(s => s.lastHiddenFrame < openFrame &&
+                s.IsEyelid && s.Weight <= 1f).ToArray();
+            controller.SetBool(parameter.nameHash, true);
+            SampleFrames(3 * sampleRate);
+            var raised = ActiveClosedLids(copy, controller, open);
+            int closedFrame = frame;
+            controller.SetBool(parameter.nameHash, false);
+            SampleFrames(3 * sampleRate);
+            // Other FX layers may attenuate a fully closed authored eyelid pose.
+            foreach (var lid in raised.Where(s => s.lastHiddenFrame < openFrame &&
+                s.Weight <= 1f && s.reopenedFrame == 0))
+            {
+                lid.closedFrame = closedFrame;
+                lid.reopenedFrame = frame;
+            }
+        }
+    }
+
+    private static void SampleConnectedGate(GameObject copy, PlayableGraph graph, AnimatorControllerPlayable controller,
+        ConnectedGate gate, List<Signal> signals)
+    {
+        const int rate = 60;
+        for (int i = 0; i < 3 * rate; i++) graph.Evaluate(1f / rate);
+        int State() => controller.GetCurrentAnimatorStateInfo(gate.layer).fullPathHash;
+        if (State() != gate.startup || (gate.layer != 0 && controller.GetLayerWeight(gate.layer) <= 0)) return;
+        bool Visible(Signal s) => s.renderer.enabled && s.renderer.gameObject.activeInHierarchy;
+        var candidates = signals.Where(s => Visible(s) && s.Weight <= 1f && s.IsEyelid).ToArray();
+        if (candidates.Length == 0) return;
+        foreach (var lid in candidates) lid.opened = true;
+        var poses = new Dictionary<(AnimationClip, bool), HashSet<Signal>>();
+        HashSet<Signal> Targets(AnimationClip clip, bool close)
+        {
+            if (poses.TryGetValue((clip, close), out var targets)) return targets;
+            targets = new HashSet<Signal>();
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+            {
+                if (binding.type != typeof(SkinnedMeshRenderer) || !binding.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                var keys = AnimationUtility.GetEditorCurve(clip, binding).keys;
+                if (keys.Length == 0 || !keys.All(k => close ? k.value >= 99f : k.value <= 1f)) continue;
+                var skin = AnimationUtility.GetAnimatedObject(copy, binding);
+                var shape = binding.propertyName.Substring("blendShape.".Length);
+                foreach (var lid in candidates.Where(s => s.renderer == skin && s.binding.shape == shape)) targets.Add(lid);
+            }
+            poses.Add((clip, close), targets);
+            return targets;
+        }
+        controller.SetBool(gate.parameter, gate.active);
+        for (int frame = 1; frame <= 3 * rate; frame++)
+        {
+            graph.Evaluate(1f / rate);
+            foreach (var lid in candidates.Where(s => s.reopenedFrame == 0 && !Visible(s)))
+            {
+                lid.opened = false;
+                lid.closedFrame = 0;
+            }
+            bool close = State() == gate.closed;
+            if (!close && State() != gate.opened) continue;
+            foreach (var clip in controller.GetCurrentAnimatorClipInfo(gate.layer))
+            {
+                if (clip.weight <= 0) continue;
+                foreach (var lid in Targets(clip.clip, close))
+                {
+                    if (!Visible(lid) || lid.reopenedFrame != 0) continue;
+                    lid.minimum = Mathf.Min(lid.minimum, lid.Weight);
+                    lid.maximum = Mathf.Max(lid.maximum, lid.Weight);
+                    if (close && lid.opened && lid.closedFrame == 0 && lid.Weight >= 99f) lid.closedFrame = frame;
+                    if (!close && lid.Weight <= 1f)
+                    {
+                        lid.opened = true;
+                        if (lid.closedFrame != 0) lid.reopenedFrame = frame;
+                    }
+                }
+            }
+            if (!close && candidates.Any(lid => lid.reopenedFrame != 0)) break;
+        }
+        controller.SetBool(gate.parameter, !gate.active);
+        for (int i = 0; i < 3 * rate; i++) graph.Evaluate(1f / rate);
+        if (State() != gate.startup)
+            foreach (var lid in candidates) lid.reopenedFrame = 0;
     }
 
     private static HashSet<Signal> ActiveClosedLids(GameObject copy, AnimatorControllerPlayable controller, Signal[] open)

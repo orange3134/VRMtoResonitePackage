@@ -112,6 +112,79 @@ public static class ResoPonResolvedReferenceSmoke
         catch (IOException) { rejected = true; }
         Check(rejected && File.ReadAllText(one) == File.ReadAllText(two), "Existing baseline overwritten");
         CheckBlinkNames();
+        CheckConnectedBlinkGates();
+    }
+
+    public static void CheckConnectedBlinkGates()
+    {
+        string directory = "Assets/ResoPonBlinkGates_" + Guid.NewGuid().ToString("N");
+        AssetDatabase.CreateFolder("Assets", directory.Substring("Assets/".Length));
+        var avatar = new GameObject("Avatar", typeof(Animator));
+        var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+        try
+        {
+            var body = new GameObject("Body", typeof(SkinnedMeshRenderer));
+            body.transform.SetParent(avatar.transform, false);
+            var skin = body.GetComponent<SkinnedMeshRenderer>();
+            skin.sharedMesh = mesh;
+            var fx = AnimatorController.CreateAnimatorControllerAtPath(directory + "/Gated.controller");
+            fx.layers[0].stateMachine.AddState("Idle").writeDefaultValues = false;
+            AddLoop("BlinkA", "GateA", true, 1);
+            AddLoop("BlinkB", "GateB", false, 1);
+            AddLoop("BlinkC", "GateC", true, 0);
+            AssetDatabase.SaveAssets();
+            var capture = CaptureBlinkFx(avatar, skin, fx);
+            var observed = capture.bindings.Select(b => b.path + "/" + b.shape).OrderBy(s => s).ToArray();
+            Check(capture.status == "captured" && observed.SequenceEqual(new[] { "Body/BlinkA", "Body/BlinkB" }),
+                "Connected blink gates: " + capture.status + " " + capture.reason + " [" + string.Join(", ", observed) + "]");
+            Debug.Log("Connected blink gates PASS");
+
+            void AddLoop(string shape, string gate, bool active, float weight)
+            {
+                mesh.AddBlendShapeFrame(shape, 100, new[] { Vector3.up, Vector3.zero, Vector3.zero },
+                    new Vector3[3], new Vector3[3]);
+                fx.AddParameter(new AnimatorControllerParameter { name = gate, type = AnimatorControllerParameterType.Bool, defaultBool = !active });
+                fx.AddLayer(gate);
+                var configured = fx.layers;
+                var layerGraph = configured[configured.Length - 1];
+                layerGraph.defaultWeight = weight;
+                fx.layers = configured;
+                var state = layerGraph.stateMachine;
+                var idle = state.AddState("Startup");
+                var closed = state.AddState("Blinking");
+                var opened = state.AddState("Reopened");
+                idle.writeDefaultValues = closed.writeDefaultValues = opened.writeDefaultValues = false;
+                closed.motion = Pose("Closed", 100);
+                opened.motion = Pose("Open", 0);
+                Edge(idle, closed, active);
+                Edge(closed, opened, active);
+                Edge(opened, closed, active);
+                Edge(opened, idle, !active);
+
+                AnimationClip Pose(string suffix, float value)
+                {
+                    var clip = new AnimationClip();
+                    var binding = EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape." + shape);
+                    AnimationUtility.SetEditorCurve(clip, binding, AnimationCurve.Constant(0, 1, value));
+                    AssetDatabase.CreateAsset(clip, directory + "/" + gate + suffix + ".anim");
+                    return clip;
+                }
+                void Edge(AnimatorState from, AnimatorState to, bool enabled)
+                {
+                    var edge = from.AddTransition(to);
+                    edge.hasExitTime = false;
+                    edge.hasFixedDuration = true;
+                    edge.duration = .1f;
+                    edge.AddCondition(enabled ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0, gate);
+                }
+            }
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(avatar);
+            UnityEngine.Object.DestroyImmediate(mesh);
+            AssetDatabase.DeleteAsset(directory);
+        }
     }
 
     public static void CheckBlinkNames()
@@ -122,6 +195,9 @@ public static class ResoPonResolvedReferenceSmoke
         {
             Sample("Japanese", new[] { "瞬目" }, new[] { "Combined" });
             Sample("Lashes", new[] { "blink_L_lash", "blink_R_lash" }, new[] { "Left", "Right" });
+            Sample("Eyelids", new[] { "Eyelid_L", "Eyelid_R" }, new[] { "Left", "Right" });
+            Sample("JapaneseLids", new[] { "目閉じ_左", "目閉じ_右" }, new[] { "Left", "Right" });
+            Sample("UnrelatedLids", new[] { "Eyelid_L", "EyeCloseUpper_R" }, Array.Empty<string>());
         }
         finally { AssetDatabase.DeleteAsset(directory); }
 
@@ -151,21 +227,12 @@ public static class ResoPonResolvedReferenceSmoke
                 AssetDatabase.CreateAsset(clip, directory + "/" + label + ".anim");
                 var fx = AnimatorController.CreateAnimatorControllerAtPathWithClip(directory + "/" + label + ".controller", clip);
 
-                var descriptor = avatar.AddComponent(FindType("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor"));
-                var data = new SerializedObject(descriptor);
-                data.FindProperty("enableEyeLook").boolValue = false;
-                data.FindProperty("VisemeSkinnedMesh").objectReferenceValue = skin;
-                data.FindProperty("customizeAnimationLayers").boolValue = true;
-                var layers = data.FindProperty("baseAnimationLayers");
-                layers.arraySize = 1;
-                var layer = layers.GetArrayElementAtIndex(0);
-                var type = layer.FindPropertyRelative("type");
-                type.enumValueIndex = Array.IndexOf(type.enumNames, "FX");
-                layer.FindPropertyRelative("isDefault").boolValue = false;
-                layer.FindPropertyRelative("animatorController").objectReferenceValue = fx;
-                data.ApplyModifiedPropertiesWithoutUndo();
-
-                var capture = ResoPonBlinkReference.Capture(avatar.transform, new List<Component> { descriptor });
+                var capture = CaptureBlinkFx(avatar, skin, fx);
+                if (sides.Length == 0)
+                {
+                    Check(capture.status == "unverified" && capture.bindings.Count == 0, label + " was accepted as a pair");
+                    return;
+                }
                 Check(capture.status == "captured" && capture.bindings.Count == shapes.Length,
                     label + " blink capture: " + capture.status + " " + capture.reason);
                 for (int i = 0; i < shapes.Length; i++)
@@ -178,6 +245,24 @@ public static class ResoPonResolvedReferenceSmoke
                 UnityEngine.Object.DestroyImmediate(mesh);
             }
         }
+    }
+
+    private static ResoPonBlinkReference CaptureBlinkFx(GameObject avatar, SkinnedMeshRenderer skin, AnimatorController fx)
+    {
+        var descriptor = avatar.AddComponent(FindType("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor"));
+        var data = new SerializedObject(descriptor);
+        data.FindProperty("enableEyeLook").boolValue = false;
+        data.FindProperty("VisemeSkinnedMesh").objectReferenceValue = skin;
+        data.FindProperty("customizeAnimationLayers").boolValue = true;
+        var layers = data.FindProperty("baseAnimationLayers");
+        layers.arraySize = 1;
+        var layer = layers.GetArrayElementAtIndex(0);
+        var type = layer.FindPropertyRelative("type");
+        type.enumValueIndex = Array.IndexOf(type.enumNames, "FX");
+        layer.FindPropertyRelative("isDefault").boolValue = false;
+        layer.FindPropertyRelative("animatorController").objectReferenceValue = fx;
+        data.ApplyModifiedPropertiesWithoutUndo();
+        return ResoPonBlinkReference.Capture(avatar.transform, new List<Component> { descriptor });
     }
 
     private static void AddRenderer(Transform parent, string name, Mesh mesh, params Material[] materials)
