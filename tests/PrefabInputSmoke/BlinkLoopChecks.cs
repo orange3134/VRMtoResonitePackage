@@ -28,7 +28,7 @@ internal static class BlinkLoopChecks
             Curve("blink", 0, 101, 0), pulses + Curve("まばたき", 0) })
             Check(Read(curves) == null, "unrelated/closed/partial/non-returning/duplicate curves rejected");
         Check(Read(pulses, false) == null, "non-loop rejected");
-        var toggle = UnityScene.Parse("""
+        const string toggle = """
 --- !u!1107 &1
 AnimatorStateMachine:
   m_DefaultState: {fileID: 10}
@@ -45,6 +45,7 @@ AnimatorState:
   m_Motion: {fileID: 21}
   m_Transitions:
   - {fileID: 31}
+  - {fileID: 32}
 --- !u!1101 &30
 AnimatorStateTransition:
   m_DstState: {fileID: 11}
@@ -57,13 +58,36 @@ AnimatorStateTransition:
   m_Conditions:
   - m_ConditionMode: 2
     m_ConditionEvent: Pause
-""");
-        VrchatBlinkLoop Switchable(int paused, string idle) => VrchatBlinkLoop.ReadSwitchable(toggle,
-            toggle.Doc(1).Root, UnityYaml.ParseFlatDocument($"m_AnimatorParameters:\n- m_Name: Pause\n  m_Type: 4\n  m_DefaultBool: {paused}"),
-            motion => UnityYaml.ParseFlatDocument(Clip(motion.FileID == 20 ? Curve("vrc_blink", 0, 100, 0) : idle)));
+--- !u!1101 &32
+AnimatorStateTransition:
+  m_DstState: {fileID: 11}
+  m_Conditions: []
+""";
+        VrchatBlinkLoop Switchable(int paused, string idle, string controller = toggle)
+        {
+            var scene = UnityScene.Parse(controller);
+            return VrchatBlinkLoop.ReadSwitchable(scene, scene.Doc(1).Root,
+                UnityYaml.ParseFlatDocument($"m_AnimatorParameters:\n- m_Name: Pause\n  m_Type: 4\n  m_DefaultBool: {paused}"),
+                motion => UnityYaml.ParseFlatDocument(Clip(motion.FileID == 20 ? Curve("vrc_blink", 0, 100, 0) : idle)));
+        }
         Check(Switchable(0, "")?.Bindings.Single().BlendShapeName == "vrc_blink", "authored blink loop can be paused and resumed");
         Check(Switchable(1, "") == null && Switchable(0, Curve("Smile", 100)) == null,
             "an initially disabled loop or a facial expression on the other side of the switch is not an idle blink");
+        string ExtraTransition(int mode, int mute = 0) =>
+            toggle.Replace("  - {fileID: 30}", "  - {fileID: 30}\n  - {fileID: 33}") + "\n" + $$"""
+--- !u!1101 &33
+AnimatorStateTransition:
+  m_DstState: {fileID: 11}
+  m_Conditions:
+  - m_ConditionMode: {{mode}}
+    m_ConditionEvent: Pause
+  m_Mute: {{mute}}
+""";
+        Check(Switchable(0, "", ExtraTransition(2)) == null, "a later departure in playing mode interrupts the blink");
+        Check(Switchable(0, "", ExtraTransition(2, mute: 1)) != null,
+            "a muted departure allows the blink to play");
+        Check(Switchable(0, "", ExtraTransition(1)) != null,
+            "a second departure gated by the pause condition allows the blink to play");
         Check(Read(pulses + "  - attribute: m_IsActive\n    path: Face\n    classID: 1\n") == null,
             "ancestor visibility rejected");
         Check(Read(pulses + "  - attribute: m_IsActive\n    path: Other\n    classID: 1\n") != null,

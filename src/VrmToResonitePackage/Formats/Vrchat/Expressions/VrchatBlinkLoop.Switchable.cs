@@ -23,21 +23,32 @@ internal sealed partial class VrchatBlinkLoop
         var idle = clip(off?["m_Motion"]);
         if (idle == null || idle["m_FloatCurves"]?.Seq?.Count > 0) return null;
 
-        var stop = Switch(on, paused);
-        var resume = Switch(off, playing);
+        var playingTransitions = Transitions(on).ToArray();
+        var stop = Switch(playingTransitions.FirstOrDefault(), paused);
+        var resume = Switch(Transitions(off).FirstOrDefault(), playing);
         string parameter = stop?["m_ConditionEvent"]?.AsString();
         if (parameter == null || resume?["m_ConditionEvent"]?.AsString() != parameter) return null;
         var declaration = settings["m_AnimatorParameters"]?.Seq?.FirstOrDefault(p =>
             p["m_Name"]?.AsString() == parameter && p["m_Type"]?.AsInt() == 4);
         if (declaration == null) return null;
         bool defaultValue = declaration["m_DefaultBool"]?.AsBool() == true;
-        return resume["m_ConditionMode"]?.AsInt() == (defaultValue ? 1 : 2) &&
-            stop["m_ConditionMode"]?.AsInt() == (defaultValue ? 2 : 1) ? pulse : null;
-
-        YamlNode Switch(YamlNode state, long destination)
+        int stopMode = defaultValue ? 2 : 1;
+        if (resume["m_ConditionMode"]?.AsInt() != (defaultValue ? 1 : 2) ||
+            stop["m_ConditionMode"]?.AsInt() != stopMode) return null;
+        foreach (var edge in playingTransitions.Skip(1))
         {
-            var first = VrchatAnimatorDefaults.ActiveTransitions(controller, state?["m_Transitions"]?.Seq).FirstOrDefault();
-            var edge = controller.Doc(first?.FileID ?? 0)?.Root;
+            if (edge["m_Conditions"]?.Seq?.Any(condition =>
+                condition["m_ConditionEvent"]?.AsString() == parameter &&
+                condition["m_ConditionMode"]?.AsInt() == stopMode) != true) return null;
+        }
+        return pulse;
+
+        IEnumerable<YamlNode> Transitions(YamlNode state) =>
+            VrchatAnimatorDefaults.ActiveTransitions(controller, state?["m_Transitions"]?.Seq)
+                .Select(reference => controller.Doc(reference.FileID ?? 0).Root);
+
+        static YamlNode Switch(YamlNode edge, long destination)
+        {
             if (edge?["m_DstState"]?.FileID != destination || edge["m_IsExit"]?.AsBool() == true ||
                 edge["m_HasExitTime"]?.AsBool() == true) return null;
             var conditions = edge["m_Conditions"]?.Seq;
