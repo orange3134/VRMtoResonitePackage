@@ -133,6 +133,21 @@ PrefabInstance:
         blink = CaptureBlink();
         Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0 &&
             !string.IsNullOrWhiteSpace(blink.GetProperty("reason").GetString()), "a missing second target cannot pass as a single-eye capture");
+
+        avatar.Blink = new VrchatBlink { MeshGameObjectPath = "Removed/Shared", Preset = "blink",
+            BlendShapeName = "Smile", BlendShapeIndex = -1 };
+        avatar.AdditionalBlinks.Clear();
+        avatar.AdditionalBlinks.Add(new VrchatBlink { MeshGameObjectPath = "Left/Shared", Preset = "blink",
+            BlendShapeName = "Smile", BlendShapeIndex = -1 });
+        avatar.AdditionalBlinks.Add(new VrchatBlink { MeshGameObjectPath = "Right/Shared", Preset = "blink",
+            BlendShapeName = "RemovedShape", BlendShapeIndex = -1 });
+        blink = CaptureBlink();
+        bindings = blink.GetProperty("bindings").EnumerateArray().ToArray();
+        Require(blink.GetProperty("status").GetString() == "captured" && bindings.Length == 1 &&
+            bindings[0].GetProperty("path").GetString() == "Left/Shared" &&
+            bindings[0].GetProperty("shape").GetString() == "Smile" &&
+            bindings[0].GetProperty("side").GetString() == "Combined",
+            "a valid combined target survives nonexistent renderer and shape bindings");
         Console.WriteLine("PASS: shared-mesh blink sides and incomplete multi-target capture");
     }
 
