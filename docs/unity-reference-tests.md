@@ -71,7 +71,7 @@ Unityは通常のimportとプロジェクト内のEditorコードを実行する
 - `report.json`: 採取状態と比較状態、Unity版、Prefabとmeta・プロジェクト設定の前後ハッシュ、
   Unityの採取前後の依存ハッシュ、採取コードのハッシュ。ビルド・Unityログも同じ出力先に保存する。
 
-終了コードは一致0、差分または実行失敗1、引数・事前条件の不備2。
+終了コードは一致で0、差分・比較未完了・実行失敗で1、引数や事前条件の不備で2となる。
 `captureStatus=captured` は採取成功だけを意味し、`parityStatus=matched` とは区別する。
 比較中に入力や監視対象の設定ファイルが変わった場合は全体を失敗にする。
 Unityの依存ハッシュは実体化の前後を検査するもので、Editor起動前の全依存アセットの不変性を保証しない。
@@ -91,7 +91,7 @@ python scripts/check-prefab-unity.py --registry .local/avatar-tests.json --case 
 比較用ビルドは一度だけ作成し、同じUnityプロジェクトを同時に開かないよう順番に実行する。
 一件が採取・解析に失敗しても残りを続行し、各ケースのログと `report.json` を保存する。
 最上位の `report.json` は採取状態・比較状態・差分数・エラーを一覧化する。
-全選択ケースが一致した場合だけ終了コード0、差分・実行失敗が一件でもあれば1、
+全選択ケースが一致した場合だけ終了コード0、差分・比較未完了・実行失敗が一件でもあれば1、
 未知のIDやPrefab以外の明示選択などの引数不備は2になる。
 相対入力パスは登録ファイルのディレクトリを基準にする。登録一覧自体は変更しない。
 
@@ -302,7 +302,8 @@ python scripts/test-unity-resolved.py .local/unity-resolved/collection/coverage.
 FBX一時ファイルは `--work` に置く。期待値・登録一覧を更新せず、実値JSON、producerログ、
 フィールド単位の差分と `report.json` を `--output` に保存する。
 
-結果は `matched`、`different`、`unsupported`、`missing-dependency`、`producer-failed`、`failed` に分ける。
+結果は `matched`、`different`、`incomplete`、`unsupported`、`missing-dependency`、`producer-failed`、`failed` に分ける。
+まばたきが `unverified` で他の項目が一致したケースは、差分0件でも `incomplete` になる。
 Unity未採取の登録ケースは `not-captured` として別集計する。選択した採取済みケースがすべて
 一致した場合だけ終了コード0、それ以外は1。未採取を含む登録全体の網羅を意味しない。
 各結果は入力・期待値・実値のハッシュ、実行したダンプと本番DLL・比較ソースのハッシュを保持する。
