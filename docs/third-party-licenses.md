@@ -356,4 +356,5 @@ FX によるまばたきの検証には、登録済みのアバターとロー�
 `proxy_stand_still.anim` は参照 GUID とヒューマノイドのカーブを照合した。
 まばたきの差分採取は Unity 2022.3 の Editor・Playable API と UniVRM 0.128.3（MIT、VRM Consortium）の公開 API を使った独立実装。開発用の採取コード、SDK・UniVRM のアセット、実アバターの期待値は製品 EXE に同梱しない。
 Bel と Aizara の FX 再生では VRChat SDK Base / Avatars 3.10.6 の Parameter Driver の型と Set 設定をローカルで確認した。SDK の実装やアバターのクリップは取り込んでいない。
+Marycia 1.5.1 の待機表情は、同 SDK の Expression Parameters の型・既定値と、登録済みの 2P Prefab の FX 再生をローカルで照合した。
 変換処理と合成テストは独立実装で、コントローラー、クリップ、マスク、採取データは同梱しない。

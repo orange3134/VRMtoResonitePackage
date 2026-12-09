@@ -86,7 +86,10 @@ internal sealed class ResoPonBlinkReference
                 if (isDefault.boolValue) break;
                 var fx = layer.FindPropertyRelative("animatorController")?.objectReferenceValue as RuntimeAnimatorController;
                 if (fx == null) return Unverified("Custom FX controller unavailable");
-                string error = result.SampleFx(root, descriptor.transform, fx, facePaths);
+                var expressionParameters = data.FindProperty("customExpressions")?.boolValue == true
+                    ? data.FindProperty("expressionParameters")?.objectReferenceValue
+                    : null;
+                string error = result.SampleFx(root, descriptor.transform, fx, facePaths, expressionParameters);
                 if (error != null) return Unverified(error);
                 break;
             }
@@ -199,15 +202,49 @@ internal sealed class ResoPonBlinkReference
         }
     }
 
-    private string SampleFx(Transform root, Transform descriptor, RuntimeAnimatorController fx, HashSet<string> facePaths)
+    private static void ApplyExpressionDefaults(AnimatorControllerPlayable controller, UnityEngine.Object expressionParameters)
+    {
+        if (expressionParameters == null) return;
+        var parameters = new SerializedObject(expressionParameters).FindProperty("parameters");
+        if (parameters == null || !parameters.isArray) return;
+        var animatorParameters = Enumerable.Range(0, controller.GetParameterCount()).Select(controller.GetParameter)
+            .ToDictionary(p => p.name, StringComparer.Ordinal);
+        for (int i = 0; i < parameters.arraySize; i++)
+        {
+            var parameter = parameters.GetArrayElementAtIndex(i);
+            var name = parameter.FindPropertyRelative("name")?.stringValue;
+            if (string.IsNullOrEmpty(name) || !animatorParameters.TryGetValue(name, out var animatorParameter)) continue;
+            var type = parameter.FindPropertyRelative("valueType");
+            var defaultValue = parameter.FindPropertyRelative("defaultValue");
+            if (type == null || defaultValue == null || type.enumValueIndex < 0 || type.enumValueIndex >= type.enumNames.Length) continue;
+            float value = defaultValue.floatValue;
+            if (float.IsNaN(value) || float.IsInfinity(value)) continue;
+            switch (type.enumNames[type.enumValueIndex])
+            {
+                case "Bool" when animatorParameter.type == AnimatorControllerParameterType.Bool:
+                    controller.SetBool(animatorParameter.nameHash, value != 0f);
+                    break;
+                case "Int" when animatorParameter.type == AnimatorControllerParameterType.Int &&
+                    value >= int.MinValue && (double)value <= int.MaxValue:
+                    controller.SetInteger(animatorParameter.nameHash, (int)value);
+                    break;
+                case "Float" when animatorParameter.type == AnimatorControllerParameterType.Float:
+                    controller.SetFloat(animatorParameter.nameHash, value);
+                    break;
+            }
+        }
+    }
+
+    private string SampleFx(Transform root, Transform descriptor, RuntimeAnimatorController fx, HashSet<string> facePaths,
+        UnityEngine.Object expressionParameters)
     {
         var gates = ConnectedGates(fx).ToArray();
-        string Sample(bool drivers)
+        string Sample(bool applySdkSettings)
         {
-            string error = SampleFxPass(root, descriptor, fx, facePaths, drivers, null);
+            string error = SampleFxPass(root, descriptor, fx, facePaths, applySdkSettings, expressionParameters, null);
             foreach (var gate in gates)
             {
-                string gateError = SampleFxPass(root, descriptor, fx, facePaths, drivers, gate);
+                string gateError = SampleFxPass(root, descriptor, fx, facePaths, applySdkSettings, expressionParameters, gate);
                 error = error ?? gateError;
             }
             return error;
@@ -277,7 +314,7 @@ internal sealed class ResoPonBlinkReference
     }
 
     private string SampleFxPass(Transform root, Transform descriptor, RuntimeAnimatorController fx,
-        HashSet<string> facePaths, bool applyParameterDrivers, ConnectedGate gate)
+        HashSet<string> facePaths, bool applySdkSettings, UnityEngine.Object expressionParameters, ConnectedGate gate)
     {
         var sourceAnimator = descriptor.GetComponent<Animator>();
         if (sourceAnimator == null || !sourceAnimator.isActiveAndEnabled) return "Avatar Animator missing or inactive";
@@ -310,7 +347,11 @@ internal sealed class ResoPonBlinkReference
                 graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
                 var controller = AnimatorControllerPlayable.Create(graph, fx);
                 AnimationPlayableOutput.Create(graph, "FX", animator).SetSourcePlayable(controller);
-                if (applyParameterDrivers) drivers = new ParameterDriverHook(animator, controller);
+                if (applySdkSettings)
+                {
+                    ApplyExpressionDefaults(controller, expressionParameters);
+                    drivers = new ParameterDriverHook(animator, controller);
+                }
                 graph.Play();
                 if (gate != null)
                     SampleConnectedGate(copy, graph, controller, gate, signals);

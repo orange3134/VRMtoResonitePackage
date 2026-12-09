@@ -17,9 +17,12 @@ public static class VrchatAnimatorFaceParser
         var blinks = new HashSet<Shape>();
         var blinkLoops = new List<VrchatBlinkLoop>();
         var stateBlinks = new List<VrchatBlinkLoop>();
+        var expressionDefaultBlinks = new List<VrchatBlinkLoop>();
         var neutralBlinks = new List<VrchatBlinkLoop>();
         var recoveredBlinks = new List<VrchatBlinkLoop>();
         var inheritedBlinkDefaults = new Dictionary<ExpressionBinding, float>();
+        var expressionParameters = avatar.Blink == null && avatar.VisemeRendererPath != null
+            ? VrchatAnimatorDefaults.ReadExpressionParameters(package, descriptor) : new();
         foreach (YamlNode layer in descriptor?["baseAnimationLayers"]?.Seq ?? new())
         {
             // SDK FX layer. Gesture/Action animations must not become always-on face drivers.
@@ -29,16 +32,27 @@ public static class VrchatAnimatorFaceParser
             if (controller == null) continue;
             YamlNode settings = controller.Documents.Values.FirstOrDefault(d => d.ClassId == 91)?.Root;
             var defaults = new Dictionary<string, float>(StringComparer.Ordinal);
+            var blinkOverrides = new Dictionary<string, float>(StringComparer.Ordinal);
             foreach (YamlNode parameter in settings?["m_AnimatorParameters"]?.Seq ?? new())
             {
                 string name = parameter["m_Name"]?.AsString();
                 if (name == null) continue;
-                defaults[name] = parameter["m_Type"]?.AsInt() switch
+                int type = parameter["m_Type"]?.AsInt() ?? 0;
+                defaults[name] = type switch
                 {
                     4 => parameter["m_DefaultBool"]?.AsBool() == true ? 1 : 0,
                     3 => parameter["m_DefaultInt"]?.AsInt() ?? 0,
                     _ => parameter["m_DefaultFloat"]?.AsFloat() ?? 0,
                 };
+                if (expressionParameters.TryGetValue(name, out var expression) && expression.Type == type)
+                    blinkOverrides[name] = expression.Value;
+            }
+            Dictionary<long, YamlNode> expressionStates = null;
+            if (blinkOverrides.Count > 0)
+            {
+                var effectiveDefaults = new Dictionary<string, float>(defaults, StringComparer.Ordinal);
+                foreach (var entry in blinkOverrides) effectiveDefaults[entry.Key] = entry.Value;
+                expressionStates = VrchatAnimatorDefaults.Resolve(controller, settings, effectiveDefaults, Clip);
             }
             var initialStates = VrchatAnimatorDefaults.Resolve(controller, settings, defaults);
             var graph = new VrchatAnimatorGraph(controller);
@@ -126,6 +140,14 @@ public static class VrchatAnimatorFaceParser
                     bool unmasked = (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
                         (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0;
                     bool independent = (animatorLayer["m_SyncedLayerIndex"]?.AsInt() ?? -1) < 0;
+                    if (independent && unmasked && expressionStates != null &&
+                        expressionStates.TryGetValue(machineId, out var expressionState) && expressionState != null)
+                    {
+                        var expressionBlink = VrchatBlinkLoop.ReadExpressionDefault(expressionState,
+                            Clip(expressionState["m_Motion"]), avatar.VisemeRendererPath);
+                        if (expressionBlink != null && !LaterLayerWrites(expressionBlink.InitialValues.Keys, expressionStates))
+                            expressionDefaultBlinks.Add(expressionBlink);
+                    }
                     if (loop == null && independent && unmasked)
                     {
                         candidates = stateBlinks;
@@ -207,13 +229,15 @@ public static class VrchatAnimatorFaceParser
                     return VrchatBlinkLoop.HasSerializedOpenWeight(avatar, binding) ? 0 : null;
                 }
 
-                bool LaterLayerWrites(IEnumerable<ExpressionBinding> blinkBindings)
+                bool LaterLayerWrites(IEnumerable<ExpressionBinding> blinkBindings,
+                    Dictionary<long, YamlNode> resolvedStates = null)
                 {
                     for (int i = layerIndex; i < animatorLayers.Count; i++)
                     {
                         var later = animatorLayers[i];
                         if ((later["m_DefaultWeight"]?.AsFloat() ?? 0) == 0) continue;
-                        if (!initialStates.TryGetValue(later["m_StateMachine"]?.FileID ?? 0, out var laterState) || laterState == null)
+                        if (!(resolvedStates ?? initialStates).TryGetValue(later["m_StateMachine"]?.FileID ?? 0,
+                            out var laterState) || laterState == null)
                         {
                             if (blinkBindings.Any(b => layerBindings[i].Contains((b.Path, b.Shape)))) return true;
                             continue;
@@ -357,6 +381,7 @@ public static class VrchatAnimatorFaceParser
         }
         var (preferred, source) = blinkLoops.Count > 0 || blinks.Count > 0 ? (blinkLoops, "Animator blink loop") :
             stateBlinks.Count > 0 ? (stateBlinks, "Animator blink states") :
+            expressionDefaultBlinks.Count > 0 ? (expressionDefaultBlinks, "Animator expression default blink loop") :
             neutralBlinks.Count > 0 ? (neutralBlinks, "Animator neutral blink fallback") :
             (recoveredBlinks, "Missing Animator motion: inferred blink from packaged pose");
         if (avatar.Blink == null && preferred.Count == 1)

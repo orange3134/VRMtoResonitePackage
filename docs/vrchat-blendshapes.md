@@ -223,10 +223,13 @@ Rengyo のように Bool で再生と停止を切り替える場合は、再生�
 | Nagiya Ruri | `Blink_Control` が待機から単発の閉眼クリップに遷移して戻る | `Body/B_まばたき` |
 | Bel Albino | FX の初期ステート `IDLE 0` がまばたきを有効にする。付属キャラクター Al も独立して開閉する | `Body/Blink`（番号0、両目） |
 | Aizara | 同じ初期ステートから有効になる `Blink_Enable` に3本のカーブがあり、選択した Prefab にあるまぶたは1本 | `mesh_Face/Face_Emo_.eye_blink_w`（番号36、両目） |
+| Marycia 2P | Expression Parameters の初期値 `bnFaceSet=2` で待機表情 `bn0010_Face2_Default` を再生し、その中で両目が周期的に閉じて開く | `bn0010_Face/まばたき`（番号77、両目） |
 
 Bel と Aizara では、`IDLE 0` に設定された VRChat の Parameter Driver が `CN_BLINK_ENABLE` を有効にすると、`BLINK` レイヤーが `DISABLE` から `ENABLE` に遷移する。Aizara の同じクリップに残る `body_face` は選択した Prefab に存在せず、`mesh_Face` に `blendShape2.eye_blink_w` というチャンネルもない。変換後の開閉は、実在する1本のウェイトで確認する。
 
-Plum・Marycia・Ricorine の選択 Prefab では手のジェスチャーに閉眼表情があり、Kipfel を含むこの4件では既定状態の FX を120秒再生しても自動の開閉を観測しなかった。これらのケースのまぶた入力は未割り当てとなる。保存後の接続とウェイトは[まばたきの全件検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)で再確認できる。
+Marycia 2P の FX コントローラー単体では `bnFaceSet` の初期値は0。アバターの Descriptor が指定する初期値2で再生する待機クリップには、1.50秒で開眼0、1.62秒で閉眼100、1.83秒で再び開眼0のキーがある。左右の拳で操作する `Fist Blink ON` は別の表情操作である。
+
+Plum・Ricorine の選択 Prefab では手のジェスチャーに閉眼表情があり、Kipfel を含むこの3件では既定状態の FX を120秒再生しても自動の開閉を観測しなかった。これらのケースのまぶた入力は未割り当てとなる。保存後の接続とウェイトは[まばたきの全件検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)で再確認できる。
 
 ## FX基底レイヤーの中立表情
 

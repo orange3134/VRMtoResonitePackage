@@ -2,9 +2,37 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
-/// <summary>Resolves deterministic startup states; does not emulate timed animations or user input.</summary>
+/// <summary>Resolves deterministic startup states without running animations or user input.</summary>
 internal static class VrchatAnimatorDefaults
 {
+    public static Dictionary<string, (int Type, float Value)> ReadExpressionParameters(UnityPackage package,
+        YamlNode descriptor)
+    {
+        var result = new Dictionary<string, (int, float)>(StringComparer.Ordinal);
+        var reference = descriptor?["expressionParameters"];
+        if (descriptor?["customExpressions"]?.AsBool() != true || reference?.Guid == null ||
+            (reference.FileID ?? 0) == 0) return result;
+        var document = package.ReadAssetDocument(reference.Guid, reference.FileID.Value);
+        var script = document?.Root?["m_Script"];
+        if (document?.ClassId != 114 || script?.Guid != VrchatConstants.AvatarDescriptorScriptGuid ||
+            script.FileID != -1506855854) return result;
+
+        foreach (var group in (document.Root["parameters"]?.Seq ?? new())
+            .Where(parameter => !string.IsNullOrEmpty(parameter["name"]?.AsString()))
+            .GroupBy(parameter => parameter["name"].AsString(), StringComparer.Ordinal))
+        {
+            if (group.Count() != 1) continue;
+            var parameter = group.First();
+            float value = parameter["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN;
+            if (!float.IsFinite(value)) continue;
+            int type = parameter["valueType"]?.AsInt(-1) ?? -1;
+            if (type == 0 && (double)value is >= int.MinValue and <= int.MaxValue) result.Add(group.Key, (3, (int)value));
+            if (type == 1) result.Add(group.Key, (1, value));
+            if (type == 2) result.Add(group.Key, (4, value != 0 ? 1 : 0));
+        }
+        return result;
+    }
+
     /// <summary>Solo applies to siblings in one transition list, before testing conditions.</summary>
     internal static IEnumerable<YamlNode> ActiveTransitions(UnityScene controller, IEnumerable<YamlNode> references)
     {
@@ -15,7 +43,7 @@ internal static class VrchatAnimatorDefaults
     }
 
     public static Dictionary<long, YamlNode> Resolve(UnityScene controller, YamlNode settings,
-        Dictionary<string, float> parameters)
+        Dictionary<string, float> parameters, Func<YamlNode, YamlNode> readClip = null)
     {
         var states = new Dictionary<long, YamlNode>();
         var entered = new HashSet<YamlNode>();
@@ -66,14 +94,15 @@ internal static class VrchatAnimatorDefaults
                 path.Reverse();
                 var anyState = path.SelectMany(id =>
                     ActiveTransitions(controller, controller.Doc(id)?.Root?["m_AnyStateTransitions"]?.Seq)).ToList();
-                foreach (YamlNode reference in anyState.Concat(ActiveTransitions(controller, state["m_Transitions"]?.Seq)))
+                var transitions = anyState.Concat(ActiveTransitions(controller, state["m_Transitions"]?.Seq));
+                foreach (YamlNode reference in transitions)
                 {
                     YamlNode transition = controller.Doc(reference.FileID ?? 0)?.Root;
                     if (!Enabled(transition)) continue;
-                    // A timed departure or Exit means this expression will not settle here.
-                    // Parent exit routing is not evaluated, so neither source motion is safe
-                    // to install as a permanent blink.
-                    if (transition["m_HasExitTime"]?.AsBool() == true || transition["m_IsExit"]?.AsBool() == true)
+                    // Follow only an unopposed timed departure from a known empty clip.
+                    if (transition["m_IsExit"]?.AsBool() == true || transition["m_HasExitTime"]?.AsBool() == true &&
+                        (!CanFollowTimedTransition(state, transition) || anyState.Contains(reference) ||
+                        transitions.Any(other => other != reference && Enabled(controller.Doc(other.FileID ?? 0)?.Root))))
                     {
                         states[machine] = null;
                         changed = true;
@@ -95,6 +124,28 @@ internal static class VrchatAnimatorDefaults
         }
         // A startup graph that fails to settle is not safe to turn into a permanent face driver.
         return new();
+
+        bool CanFollowTimedTransition(YamlNode state, YamlNode transition)
+        {
+            float exitTime = transition["m_ExitTime"]?.AsFloat(float.NaN) ?? float.NaN;
+            float speed = state["m_Speed"]?.AsFloat(float.NaN) ?? 1;
+            if (readClip == null || exitTime != 0 || !float.IsFinite(speed) || speed <= 0 ||
+                (transition["m_DstState"]?.FileID ?? 0) == 0 || (transition["m_Conditions"]?.Seq?.Count ?? 0) != 0 ||
+                (transition["m_TransitionOffset"]?.AsFloat(float.NaN) ?? 0) != 0 ||
+                state["m_SpeedParameterActive"]?.AsBool() == true || state["m_TimeParameterActive"]?.AsBool() == true ||
+                state["m_CycleOffsetParameterActive"]?.AsBool() == true ||
+                (state["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) != 0) return false;
+            var clip = readClip(state["m_Motion"]);
+            float start = clip?["m_AnimationClipSettings"]?["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+            float stop = clip?["m_AnimationClipSettings"]?["m_StopTime"]?.AsFloat(float.NaN) ?? float.NaN;
+            return clip != null && float.IsFinite(start) && float.IsFinite(stop) && stop > start &&
+                (clip["m_ClipBindingConstant"]?["genericBindings"]?.Seq?.Count ?? 0) == 0 &&
+                (clip["m_Events"]?.Seq?.Count ?? 0) == 0 &&
+                (clip["m_FloatCurves"]?.Seq?.Count ?? 0) == 0 && (clip["m_PPtrCurves"]?.Seq?.Count ?? 0) == 0 &&
+                (clip["m_RotationCurves"]?.Seq?.Count ?? 0) == 0 && (clip["m_CompressedRotationCurves"]?.Seq?.Count ?? 0) == 0 &&
+                (clip["m_EulerCurves"]?.Seq?.Count ?? 0) == 0 && (clip["m_PositionCurves"]?.Seq?.Count ?? 0) == 0 &&
+                (clip["m_ScaleCurves"]?.Seq?.Count ?? 0) == 0;
+        }
 
         void IndexMachine(long id, long parent)
         {

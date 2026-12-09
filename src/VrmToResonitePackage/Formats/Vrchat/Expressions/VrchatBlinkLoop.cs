@@ -60,6 +60,58 @@ internal sealed partial class VrchatBlinkLoop
         return ReadPulse(clip, null);
     }
 
+    public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, string facePath)
+    {
+        var settings = clip?["m_AnimationClipSettings"];
+        if (settings?["m_LoopTime"]?.AsBool() != true || !UsesUnshiftedPlayback(state) ||
+            state["m_Mirror"]?.AsBool() == true || state["m_MirrorParameterActive"]?.AsBool() == true ||
+            (settings["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) != 0) return null;
+
+        float start = settings["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+        ExpressionBinding eyelid = null;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var curve in clip["m_FloatCurves"]?.Seq ?? new())
+        {
+            string attribute = curve["attribute"]?.AsString();
+            if (curve["classID"]?.AsInt() != 137 || curve["path"]?.AsString() != facePath ||
+                attribute?.StartsWith("blendShape.", StringComparison.Ordinal) != true) continue;
+            string shape = attribute["blendShape.".Length..];
+            if (!IsBlinkName(shape)) continue;
+
+            var keys = curve["curve"]?["m_Curve"]?.Seq;
+            if (!names.Add(shape) || keys == null || keys.Count == 0) return null;
+            if (keys.All(key => key["value"]?.AsFloat(float.NaN) == 0 &&
+                (key["inSlope"]?.AsFloat(float.NaN) ?? 0) == 0 && (key["outSlope"]?.AsFloat(float.NaN) ?? 0) == 0))
+                continue;
+            if (eyelid != null || SidePreset(shape) != "blink" || !IsFullPulse(keys)) return null;
+            eyelid = new(facePath, shape);
+        }
+
+        return eyelid != null && !HasVisibilityCurves(clip, [eyelid]) ? FromOpenBindings(eyelid) : null;
+
+        bool IsFullPulse(List<YamlNode> keys)
+        {
+            float first = keys[0]["time"]?.AsFloat(float.NaN) ?? float.NaN;
+            float last = keys[^1]["time"]?.AsFloat(float.NaN) ?? float.NaN;
+            float stop = settings["m_StopTime"]?.AsFloat(float.NaN) ?? last;
+            if (keys.Count < 3 || !float.IsFinite(start) || !float.IsFinite(stop) || first < start || last > stop ||
+                keys[0]["value"]?.AsFloat(float.NaN) != 0 || keys[^1]["value"]?.AsFloat(float.NaN) != 0) return false;
+
+            float previous = float.NegativeInfinity;
+            bool fullyClosed = false;
+            foreach (var key in keys)
+            {
+                float time = key["time"]?.AsFloat(float.NaN) ?? float.NaN;
+                float value = key["value"]?.AsFloat(float.NaN) ?? float.NaN;
+                if (!float.IsFinite(time) || time <= previous || !float.IsFinite(value) || value < 0 || value > 100)
+                    return false;
+                fullyClosed |= value == 100;
+                previous = time;
+            }
+            return fullyClosed;
+        }
+    }
+
     // Some packages omit the startup motion but include the source blink pose.
     // Require a blink-labelled state sharing that exact missing reference and a
     // unique matching clip in the controller's directory tree.

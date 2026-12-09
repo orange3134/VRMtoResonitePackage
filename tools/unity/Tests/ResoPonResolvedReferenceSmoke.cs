@@ -113,6 +113,76 @@ public static class ResoPonResolvedReferenceSmoke
         Check(rejected && File.ReadAllText(one) == File.ReadAllText(two), "Existing baseline overwritten");
         CheckBlinkNames();
         CheckConnectedBlinkGates();
+        CheckExpressionParameterDefaults();
+    }
+
+    public static void CheckExpressionParameterDefaults()
+    {
+        string directory = "Assets/ResoPonBlinkDefaults_" + Guid.NewGuid().ToString("N");
+        AssetDatabase.CreateFolder("Assets", directory.Substring("Assets/".Length));
+        var avatar = new GameObject("Avatar", typeof(Animator));
+        var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+        var expressionParameters = ScriptableObject.CreateInstance(FindType("VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters"));
+        try
+        {
+            var body = new GameObject("Body", typeof(SkinnedMeshRenderer));
+            body.transform.SetParent(avatar.transform, false);
+            var skin = body.GetComponent<SkinnedMeshRenderer>();
+            mesh.AddBlendShapeFrame("Blink", 100, new[] { Vector3.up, Vector3.zero, Vector3.zero },
+                new Vector3[3], new Vector3[3]);
+            skin.sharedMesh = mesh;
+            var clip = new AnimationClip();
+            var binding = EditorCurveBinding.FloatCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.Blink");
+            AnimationUtility.SetEditorCurve(clip, binding,
+                new AnimationCurve(new Keyframe(0, 0), new Keyframe(.25f, 100), new Keyframe(.35f, 100), new Keyframe(.5f, 0)));
+            AssetDatabase.CreateAsset(clip, directory + "/Blink.anim");
+            var fx = AnimatorController.CreateAnimatorControllerAtPath(directory + "/Defaults.controller");
+            var machine = fx.layers[0].stateMachine;
+            var idle = machine.AddState("Idle");
+            var blinking = machine.AddState("Blinking");
+            blinking.motion = clip;
+            var transition = idle.AddTransition(blinking);
+            transition.hasExitTime = false;
+            transition.duration = 0;
+            transition.AddCondition(AnimatorConditionMode.Equals, 2, "FaceSet");
+            transition.AddCondition(AnimatorConditionMode.If, 0, "AnimateFace");
+            transition.AddCondition(AnimatorConditionMode.Greater, 0.25f, "BlinkAmount");
+            fx.AddParameter("FaceSet", AnimatorControllerParameterType.Int);
+            fx.AddParameter("AnimateFace", AnimatorControllerParameterType.Bool);
+            fx.AddParameter("BlinkAmount", AnimatorControllerParameterType.Float);
+
+            var data = new SerializedObject(expressionParameters);
+            var parameters = data.FindProperty("parameters");
+            parameters.arraySize = 3;
+            SetDefault(0, "FaceSet", "Int", 2);
+            SetDefault(1, "AnimateFace", "Bool", 1);
+            SetDefault(2, "BlinkAmount", "Float", 0.5f);
+            data.ApplyModifiedPropertiesWithoutUndo();
+
+            var capture = CaptureBlinkFx(avatar, skin, fx, expressionParameters);
+            Check(capture.status == "captured" && capture.bindings.Count == 1 &&
+                capture.bindings.Exists(b => b.path == "Body" && b.shape == "Blink" && b.index == 0 && b.side == "Combined"),
+                "Expression parameter defaults did not start blink: " + capture.status + " " + capture.reason);
+            Check(CaptureBlinkFx(avatar, skin, fx, expressionParameters, false).bindings.Count == 0,
+                "Expression parameter defaults were applied with custom expressions disabled");
+            Debug.Log("Expression parameter defaults PASS");
+
+            void SetDefault(int index, string name, string valueType, float value)
+            {
+                var parameter = parameters.GetArrayElementAtIndex(index);
+                parameter.FindPropertyRelative("name").stringValue = name;
+                var type = parameter.FindPropertyRelative("valueType");
+                type.enumValueIndex = Array.IndexOf(type.enumNames, valueType);
+                parameter.FindPropertyRelative("defaultValue").floatValue = value;
+            }
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(avatar);
+            UnityEngine.Object.DestroyImmediate(mesh);
+            UnityEngine.Object.DestroyImmediate(expressionParameters);
+            AssetDatabase.DeleteAsset(directory);
+        }
     }
 
     public static void CheckConnectedBlinkGates()
@@ -247,12 +317,16 @@ public static class ResoPonResolvedReferenceSmoke
         }
     }
 
-    private static ResoPonBlinkReference CaptureBlinkFx(GameObject avatar, SkinnedMeshRenderer skin, AnimatorController fx)
+    private static ResoPonBlinkReference CaptureBlinkFx(GameObject avatar, SkinnedMeshRenderer skin, AnimatorController fx,
+        ScriptableObject expressionParameters = null, bool customExpressions = true)
     {
-        var descriptor = avatar.AddComponent(FindType("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor"));
+        var descriptorType = FindType("VRC.SDK3.Avatars.Components.VRCAvatarDescriptor");
+        var descriptor = avatar.GetComponent(descriptorType) ?? avatar.AddComponent(descriptorType);
         var data = new SerializedObject(descriptor);
         data.FindProperty("enableEyeLook").boolValue = false;
         data.FindProperty("VisemeSkinnedMesh").objectReferenceValue = skin;
+        data.FindProperty("customExpressions").boolValue = expressionParameters != null && customExpressions;
+        data.FindProperty("expressionParameters").objectReferenceValue = expressionParameters;
         data.FindProperty("customizeAnimationLayers").boolValue = true;
         var layers = data.FindProperty("baseAnimationLayers");
         layers.arraySize = 1;
