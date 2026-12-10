@@ -130,6 +130,8 @@ internal static class OutlineExclusionSceneChecks
         }
         var cloth = Skin("Clothing", new float3(0.25f, 0.5f, 1f));
         var body = Skin("Body", float3.One);
+        var native = Skin("Native mesh copy", float3.One * 50f);
+        sources[native.Slot] = "mesh-asset";
         var timeout = DateTime.UtcNow.AddMinutes(2);
         while (provider.Asset?.Data == null)
         {
@@ -143,6 +145,8 @@ internal static class OutlineExclusionSceneChecks
         Check(Math.Abs(x - 0.25f) < 0.0001f && Math.Abs(y - 0.5f) < 0.0001f &&
             Width(body, 0) == 1f && Width(body, 1) == 1f,
             $"Skinned lilToon outline widths follow submesh normals and isolate shared materials (clothing {x:G6}, {y:G6}, body {Width(body, 0):G6})");
+        Check(Math.Abs(Width(native, 0) - 0.5f) < 0.0001f && Width(native, 0) == Width(native, 1),
+            "Native mesh copies retain Unity units when they share a material with an FBX mesh");
         root.Destroy();
     }
 

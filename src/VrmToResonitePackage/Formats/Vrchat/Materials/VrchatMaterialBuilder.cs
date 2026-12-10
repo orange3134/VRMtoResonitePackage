@@ -73,7 +73,7 @@ internal static partial class VrchatMaterialBuilder
                         toon.ZWrite.Value = ZWrite.On;
                         toon.RenderQueue.Value = 2450;
                     }
-                    if (info?.IsLilToon == true && info.UseOutline && info.OutlineDeleteMesh)
+                    if (info?.IsLilToon == true && info.UseOutline)
                         outlineSettings[toon] = info;
                 }
             }
@@ -148,6 +148,7 @@ internal static partial class VrchatMaterialBuilder
         }
         UniLog.Log($"liltoonマテリアルを {materialCache.Count} 件生成し、{assigned} スロットに割り当てました。");
         await ApplyOutlineExclusions(root, assetsSlot, package, outlineSettings);
+        ApplySkinnedOutlineWidths(root, assetsSlot, avatar, sources, outlineSettings);
 
         // The FBX import created bare placeholder materials; drop the ones no renderer references now.
         var referenced = new HashSet<RefID>();
@@ -468,7 +469,6 @@ internal static partial class VrchatMaterialBuilder
                 ? XiexeToonMaterial.OutlineStyle.Lit
                 : XiexeToonMaterial.OutlineStyle.Emissive;
             material.OutlineAlbedoTint.Value = info.OutlineAlbedoTint;
-            // lilToon and XiexeToon both use the serialized outline width directly.
             material.OutlineWidth.Value = info.OutlineWidth;
             material.OutlineColor.Value = ToColor(info.OutlineColor, ColorProfile.sRGB);
             StaticTexture2D mask = info.IsToonStandard
