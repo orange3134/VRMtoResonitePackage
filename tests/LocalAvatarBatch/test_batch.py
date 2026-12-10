@@ -210,8 +210,7 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
             return super().invoke(command, cwd=cwd, **kwargs)
         _, mode, output, package = command
         self.assertEqual("--blink", mode)
-        bindings = [{"Side": side, "Renderer": "Face", "Shape": shape, "ShapeIndex": index}
-                    for side, shape, index in self.saved]
+        bindings = self.saved
         batch.write_json(Path(output) / "blink.json", {"status": "verified" if bindings else "absent",
                                                        "bindings": bindings, "packageSha256": batch.sha256(package)})
         return subprocess.CompletedProcess(command, 0)
@@ -229,11 +228,21 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
 
     def test_motion_on_a_different_shape_does_not_replace_the_expected_blink(self):
         target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
-        code, report = self.compare([target], [("Combined", "Unrelated", 0)])
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath="Head/Face", Shape="Unrelated", ShapeIndex=0)])
         item, = report["cases"]
         self.assertEqual((1, "failed"), (code, report["status"]))
         self.assertEqual("verified", item["blink"]["status"])
         self.assertEqual("different", item["blink"]["sourceComparison"]["status"])
+
+    def test_motion_on_a_different_renderer_does_not_replace_the_expected_blink(self):
+        target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath="Pet/Face", Shape="Blink", ShapeIndex=0)])
+        item, = report["cases"]
+        self.assertEqual("verified", item["blink"]["status"])
+        self.assertEqual("different", item["blink"]["sourceComparison"]["status"])
+        self.assertEqual((1, "failed"), (code, report["status"]))
 
     def test_capture_with_no_bindings_matches_a_saved_package_with_no_bindings(self):
         code, report = self.compare([], [])
@@ -252,7 +261,9 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
     def test_vrm_separate_eyes_take_precedence_over_combined(self):
         capture = [dict(path="Face", shape=shape, index=index, side=side)
                    for side, shape, index in [("Combined", "Blink", 0), ("Left", "Blink_L", 1), ("Right", "Blink_R", 2)]]
-        code, report = self.compare(capture, [("Left", "Blink_L", 1), ("Right", "Blink_R", 2)], vrm=True)
+        code, report = self.compare(capture, [
+            dict(Side=side, Renderer="Face", RendererPath="Face", Shape=shape, ShapeIndex=index)
+            for side, shape, index in [("Left", "Blink_L", 1), ("Right", "Blink_R", 2)]], vrm=True)
         self.assertEqual((0, "passed"), (code, report["status"]))
         self.assertEqual("matched", report["cases"][0]["blink"]["sourceComparison"]["status"])
 
