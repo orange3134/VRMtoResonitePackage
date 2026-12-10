@@ -150,6 +150,7 @@ MonoBehaviour:
 """)
             .Replace("--- !u!1102 &302\nAnimatorState:", "--- !u!1102 &302\nAnimatorState:\n" + properties);
         const string speedParameter = "  m_SpeedParameterActive: 1\n  m_SpeedParameter: BlinkSpeed";
+        const string timeParameter = "  m_TimeParameterActive: 1\n  m_TimeParameter: BlinkTime";
         string exact = loopClip + Curve("blink", 0, 100);
         foreach (var (path, motion, shape) in new[] { ("direct pulse", pulse, "まばたき"), ("mixed expression", clip, "まばたき"),
             ("exact loop", exact, "blink") })
@@ -157,7 +158,7 @@ MonoBehaviour:
             Check(Parse(StartupPlayback("  m_Speed: 1"), motion, descriptor).Blink?.BlendShapeName == shape,
                 $"a playing SDK startup state supplies the {path} blink");
             foreach (var (mode, playback) in new[] { ("zero speed", "  m_Speed: 0"),
-                ("Motion Time", "  m_TimeParameterActive: 1\n  m_TimeParameter: BlinkTime"),
+                ("Motion Time", timeParameter),
                 ("a zero speed multiplier", speedParameter) })
             {
                 var stopped = Parse(StartupPlayback(playback), motion, descriptor);
@@ -178,6 +179,51 @@ MonoBehaviour:
             Check(Parse(playing, pulse, descriptor).Blink?.BlendShapeName == "まばたき" &&
                 Parse(playing, exact, descriptor).Blink?.BlendShapeName == "blink",
                 $"a speed multiplier of {multiplier} plays direct and exact blink loops");
+        }
+        var playbackFailures = new List<string>();
+        CheckPlayback("speed written to zero", "BlinkSpeed", "0", "0", plays: false, defaultSpeed: 1);
+        CheckPlayback("speed written to one", "BlinkSpeed", "1", "1", plays: true);
+        CheckPlayback("full Motion Time ramp", "BlinkTime", "0", "1", plays: true);
+        CheckPlayback("reversed Motion Time ramp", "BlinkTime", "1", "0", plays: true);
+        CheckPlayback("partial Motion Time ramp", "BlinkTime", "0", "0.1", plays: false);
+        CheckPlayback("constant Motion Time", "BlinkTime", "0.25", "0.25", plays: false);
+        CheckPlayback("stopped Motion Time writer", "BlinkTime", "0", "1", plays: false, writerSpeed: 0);
+        CheckPlayback("zero-weight Motion Time writer", "BlinkTime", "0", "1", plays: false, writerWeight: 0);
+        CheckPlayback("trimmed Motion Time writer", "BlinkTime", "0", "1", plays: false, writerStop: "0.1");
+        Check(playbackFailures.Count == 0, string.Join("\n", playbackFailures));
+        asset("Assets/OverrideFace.anim", overrideGuid, overridePose);
+
+        void CheckPlayback(string name, string parameter, string from, string to, bool plays,
+            int defaultSpeed = 0, int writerWeight = 1, int writerSpeed = 1, string writerStop = "1")
+        {
+            string writer = $$"""
+{{clipHeader}}  m_AnimationClipSettings:
+    m_StartTime: 0
+    m_StopTime: {{writerStop}}
+    m_LoopTime: 1
+  m_FloatCurves:
+  - curve:
+      m_Curve:
+      - time: 0
+        value: {{from}}
+      - time: 1
+        value: {{to}}
+    attribute: {{parameter}}
+    path:
+    classID: 95
+    flags: 16
+""";
+            asset("Assets/OverrideFace.anim", overrideGuid, writer);
+            string graph = StartupPlayback(parameter == "BlinkTime" ? timeParameter : speedParameter, defaultSpeed)
+                .Replace("    m_DefaultWeight: 0", $"    m_DefaultWeight: {writerWeight}")
+                .Replace("--- !u!1102 &501\nAnimatorState:", $"--- !u!1102 &501\nAnimatorState:\n  m_Speed: {writerSpeed}");
+            foreach (var (motion, shape) in new[] { (pulse, "まばたき"), (exact, "blink") })
+            {
+                var blink = Parse(graph, motion, descriptor);
+                if (plays ? blink.Blink?.BlendShapeName != shape :
+                    blink.Blink != null || blink.AdditionalBlinks.Count != 0 || blink.BlinkInitialValues.Count != 0)
+                    playbackFailures.Add($"{name} ({shape}) expected {(plays ? shape : "no blink")}, found {blink.Blink?.BlendShapeName ?? "no blink"}");
+            }
         }
         var neutral = Parse(StartupPlayback("  m_Speed: 0"),
             loopClip + Curve("まばたき", 0) + Curve("Smile", 37), descriptor);
