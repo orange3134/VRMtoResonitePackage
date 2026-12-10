@@ -312,7 +312,7 @@ AnimatorState:
             CheckLashPair(Parse(graph, pair + companionCurves, descriptor), name);
             CheckLashPair(Parse(graph, pair + companionCurves + otherCycles, descriptor), name + " with other cycles");
         }
-        CheckPlayedLashCurves(curves => Parse(direct, loopClip + curves, descriptor));
+        CheckPlayedLashCurves((curves, speed) => Parse(direct + $"\n  m_Speed: {speed}\n", loopClip + curves, descriptor));
         descriptorFace = "Face";
         CheckLashPair(Parse(direct, loopClip + PairAt("Face", "eyeBlink", 0, 100, 0) +
             PairAt("Eyelashes", "lashBlink", 0, 100, 0) + PairAt("Pet", "lashBlink", 0, 100, 0) +
@@ -494,7 +494,7 @@ AnimatorState:
         Console.WriteLine("PASS: blink in the face loop selected by descriptor expression defaults");
     }
 
-    private static void CheckPlayedLashCurves(Func<string, VrchatAvatar> parse)
+    private static void CheckPlayedLashCurves(Func<string, int, VrchatAvatar> parse)
     {
         string Key(string time, int value, string incoming = "0", string outgoing = "0", string weights = "") =>
             $"      - time: {time}\n        value: {value}\n        inSlope: {incoming}\n        outSlope: {outgoing}\n{weights}";
@@ -502,36 +502,44 @@ AnimatorState:
             $"        weightedMode: {mode}\n        inWeight: {incoming}\n        outWeight: {outgoing}\n";
         string Pair(string path, string name, string keys) => string.Concat(new[] { "Left", "Right" }.Select(side =>
             $"  - curve:\n      m_Curve:\n{keys}    attribute: blendShape.{name}{side}\n    path: {path}\n    classID: 137\n"));
-        VrchatAvatar Parse(string face, string lashes) =>
-            parse(Pair("Head/Face", "eyeBlink", face) + Pair("Head/Lashes", "lashBlink", lashes));
+        VrchatAvatar Parse(string face, string lashes, int speed = 1) =>
+            parse(Pair("Head/Face", "eyeBlink", face) + Pair("Head/Lashes", "lashBlink", lashes), speed);
 
-        string held = Key("0", 0) + Key("1", 0) + Key("2", 100) + Key("3", 0);
+        string afterHold = Key("1", 0) + Key("2", 100) + Key("3", 0);
+        string held = Key("0", 0) + afterHold;
         string smooth = Key("0", 0) + Key("2", 100) + Key("4", 0);
         string line = Key("0", 0, outgoing: "50") + Key("2", 100, "50", "-50") + Key("4", 0, incoming: "-50");
         string stepped = Key("0", 0, outgoing: "Infinity") + Key("2", 100, outgoing: "Infinity") + Key("4", 0);
+        string Eased(string outgoing = "0", string incoming = "0", string peak = "0.5") =>
+            Key("0", 0) + Key("0.25", 0, outgoing: outgoing) + Key(peak, 100, incoming: incoming) + Key("1", 0);
         var failures = new List<string>();
         foreach (var (name, face, lashes) in new[]
         {
-            ("extra open hold key", held, Key("0", 0) + Key("0.5", 0) + held[Key("0", 0).Length..]),
+            ("extra open hold key", held, Key("0", 0) + Key("0.5", 0) + afterHold),
             ("unused weights", smooth, Key("0", 0, weights: Weight(0, "0.2", "0.7")) + Key("2", 100) + Key("4", 0)),
             ("subdivided Hermite segment", smooth, Key("0", 0) + Key("1", 50, "75", "75") + Key("2", 100) + Key("4", 0)),
+            ("sub-frame Hermite segment", Key("0", 0) + Key("0.005", 100) + Key("0.01", 0),
+                Key("0", 0) + Key("0.0025", 50, "30000", "30000") + Key("0.005", 100) + Key("0.01", 0)),
             ("subdivided linear segment", line, Key("0", 0, outgoing: "50") + Key("1", 50, "50", "50") +
                 Key("2", 100, "50", "-50") + Key("4", 0, incoming: "-50")),
             ("weighted linear segment", line, Key("0", 0, outgoing: "50", weights: Weight(2, "0", "0.2")) +
                 Key("2", 100, "50", "-50", Weight(1, "0.7", "0")) + Key("4", 0, incoming: "-50")),
             ("subdivided step", stepped, Key("0", 0) + Key("1", 0, outgoing: "Infinity") +
                 Key("2", 100, "Infinity") + Key("4", 0, "Infinity")),
+            ("different easing with the same closure", Eased(), Eased(outgoing: "20")),
+            ("later approach with the same closure", Eased(), Eased(incoming: "1100")),
         })
         {
             try { CheckLashPair(Parse(face, lashes), name); }
             catch (Exception ex) { failures.Add(ex.Message); }
         }
         Check(failures.Count == 0, string.Join("\n", failures));
+        CheckLashPair(Parse(Eased(), Eased(outgoing: "1050"), speed: 3), "different easing synchronized at the state speed");
 
         foreach (var (name, face, lashes) in new[]
         {
-            ("shifted closure", smooth, Key("0", 0) + Key("2.25", 100) + Key("4", 0)),
-            ("different tangent", smooth, Key("0", 0, outgoing: "10") + Key("2", 100) + Key("4", 0)),
+            ("shifted closure", Eased(), Eased(peak: "0.75")),
+            ("earlier closure from a different tangent", Eased(), Eased(outgoing: "1050")),
             ("different active weight", smooth, Key("0", 0, weights: Weight(2, "0", "0.7")) + Key("2", 100) + Key("4", 0)),
             ("different step timing", stepped, Key("0", 0, outgoing: "Infinity") + Key("2", 100) + Key("4", 0)),
             ("duplicate time", smooth, Key("0", 0) + Key("2", 0) + Key("2", 100) + Key("4", 0)),

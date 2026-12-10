@@ -63,12 +63,17 @@ internal sealed partial class VrchatBlinkLoop
     }
 
     public static VrchatBlinkLoop Read(YamlNode clip, Func<string, string, bool> preferredFaceChannel = null,
-        (float Min, float Max)? motionTime = null, Func<ExpressionBinding, bool> allowsCompanion = null)
+        (float Min, float Max)? motionTime = null, Func<ExpressionBinding, bool> allowsCompanion = null,
+        float? sampleSpeed = 1)
     {
         if (clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() != true) return null;
-        return (preferredFaceChannel == null ? null : ReadPulse(clip, null, preferredFaceChannel, motionTime, allowsCompanion)) ??
+        return (preferredFaceChannel == null ? null : ReadPulse(clip, null, preferredFaceChannel, motionTime, allowsCompanion, sampleSpeed)) ??
             ReadPulse(clip, null, motionTime: motionTime);
     }
+
+    internal static float? SamplingSpeed(YamlNode state, float speed) =>
+        state?["m_TimeParameterActive"]?.AsBool() == true || state?["m_CycleOffsetParameterActive"]?.AsBool() == true ||
+        (state?["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) != 0 ? null : speed;
 
     public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, Func<string, bool> isDescriptorFace,
         Func<string, string, bool> missingChannel, out bool missingPulse)
@@ -205,7 +210,7 @@ internal sealed partial class VrchatBlinkLoop
 
     private static VrchatBlinkLoop ReadPulse(YamlNode clip, string fallbackFacePath,
         Func<string, string, bool> preferredFaceChannel = null, (float Min, float Max)? motionTime = null,
-        Func<ExpressionBinding, bool> allowsCompanion = null)
+        Func<ExpressionBinding, bool> allowsCompanion = null, float? sampleSpeed = null)
     {
         var result = new VrchatBlinkLoop();
         var curves = clip["m_FloatCurves"]?.Seq ?? new();
@@ -261,7 +266,7 @@ internal sealed partial class VrchatBlinkLoop
         {
             if (!binocular && !paired) return null;
             result.HasDescriptorFacePulse = true;
-            result.AddCompanionPulses(clip, facePulses, otherCurves, allowsCompanion);
+            result.AddCompanionPulses(clip, facePulses, otherCurves, allowsCompanion, sampleSpeed);
         }
         if (binocular || !paired)
             foreach (var binding in result.Bindings) binding.Preset = "blink";
@@ -269,8 +274,16 @@ internal sealed partial class VrchatBlinkLoop
     }
 
     private void AddCompanionPulses(YamlNode clip, List<(VrchatBlink Blink, List<YamlNode> Keys)> facePulses,
-        List<(ExpressionBinding Binding, List<YamlNode> Keys)> otherCurves, Func<ExpressionBinding, bool> allowsCompanion)
+        List<(ExpressionBinding Binding, List<YamlNode> Keys)> otherCurves, Func<ExpressionBinding, bool> allowsCompanion,
+        float? sampleSpeed)
     {
+        var settings = clip["m_AnimationClipSettings"];
+        if ((settings?["m_CycleOffset"]?.AsFloat(float.NaN) ?? 0) != 0) sampleSpeed = null;
+        float start = settings?["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+        float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? (clip["m_FloatCurves"]?.Items ?? [])
+            .SelectMany(curve => curve["curve"]?["m_Curve"]?.Items ?? [])
+            .Select(key => key["time"]?.AsFloat(float.NegativeInfinity) ?? float.NegativeInfinity)
+            .DefaultIfEmpty(float.NegativeInfinity).Max();
         foreach (var curves in otherCurves.GroupBy(curve => curve.Binding))
         {
             if (curves.Count() != 1) continue;
@@ -280,23 +293,16 @@ internal sealed partial class VrchatBlinkLoop
             if (keys == null || keys.Count == 0 || !LashRenderer.IsMatch(name)) continue;
             string parent = binding.Path[..(separator + 1)];
             string preset = SidePreset(binding.Shape);
-            var played = PlayedBlinkKeys(keys, clip["m_AnimationClipSettings"]);
+            var played = PlayedBlinkKeys(keys, settings);
             if (!facePulses.Any(face => face.Blink.Preset == preset && face.Blink.MeshGameObjectPath.Length != 0 &&
                 face.Blink.MeshGameObjectPath != binding.Path && face.Blink.MeshGameObjectPath.LastIndexOf('/') == separator &&
-                face.Blink.MeshGameObjectPath.StartsWith(parent, StringComparison.Ordinal) && SameTimedCurve(face.Keys, played))) continue;
+                face.Blink.MeshGameObjectPath.StartsWith(parent, StringComparison.Ordinal) &&
+                UnityWeightedExpressionCurve.HasSynchronizedBlink(face.Keys, played, start, stop, sampleSpeed))) continue;
             if (HasVisibilityCurves(clip, [binding]) || allowsCompanion?.Invoke(binding) == false) continue;
             if (!InitialValues.TryAdd(binding, 0)) continue;
             Bindings.Add(new VrchatBlink { MeshGameObjectPath = binding.Path, MeshGameObjectName = name,
                 BlendShapeName = binding.Shape, BlendShapeIndex = -1, Preset = preset });
         }
-
-        static bool SameTimedCurve(List<YamlNode> left, List<YamlNode> right) => left[0]["time"] != null &&
-            left.Select(Key).SequenceEqual(right.Select(Key));
-
-        static (float Time, float Value, float InSlope, float OutSlope, float InWeight, float OutWeight, int WeightedMode) Key(YamlNode node) =>
-            (node["time"]?.AsFloat(float.NaN) ?? float.NaN, node["value"].AsFloat(), node["inSlope"]?.AsFloat() ?? 0,
-                node["outSlope"]?.AsFloat() ?? 0, node["inWeight"]?.AsFloat() ?? 0, node["outWeight"]?.AsFloat() ?? 0,
-                node["weightedMode"]?.AsInt() ?? 0);
     }
 
     private static readonly Regex LashRenderer = new(@"(?:^|[._ -])(?:eye[._ -]?)?lash|eyelash|まつげ|まつ毛|睫毛",

@@ -195,10 +195,13 @@ public static class VrchatAnimatorFaceParser
                         { Max: <= 0 } speed => speed.Min,
                         _ => null,
                     };
-                    bool playsMotion = motionTime != null || VrchatBlinkLoop.PlaybackSpeed(state, multiplier) != 0;
+                    float playbackSpeed = VrchatBlinkLoop.PlaybackSpeed(state, multiplier);
+                    bool playsMotion = motionTime != null || playbackSpeed != 0;
+                    float? sampleSpeed = state?["m_SpeedParameterActive"]?.AsBool() == true && values is { } range && range.Min != range.Max
+                        ? null : VrchatBlinkLoop.SamplingSpeed(state, playbackSpeed);
                     bool AllowsCompanion(ExpressionBinding binding) => !MissingChannel(binding.Path, binding.Shape) &&
                         !BlocksBlink([binding], states);
-                    var loop = playsMotion ? VrchatBlinkLoop.Read(clip, preferredFaceChannel, motionTime, AllowsCompanion) : null;
+                    var loop = playsMotion ? VrchatBlinkLoop.Read(clip, preferredFaceChannel, motionTime, AllowsCompanion, sampleSpeed) : null;
                     var candidates = blinks.Loops;
                     bool unmasked = (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
                         (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0;

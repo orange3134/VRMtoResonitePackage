@@ -34,21 +34,26 @@ public sealed class ExpressionCurve
     public List<ExpressionKey> Keys { get; } = new();
 
     // Unity's unweighted Hermite interpolation. Stepped segments use infinite slopes.
-    public float Sample(float time)
+    public float Sample(float time) => (float)Sample((double)time);
+
+    internal double Sample(double time)
     {
-        if (time <= Keys[0].Time) return Keys[0].Value;
-        for (int i = 1; i < Keys.Count; i++)
+        if (Keys.Count == 1 || time <= Keys[0].Time) return Keys[0].Value;
+        if (time >= Keys[^1].Time) return Keys[^1].Value;
+        int first = 1, last = Keys.Count - 1;
+        while (first < last)
         {
-            var b = Keys[i];
-            if (time >= b.Time) continue;
-            var a = Keys[i - 1];
-            if (float.IsInfinity(a.OutSlope) || float.IsInfinity(b.InSlope)) return a.Value;
-            float duration = b.Time - a.Time, t = (time - a.Time) / duration;
-            float t2 = t * t, t3 = t2 * t;
-            return (2 * t3 - 3 * t2 + 1) * a.Value + (t3 - 2 * t2 + t) * duration * a.OutSlope
-                + (-2 * t3 + 3 * t2) * b.Value + (t3 - t2) * duration * b.InSlope;
+            int middle = first + (last - first) / 2;
+            if (time >= Keys[middle].Time) first = middle + 1;
+            else last = middle;
         }
-        return Keys[^1].Value;
+        var a = Keys[first - 1];
+        var b = Keys[first];
+        if (float.IsInfinity(a.OutSlope) || float.IsInfinity(b.InSlope)) return a.Value;
+        double duration = b.Time - (double)a.Time, t = (time - a.Time) / duration;
+        double t2 = t * t, t3 = t2 * t;
+        return (2 * t3 - 3 * t2 + 1) * a.Value + (t3 - 2 * t2 + t) * duration * a.OutSlope
+            + (-2 * t3 + 3 * t2) * b.Value + (t3 - t2) * duration * b.InSlope;
     }
 }
 

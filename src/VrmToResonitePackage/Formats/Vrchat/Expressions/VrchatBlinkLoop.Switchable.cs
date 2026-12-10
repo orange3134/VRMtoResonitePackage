@@ -19,8 +19,10 @@ internal sealed partial class VrchatBlinkLoop
         long paused = states.First(id => id != playing);
         var on = controller.Doc(playing)?.Root;
         var off = controller.Doc(paused)?.Root;
-        if (PlaybackSpeed(on) <= 0) return null;
-        var pulse = Read(clip(on["m_Motion"]), preferredFaceChannel, allowsCompanion: allowsCompanion);
+        float speed = PlaybackSpeed(on);
+        if (speed <= 0) return null;
+        var pulse = Read(clip(on["m_Motion"]), preferredFaceChannel, allowsCompanion: allowsCompanion,
+            sampleSpeed: SamplingSpeed(on, speed));
         if (pulse == null) return null;
         var idle = clip(off?["m_Motion"]);
         if (idle == null || idle["m_FloatCurves"]?.Seq?.Count > 0) return null;
