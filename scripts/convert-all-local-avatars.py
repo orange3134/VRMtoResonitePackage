@@ -115,7 +115,8 @@ def saved_renderer_paths(unity, report):
     roots = {model_root}
     unresolved_roots = set()
     source_paths = Counter()
-    if unity.get("projection") == "vrm-humanoid":
+    vrm = unity.get("projection") == "vrm-humanoid"
+    if vrm:
         capture = vrm_reference.checked_json(unity, "bonesAndVisibility")
         source_bones = {bone["role"].lower(): tuple(bone["path"].split("/")) for bone in capture["bones"]}
         prefixes = set()
@@ -154,23 +155,27 @@ def saved_renderer_paths(unity, report):
         path = slot_path(path)
         if path is None:
             continue
-        root = max((root for root in roots if path[:len(root)] == root), key=len, default=None)
-        if path == () and unity.get("projection") != "vrm-humanoid":
+        if path == () and not vrm:
             resolved.append((path, ""))
-        elif root is not None:
-            identity = "/".join(path[len(root):])
-            alternatives = []
-            for prefix in unresolved_roots:
-                if path[:len(prefix)] != prefix:
-                    continue
-                alternative = "/".join(path[len(prefix):])
-                if (source_paths[alternative]
-                        or (len(prefix) > len(root) and not source_paths[prefix[len(model_root)]])):
-                    alternatives.append(alternative)
-            if alternatives:
-                uncertain.update([identity, *alternatives])
-            else:
-                resolved.append((path, identity))
+            continue
+        candidates = {root for root in roots if path[:len(root)] == root}
+        if not candidates:
+            continue
+        if len(candidates) > 1:
+            candidates.remove(model_root)
+        identities = {"/".join(path[len(root):]) for root in candidates}
+        for prefix in unresolved_roots:
+            if path[:len(prefix)] != prefix:
+                continue
+            alternative = "/".join(path[len(prefix):])
+            if source_paths[alternative] or any(
+                    len(prefix) > len(root) and not source_paths["/".join(prefix[len(root):])]
+                    for root in candidates):
+                identities.add(alternative)
+        if len(identities) == 1:
+            resolved.append((path, identities.pop()))
+        else:
+            uncertain.update(identities)
     counts = Counter(source for _, source in resolved)
     return {path: source for path, source in resolved if counts[source] == 1 and source not in uncertain}
 

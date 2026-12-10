@@ -289,6 +289,40 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
         self.assertEqual("matched", report["cases"][0]["blink"]["sourceComparison"]["status"])
         self.assertEqual((0, "passed"), (code, report["status"]))
 
+    def test_competing_anchored_fbx_roots_do_not_prove_a_renderer_mismatch(self):
+        target = dict(path="Avatar/Head/Face", shape="Blink", index=0, side="Combined")
+        saved = ["CenteredRoot", "RootNode", "Avatar", "Head", "Face"]
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=saved, Shape="Blink", ShapeIndex=0)],
+            prefix=("RootNode", "Avatar"),
+            author_paths=("Avatar", "Avatar/Head", "Avatar/Rig/Hips", "Avatar/Rig/Hips/Spine/Head"))
+        blink = report["cases"][0]["blink"]
+        self.assertEqual("verified", blink["status"])
+        self.assertEqual({"status": "unverified", "differences": [], "unresolvedRendererPaths": [saved]},
+                         blink["sourceComparison"])
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
+
+    def test_competing_anchored_fbx_roots_do_not_prove_a_renderer_match(self):
+        target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
+        saved = ["CenteredRoot", "RootNode", "Avatar", "Head", "Face"]
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=saved, Shape="Blink", ShapeIndex=0)],
+            prefix=("RootNode", "Avatar"),
+            author_paths=("Avatar", "Avatar/Head", "Avatar/Head/Face", "Avatar/Rig/Hips", "Avatar/Rig/Hips/Spine/Head"))
+        blink = report["cases"][0]["blink"]
+        self.assertEqual("verified", blink["status"])
+        self.assertEqual({"status": "unverified", "differences": [], "unresolvedRendererPaths": [saved]},
+                         blink["sourceComparison"])
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
+
+    def test_authored_avatar_parent_is_preserved_under_an_anchored_fbx_root(self):
+        target = dict(path="Avatar/Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=["CenteredRoot", "RootNode", "Avatar", "Head", "Face"],
+                 Shape="Blink", ShapeIndex=0)], prefix=("RootNode",), author_paths=("Avatar", "Avatar/Head"))
+        self.assertEqual("matched", report["cases"][0]["blink"]["sourceComparison"]["status"])
+        self.assertEqual((0, "passed"), (code, report["status"]))
+
     def test_unanchored_fbx_root_does_not_certify_a_renderer_by_suffix(self):
         target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
         saved = ["CenteredRoot", "RootNode", "Head", "Face"]
