@@ -31,7 +31,7 @@ Codex で pstack を使うときは `$poteto-mode`、使い方は `$poteto-help`
 Resonite API の最終確認は実行対象のインストール済み DLL で行う。更新後の再ビルドと実 DLL の調べ方は [DLL 互換性](docs/headless-engine.md#resonite-apiのバイナリ互換性) にある。
 
 - **手動検証・Smoke**　作業中の worktree で `.\scripts\run-agent-build.ps1 ResoPon <引数>` または同ランナーの [Smoke コマンド](tests/README.md) を実行する。登録ケースは `scripts/test-local-avatar.ps1` を使う。両ランナーは作業中のソースをビルドし、主 worktree の [固定 EXE](docs/local-avatar-tests.md#検証用-exe-の固定パス) を起動する。ケース名・日時は結果の保存先に使う。自動実行では `RESOPON_NOPAUSE=1` を設定する。
-- **アバター登録**　`.prefab`・`.unitypackage`・`.vrm` とも、同じ入力・選択アバターの解析情報を Unity Editor で採取し、保存先を `.local/avatar-tests.json` の該当ケースに記録する。採取できなければ理由を記録し、登録未完了と報告する。[登録手順](docs/local-avatar-tests.md#テストアバターを追加する)
+- **アバター登録**　新しいアバターを検証するときは、調査の最初に `.local/avatar-tests.json` に登録する。同じ入力・選択アバターのケースがあれば再利用し、別の Prefab Variant は個別に登録する。`.prefab`・`.unitypackage`・`.vrm` とも、同じ入力・選択アバターの解析情報を Unity Editor で採取し、保存先を該当ケースに記録する。採取できなければ理由を記録し、登録未完了と報告する。[登録手順](docs/local-avatar-tests.md#テストアバターを追加する)
 - **実変換の回帰確認**　生成パッケージを `--inspect` で再読込する。骨・スロットの増加や接続不良は Unity・変換前解析・保存パッケージの三者を照合し、対応不明な階層・未検証項目を成功扱いにしない。[変換後の階層比較](docs/converted-structure-tests.md)
 - **網羅的テスト**　同じ入力・選択アバターについて Unity の解析結果と ResoPon の解析結果を必ず比較する。変換成功、解析一致、不一致、未採取・未検証を区別して報告する。[ローカルアバター回帰テスト](docs/local-avatar-tests.md)
 
