@@ -84,7 +84,7 @@ def compare_unity(case, input_path, directory, build, repo, timeout):
             raise ValueError("Unity replay case/converter identity mismatch")
         if run.returncode != 0 and result["status"] == "matched":
             raise ValueError("Unity replay failed despite a matched case")
-        verified = reference if result["status"] in ("matched", "different") else None
+        verified = reference if result["status"] in ("matched", "different", "incomplete") else None
         return dict(result, **provenance, reportPath=str(report_path), exitCode=run.returncode), verified
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
         return dict(provenance, status="failed", error=str(error)), None
@@ -94,18 +94,168 @@ def validation_status(conversion, comparison):
     unity = comparison["status"]
     if conversion == "failed" or unity in ("different", "failed", "producer-failed", "missing-dependency", "selection-mismatch"):
         return "failed"
-    if comparison.get("dependencyScope"):
+    if comparison.get("dependencyScope") or comparison.get("blinkComparison", {}).get("status") != "matched":
         return "incomplete"
     return "passed" if unity == "matched" else "incomplete"
+
+
+def slot_path(value):
+    if isinstance(value, list) and all(isinstance(name, str) and name and "/" not in name for name in value):
+        return tuple(value)
+    return None
+
+
+def saved_renderer_paths(unity, report):
+    model_root = slot_path(report.get("modelRoot"))
+    inventory = report.get("rendererPaths")
+    if model_root is None or not isinstance(inventory, list):
+        return {}
+    rig = report.get("rigPaths", {})
+    bones = {role: slot_path(rig.get(role)) for role in ("hips", "head")}
+    roots = {model_root}
+    unresolved_roots = set()
+    source_paths = Counter()
+    vrm = unity.get("projection") == "vrm-humanoid"
+    if vrm:
+        capture = vrm_reference.checked_json(unity, "bonesAndVisibility")
+        source_bones = {bone["role"].lower(): tuple(bone["path"].split("/")) for bone in capture["bones"]}
+        prefixes = set()
+        for role, saved in bones.items():
+            source = source_bones[role]
+            if (not saved or not all(source) or saved[:len(model_root)] != model_root
+                    or saved[-len(source):] != source or len(saved) < len(model_root) + len(source)):
+                return {}
+            prefixes.add(saved[:-len(source)])
+        if len(prefixes) != 1:
+            return {}
+        roots = prefixes
+    else:
+        if not unity.get("expectedSha256"):
+            return {}
+        capture = avatar_registry.Capture.read(unity["expectedPath"], expected_digest=unity["expectedSha256"],
+                                               label="Unity renderer hierarchy").data
+        transforms = capture["sections"]["transforms"]
+        source_paths.update(t["path"] for t in transforms)
+        root, = (t["name"] for t in transforms if not t["parent"])
+        # FBX import can retain RootNode or the FBX object's same-named root.
+        # Require both rig paths to place a wrapper independently of the blink target.
+        for wrapper in (("RootNode",), (root,), ("RootNode", root)):
+            prefix = model_root + wrapper
+            if (not source_paths[wrapper[0]]
+                    and bones["hips"] != bones["head"]
+                    and all(path and path[:len(prefix)] == prefix and len(path) > len(prefix)
+                            and source_paths["/".join(path[len(prefix):])] == 1 for path in bones.values())):
+                roots.add(prefix)
+            else:
+                unresolved_roots.add(prefix)
+
+    resolved = []
+    uncertain = set()
+    for path in inventory:
+        path = slot_path(path)
+        if path is None:
+            continue
+        if path == () and not vrm:
+            resolved.append((path, ""))
+            continue
+        candidates = {root for root in roots if path[:len(root)] == root}
+        if not candidates:
+            continue
+        if len(candidates) > 1:
+            candidates.remove(model_root)
+        identities = {"/".join(path[len(root):]) for root in candidates}
+        for prefix in unresolved_roots:
+            if path[:len(prefix)] != prefix:
+                continue
+            alternative = "/".join(path[len(prefix):])
+            if source_paths[alternative] or any(
+                    len(prefix) > len(root) and not source_paths["/".join(prefix[len(root):])]
+                    for root in candidates):
+                identities.add(alternative)
+        if len(identities) == 1:
+            resolved.append((path, identities.pop()))
+        else:
+            uncertain.update(identities)
+    counts = Counter(source for _, source in resolved)
+    return {path: source for path, source in resolved if counts[source] == 1 and source not in uncertain}
+
+
+def compare_saved_blink(unity, report):
+    comparison = unity.get("blinkComparison", {})
+    if (unity.get("dependencyScope") or comparison.get("status") != "matched"
+            or comparison.get("expected") is None or comparison.get("actual") is None):
+        return None
+    source = comparison["expected"]["bindings"]
+    if unity.get("projection") == "vrm-humanoid":
+        separate = {"Left", "Right"} <= {binding["side"] for binding in source}
+        selected = {"Left", "Right"} if separate else {"Combined"}
+        source = [binding for binding in source if binding["side"] in selected]
+
+    bindings = report["bindings"]
+    try:
+        paths = saved_renderer_paths(unity, report) if bindings else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        paths = {}
+    expected = Counter((b["path"], b["side"], b["shape"], b["index"]) for b in source)
+    actual = Counter((paths.get(slot_path(b.get("RendererPath"))), b["Side"], b["Shape"], b["ShapeIndex"])
+                     for b in bindings)
+    unresolved = [b.get("RendererPath") for b in bindings if slot_path(b.get("RendererPath")) not in paths]
+    known = Counter({target: count for target, count in actual.items() if target[0] is not None})
+    missing, unexpected = expected - known, known - expected
+    if unresolved:
+        def shape_counts(targets):
+            counts = Counter()
+            for (_, side, shape, index), count in targets.items():
+                counts[None, side, shape, index] += count
+            return counts
+
+        expected_shapes, actual_shapes = shape_counts(expected), shape_counts(actual)
+        missing = expected_shapes - actual_shapes
+        unexpected = actual_shapes - expected_shapes or unexpected
+    differences = [dict(kind=kind, path=path, side=side, shape=shape, index=index, count=count)
+                   for kind, targets in (("missing", missing), ("unexpected", unexpected))
+                   for (path, side, shape, index), count in sorted(targets.items())]
+    result = dict(status="different" if differences else "unverified" if unresolved else "matched",
+                  differences=differences)
+    if unresolved:
+        result["unresolvedRendererPaths"] = unresolved
+    return result
+
+
+def inspect_blink(item, directory, smoke, timeout):
+    if item["status"] != "passed":
+        return {"status": "unverified", "reason": "Conversion or inspection failed"}
+    try:
+        directory.mkdir()
+        with (directory / "smoke.log").open("xb") as log:
+            subprocess.run([str(smoke), "--blink", str(directory), item["outputPackage"]],
+                           stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=True)
+        report = json.loads((directory / "blink.json").read_bytes())
+        if report["packageSha256"] != item["packageSha256"]:
+            raise ValueError("Blink report and inspected package checksums differ")
+        bindings = report["bindings"]
+        if not isinstance(bindings, list) or report["status"] != ("verified" if bindings else "absent"):
+            raise ValueError("Blink result does not describe the inspected bindings")
+        comparison = compare_saved_blink(item["unityComparison"], report)
+        if comparison is not None:
+            report["sourceComparison"] = comparison
+        return report
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+        return {"status": "unverified", "reason": str(error), "log": str(directory / "smoke.log")}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=1800, help="Seconds per conversion/inspection")
+    parser.add_argument("--blink-smoke", type=Path, help="ExpressionSmoke executable for saved blink motion checks")
     args = parser.parse_args()
     if args.jobs < 1 or args.timeout < 1:
         parser.error("Jobs and timeout must be positive")
+    if args.blink_smoke:
+        args.blink_smoke = args.blink_smoke.resolve()
+        if not args.blink_smoke.is_file():
+            parser.error("ExpressionSmoke executable not found")
     repo = Path(__file__).resolve().parents[1]
     registry_path = repo / ".local/avatar-tests.json"
     registry_bytes = registry_path.read_bytes()
@@ -211,11 +361,18 @@ def main():
                 result = check_package(item, directory / "vrm-comparison", root / "package-dump/PackageRegressionDump.dll",
                                        args.timeout)
                 unity.update(status="matched" if result["status"] == "matched-covered-fields" else result["status"],
-                             **{k: result[k] for k in ("comparisonPath", "parserStatus", "summary", "error", "reason")
+                             **{k: result[k] for k in ("comparisonPath", "parserStatus", "blinkComparison", "summary", "error", "reason")
                                 if k in result})
         except Exception as error:
             item.update(status="failed", error=str(error))
         item["validationStatus"] = validation_status(item["status"], item["unityComparison"])
+        if args.blink_smoke:
+            item["blink"] = inspect_blink(item, directory / "blink", args.blink_smoke, args.timeout)
+            source_status = item["blink"].get("sourceComparison", {}).get("status")
+            if item["blink"]["status"] == "unverified" or source_status == "different":
+                item["validationStatus"] = "failed"
+            elif source_status == "unverified" and item["validationStatus"] == "passed":
+                item["validationStatus"] = "incomplete"
         item["finishedUtc"] = datetime.now(timezone.utc).isoformat()
         write_json(directory / "result.json", item)
         print(f"{item['status']}: {case_id}", flush=True)
@@ -231,6 +388,10 @@ def main():
     report["failed"] = len(cases) - report["passed"]
     report["conversionStatus"] = "passed" if report["failed"] == 0 else "failed"
     report["unityComparisonSummary"] = dict(Counter(c["unityComparison"]["status"] for c in report["cases"]))
+    report["blinkComparisonSummary"] = dict(Counter(
+        c["unityComparison"].get("blinkComparison", {}).get("status", "not-run") for c in report["cases"]))
+    if args.blink_smoke:
+        report["blinkSummary"] = dict(Counter(c["blink"]["status"] for c in report["cases"]))
     report["validationSummary"] = dict(Counter(c["validationStatus"] for c in report["cases"]))
     report["status"] = next((s for s in ("failed", "incomplete") if report["validationSummary"].get(s)), "passed")
     report["finishedUtc"] = datetime.now(timezone.utc).isoformat()

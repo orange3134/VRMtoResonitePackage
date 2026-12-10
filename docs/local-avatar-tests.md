@@ -157,6 +157,33 @@ PowerShellの単体検証は同じ絶対パスでハッシュ計算と実行を�
 python -B scripts/convert-all-local-avatars.py --jobs 3
 ```
 
+### まばたきの有無を全件の解析結果に記録する
+
+一括変換は `--blink-smoke` の有無にかかわらず、Unity と ResoPon の解析段階の接続先を `unityComparison.blinkComparison` で照合する。全件の `blinkComparisonSummary` は一致・不一致・未採取・未検証などの件数を示す。VRChat の採取範囲は[まばたきの差分](unity-reference-tests.md#まばたきの差分)を参照。
+
+VRM は UniVRM の `Blink`、`BlinkLeft`、`BlinkRight` に対応するモーフ割り当てを採取する。対象の UniVRM プロジェクトの `Assets/Editor/` に [ResoPonVrmBlinkReference.cs](../tools/univrm/Editor/ResoPonVrmBlinkReference.cs) を配置する。既定は VRM 0.x。VRM 1.0 用プロジェクトでは `RESOPON_VRM1` を Scripting Define Symbols に設定する。`cases` に入力 VRM と新規出力 JSON の絶対パスを指定した manifest を作り、同じ Editor を `-batchmode -projectPath <UniVRMプロジェクト> -executeMethod ResoPonVrmBlinkReference.Run -resoponVrmBlink <manifest.json>` で起動する。採取処理が終了時に Editor を閉じる。
+
+```json
+{"cases":[{"input":"C:/avatars/sample.vrm","output":"C:/captures/sample-blink.json"}]}
+```
+
+採取したファイルのパスと SHA-256 を、そのケースの `unityVrmCollection.blinkPath` と `blinkSha256` に登録する。照合時には VRM 本体の SHA-256 と Unity・UniVRM の版も確認する。UniVRM の版は Package Manager の情報から取得する。`.unitypackage` で Assets に導入した場合は、UniVRM が公開するバージョン定数を使う。
+
+一括変換に `--blink-smoke` で ExpressionSmoke の EXE を渡すと、各ケースの保存パッケージをヘッドレス環境に読み込み、開眼 → 左目を閉じる → 右目を閉じる → 両目を閉じる → 再開眼の順に入力する。単体で試す場合は、次の1行目で新しい結果ディレクトリと検査するパッケージを指定する。同じランナーが現行ソースから固定パスの EXE をビルドする。
+
+```powershell
+.\scripts\run-agent-build.ps1 ExpressionSmoke --blink .tmp_verify/blink-example path/to/avatar.resonitepackage
+python -B scripts/convert-all-local-avatars.py --jobs 3 --blink-smoke .tmp_verify/smoke-build/ExpressionSmoke/ExpressionSmoke.exe
+```
+
+各ケースの `result.json` と全件の `report.json` に `blink.status` が入る。`verified` は目の開閉入力で対象メッシュのウェイトが変わり、開眼値に戻ったことを示す。`bindings` には実際に動いた Renderer の名前と階層パス、左右の区分、シェイプ名・番号、5回の実測値を保存する。`absent` は読み込んだアバターにネイティブのまばたき割り当てが0件、`unverified` は変換・再読込または開閉検査の失敗を示す。外観や自動まばたきの発生間隔はクライアントで確認する。
+
+開閉検査が完了し、Unity と ResoPon のまばたき解析が一致したケースでは、`blink.sourceComparison` に保存後の照合結果を記録する。Unity が記録した Renderer の階層パス、左右の区分、シェイプ名・番号ごとに割り当ての件数を比べる。たとえば、Unity の割り当てが `Head/Face` で、保存後に `Pet/Face` の同名シェイプが動いた場合は不一致になる。VRM は左右両方のプリセットがあれば左右別を、なければ両目用を照合する。
+
+割り当ての欠落・追加や接続先の相違があれば、`validationStatus` は `failed` になる。開閉を確認できても、Renderer の対応を一意に特定できなければ `sourceComparison.status` は `unverified` になる。他の検査がすべて通っていても、このケースの総合判定は `incomplete` になる。Unity の参照採取にアーカイブ外の依存を使った場合は、この照合を省く。
+
+### 一括変換の出力と Unity 照合
+
 現在の `UnityReferenceDump` と本番変換DLLを一度のReleaseビルドで生成し、
 ケースごとにビルド出力と一時ディレクトリを分離する。
 並行数の既定値は2。`--timeout` は変換・inspectそれぞれの制限秒数で、既定値は1800。

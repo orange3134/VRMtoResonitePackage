@@ -21,6 +21,8 @@ public sealed class VrchatAvatar
     public HashSet<string> ExpressionVisemeNames { get; } = new(StringComparer.Ordinal);
     public string VisemeRendererName { get; set; }
     public string VisemeRendererPath { get; set; }
+    public string EyelidRendererPath { get; set; }
+    internal Dictionary<string, IReadOnlyList<string>> DescriptorFaceChannels { get; } = new(StringComparer.Ordinal);
     public List<VrchatPhysicsPlacement> PhysicsPlacements { get; } = new();
     /// <summary>Root prefab GameObject name (also the avatar/display name).</summary>
     public string Name { get; set; }
@@ -103,8 +105,10 @@ public sealed class VrchatAvatar
 
     /// <summary>Blink shape, resolved by blendshape index on a named mesh (VRChat stores an index).</summary>
     public VrchatBlink Blink { get; set; }
+    internal UnityObjectId? UnresolvedBlinkRenderer { get; set; }
+    internal bool HasMissingAnimatorBlinkChannel { get; set; }
     public List<VrchatBlink> AdditionalBlinks { get; } = new();
-    // Startup-loop resets must survive later prefab state restoration and expression release.
+    // Authored eyelid startup values and native blink resets are applied after prefab weights.
     public Dictionary<Expressions.ExpressionBinding, float> BlinkInitialValues { get; } = new();
     // FX's base layer supplies the neutral stream below gesture expressions.
     public Dictionary<Expressions.ExpressionBinding, float> BaseExpressionInitialValues { get; } = new();

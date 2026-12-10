@@ -143,7 +143,7 @@ Animatorからの補完はFX layerの初期状態を `VrchatAnimatorDefaults.Res
 
 - `blink`（大文字小文字不問）、`まばたき`、`瞬き`、`瞬目` を名前に含むshapeが対象。
   `eye_blink_1` も対象になるが、名前だけでは採用しない。
-- キー値が0～100の範囲で、先頭・末尾が0、途中の最大値が100となるカーブを瞬きとして登録する。
+- 再生区間内で開眼（0）から完全閉眼（100）を経て再び開くカーブを瞬きとして登録する。クリップをトリミングした場合は、その区間外の閉眼キーを使わない。
   途中で閉じない固定ポーズ、半開き、非ループ、無関係な顔shapeが混在するClipは除外する。
 - 同じClip内の瞬きshapeの常時0カーブは初期リセットとして保持し、EyeLinearDriverには登録しない。
   0カーブでも接線が非ゼロならリセットとは見なさない。
@@ -151,7 +151,7 @@ Animatorからの補完はFX layerの初期状態を `VrchatAnimatorDefaults.Res
   全接続が左右のどちらかに分かれ両側が揃う場合は `blinkLeft` / `blinkRight` に分ける。
   それ以外は `blink` として両目共通の入力につなぐ。
 - 部分weight、Additive、対象rendererや祖先の表示切り替えを含む候補は除外する。
-  後段の有効layerが初期状態で同じshapeへ書く場合も除外する。
+  後段の有効layerが初期状態で同じshapeへ書く場合も除外する。表示状態は前後のlayerを通して調べ、対象のRendererや祖先のGameObjectが非表示のままなら採用しない。
   後段の状態を確定できない場合やBlendTreeは、到達可能motionのbinding重複を保守的に調べる。
   BlendTreeはcontroller内と外部 `.asset` の両方を辿り、`m_Childs` / `m_Children` を読む。
   入れ子の参照元を保持し、循環や欠落参照を「顔カーブなし」と扱わない。
@@ -204,6 +204,43 @@ FXレイヤーの `m_AvatarMask` または `m_Mask` がAvatarMaskを参照する
 瞬きがないアバターを再変換するだけで接続先が増えるとは限らない。
 取り込み後の接続順は[表情システムへの接続](avatar-conversion.md#表情システムへの接続)を参照する。
 
+### FX のステート間で開閉するまぶた
+
+Descriptor にまばたきの割り当てがなくても、FX の遷移とカーブから開閉を特定できる場合は、対応するシェイプを Resonite のまぶた入力に接続する。変換後の開閉タイミングは Resonite が決める。
+
+NoraMiaree のように開眼と閉眼が別々のステートにある場合は、各ステートで最初に条件が一致する遷移に Exit Time がないことを確認する。初期・閉眼・開眼のクリップに、対象 Renderer や親オブジェクトの表示を制御するカーブがない場合に開閉を採用する。
+
+GameVketChan では、初期の閉眼ステートから、ループしない待機クリップに移る。既定のパラメーターで最初に条件が一致する遷移に Exit Time がなく、待機クリップへのブレンドが終わってから左右同時の開眼・閉眼・再開眼を確認できる場合に採用する。遷移オフセットとサイクルオフセットはゼロ、再生速度は 1 とし、パラメーターで再生位置や速度を変える設定も対象外とする。
+
+カスタム FX を無効にした Descriptor に古いコントローラー参照が残っていても、その FX は使わない。Modular Avatar の有効な Merge Animator が追加する FX は別途解析する。
+
+FX の起動条件は、Unity Editor の通常再生と、Expression Parameters の既定値・Parameter Driver を適用した SDK 再生でそれぞれ評価する。通常再生で付属キャラクターだけが開閉し、SDK 再生で Descriptor が指す本体の顔が開閉する場合は、本体のまぶたを割り当てる。
+
+本体と付属キャラクターが同じクリップで瞬く場合は、Descriptor が指す本体の顔を優先する。顔とまつげが同じ親の下の別メッシュなら、同じクリップで同じ側のまぶたと同期して開閉するまつげも接続する。開いたままの区間にキーが増えても、再生したカーブが同じなら接続は保たれる。一定速度で再生位置を特定できるループでは、最初の120秒間を毎秒60回調べる。カーブの形が違っても、最初の閉眼と再開眼のフレームがそろえば接続する。Motion Time や可変速で再生位置を特定できない場合は、カーブの一致を使う。付属キャラクターのウェイトはリセットしない。起動時のステートが速度 0 で停止している場合や、Motion Time で再生位置が固定されている場合は、クリップに開閉のキーがあっても、その動きを自動まばたきに使わない。
+
+まぶたのループを別の FX レイヤーが制御する場合は、起動中のクリップが Animator の速度倍率や Motion Time に書き込む値も調べる。速度倍率が 0 に上書きされるとループは停止する。Motion Time を繰り返し動かす場合は、その再生範囲でまぶたが閉じて再び開くかを確認する。
+
+顔のメッシュからシェイプ一覧を取得できた場合はカーブの対象名も照合する。待機表情では削除済みのシェイプを候補から外す。通常再生の左右ペアが片側しか残っていない場合は、SDK 再生で確認できた両目の接続を使う。
+
+Rengyo のように Bool で再生と停止を切り替える場合は、再生中のステートから出る有効な遷移がすべて停止側の値を条件に含むことを確認する。
+
+| 登録ケース | Unity Editor で確認した開閉 | 接続先 |
+|---|---|---|
+| NoraMiaree | Eye Look は無効。`Face_Changing` を切り替えると `Face Change Blink` で閉じて再び開く。既定状態の120秒間には開閉なし | `Body/vrc.blink` |
+| Rengyo | Unity Editor の通常の FX 再生で開閉を繰り返す。SDK の Parameter Driver を反映した初期状態では `blinkStop` が有効になり停止する | `Body/vrc_blink` |
+| GameVketChan | `Blink` から `Idle` に入ると、待機クリップで左右のまぶたが同時に開閉 | `Body/Eye_Close_L` と `Body/Eye_Close_R` |
+| Fyuett Hina | `Auto_Blink` が待機と閉眼を繰り返す | `Body/vrc.blink` |
+| Nagiya Ruri | `Blink_Control` が待機から単発の閉眼クリップに遷移して戻る | `Body/B_まばたき` |
+| Bel Albino | FX の初期ステート `IDLE 0` がまばたきを有効にする。付属キャラクター Al も独立して開閉する | `Body/Blink`（番号0、両目） |
+| Aizara | 同じ初期ステートから有効になる `Blink_Enable` に3本のカーブがあり、選択した Prefab にあるまぶたは1本 | `mesh_Face/Face_Emo_.eye_blink_w`（番号36、両目） |
+| Marycia 2P | Expression Parameters の初期値 `bnFaceSet=2` で待機表情 `bn0010_Face2_Default` を再生し、その中で両目が周期的に閉じて開く | `bn0010_Face/まばたき`（番号77、両目） |
+
+Bel と Aizara では、`IDLE 0` に設定された VRChat の Parameter Driver が `CN_BLINK_ENABLE` を有効にすると、`BLINK` レイヤーが `DISABLE` から `ENABLE` に遷移する。Aizara の同じクリップに残る `body_face` は選択した Prefab に存在せず、`mesh_Face` に `blendShape2.eye_blink_w` というチャンネルもない。変換後の開閉は、実在する1本のウェイトで確認する。
+
+Marycia 2P の FX コントローラー単体では `bnFaceSet` の初期値は0。アバターの Descriptor が指定する初期値2で再生する待機クリップには、1.50秒で開眼0、1.62秒で閉眼100、1.83秒で再び開眼0のキーがある。左右の拳で操作する `Fist Blink ON` は別の表情操作である。
+
+Plum・Ricorine の選択 Prefab では手のジェスチャーに閉眼表情があり、Kipfel を含むこの3件では既定状態の FX を120秒再生しても自動の開閉を観測しなかった。これらのケースのまぶた入力は未割り当てとなる。保存後の接続とウェイトは[まばたきの全件検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)で再確認できる。
+
 ## FX基底レイヤーの中立表情
 
 PrefabのBlendShape値は、VRChatで実行されるFX基底レイヤーの初期値と異なる場合がある。
@@ -238,9 +275,11 @@ Tolassの `Hands` レイヤーは `Idle L / Idle R` のどちらも `exp_Niko` �
   Even constant visibility curves can differ from prefab defaults; face drivers cannot
   reproduce them. Sibling/child activation and ancestor renderer enable curves do not
   control the target renderer and do not disqualify its face binding.
-- Automatic blink inference requires both a fully open (0) key value and a fully closed
-  (100) peak. A looping constant closed-eye pose or partially open curve must not install
-  a driver that overrides the authored eye state between blinks.
+- 開閉アニメーションからの推定には開眼（0）と閉眼（100）の両方が必要になる。
+  時間遷移する FX では、閉眼ステートへのブレンドと次の Exit Time を考慮し、完全な閉眼に達することを確認する。固定秒数の遷移と、元クリップの長さ・再生速度で決まる遷移の両方を扱う。既定のパラメーターで同じ時刻に成立する遷移は Animator の並び順に従う。
+  左右のカーブを使う待機クリップでは、遷移後の再生範囲に左右同時の開眼・閉眼・再開眼が揃うことを確認する。
+  閉眼・開眼が別々のステートにあり、初期ステートがまぶたを操作しない場合は、先行する有効な FX レイヤーの初期値も調べる。どのレイヤーも対象を操作していなければ Renderer の初期値を使う。開眼を確認できた場合にまぶた入力を割り当てる。
+  時間遷移の待機ステートが空のクリップで Write Defaults を使う場合も、対象シェイプの初期ウェイトを確認する。
 - Animatorのbinding pathはdescriptor root基準で解決する。追加layerの部分weightは、
   full-weightのdriverへ誤変換しないよう推論対象から除く。
   Additive layerも最終的な絶対weightを表さないため、viseme・blinkの推論対象から除く。

@@ -98,8 +98,8 @@ def exporter_plan(project):
             installed[str(found[0])] = sha(source)
         else:
             missing.append(source)
-    if len(missing) + len(installed) != 3:
-        raise ValueError("Expected three repository Unity exporters")
+    if not missing and not installed:
+        raise ValueError("No repository Unity exporters found")
     return missing, installed
 
 
@@ -196,7 +196,7 @@ def check_registry(args, parser):
                     child = read(folder / "report.json")
                     result.update(reportPath=str(folder / "report.json"), captureStatus=child["captureStatus"],
                                   parityStatus=child["parityStatus"], status=child["status"])
-                    for key in ("error", "cleanupOrSourceError"):
+                    for key in ("blinkComparison", "error", "cleanupOrSourceError"):
                         if key in child:
                             result[key] = child[key]
                     if (folder / "parity/report.json").is_file():
@@ -289,7 +289,8 @@ def main(argv=None):
                   beforeFiles=before, installedExporters=installed, workPath=str(work),
                   sourceFiles={str(p.relative_to(REPO)): sha(p) for p in
                                [Path(__file__), Path(avatar_registry.__file__), REPO / "scripts/test-unity-resolved.py",
-                                REPO / "scripts/compare-unity-reference.py", *sorted(EXPORTERS.glob("*.cs"))]})
+                                REPO / "scripts/compare-unity-reference.py", REPO / "scripts/blink_reference.py",
+                                *sorted(EXPORTERS.glob("*.cs"))]})
     folder = project / "Assets" / ("ResoPonReference_" + uuid.uuid4().hex)
     copied = {}
     accepted_coverage = None
@@ -371,7 +372,8 @@ def main(argv=None):
                                       "--output", str(output / "parity"), "--work", str(work / "parity"),
                                       "--timeout", str(args.timeout)])
         parity = read(output / "parity/report.json")
-        report.update(parityStatus=parity["cases"][0]["status"], parityReport=str(output / "parity/report.json"))
+        report.update(parityStatus=parity["cases"][0]["status"], parityReport=str(output / "parity/report.json"),
+                      blinkComparison=parity["cases"][0].get("blinkComparison", {"status": "not-run"}))
         report["status"] = report["parityStatus"]
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         report.update(status="failed", error=str(error))

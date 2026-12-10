@@ -4,7 +4,7 @@ using VrmToResonitePackage.Unity;
 namespace VrmToResonitePackage.Vrchat;
 
 /// <summary>Bakes Unity weighted Bezier segments into bounded-error linear Hermite segments.</summary>
-internal static class UnityWeightedExpressionCurve
+internal static partial class UnityWeightedExpressionCurve
 {
     internal const double Tolerance = 0.00001; // normalized blendshape weight
     private readonly record struct Point(double X, double Y)
@@ -12,18 +12,26 @@ internal static class UnityWeightedExpressionCurve
         public static Point Mid(Point a, Point b) => new((a.X + b.X) / 2, (a.Y + b.Y) / 2);
     }
 
+    private static bool TryReadWeights(YamlNode key, int mode, out (double In, double Out) weights)
+    {
+        weights = ((mode & 1) == 0 ? 1d / 3 : key["inWeight"]?.AsFloat(float.NaN) ?? float.NaN,
+            (mode & 2) == 0 ? 1d / 3 : key["outWeight"]?.AsFloat(float.NaN) ?? float.NaN);
+        return mode is >= 0 and <= 3 && weights.In is >= 0 and <= 1 && weights.Out is >= 0 and <= 1;
+    }
+
     internal static bool TryBake(ExpressionCurve curve, IReadOnlyList<YamlNode> serialized)
     {
         var weights = new List<(double In, double Out)>();
         foreach (var k in serialized)
         {
-            int mode = k["weightedMode"]?.AsInt() ?? 0;
-            if (mode is < 0 or > 3) return false;
-            double input = (mode & 1) == 0 ? 1d / 3 : k["inWeight"]?.AsFloat() ?? float.NaN;
-            double output = (mode & 2) == 0 ? 1d / 3 : k["outWeight"]?.AsFloat() ?? float.NaN;
-            if (!double.IsFinite(input) || !double.IsFinite(output) || input < 0 || input > 1 || output < 0 || output > 1) return false;
-            weights.Add((input, output));
+            if (!TryReadWeights(k, k["weightedMode"]?.AsInt() ?? 0, out var weight)) return false;
+            weights.Add(weight);
         }
+        return TryBake(curve, weights);
+    }
+
+    private static bool TryBake(ExpressionCurve curve, IReadOnlyList<(double In, double Out)> weights)
+    {
         var baked = new List<ExpressionKey> { curve.Keys[0] };
         for (int i = 1; i < curve.Keys.Count; i++)
         {

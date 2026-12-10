@@ -124,12 +124,12 @@ static void WriteVrmBones(string input, string output)
             foreach (var child in children.EnumerateArray()) parents.Add(child.GetInt32(), parent);
         parent++;
     }
-    string[] BonePath(int node)
+    string[] NodePath(int node)
     {
         var path = new Stack<string>();
         do
         {
-            if (path.Count >= model.NodeNames.Count) throw new InvalidDataException("Cyclic VRM bone path");
+            if (path.Count >= model.NodeNames.Count) throw new InvalidDataException("Cyclic VRM node path");
             path.Push(model.NodeNames[node]);
         } while (parents.TryGetValue(node, out node));
         return path.ToArray();
@@ -137,7 +137,8 @@ static void WriteVrmBones(string input, string output)
     stream.Position = 0;
     var snapshot = new { format = "resopon.vrm-humanoid", schemaVersion = 1,
         inputSha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)),
-        bones = model.HumanBones.ToDictionary(b => b.Key, b => BonePath(b.Value)) };
+        bones = model.HumanBones.ToDictionary(b => b.Key, b => NodePath(b.Value)),
+        blink = VrmBlinkSnapshot.Capture(model, node => string.Join("/", NodePath(node))) };
     using var file = new FileStream(output, FileMode.CreateNew);
     JsonSerializer.Serialize(file, snapshot);
 }
@@ -172,7 +173,9 @@ static void Run(string input, string guid, string output, int version, bool veri
     if (selection != null && !string.Equals(selection.SourceGuid, guid, StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException($"SELECTION_MISMATCH: conversion selects {source.ByGuid(selection.SourceGuid).LogicalPath}, Unity reference selects {selected.LogicalPath}");
     using var view = selection != null ? selection.CreateView(source) : UnityPrefabInstances.CreateView(source, guid, null);
-    var snapshot = version == 2 ? ResolvedSnapshot.Capture(view, guid, selection?.PrefabChildId != null) : ReferenceSnapshot.Capture(view, guid);
+    var snapshot = version == 2
+        ? ResolvedSnapshot.Capture(view, guid, selection?.PrefabChildId != null, ParseSelectedBlinkAvatar)
+        : ReferenceSnapshot.Capture(view, guid);
     // CreateNew protects captured expectations and previous test outputs, even when paths
     // alias one another via links or differ only in spelling on the current filesystem.
     byte[] json = JsonSerializer.SerializeToUtf8Bytes(snapshot, new JsonSerializerOptions
@@ -183,6 +186,12 @@ static void Run(string input, string guid, string output, int version, bool veri
     using var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write);
     file.Write(json);
     file.WriteByte((byte)'\n');
+
+    VrchatAvatar ParseSelectedBlinkAvatar()
+    {
+        using var selectedSource = source.CreateView(guid);
+        return VrchatAvatarParser.Parse(selectedSource, avatarName);
+    }
 }
 
 static void AddCapturedDependencies(UnityPackage source, string manifest)

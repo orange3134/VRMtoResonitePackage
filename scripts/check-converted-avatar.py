@@ -36,7 +36,7 @@ def review_saved_run(directory, mapping, unity, report, output, initial_pose=Non
     stages = previous['stages']
     require(previous['status'] in ('needs-review', 'matched-covered-fields') and not previous['errors'] and
             stages['conversion'] == stages['inspect'] == 'passed' and stages['capture'] == 'captured' and
-            stages['parserParity'] in ('matched', 'different'), 'Previous run did not complete the required stages')
+            stages['parserParity'] in ('matched', 'different', 'unverified'), 'Previous run did not complete the required stages')
     package = Path(previous['packagePath'])
     require(comparison.sha256(package) == previous['packageSha256'], 'Saved package changed')
     evidence = comparison.snapshot_check.load(directory / 'comparison.json')
@@ -160,9 +160,9 @@ def main(argv=None):
             run('parser', ['dotnet', binaries['UnityReferenceDump'], source, expected, actual,
                            '--verify-selection', arguments[1] if arguments else ''])
             parser = comparison.read_capture(actual, comparison.unity_compare.parse_snapshot)
-            differences = comparison.unity_compare.compare(unity.data, parser.data)
-            replay.write_json(output / 'parser-comparison.json', {'differences': differences, 'equal': not differences})
-            report['stages']['parserParity'] = 'different' if differences else 'matched'
+            parity = comparison.unity_compare.compare_report(unity.data, parser.data)
+            replay.write_json(output / 'parser-comparison.json', parity)
+            report['stages']['parserParity'] = 'matched' if parity['equal'] else 'different' if parity['differences'] else 'unverified'
         except (ValueError, OSError, subprocess.TimeoutExpired) as error:
             report['stages']['parserParity'] = 'failed'
             report['errors'].append(str(error))

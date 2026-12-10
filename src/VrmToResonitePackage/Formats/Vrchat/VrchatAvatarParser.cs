@@ -1762,9 +1762,16 @@ public static partial class VrchatAvatarParser
         var visemeRef = d?["VisemeSkinnedMesh"];
         var descriptorOwner = d?["m_GameObject"];
         var graph = package.PrefabGraph;
-        avatar.VisemeRendererPath = graph?.RendererAnimationPath(
-            graph.Identity(descriptorOwner?.Guid ?? descriptorGuid, descriptorOwner?.FileID ?? 0),
-            graph.Identity(visemeRef?.Guid ?? descriptorGuid, visemeRef?.FileID ?? 0));
+        string ReadFaceRenderer(YamlNode renderer)
+        {
+            string path = graph?.RendererAnimationPath(
+                graph.Identity(descriptorOwner?.Guid ?? descriptorGuid, descriptorOwner?.FileID ?? 0),
+                graph.Identity(renderer?.Guid ?? descriptorGuid, renderer?.FileID ?? 0));
+            if (path != null && ResolveReferencedBlendShapeNames(package, scene, renderer, new()) is {} names)
+                avatar.DescriptorFaceChannels[path] = names;
+            return path;
+        }
+        avatar.VisemeRendererPath = ReadFaceRenderer(visemeRef);
         var visemeTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, d?["VisemeSkinnedMesh"], avatar.FbxGuid);
         // FaceEmo selects one face mesh: visemes, eyelids, then the direct Body child.
         var faceReference = ExpressionFaceReference(d);
@@ -1816,20 +1823,23 @@ public static partial class VrchatAvatarParser
             int eyelidType = eye["eyelidType"]?.AsInt(0) ?? 0;
             if (eyelidType == 2)
             {
-                string eyelidMesh = ResolveReferenceGameObjectName(
-                    package, scene, eye["eyelidsSkinnedMesh"]);
+                var renderer = eye["eyelidsSkinnedMesh"];
+                avatar.EyelidRendererPath = ReadFaceRenderer(renderer);
                 // eyelidsBlendshapes = [Blink, LookingUp, LookingDown]. Resonite drives blink via the
                 // EyeLinearDriver only, so take element [0] (Blink) and deliberately ignore the
                 // LookingUp/LookingDown shapes (they would otherwise be mis-wired as blink).
                 int[] eyelids = VrchatConstants.DecodeIntArray(eye["eyelidsBlendshapes"]);
                 int blinkIndex = eyelids.Length > 0 ? eyelids[0] : -1;
-                if (eyelidMesh != null && blinkIndex >= 0)
+                if (blinkIndex < 0) return;
+                string eyelidMesh = ResolveReferenceGameObjectName(package, scene, renderer);
+                if (eyelidMesh == null)
                 {
-                    avatar.Blink = new VrchatBlink { MeshGameObjectName = eyelidMesh, BlendShapeIndex = blinkIndex,
-                        MeshTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, eye["eyelidsSkinnedMesh"], avatar.FbxGuid),
-                        BlendShapeName = ResolveReferencedBlendShape(package, scene, eye["eyelidsSkinnedMesh"],
-                            blinkIndex, new()) };
+                    avatar.UnresolvedBlinkRenderer = new UnityObjectId(renderer?.Guid ?? descriptorGuid, renderer?.FileID ?? 0);
+                    return;
                 }
+                avatar.Blink = new VrchatBlink { MeshGameObjectName = eyelidMesh, BlendShapeIndex = blinkIndex,
+                    MeshTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, renderer, avatar.FbxGuid),
+                    BlendShapeName = ResolveReferencedBlendShape(package, scene, renderer, blinkIndex, new()) };
             }
         }
     }
@@ -1861,6 +1871,13 @@ public static partial class VrchatAvatarParser
     internal static string ResolveReferencedBlendShape(UnityPackage package, UnityScene scene,
         YamlNode reference, int index, HashSet<(UnityScene, string, long)> visited)
     {
+        var names = ResolveReferencedBlendShapeNames(package, scene, reference, visited);
+        return names != null && index >= 0 && index < names.Count ? names[index] : null;
+    }
+
+    private static IReadOnlyList<string> ResolveReferencedBlendShapeNames(UnityPackage package, UnityScene scene,
+        YamlNode reference, HashSet<(UnityScene, string, long)> visited)
+    {
         long id = reference?.FileID ?? 0;
         if (id == 0 || !visited.Add((scene, reference.Guid, id))) return null;
         if (reference.Guid != null)
@@ -1870,23 +1887,22 @@ public static partial class VrchatAvatarParser
             {
                 var mesh = package.ReadAssetDocument(reference.Guid, id);
                 var channels = mesh?.ClassId == 43 ? mesh.Root["m_Shapes"]?["channels"]?.Items : null;
-                return channels != null && index >= 0 && index < channels.Count ? channels[index]["name"]?.AsString() : null;
+                return channels?.Select(channel => channel["name"]?.AsString()).ToArray();
             }
             if (asset?.Extension == ".fbx")
             {
                 var resolver = package.ModelFileIds(asset.Guid);
                 string name = resolver.ResolveName(id);
                 string path = resolver.ResolveNodePath(id);
-                var names = path != null ? resolver.BlendShapeNamesByPath.GetValueOrDefault(path) :
+                return path != null ? resolver.BlendShapeNamesByPath.GetValueOrDefault(path) :
                     name != null ? resolver.BlendShapeNames.GetValueOrDefault(name) : null;
-                return names != null && index >= 0 && index < names.Count ? names[index] : null;
             }
             if (asset?.Extension is not (".prefab" or ".unity")) return null;
             scene = package.ReadScene(asset);
         }
         var doc = scene.Doc(id);
         var next = doc?.Root?["m_Mesh"] ?? doc?.Root?["m_CorrespondingSourceObject"];
-        return next == null ? null : ResolveReferencedBlendShape(package, scene, next, index, visited);
+        return next == null ? null : ResolveReferencedBlendShapeNames(package, scene, next, visited);
     }
 
     private static string ResolveReferenceGameObjectName(UnityPackage package, UnityScene scene, YamlNode reference)

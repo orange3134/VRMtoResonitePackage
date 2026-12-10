@@ -80,6 +80,7 @@ public static class ResoPonResolvedReference
         public List<SkinSize> skinSizes = new List<SkinSize>();
         public List<SkinBindings> skinBindings = new List<SkinBindings>();
         public List<LipSyncRecord> lipSync = new List<LipSyncRecord>();
+        public ResoPonBlinkReference blink;
         public List<string> editorOnlyTransforms = new List<string>();
         public List<string> emptyMeshRenderers = new List<string>();
     }
@@ -374,6 +375,7 @@ public static class ResoPonResolvedReference
         var ids = new Dictionary<UnityEngine.Object, string>();
         var ordered = new List<Transform>();
         Index(root, "r", ids, ordered);
+        var descriptors = new List<Component>();
         foreach (Transform transform in ordered)
         {
             var record = new TransformRecord
@@ -418,7 +420,11 @@ public static class ResoPonResolvedReference
                     snapshot.sections.renderers.Add(r);
                 }
                 string type = component.GetType().FullName;
-                if (type == "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor") snapshot.lipSync.Add(ReadLipSync(component, ids));
+                if (type == "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor")
+                {
+                    descriptors.Add(component);
+                    snapshot.lipSync.Add(ReadLipSync(component, ids));
+                }
                 if (type != BoneType && type != ColliderType) continue;
                 var serialized = new SerializedObject(component);
                 var rootProperty = Required(serialized, "rootTransform", SerializedPropertyType.ObjectReference);
@@ -456,6 +462,7 @@ public static class ResoPonResolvedReference
         }
         if (snapshot.sections.renderers.Count + snapshot.sections.physBones.Count + snapshot.sections.colliders.Count == 0)
             throw new InvalidOperationException("No supported resolved components; empty capture rejected.");
+        snapshot.blink = ResoPonBlinkReference.Capture(root, descriptors);
         return JsonUtility.ToJson(snapshot, true) + "\n";
     }
 

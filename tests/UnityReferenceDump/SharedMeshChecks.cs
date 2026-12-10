@@ -1,5 +1,6 @@
 using System.Text.Json;
 using VrmToResonitePackage.Unity;
+using VrmToResonitePackage.Vrchat;
 
 // Self-authored FBX/YAML: two distinct renderer paths share one mesh subasset.
 internal static class SharedMeshChecks
@@ -111,6 +112,113 @@ PrefabInstance:
         }
         File.WriteAllText(Path.Combine(directory, "snapshot.json"), snapshot.ToString());
         Console.WriteLine("PASS: shared FBX mesh, distinct renderer identities and independent blendshape overrides");
+
+        var avatar = new VrchatAvatar {
+            DescriptorRootKey = modelGuid + ":" + UnityModelFileIdResolver.Compute("GameObject", "//RootNode/root", 0),
+            Blink = new VrchatBlink { MeshGameObjectPath = "Left/Shared", Preset = "blinkLeft",
+                BlendShapeName = "Smile", BlendShapeIndex = -1 },
+        };
+        avatar.AdditionalBlinks.Add(new VrchatBlink { MeshGameObjectPath = "Right/Shared", Preset = "blinkRight",
+            BlendShapeName = "Smile", BlendShapeIndex = -1 });
+        JsonElement CaptureBlink() => JsonSerializer.SerializeToElement(
+            ResolvedSnapshot.Capture(view, prefabGuid, parseAvatar: () => avatar)).GetProperty("blink");
+        var blink = CaptureBlink();
+        var bindings = blink.GetProperty("bindings").EnumerateArray().ToArray();
+        Require(blink.GetProperty("status").GetString() == "captured" && bindings.Length == 2 &&
+            bindings.Select(b => b.GetProperty("path").GetString()).SequenceEqual(new[] { "Left/Shared", "Right/Shared" }) &&
+            bindings.Select(b => b.GetProperty("side").GetString()).SequenceEqual(new[] { "Left", "Right" }) &&
+            bindings.All(b => b.GetProperty("shape").GetString() == "Smile" && b.GetProperty("index").GetInt32() == 0),
+            "both eye bindings retain their renderer path, side and channel");
+        avatar.AdditionalBlinks[0].MeshGameObjectPath = "Shared";
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0 &&
+            !string.IsNullOrWhiteSpace(blink.GetProperty("reason").GetString()), "a missing second target cannot pass as a single-eye capture");
+
+        avatar.Blink = new VrchatBlink { MeshGameObjectPath = "Removed/Shared", Preset = "blink",
+            BlendShapeName = "Smile", BlendShapeIndex = -1 };
+        avatar.AdditionalBlinks.Clear();
+        avatar.AdditionalBlinks.Add(new VrchatBlink { MeshGameObjectPath = "Left/Shared", Preset = "blink",
+            BlendShapeName = "Smile", BlendShapeIndex = -1 });
+        avatar.AdditionalBlinks.Add(new VrchatBlink { MeshGameObjectPath = "Right/Shared", Preset = "blink",
+            BlendShapeName = "RemovedShape", BlendShapeIndex = -1 });
+        blink = CaptureBlink();
+        bindings = blink.GetProperty("bindings").EnumerateArray().ToArray();
+        Require(blink.GetProperty("status").GetString() == "captured" && bindings.Length == 1 &&
+            bindings[0].GetProperty("path").GetString() == "Left/Shared" &&
+            bindings[0].GetProperty("shape").GetString() == "Smile" &&
+            bindings[0].GetProperty("side").GetString() == "Combined",
+            "a valid combined target survives nonexistent renderer and shape bindings");
+        avatar.Blink.BlendShapeIndex = 0;
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
+            "a missing descriptor-index target remains unverified");
+        avatar.Blink.BlendShapeIndex = -1;
+        avatar.AdditionalBlinks.RemoveAt(1);
+        avatar.Blink.MeshGameObjectPath = "Right/Shared";
+        avatar.AdditionalBlinks[0].MeshGameObjectPath = "Removed/Shared";
+        blink = CaptureBlink();
+        bindings = blink.GetProperty("bindings").EnumerateArray().ToArray();
+        Require(blink.GetProperty("status").GetString() == "captured" && bindings.Length == 1 &&
+            bindings[0].GetProperty("path").GetString() == "Right/Shared",
+            "valid combined binding survives a stale binding in either order");
+        avatar.AdditionalBlinks[0].MeshGameObjectPath = "Left/Shared";
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "captured" && blink.GetProperty("bindings").GetArrayLength() == 2,
+            "multiple valid combined targets remain independent");
+        avatar.Blink.MeshGameObjectPath = "Removed/Shared";
+        avatar.AdditionalBlinks[0].BlendShapeName = "RemovedShape";
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
+            "all stale Animator bindings remain unverified");
+        avatar.Blink = null;
+        avatar.AdditionalBlinks.Clear();
+        avatar.HasMissingAnimatorBlinkChannel = true;
+        blink = CaptureBlink();
+        Require(blink.GetProperty("status").GetString() == "unverified" && blink.GetProperty("bindings").GetArrayLength() == 0,
+            "a missing face channel rejected during parsing remains unverified");
+        Console.WriteLine("PASS: shared-mesh blink sides and incomplete multi-target capture");
+
+        string descriptor = Path.Combine(directory, "Assets", "Descriptor.prefab");
+        const string descriptorGuid = "55555555555555555555555555555555";
+        File.WriteAllText(descriptor + ".meta", "guid: " + descriptorGuid);
+        string variant = File.ReadAllText(prefab);
+        JsonElement DescriptorBlink(long renderer, int index)
+        {
+            File.WriteAllText(descriptor, variant + "\n" + $$"""
+--- !u!1 &101 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: {{UnityModelFileIdResolver.Compute("GameObject", "//RootNode/root", 0)}}, guid: {{modelGuid}}, type: 3}
+  m_PrefabInstance: {fileID: 100}
+--- !u!114 &102
+MonoBehaviour:
+  m_GameObject: {fileID: 101}
+  m_Script: {fileID: 542108242, guid: {{VrchatConstants.AvatarDescriptorScriptGuid}}, type: 3}
+  enableEyeLook: 1
+  customEyeLookSettings:
+    eyelidType: 2
+    eyelidsSkinnedMesh: {fileID: {{renderer}}, guid: {{modelGuid}}, type: 3}
+    eyelidsBlendshapes: [{{index}}, -1, -1]
+""");
+            using var source = UnityPackage.Open(descriptor);
+            using var selected = UnityPrefabInstances.CreateView(source, descriptorGuid, null);
+            var parsed = VrchatAvatarParser.Parse(source);
+            return JsonSerializer.SerializeToElement(ResolvedSnapshot.Capture(selected, descriptorGuid, parseAvatar: () => parsed))
+                .GetProperty("blink");
+        }
+        var absent = DescriptorBlink(Renderer("Left"), -1);
+        Require(absent.GetProperty("status").GetString() == "captured" && absent.GetProperty("bindings").GetArrayLength() == 0,
+            "a disabled descriptor blink index captures an empty binding set: " + absent);
+        var valid = DescriptorBlink(Renderer("Left"), 0);
+        var validBindings = valid.GetProperty("bindings");
+        Require(valid.GetProperty("status").GetString() == "captured" && validBindings.GetArrayLength() == 1 &&
+            validBindings[0].GetProperty("path").GetString() == "Left/Shared" &&
+            validBindings[0].GetProperty("shape").GetString() == "Smile" && validBindings[0].GetProperty("index").GetInt32() == 0 &&
+            validBindings[0].GetProperty("side").GetString() == "Combined", "a resolved descriptor blink captures its channel: " + valid);
+        var dangling = DescriptorBlink(999, 1);
+        Require(dangling.GetProperty("status").GetString() == "unverified" && dangling.GetProperty("bindings").GetArrayLength() == 0 &&
+            dangling.GetProperty("reason").GetString().Contains(modelGuid + ":999"),
+            "a descriptor with a configured blink index and a dangling renderer must be unverified: " + dangling);
+        Console.WriteLine("PASS: parsed descriptor blink distinguishes absent, resolved and dangling targets");
     }
 
     private static void Require(bool condition, string message)

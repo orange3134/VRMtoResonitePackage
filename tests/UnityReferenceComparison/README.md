@@ -37,8 +37,11 @@ python scripts/compare-unity-reference.py expected.json actual.json --report dif
 python -m unittest discover -s tests/UnityReferenceComparison -v
 ```
 
-Exit status: `0` matching captured fields, `1` differences, `2` malformed input or
-I/O failure. Output contains individual field paths and expected/actual values.
+The comparator exits with `0` when captured fields match, `1` for differences or
+an incomplete comparison, and `2` for malformed input or an I/O failure.
+When the v2 blink comparison is `unverified` and other fields match, it prints
+`INCOMPLETE` and records an empty `differences` array. For differences, the output
+lists the affected field paths and expected and actual values.
 Missing and unexpected comparable fields or records are failures. Both projections
 ignore the legacy renderer `enabled` field because ResoPon drives it during mesh loading.
 The report path cannot overwrite either input.

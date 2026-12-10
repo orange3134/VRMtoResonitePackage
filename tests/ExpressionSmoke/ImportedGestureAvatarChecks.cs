@@ -190,7 +190,7 @@ internal static class ImportedGestureAvatarChecks
         Console.WriteLine($"PASS: imported package gesture API drives all {gestureCount * gestureCount} pairs and {distinctPoses.Count} distinct poses");
     }
 
-    private static async Task WaitForExpressionMeshes(Slot root)
+    internal static async Task WaitForExpressionMeshes(Slot root)
     {
         // Both imported packages restore fields before their mesh assets finish loading.
         // Without this wait, baseline shape names can still be null in the snapshot.

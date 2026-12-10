@@ -350,3 +350,11 @@ Resoniteの実装コードを製品と生成パッケージに取り込まない
 PhysBone の単一末端と Angle 制限の変換は、点と直線の距離とインストール済み FrooxEngine の
 `DynamicBoneChain` API を使った独立実装。NoraMiaree 1.0.0 の設定と変換結果はローカルの照合に使い、
 配布物とテストにはアバター素材を含めない。追加の依存関係・第三者通知はない。
+
+FX によるまばたきの検証には、登録済みのアバターとローカルの Unity Editor を使用した。
+`com.vrchat.avatars` 3.10.6 の右手用 Avatar Mask は参照 GUID と Transform の対象リストを、
+`proxy_stand_still.anim` は参照 GUID とヒューマノイドのカーブを照合した。
+まばたきの差分採取は Unity 2022.3 の Editor・Playable API と UniVRM 0.128.3（MIT、VRM Consortium）の公開 API を使った独立実装。開発用の採取コード、SDK・UniVRM のアセット、実アバターの期待値は製品 EXE に同梱しない。
+Bel と Aizara の FX 再生では VRChat SDK Base / Avatars 3.10.6 の Parameter Driver の型と Set 設定をローカルで確認した。SDK の実装やアバターのクリップは取り込んでいない。
+Marycia 1.5.1 の待機表情は、同 SDK の Expression Parameters の型・既定値と、登録済みの 2P Prefab の FX 再生をローカルで照合した。
+変換処理と合成テストは独立実装で、コントローラー、クリップ、マスク、採取データは同梱しない。

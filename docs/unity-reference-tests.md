@@ -16,6 +16,23 @@
 
 ## 解決済みデータの採取（v2）
 
+### まばたきの差分
+
+新しく採取した v2 の `blink` には、Unity で確認したまぶたの Renderer パス、シェイプ名、インデックス、左右区分（`Combined`・`Left`・`Right`）が入る。差分検証は、同じアバターを本番パーサで解析した接続先とこの4項目を照合する。左右を入れ替えた場合や、片側だけ失われた場合も差分になる。まつげが顔と同じ親の下の別 Renderer にあり、同じ FX クリップで同じ側のまぶたと一緒に閉じて再び開く場合は、まつげの接続先も比較する。
+
+VRChat では Descriptor の有効なまぶたの割り当てを採取する。割り当てがない場合は、Unity Editor で FX の既定状態を毎秒60回、120秒間再生し、顔のシェイプが開眼・閉眼・再開眼するかを調べる。`Face_Changing` が定義されていれば、切り替え時の開閉も調べる。本体の顔で開閉を確認できなければ、新しいプレビューで再検査する。カスタム表情が有効なら Descriptor の Expression Parameters の既定値を FX の同名・同型のパラメーターに適用し、再生中は VRChat Parameter Driver の `Set`（Bool・Int・Float）を反映する。
+
+Bool の値を保持する間に閉眼と開眼を繰り返し、逆の値で待機に戻る FX も検査する。候補ごとに独立したプレビューでパラメーターを保持し、閉眼・開眼・2回目の閉眼を実測してから値を戻す。`Face_Changing` の切り替えで閉眼ポーズを調べる場合は、再生中のまばたきクリップが対象のまぶたを閉じていることを確認する。`Eyelid_L` と `Eyelid_R`、`目閉じ_左` と `目閉じ_右` のような左右一対の名前は、同じ Renderer で左右が同時に閉じて再び開いたときに記録する。
+FX の開閉を記録するには、開眼から再開眼まで顔の SkinnedMeshRenderer が有効で、その GameObject と親がアクティブである必要がある。途中で非表示になった場合は、次に表示された開眼から観測をやり直す。
+
+付属キャラクターも動く場合は、Descriptor が指す顔の Renderer で観測した接続を記録する。骨で動くまぶた、付属キャラクターだけが動いて本体の顔を特定できない場合、観測した顔の Renderer パスが複数の Renderer に一致する場合は `unverified` になる。空の `bindings` を持つ `captured` は、この採取範囲で確認した接続先が0件だったことを表す。
+
+Descriptor のまぶたと FX のどちらからも接続先が得られず、選択したアバターに未ベイクの MA Merge Animator が FX を追加する場合は `unverified` とする。対象は有効な Absolute / Append 設定でコントローラーを参照するものに限り、EditorOnly の階層は除く。Descriptor で確認した接続先は記録する。FX の再生結果は合成前のコントローラーで観測した値で、NDMF ビルド後の再生は未検証となる。
+
+ResoPon 側は、FX カーブが指す Renderer パスとシェイプ名を選択したアバターのメッシュで照合する。有効なまばたきと一緒に存在しない接続先が記録されている場合は、実在する接続先を比較する。指定された接続先がすべて欠落している場合、パスが曖昧な場合、または Descriptor の参照を解決できない場合は `unverified` とする。
+
+個別の `comparison.json` と再比較の `report.json` で `blinkComparison` を確認する。`matched` は両側の接続先が一致、`different` は不一致で、`differences` に不足・余分な対象が入る。旧 Unity データに `blink` がない場合は `not-captured` として既存項目の比較を継続する。採取を試みても片側を解決できなかった場合は `unverified` となり、そのケースの比較は完了扱いにならない。保存パッケージに入力を与えて測る検査は[ローカルアバターのまばたき検査](local-avatar-tests.md#まばたきの有無を全件の解析結果に記録する)を参照。
+
 ### プロジェクト内Prefabから採取と比較を一括実行する
 
 `scripts/check-prefab-unity.py` に保存済みPrefabを渡すと、そのプロジェクトでUnity参照値を採取し、
@@ -56,7 +73,7 @@ Unityは通常のimportとプロジェクト内のEditorコードを実行する
 - `report.json`: 採取状態と比較状態、Unity版、Prefabとmeta・プロジェクト設定の前後ハッシュ、
   Unityの採取前後の依存ハッシュ、採取コードのハッシュ。ビルド・Unityログも同じ出力先に保存する。
 
-終了コードは一致0、差分または実行失敗1、引数・事前条件の不備2。
+終了コードは一致で0、差分・比較未完了・実行失敗で1、引数や事前条件の不備で2となる。
 `captureStatus=captured` は採取成功だけを意味し、`parityStatus=matched` とは区別する。
 比較中に入力や監視対象の設定ファイルが変わった場合は全体を失敗にする。
 Unityの依存ハッシュは実体化の前後を検査するもので、Editor起動前の全依存アセットの不変性を保証しない。
@@ -76,7 +93,7 @@ python scripts/check-prefab-unity.py --registry .local/avatar-tests.json --case 
 比較用ビルドは一度だけ作成し、同じUnityプロジェクトを同時に開かないよう順番に実行する。
 一件が採取・解析に失敗しても残りを続行し、各ケースのログと `report.json` を保存する。
 最上位の `report.json` は採取状態・比較状態・差分数・エラーを一覧化する。
-全選択ケースが一致した場合だけ終了コード0、差分・実行失敗が一件でもあれば1、
+全選択ケースが一致した場合だけ終了コード0、差分・比較未完了・実行失敗が一件でもあれば1、
 未知のIDやPrefab以外の明示選択などの引数不備は2になる。
 相対入力パスは登録ファイルのディレクトリを基準にする。登録一覧自体は変更しない。
 
@@ -126,9 +143,7 @@ Prefabではなく `.unity` に選択対象がある場合は、バッチmanifes
 
 アバターと同梱依存物の利用条件を確認し、VRChat SDK・シェーダー等を揃えた信頼できる
 プロジェクトを使う。導入済みの依存物を旧版で上書きしない。
-[tools/unity/Editor](../tools/unity/Editor/) の3つの `.cs` を `Assets/Editor/` にコピーする。
-`ResoPonReferenceExporter.cs` に加え `ResoPonResolvedReference.cs` が必要で、
-一括採取には `ResoPonResolvedReferenceBatch.cs` も必要。
+[tools/unity/Editor](../tools/unity/Editor/) 内の `.cs` をすべて `Assets/Editor/` にコピーする。
 
 同じプロジェクトを別のEditorで開いていない状態で実行する。
 
@@ -211,13 +226,13 @@ Unity依存ハッシュは採取前後の変化検出用であり、プロジェ
 
 IDはルート `r` からの兄弟index列で階層を表し、コンポーネントには型名と同型内の序数を付ける。
 同名オブジェクトや同じPrefabの複数インスタンスを区別し、一時的なUnity instance IDは保存しない。
-兄弟の挿入・並べ替えはIDも変えるため差分になる。名前パスは表示用で照合キーではない。
+兄弟の挿入・並べ替えはIDも変えるため差分になる。階層とコンポーネントの照合にはIDを使い、まばたきの接続先は名前パスとシェイプ名・インデックス・左右区分で照合する。
 直近のsourceとoriginalSourceのGUID・符号付き64bit fileID文字列も記録するが、
 同じsourceを持つネストインスタンス同士をこの出典情報だけで同一視しない。
 
 レコードの並びは比較に影響しないが、材質・bones・コライダー等の配列順は比較する。
 重複キー・重複ID・不正な数値・未解決の内部参照はエラー。v1とv2を混ぜた比較もエラー。
-Play Mode、Animator、VRChat・NDMFのビルド処理で初めて適用される挙動は対象外。
+階層・コンポーネントはプレビューシーンの初期状態で採取する。まばたきは上記の条件で Animator を再生して採取する。Play Mode と VRChat・NDMF のビルド処理は実行しない。
 プレビューシーンでも `ExecuteAlways` 等は動作し得るため、信頼できるプロジェクトを使う。
 材質の全プロパティや頂点データは採取しない。変換後のskin・物理挙動・外観・装着動作の検証には、
 実変換・inspect・クライアント検証を併用する。
@@ -289,7 +304,8 @@ python scripts/test-unity-resolved.py .local/unity-resolved/collection/coverage.
 FBX一時ファイルは `--work` に置く。期待値・登録一覧を更新せず、実値JSON、producerログ、
 フィールド単位の差分と `report.json` を `--output` に保存する。
 
-結果は `matched`、`different`、`unsupported`、`missing-dependency`、`producer-failed`、`failed` に分ける。
+結果は `matched`、`different`、`incomplete`、`unsupported`、`missing-dependency`、`producer-failed`、`failed` に分ける。
+まばたきが `unverified` で他の項目が一致したケースは、差分0件でも `incomplete` になる。
 Unity未採取の登録ケースは `not-captured` として別集計する。選択した採取済みケースがすべて
 一致した場合だけ終了コード0、それ以外は1。未採取を含む登録全体の網羅を意味しない。
 各結果は入力・期待値・実値のハッシュ、実行したダンプと本番DLL・比較ソースのハッシュを保持する。
@@ -313,7 +329,7 @@ python scripts/test-unity-reference-producer.py path/to/variant.prefab path/to/f
   --output .tmp_verify/unity-reference/producer-check
 ```
 
-全項目一致に加え、期待値の数値を意図的に変えても実値JSONが変わらないこと、変更した期待値は
+階層・Renderer・物理設定の一致に加え、期待値の数値を意図的に変えても実値JSONが変わらないこと、変更した期待値は
 不一致になること、既存出力・期待値の上書き拒否、入力資産の不変を検査する。
 
 FBXを含むfixtureは、既存のAssimpライブラリで自作三角形モデルを書き出してからUnityへ読み込む。
@@ -401,7 +417,7 @@ Resoniteのインストールが必要だが、UnityやFrooxEngineの起動は�
 
 1. 依存関係（VRChat SDK、必要なシェーダー・アセット等）を揃えた信頼できる
    Unityプロジェクトに、対象の `.unitypackage` をインポートする。
-   `tools/unity/Editor/` の3つの `.cs` を
+   `tools/unity/Editor/` のすべての `.cs` を
    プロジェクト内の `Assets/Editor/` にコピーする。
 2. Unityを起動するシェルで、対象Prefab（`Assets/` からの相対パス）と出力先を指定する。
    次を実行するか、同じ環境変数を継承してEditorを起動し、Edit Modeで
@@ -490,3 +506,4 @@ ResoPon側は本番と同じPrefab合成・YAML読み取りを使う。この比
 UnityからJSONを採取して照合する設計は [vrctom](https://github.com/halby24/vrctom/tree/983995e2372c30b07828b88644b971912ffb68a1/tools/unity) を参考にし、
 エクスポーターと照合処理は独立実装した。詳細は
 [ライセンス管理](third-party-licenses.md#unity参照データの採取ツール)を参照。
+MA Merge Animator の判定では Modular Avatar 1.19.0 のコンポーネント名とシリアライズ項目を参照した。採取ツールには同パッケージのコードや素材を含めていない。

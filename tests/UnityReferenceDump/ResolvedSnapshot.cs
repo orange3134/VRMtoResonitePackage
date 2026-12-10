@@ -33,10 +33,13 @@ internal sealed class ResolvedSnapshot
     }
 
     private ResolvedSnapshot(UnityPackage view, string guid) { this.view = view; this.guid = guid; }
-    public static object Capture(UnityPackage view, string guid, bool isPrefabChild = false)
-        => new ResolvedSnapshot(view, guid).Capture(isPrefabChild);
+    public static object Capture(UnityPackage view, string guid, bool isPrefabChild = false, Func<VrchatAvatar> parseAvatar = null)
+        => new ResolvedSnapshot(view, guid).Capture(isPrefabChild, parseAvatar);
 
-    private object Capture(bool isPrefabChild)
+    private sealed record Shape(int index, string name, float weight);
+    private sealed record SkinnedRenderer(UnityObjectId Key, Node Node, Shape[] Shapes);
+
+    private object Capture(bool isPrefabChild, Func<VrchatAvatar> parseAvatar)
     {
         foreach (var entry in view.PrefabGraph.Scenes)
         {
@@ -159,6 +162,7 @@ internal sealed class ResolvedSnapshot
         }
         var transforms = new List<object>();
         var renderers = new List<object>();
+        var skinnedRenderers = new List<SkinnedRenderer>();
         var bones = new List<object>();
         var colliders = new List<object>();
         foreach (var node in ordered)
@@ -195,7 +199,9 @@ internal sealed class ResolvedSnapshot
                     record["materials"] = Items(doc.Root["m_Materials"]).Select(n => Asset(key, n)).ToArray();
                     record["rootBone"] = skinned ? Address(key, doc.Root["m_RootBone"]) : "";
                     record["bones"] = skinned ? Items(doc.Root["m_Bones"]).Select(n => Address(key, n)).ToArray() : Array.Empty<string>();
-                    record["blendShapes"] = skinned ? Shapes(key, mesh, doc.Root["m_BlendShapeWeights"]) : Array.Empty<object>();
+                    var shapes = skinned ? Shapes(key, mesh, doc.Root["m_BlendShapeWeights"]) : Array.Empty<Shape>();
+                    record["blendShapes"] = shapes;
+                    if (skinned) skinnedRenderers.Add(new(key, node, shapes));
                     renderers.Add(record);
                 }
                 else
@@ -211,7 +217,74 @@ internal sealed class ResolvedSnapshot
         }
         if (renderers.Count + bones.Count + colliders.Count == 0) throw new InvalidDataException("Empty resolved capture.");
         return new { format = ReferenceSnapshot.Format, schemaVersion = 2, projection = Projection, prefabGuid = guid,
-            sections = new { transforms, renderers, physBones = bones, colliders } };
+            blink = Blink(parseAvatar, skinnedRenderers), sections = new { transforms, renderers, physBones = bones, colliders } };
+    }
+
+    private object Blink(Func<VrchatAvatar> parseAvatar, List<SkinnedRenderer> renderers)
+    {
+        var combined = new List<object>();
+        var left = new List<object>();
+        var right = new List<object>();
+        static object Unverified(string reason) => new { status = "unverified", reason, bindings = Array.Empty<object>() };
+        VrchatAvatar avatar;
+        try { avatar = parseAvatar?.Invoke(); }
+        catch (Exception error) { return Unverified(error.Message); }
+        var rootKey = avatar?.DescriptorRootKey?.Split(':');
+        if (rootKey?.Length != 2 || !long.TryParse(rootKey[1], out long id) ||
+            !owners.TryGetValue(Canonical(new(rootKey[0], id)), out var root) || root.Parent != null)
+            return Unverified("The selected avatar descriptor could not be located at the captured root.");
+        if (avatar.UnresolvedBlinkRenderer is {} missing)
+            return Unverified($"Unresolved descriptor eyelid renderer: {missing.Occurrence}:{missing.FileId}");
+
+        bool staleAnimatorBinding = avatar.HasMissingAnimatorBlinkChannel;
+        foreach (var blink in new[] { avatar.Blink }.Concat(avatar.AdditionalBlinks).Where(b => b != null))
+        {
+            string side = blink.Preset switch { "blink" => "Combined", "blinkLeft" => "Left", "blinkRight" => "Right", _ => null };
+            if (side == null) return Unverified("Unknown blink preset: " + blink.Preset);
+            bool namedAnimatorBinding = blink.MeshTarget == null && blink.MeshGameObjectPath != null &&
+                blink.BlendShapeIndex < 0 && blink.BlendShapeName != null;
+            var target = blink.MeshTarget;
+            IEnumerable<SkinnedRenderer> candidates;
+            if (blink.MeshGameObjectPath != null)
+                candidates = renderers.Where(r => r.Node.Path == blink.MeshGameObjectPath);
+            else if (target?.PrefabGuid != null && target.TransformFileId != 0)
+                candidates = renderers.Where(r => r.Node.Key == Canonical(new(target.PrefabGuid, target.TransformFileId)));
+            else if (target?.FbxGuid != null && target.Path != null)
+                candidates = renderers.Where(r => r.Key.Occurrence == target.FbxGuid &&
+                    models.TryGetValue(target.FbxGuid, out var model) && model.RendererPath(r.Key.FileId) == target.Path);
+            else return Unverified("Missing renderer identity for " + blink.MeshGameObjectName);
+
+            var matches = candidates.Take(2).ToArray();
+            if (matches.Length == 0)
+            {
+                if (!namedAnimatorBinding) return Unverified("Missing blink renderer: " + blink.MeshGameObjectName);
+                staleAnimatorBinding = true;
+                continue;
+            }
+            if (matches.Length > 1) return Unverified("Ambiguous blink renderer: " + blink.MeshGameObjectName);
+            var renderer = matches[0];
+            if (renderers.Count(r => r.Node.Path == renderer.Node.Path) != 1)
+                return Unverified("Ambiguous blink renderer path: " + renderer.Node.Path);
+            var shapes = renderer.Shapes.Where(s => (blink.BlendShapeIndex < 0 || blink.BlendShapeIndex == s.index) &&
+                (blink.BlendShapeName == null || blink.BlendShapeName == s.name)).Take(2).ToArray();
+            if (shapes.Length > 1 || blink.BlendShapeIndex < 0 && blink.BlendShapeName == null)
+                return Unverified($"Unresolved blink binding: {renderer.Node.Path}, {blink.BlendShapeName}, index {blink.BlendShapeIndex}, preset {blink.Preset}");
+            if (shapes.Length == 0)
+            {
+                if (!namedAnimatorBinding)
+                    return Unverified($"Missing blink shape: {renderer.Node.Path}, {blink.BlendShapeName}, index {blink.BlendShapeIndex}");
+                staleAnimatorBinding = true;
+                continue;
+            }
+            var binding = new { path = renderer.Node.Path, shape = shapes[0].name, index = shapes[0].index, side };
+            (side == "Combined" ? combined : side == "Left" ? left : right).Add(binding);
+        }
+        var bindings = left.Count > 0 && right.Count > 0 ? left.Concat(right).ToArray() : combined.ToArray();
+        if (bindings.Length == 0 && staleAnimatorBinding && left.Count + right.Count == 0)
+            return Unverified("No valid Animator blink binding.");
+        if (bindings.Length == 0 && left.Count + right.Count > 0)
+            return Unverified("Incomplete left/right blink bindings.");
+        return new { status = "captured", bindings };
     }
 
     private int AddedComponentIndex(UnityObjectId key) => AddedPlacement(key, "m_AddedComponents").Index;
@@ -283,9 +356,9 @@ internal sealed class ResolvedSnapshot
     private AssetReference Asset(UnityObjectId context, YamlNode reference) => reference == null || reference.FileID == 0
         ? new("", "0") : new(OriginalGuid(reference.Guid ?? context.Occurrence),
             Id(reference.FileID ?? throw new InvalidDataException("Malformed asset reference.")));
-    private object[] Shapes(UnityObjectId context, YamlNode mesh, YamlNode weights)
+    private Shape[] Shapes(UnityObjectId context, YamlNode mesh, YamlNode weights)
     {
-        if (mesh == null || mesh.FileID == 0) return Array.Empty<object>();
+        if (mesh == null || mesh.FileID == 0) return Array.Empty<Shape>();
         var asset = view.ByGuid(mesh.Guid ?? context.Occurrence);
         if (asset?.HasContent != true) throw new InvalidDataException("Missing mesh asset for blendshape metadata.");
         IReadOnlyList<string> names;
@@ -313,7 +386,7 @@ internal sealed class ResolvedSnapshot
         var values = Items(weights);
         // Unity exposes weights only for channels on the current sharedMesh. Serialized
         // arrays can retain stale trailing entries after a mesh revision/replacement.
-        return names.Select((name, index) => (object)new { index, name, weight = index < values.Count ? Number(values[index]) : 0f }).ToArray();
+        return names.Select((name, index) => new Shape(index, name, index < values.Count ? Number(values[index]) : 0f)).ToArray();
     }
     private static string Type(YamlDocument doc) => doc.ClassId switch
     {

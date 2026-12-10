@@ -16,6 +16,7 @@ import subprocess
 import sys
 
 import avatar_registry
+import blink_reference
 from avatar_registry import Capture, RecaptureRequired, sha256, verify_project_files
 
 
@@ -118,9 +119,10 @@ def main(argv=None):
                               error=log.strip().splitlines()[-1] if log.strip() else "No producer diagnostic")
             else:
                 actual = Capture.read(actual_path, comparator.parse_snapshot)
-                differences = comparator.compare(expected.data, actual.data)
-                write_json(directory / "comparison.json", {"equal": not differences, "differences": differences})
-                result.update(status="different" if differences else "matched", differences=len(differences),
+                comparison = comparator.compare_report(expected.data, actual.data)
+                status = "matched" if comparison["equal"] else "different" if comparison["differences"] else "incomplete"
+                write_json(directory / "comparison.json", comparison)
+                result.update(status=status, blinkComparison=comparison["blinkComparison"], differences=len(comparison["differences"]),
                               actualPath=str(actual_path), actualSha256=actual.digest)
             if sha256(expected_path) != case["expectedSha256"] or sha256(input_path) != case["inputSha256"]:
                 raise ValueError("Baseline/input changed during replay")
@@ -130,7 +132,7 @@ def main(argv=None):
             result.update(status="failed", error=str(error))
         write_json(directory / "result.json", result)
         print(case["id"] + ": " + result["status"], flush=True)
-    source_paths = [Path(__file__), Path(avatar_registry.__file__), Path(__file__).with_name("compare-unity-reference.py"),
+    source_paths = [Path(__file__), Path(avatar_registry.__file__), Path(blink_reference.__file__), Path(__file__).with_name("compare-unity-reference.py"),
                     *sorted((repo / "tests/UnityReferenceDump").glob("*.cs"))]
     report = {"format": "resopon.unity-resolved-parity", "schemaVersion": 1,
               "finishedUtc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -138,7 +140,9 @@ def main(argv=None):
               "coveragePath": str(coverage_path), "coverageSha256": manifest.digest,
               "referenceDump": str(binary), "referenceDumpSha256": binary_hash,
               "converterSha256": converter_hash,
-              "summary": dict(collections.Counter(r["status"] for r in results)), "cases": results}
+              "summary": dict(collections.Counter(r["status"] for r in results)),
+              "blinkComparisonSummary": dict(collections.Counter(
+                  r.get("blinkComparison", {}).get("status", "not-run") for r in results)), "cases": results}
     write_json(output / "report.json", report)
     print(json.dumps(report["summary"], sort_keys=True))
     return 0 if all(r["status"] in ("matched", "not-captured") for r in results) else 1
