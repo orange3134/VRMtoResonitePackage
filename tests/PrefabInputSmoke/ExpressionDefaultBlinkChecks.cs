@@ -83,12 +83,14 @@ baseAnimationLayers:
 - type: 5
   animatorController: {fileID: 9100000, guid: {{controllerGuid}}}
 """;
-        string Curve(string name, params int[] values) =>
+        string Curve(string name, params int[] values) => CurveAt("Head/Face", name, values);
+        string CurveAt(string path, string name, params int[] values) =>
             "  - curve:\n      m_Curve:\n" + string.Concat(values.Select((value, index) =>
                 $"      - time: {index}\n        value: {value}\n")) +
-                $"    attribute: blendShape.{name}\n    path: Head/Face\n    classID: 137\n";
-        string pulse = "--- !u!74 &7400000\nAnimationClip:\n  m_AnimationClipSettings:\n    m_LoopTime: 1\n  m_FloatCurves:\n" +
-            Curve("まばたき", 0, 100, 0, 100, 0);
+                $"    attribute: blendShape.{name}\n    path: {path}\n    classID: 137\n";
+        const string clipHeader = "--- !u!74 &7400000\nAnimationClip:\n";
+        const string loopClip = clipHeader + "  m_AnimationClipSettings:\n    m_LoopTime: 1\n  m_FloatCurves:\n";
+        string pulse = loopClip + Curve("まばたき", 0, 100, 0, 100, 0);
         string clip = pulse + Curve("eyeBlinkLeft", 0) + Curve("eyeBlinkRight", 0) +
             Curve("Mouth", 40, 20, 40) + Curve("Pupil", 70);
         string empty = "--- !u!74 &7400000\nAnimationClip:\n  m_AnimationClipSettings:\n    m_StopTime: 1\n  m_FloatCurves: []\n";
@@ -103,12 +105,13 @@ MonoBehaviour:
     defaultValue: {{bank}}
 """);
         string[] faceChannels = null;
+        string descriptorFace = "Head/Face";
         VrchatAvatar Parse(string graph, string motion, string settings, params YamlNode[] mergeAnimators)
         {
             asset("Assets/DefaultFace.controller", controllerGuid, graph);
             asset("Assets/DefaultFace.anim", clipGuid, motion);
             using var package = UnityPackage.Open(selected);
-            var avatar = new VrchatAvatar { VisemeRendererPath = "Head/Face" };
+            var avatar = new VrchatAvatar { VisemeRendererPath = descriptorFace };
             if (faceChannels != null)
             {
                 const string model = "74ba0100000000000000000000000091";
@@ -125,8 +128,8 @@ MonoBehaviour:
         }
 
         asset("Assets/EmptyFace.anim", emptyGuid, empty);
-        asset("Assets/OverrideFace.anim", overrideGuid, "--- !u!74 &7400000\nAnimationClip:\n  m_FloatCurves:\n" +
-            Curve("まばたき", 0));
+        string overridePose = clipHeader + "  m_FloatCurves:\n" + Curve("まばたき", 0);
+        asset("Assets/OverrideFace.anim", overrideGuid, overridePose);
         WriteParameters(2);
         var detected = Parse(controller, clip, descriptor);
         Check(detected.Blink is { MeshGameObjectPath: "Head/Face", BlendShapeName: "まばたき", Preset: "blink" } &&
@@ -135,6 +138,68 @@ MonoBehaviour:
             "descriptor expression defaults select the authored blink in a mixed startup loop");
         Check(VrchatModelAdapter.ToVrmModel(detected).Expressions.Single(e => e.Preset == "blink")
             .Binds.Single().Weight == 1, "the selected eyelid reaches the avatar adapter at full weight");
+        string StartupPlayback(string properties) => controller
+            .Replace("  m_AnimatorLayers:", "  - m_Name: BlinkTime\n    m_Type: 1\n    m_DefaultFloat: 0\n  m_AnimatorLayers:")
+            .Replace("--- !u!1102 &302\nAnimatorState:", "--- !u!1102 &302\nAnimatorState:\n" + properties);
+        string exact = loopClip + Curve("blink", 0, 100);
+        foreach (var (path, motion, shape) in new[] { ("direct pulse", pulse, "まばたき"), ("mixed expression", clip, "まばたき"),
+            ("exact loop", exact, "blink") })
+        {
+            Check(Parse(StartupPlayback("  m_Speed: 1"), motion, descriptor).Blink?.BlendShapeName == shape,
+                $"a playing SDK startup state supplies the {path} blink");
+            foreach (var (mode, playback) in new[] { ("zero speed", "  m_Speed: 0"),
+                ("Motion Time", "  m_TimeParameterActive: 1\n  m_TimeParameter: BlinkTime") })
+            {
+                var stopped = Parse(StartupPlayback(playback), motion, descriptor);
+                Check(stopped.Blink == null && stopped.AdditionalBlinks.Count == 0 && stopped.BlinkInitialValues.Count == 0,
+                    $"an SDK startup state with {mode} cannot supply the {path} blink");
+            }
+        }
+        Check(Parse(StartupPlayback("  m_Speed: 2"), pulse, descriptor).Blink?.BlendShapeName == "まばたき",
+            "a moving direct loop supplies a blink at a nonunit playback speed");
+        var neutral = Parse(StartupPlayback("  m_Speed: 0"),
+            loopClip + Curve("まばたき", 0) + Curve("Smile", 37), descriptor);
+        Check(neutral.Blink?.BlendShapeName == "まばたき" && neutral.BlinkInitialValues.Values.Single() == 0,
+            "a genuinely neutral blink pose remains valid at zero speed");
+
+        const string pet = "Pet/Face";
+        string petPulse = CurveAt(pet, "PetBlink", 0, 100, 0);
+        var faceAndPet = Parse(controller, pulse + petPulse, descriptor);
+        var faceAndPetModel = VrchatModelAdapter.ToVrmModel(faceAndPet);
+        var faceBinds = faceAndPetModel.Expressions.Single(e => e.Preset == "blink").Binds;
+        Check(faceBinds.Count == 1 && faceAndPetModel.MeshBindingPaths[faceBinds[0].MeshIndex] == "Head/Face" &&
+            faceBinds[0].Target is MorphTarget.Named("まばたき") &&
+            faceAndPet.BlinkInitialValues.Keys.Select(key => key.Path).SequenceEqual(["Head/Face"]),
+            "a clip shared with a pet supplies a native face blink and resets only the face");
+        Check(Parse(controller, loopClip + petPulse, descriptor).Blink?.MeshGameObjectPath == pet,
+            "a separate eyelid renderer still supplies the blink when the viseme renderer has no blink motion");
+        string pair = loopClip + Curve("eyeBlinkLeft", 0, 100, 0) + Curve("eyeBlinkRight", 0, 100, 0);
+        var facePair = Parse(controller, pair + petPulse, descriptor);
+        Check(facePair.Blink?.Preset == "blinkLeft" && facePair.AdditionalBlinks.Count == 1 &&
+            facePair.AdditionalBlinks[0].Preset == "blinkRight" &&
+            facePair.BlinkInitialValues.Keys.All(key => key.Path == "Head/Face"),
+            "a pet's binocular pulse cannot collapse the face's left and right blink");
+        string petReset = CurveAt(pet, "PetBlink", 0);
+        asset("Assets/OverrideFace.anim", overrideGuid, clipHeader + "  m_FloatCurves:\n" + petReset);
+        var petOverride = Parse(controller.Replace("    m_DefaultWeight: 0", "    m_DefaultWeight: 1"),
+            pulse + petReset, descriptor);
+        Check(petOverride.Blink?.BlendShapeName == "まばたき" &&
+            petOverride.BlinkInitialValues.Keys.Select(key => key.Path).SequenceEqual(["Head/Face"]),
+            "an overriding pet layer does not block the face blink or publish the pet reset");
+        var exactFace = Parse(controller, exact + petReset, descriptor);
+        Check(exactFace.Blink is { BlendShapeName: "blink", MeshGameObjectPath: "Head/Face" } &&
+            exactFace.AdditionalBlinks.Count == 0 && exactFace.BlinkInitialValues.Count == 0,
+            "an exact face blink can reopen at the loop boundary without adopting a pet reset");
+        asset("Assets/OverrideFace.anim", overrideGuid, overridePose);
+        descriptorFace = null;
+        var lashes = Parse(controller, pair + CurveAt("Lashes", "lashBlinkLeft", 0, 100, 0) +
+            CurveAt("Lashes", "lashBlinkRight", 0, 100, 0), descriptor);
+        var lashModel = VrchatModelAdapter.ToVrmModel(lashes);
+        Check(lashModel.Expressions.Count == 2 &&
+            lashModel.Expressions.All(e => e.Binds.Count == 2 &&
+                e.Binds.Select(b => lashModel.MeshBindingPaths[b.MeshIndex]).ToHashSet().SetEquals(["Head/Face", "Lashes"])),
+            "without a descriptor face the paired eyelash renderer still blinks alongside the eyes");
+        descriptorFace = "Head/Face";
         string disabledFx = "customizeAnimationLayers: 0\n" + descriptor;
         Check(Parse(controller, clip, disabledFx).Blink == null,
             "disabled custom playable layers ignore a retained descriptor FX controller");
