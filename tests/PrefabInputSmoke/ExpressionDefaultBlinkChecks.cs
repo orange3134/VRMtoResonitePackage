@@ -290,6 +290,28 @@ MonoBehaviour:
                 e.Binds.Select(b => lashModel.MeshBindingPaths[b.MeshIndex]).ToHashSet().SetEquals(["Head/Face", "Lashes"])),
             "without a descriptor face the paired eyelash renderer still blinks alongside the eyes");
         descriptorFace = "Head/Face";
+        string PairAt(string path, string name, params int[] values) =>
+            CurveAt(path, name + "Left", values) + CurveAt(path, name + "Right", values);
+        string companionCurves = PairAt("Head/Lashes", "lashBlink", 0, 100, 0);
+        string otherCycles = PairAt("Pet/Face", "eyeBlink", 0, 100, 0) + PairAt("Pet/Lashes", "lashBlink", 0, 100, 0) +
+            PairAt("Head/IndependentLids", "lidBlink", 0, 0, 100, 0);
+        string direct = $$"""
+--- !u!91 &9100000
+AnimatorController:
+  m_AnimatorLayers:
+  - m_StateMachine: {fileID: 100}
+--- !u!1107 &100
+AnimatorStateMachine:
+  m_DefaultState: {fileID: 101}
+--- !u!1102 &101
+AnimatorState:
+  m_Motion: {fileID: 7400000, guid: {{clipGuid}}}
+""";
+        foreach (var (graph, name) in new[] { (direct, "direct loop"), (controller, "expression default loop") })
+        {
+            CheckLashPair(Parse(graph, pair + companionCurves, descriptor), name);
+            CheckLashPair(Parse(graph, pair + companionCurves + otherCycles, descriptor), name + " with other cycles");
+        }
         string disabledFx = "customizeAnimationLayers: 0\n" + descriptor;
         Check(Parse(controller, clip, disabledFx).Blink == null,
             "disabled custom playable layers ignore a retained descriptor FX controller");
@@ -354,6 +376,8 @@ MonoBehaviour:
         string editorPulse = pulse.Replace("blendShape.まばたき", "blendShape.vrc.blink");
         string twoBanks = controller.Replace("--- !u!1102 &201\nAnimatorState:\n  m_Motion: {fileID: 0}",
             "--- !u!1102 &201\nAnimatorState:\n  " + editorMotion);
+        asset("Assets/EditorBank.anim", editorClipGuid, pair + companionCurves + otherCycles);
+        CheckLashPair(Parse(twoBanks, pulse, descriptor), "editor loop when the SDK has a face-only blink");
         asset("Assets/EditorBank.anim", editorClipGuid, editorPulse);
         Check(Parse(twoBanks, pulse, descriptor).Blink?.BlendShapeName == "vrc.blink",
             "normal Animator playback takes precedence when both banks blink with different shapes");
@@ -462,6 +486,26 @@ AnimatorState:
         asset("Assets/EmptyFace.anim", emptyGuid, empty.Replace("  m_FloatCurves: []\n", "  m_FloatCurves:\n" + Curve("Mouth", 20)));
         Check(Parse(controller, clip, descriptor).Blink == null, "an animated state cannot be crossed as an empty relay");
         Console.WriteLine("PASS: blink in the face loop selected by descriptor expression defaults");
+    }
+
+    private static void CheckLashPair(VrchatAvatar avatar, string name)
+    {
+        var model = VrchatModelAdapter.ToVrmModel(avatar);
+        Check(model.Expressions.Count == 2, name + " retains separate left and right blink expressions");
+        foreach (string side in new[] { "Left", "Right" })
+        {
+            var binds = model.Expressions.Single(expression => expression.Preset == "blink" + side).Binds;
+            Check(binds.Count == 2 && binds.All(bind => bind.Weight == 1) && binds.Any(bind =>
+                    model.MeshBindingPaths[bind.MeshIndex] == "Head/Face" && bind.Target is MorphTarget.Named(var face) && face == "eyeBlink" + side) &&
+                binds.Any(bind => model.MeshBindingPaths[bind.MeshIndex] == "Head/Lashes" &&
+                    bind.Target is MorphTarget.Named(var lashes) && lashes == "lashBlink" + side),
+                name + " drives the descriptor eyelid and its synchronized lash for " + side + ": " +
+                string.Join(", ", binds.Select(bind => model.MeshBindingPaths[bind.MeshIndex] + "/" + bind.Target)));
+        }
+        Check(avatar.BlinkInitialValues.Count == 4 && avatar.BlinkInitialValues.All(entry => entry.Value == 0 &&
+            (entry.Key.Path == "Head/Face" && entry.Key.Shape is "eyeBlinkLeft" or "eyeBlinkRight" ||
+                entry.Key.Path == "Head/Lashes" && entry.Key.Shape is "lashBlinkLeft" or "lashBlinkRight")),
+            name + " resets only the four imported eyelid and lash shapes");
     }
 
     private static void Check(bool condition, string message)

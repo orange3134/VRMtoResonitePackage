@@ -111,6 +111,7 @@ public static class ResoPonResolvedReferenceSmoke
         catch (IOException) { rejected = true; }
         Check(rejected && File.ReadAllText(one) == File.ReadAllText(two), "Existing baseline overwritten");
         CheckBlinkNames();
+        CheckCompanionLashBlink();
         CheckConnectedBlinkGates();
         CheckExpressionParameterDefaults();
     }
@@ -447,6 +448,96 @@ public static class ResoPonResolvedReferenceSmoke
                 UnityEngine.Object.DestroyImmediate(avatar);
                 UnityEngine.Object.DestroyImmediate(mesh);
             }
+        }
+    }
+
+    public static void CheckCompanionLashBlink()
+    {
+        string directory = "Assets/ResoPonBlinkLashes_" + Guid.NewGuid().ToString("N");
+        AssetDatabase.CreateFolder("Assets", directory.Substring("Assets/".Length));
+        var avatar = new GameObject("Avatar", typeof(Animator));
+        var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+            triangles = new[] { 0, 1, 2 } };
+        try
+        {
+            foreach (string shape in new[] { "eyeBlinkLeft", "eyeBlinkRight", "lashBlinkLeft", "lashBlinkRight" })
+                mesh.AddBlendShapeFrame(shape, 100, new[] { Vector3.up, Vector3.zero, Vector3.zero },
+                    new Vector3[3], new Vector3[3]);
+            var head = new GameObject("Head").transform;
+            head.SetParent(avatar.transform, false);
+            var pet = new GameObject("Pet").transform;
+            pet.SetParent(avatar.transform, false);
+            var face = AddRenderer(head, "Face");
+            AddRenderer(head, "Lashes");
+            AddRenderer(head, "IndependentLids");
+            AddRenderer(head, "OtherLayerLashes");
+            AddRenderer(pet, "Face");
+            AddRenderer(pet, "Lashes");
+
+            var pulse = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(.25f, 100f), new Keyframe(.5f, 0f), new Keyframe(1f, 0f));
+            var latePulse = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(.5f, 0f), new Keyframe(.75f, 100f), new Keyframe(1f, 0f));
+            var clip = new AnimationClip();
+            AddPair(clip, "Head/Face", "eyeBlink", pulse);
+            AddPair(clip, "Head/Lashes", "lashBlink", pulse);
+            SaveLoop(clip, "EyesAndLashes");
+            var fx = AnimatorController.CreateAnimatorControllerAtPathWithClip(directory + "/Lashes.controller", clip);
+            CheckCapture("eyes and lashes");
+
+            AddPair(clip, "Pet/Face", "eyeBlink", pulse);
+            AddPair(clip, "Pet/Lashes", "lashBlink", pulse);
+            AddPair(clip, "Head/IndependentLids", "lashBlink", latePulse);
+            CheckCapture("coanimated pet and a later independent head blink");
+
+            var other = new AnimationClip();
+            AddPair(other, "Head/OtherLayerLashes", "lashBlink", pulse);
+            SaveLoop(other, "OtherLayer");
+            fx.AddLayer("Independent blink");
+            var layers = fx.layers;
+            layers[1].defaultWeight = 1;
+            layers[1].stateMachine.AddState("Independent loop").motion = other;
+            fx.layers = layers;
+            CheckCapture("an independent layer with synchronized playback");
+            Debug.Log("Companion lash blink PASS");
+
+            SkinnedMeshRenderer AddRenderer(Transform parent, string name)
+            {
+                var skin = new GameObject(name, typeof(SkinnedMeshRenderer)).GetComponent<SkinnedMeshRenderer>();
+                skin.transform.SetParent(parent, false);
+                skin.sharedMesh = mesh;
+                return skin;
+            }
+
+            void CheckCapture(string label)
+            {
+                var capture = CaptureBlinkFx(avatar, face, fx);
+                var observed = capture.bindings.Select(binding => $"{binding.path}/{binding.shape}/{binding.side}/{binding.index}").ToArray();
+                Check(capture.status == "captured" && observed.Length == 4 && observed.ToHashSet().SetEquals(new[]
+                {
+                    "Head/Face/eyeBlinkLeft/Left/0", "Head/Face/eyeBlinkRight/Right/1",
+                    "Head/Lashes/lashBlinkLeft/Left/2", "Head/Lashes/lashBlinkRight/Right/3"
+                }), label + ": " + capture.status + " " + capture.reason + " [" + string.Join(", ", observed) + "]");
+            }
+
+            void SaveLoop(AnimationClip motion, string name)
+            {
+                var settings = AnimationUtility.GetAnimationClipSettings(motion);
+                settings.loopTime = true;
+                AnimationUtility.SetAnimationClipSettings(motion, settings);
+                AssetDatabase.CreateAsset(motion, directory + "/" + name + ".anim");
+            }
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(avatar);
+            UnityEngine.Object.DestroyImmediate(mesh);
+            AssetDatabase.DeleteAsset(directory);
+        }
+
+        void AddPair(AnimationClip motion, string path, string name, AnimationCurve pulse)
+        {
+            foreach (string side in new[] { "Left", "Right" })
+                AnimationUtility.SetEditorCurve(motion,
+                    EditorCurveBinding.FloatCurve(path, typeof(SkinnedMeshRenderer), "blendShape." + name + side), pulse);
         }
     }
 
