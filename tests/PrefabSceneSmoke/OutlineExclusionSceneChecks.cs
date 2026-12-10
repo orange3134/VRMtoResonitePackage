@@ -22,7 +22,20 @@ internal static class OutlineExclusionSceneChecks
         string path = Path.Combine(folder, "Assets/Mask.png");
         if (!bitmap.Save(path)) throw new Exception("Cannot save outline fixture");
         File.WriteAllText(path + ".meta", $"guid: {maskGuid}\nTextureImporter:\n  textureSettings:\n    filterMode: 0\n    wrapU: 1\n");
+        const string outlineGuid = "aca3df74bead48179680337ebcc00048";
+        string outlinePath = Path.Combine(folder, "Assets/Outline.mat");
+        File.WriteAllText(outlinePath, """
+            --- !u!21 &2100000
+            Material:
+              m_Name: Outline
+              m_Shader: {fileID: 4800000, guid: efa77a80ca0344749b4f19fdd5891cbe, type: 3}
+              m_SavedProperties:
+                m_Floats:
+                - _OutlineWidth: 1
+            """);
+        File.WriteAllText(outlinePath + ".meta", "guid: " + outlineGuid);
         using var package = UnityPackage.Open(prefab);
+        await CheckSkinnedWidths(parent, package, outlineGuid);
         Slot root = parent.AddSlot("Outline exclusion regression"), assets = root.AddSlot("Assets");
         var material = assets.AddSlot("Outlined").AttachComponent<XiexeToonMaterial>();
         material.Outline.Value = XiexeToonMaterial.OutlineStyle.Lit;
@@ -77,6 +90,59 @@ internal static class OutlineExclusionSceneChecks
             var skin = root.AddSlot(name).AttachComponent<SkinnedMeshRenderer>();
             skin.Mesh.Target = provider; skin.Materials.Add(mat); return skin;
         }
+        root.Destroy();
+    }
+
+    private static async Task CheckSkinnedWidths(Slot parent, UnityPackage package, string materialGuid)
+    {
+        Slot root = parent.AddSlot("Skinned outline regression"), assets = root.AddSlot("Assets");
+        var mesh = new MeshX { HasNormals = true, HasBoneBindings = true };
+        mesh.AddBone("Bone").BindPose = float4x4.Scale(float3.One * 0.01f);
+        foreach (var normal in new[] { float3.Right, float3.Up })
+        {
+            int start = mesh.VertexCount;
+            foreach (var point in new[] { float3.Zero, float3.Right, float3.Up })
+            {
+                var vertex = mesh.AddVertex(point);
+                vertex.Normal = normal;
+                vertex.BoneBinding = new BoneBinding { weight0 = 1 };
+            }
+            mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(start, start + 1, start + 2);
+        }
+        var provider = assets.AttachComponent<StaticMesh>();
+        provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
+        await default(ToWorld);
+        var avatar = new VrchatAvatar { FbxGuid = "model", FbxImportScale = 0.01f };
+        avatar.FbxMaterialGuids["Outline"] = materialGuid;
+        var placeholder = assets.AddSlot("Outline").AttachComponent<UnlitMaterial>();
+        var sources = new Dictionary<Slot, string>();
+        SkinnedMeshRenderer Skin(string name, float3 boneScale)
+        {
+            var skin = root.AddSlot(name).AttachComponent<SkinnedMeshRenderer>();
+            skin.Mesh.Target = provider;
+            skin.Materials.Add(placeholder);
+            skin.Materials.Add(placeholder);
+            var bone = root.AddSlot(name + " bone");
+            bone.LocalScale = boneScale;
+            skin.Bones.Add(bone);
+            sources[skin.Slot] = avatar.FbxGuid;
+            return skin;
+        }
+        var cloth = Skin("Clothing", new float3(0.25f, 0.5f, 1f));
+        var body = Skin("Body", float3.One);
+        var timeout = DateTime.UtcNow.AddMinutes(2);
+        while (provider.Asset?.Data == null)
+        {
+            if (DateTime.UtcNow >= timeout) throw new TimeoutException("Skinned outline mesh did not load");
+            await default(NextUpdate);
+        }
+
+        await VrchatMaterialBuilder.Apply(root, assets, avatar, package, sources);
+        float Width(SkinnedMeshRenderer skin, int index) => ((XiexeToonMaterial)skin.Materials[index]).OutlineWidth.Value;
+        float x = Width(cloth, 0), y = Width(cloth, 1);
+        Check(Math.Abs(x - 0.25f) < 0.0001f && Math.Abs(y - 0.5f) < 0.0001f &&
+            Width(body, 0) == 1f && Width(body, 1) == 1f,
+            $"Skinned lilToon outline widths follow submesh normals and isolate shared materials (clothing {x:G6}, {y:G6}, body {Width(body, 0):G6})");
         root.Destroy();
     }
 
