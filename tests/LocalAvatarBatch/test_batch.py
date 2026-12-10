@@ -189,11 +189,23 @@ class BatchInputTests(BatchFixture, unittest.TestCase):
 
 
 class SavedBlinkTests(BatchFixture, unittest.TestCase):
-    def compare(self, capture, saved, *, vrm=False):
+    def compare(self, capture, saved, *, vrm=False, prefix=(), inventory=(), author_paths=(), legacy=False):
         if not vrm:
             self.input = self.input.rename(self.input.with_suffix(".unitypackage"))
         self.smoke, self.saved = self.root / "ExpressionSmoke.exe", saved
         self.smoke.touch()
+        model_root = ["CenteredRoot"]
+        bones = {"hips": "Rig/Hips", "head": "Rig/Hips/Spine/Head"}
+        renderers = []
+        for binding in saved:
+            path = binding.get("RendererPath")
+            if path is not None and path not in renderers:
+                renderers.append(path)
+        self.evidence = {
+            "modelRoot": model_root,
+            "rigPaths": {role: [*model_root, *prefix, *path.split("/")] for role, path in bones.items()},
+            "rendererPaths": [*inventory, *renderers],
+        } if not legacy else {}
         if capture is None:
             comparison = {"status": "not-captured"}
         else:
@@ -201,7 +213,18 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
             comparison = {"status": "matched", "blinkComparison": {
                 "status": "matched", "expected": projection, "actual": projection, "differences": []}}
         if vrm:
-            comparison["projection"] = "vrm-humanoid"
+            reference = self.root / "univrm-bones.json"
+            batch.write_json(reference, {"bones": [dict(role=role.capitalize(), path=path) for role, path in bones.items()]})
+            comparison.update(projection="vrm-humanoid", bonesAndVisibilityPath=str(reference),
+                              bonesAndVisibilitySha256=batch.sha256(reference))
+        else:
+            reference = self.root / "unity-structure.json"
+            paths = {*author_paths, *bones.values(), *(b["path"] for b in capture or [])}
+            batch.write_json(reference, {"sections": {"transforms": [
+                dict(path="", name="Avatar", parent=""),
+                *(dict(path=path, name=path.split("/")[-1], parent="r") for path in sorted(paths - {""})),
+            ]}})
+            comparison.update(expectedPath=str(reference), expectedSha256=batch.sha256(reference))
         with mock.patch.object(batch, "compare_unity", return_value=(comparison, None)):
             return self.run_batch([str(self.input)], extra_args=["--blink-smoke", str(self.smoke)])
 
@@ -210,9 +233,9 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
             return super().invoke(command, cwd=cwd, **kwargs)
         _, mode, output, package = command
         self.assertEqual("--blink", mode)
-        bindings = self.saved
-        batch.write_json(Path(output) / "blink.json", {"status": "verified" if bindings else "absent",
-                                                       "bindings": bindings, "packageSha256": batch.sha256(package)})
+        batch.write_json(Path(output) / "blink.json", {"status": "verified" if self.saved else "absent",
+                                                       "bindings": self.saved, "packageSha256": batch.sha256(package),
+                                                       **self.evidence})
         return subprocess.CompletedProcess(command, 0)
 
     def test_missing_saved_blink_fails_even_when_unity_and_parser_match(self):
@@ -223,13 +246,14 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
         self.assertEqual("matched", item["unityComparison"]["blinkComparison"]["status"])
         self.assertEqual("absent", item["blink"]["status"])
         self.assertEqual({"status": "different", "differences": [
-            {"kind": "missing", "side": "Combined", "shape": "Blink", "index": 0, "count": 1}
+            {"kind": "missing", "path": "Face", "side": "Combined", "shape": "Blink", "index": 0, "count": 1}
         ]}, item["blink"]["sourceComparison"])
 
     def test_motion_on_a_different_shape_does_not_replace_the_expected_blink(self):
         target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
         code, report = self.compare([target], [
-            dict(Side="Combined", Renderer="Face", RendererPath="Head/Face", Shape="Unrelated", ShapeIndex=0)])
+            dict(Side="Combined", Renderer="Face", RendererPath=["CenteredRoot", "Head", "Face"],
+                 Shape="Unrelated", ShapeIndex=0)])
         item, = report["cases"]
         self.assertEqual((1, "failed"), (code, report["status"]))
         self.assertEqual("verified", item["blink"]["status"])
@@ -238,11 +262,68 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
     def test_motion_on_a_different_renderer_does_not_replace_the_expected_blink(self):
         target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
         code, report = self.compare([target], [
-            dict(Side="Combined", Renderer="Face", RendererPath="Pet/Face", Shape="Blink", ShapeIndex=0)])
+            dict(Side="Combined", Renderer="Face", RendererPath=["CenteredRoot", "Pet", "Face"],
+                 Shape="Blink", ShapeIndex=0)])
         item, = report["cases"]
         self.assertEqual("verified", item["blink"]["status"])
-        self.assertEqual("different", item["blink"]["sourceComparison"]["status"])
+        comparison = item["blink"]["sourceComparison"]
+        self.assertEqual("different", comparison["status"])
+        self.assertEqual([("missing", "Head/Face"), ("unexpected", "Pet/Face")],
+                         [(d["kind"], d["path"]) for d in comparison["differences"]])
         self.assertEqual((1, "failed"), (code, report["status"]))
+
+    def test_legacy_motion_report_without_renderer_path_remains_incomplete(self):
+        target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", Shape="Blink", ShapeIndex=0)], legacy=True)
+        item, = report["cases"]
+        self.assertEqual("verified", item["blink"]["status"])
+        self.assertEqual("unverified", item["blink"]["sourceComparison"]["status"])
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
+
+    def test_nested_vrchat_renderer_uses_independently_anchored_fbx_root(self):
+        target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=["CenteredRoot", "RootNode", "Avatar", "Head", "Face"],
+                 Shape="Blink", ShapeIndex=0)], prefix=("RootNode", "Avatar"))
+        self.assertEqual("matched", report["cases"][0]["blink"]["sourceComparison"]["status"])
+        self.assertEqual((0, "passed"), (code, report["status"]))
+
+    def test_unanchored_fbx_root_does_not_certify_a_renderer_by_suffix(self):
+        target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
+        saved = ["CenteredRoot", "RootNode", "Head", "Face"]
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=saved, Shape="Blink", ShapeIndex=0)])
+        item, = report["cases"]
+        self.assertEqual("verified", item["blink"]["status"])
+        self.assertEqual({"status": "unverified", "differences": [], "unresolvedRendererPaths": [saved]},
+                         item["blink"]["sourceComparison"])
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
+
+    def test_authored_rootnode_parent_is_preserved_when_its_renderer_path_is_unique(self):
+        target = dict(path="RootNode/Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=["CenteredRoot", "RootNode", "Head", "Face"],
+                 Shape="Blink", ShapeIndex=0)], author_paths=("RootNode", "RootNode/Head"))
+        self.assertEqual("matched", report["cases"][0]["blink"]["sourceComparison"]["status"])
+        self.assertEqual((0, "passed"), (code, report["status"]))
+
+    def test_authored_rootnode_cannot_disambiguate_a_competing_fbx_wrapper(self):
+        target = dict(path="RootNode/Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=["CenteredRoot", "RootNode", "Head", "Face"],
+                 Shape="Blink", ShapeIndex=0)], prefix=("RootNode",),
+            author_paths=("RootNode", "RootNode/Head", "Head/Face"))
+        self.assertEqual("unverified", report["cases"][0]["blink"]["sourceComparison"]["status"])
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
+
+    def test_competing_renderer_under_a_different_wrapper_leaves_identity_unresolved(self):
+        target = dict(path="Head/Face", shape="Blink", index=0, side="Combined")
+        code, report = self.compare([target], [
+            dict(Side="Combined", Renderer="Face", RendererPath=["CenteredRoot", "RootNode", "Head", "Face"],
+                 Shape="Blink", ShapeIndex=0)], prefix=("RootNode",), inventory=(["CenteredRoot", "Head", "Face"],))
+        self.assertEqual("unverified", report["cases"][0]["blink"]["sourceComparison"]["status"])
+        self.assertEqual((1, "incomplete"), (code, report["status"]))
 
     def test_capture_with_no_bindings_matches_a_saved_package_with_no_bindings(self):
         code, report = self.compare([], [])
@@ -259,11 +340,13 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
         self.assertNotIn("sourceComparison", item["blink"])
 
     def test_vrm_separate_eyes_take_precedence_over_combined(self):
-        capture = [dict(path="Face", shape=shape, index=index, side=side)
+        capture = [dict(path="Head/Face", shape=shape, index=index, side=side)
                    for side, shape, index in [("Combined", "Blink", 0), ("Left", "Blink_L", 1), ("Right", "Blink_R", 2)]]
         code, report = self.compare(capture, [
-            dict(Side=side, Renderer="Face", RendererPath="Face", Shape=shape, ShapeIndex=index)
-            for side, shape, index in [("Left", "Blink_L", 1), ("Right", "Blink_R", 2)]], vrm=True)
+            dict(Side=side, Renderer="Face", RendererPath=["CenteredRoot", "ROOT", "Head", "Face"],
+                 Shape=shape, ShapeIndex=index)
+            for side, shape, index in [("Left", "Blink_L", 1), ("Right", "Blink_R", 2)]],
+            vrm=True, prefix=("ROOT",))
         self.assertEqual((0, "passed"), (code, report["status"]))
         self.assertEqual("matched", report["cases"][0]["blink"]["sourceComparison"]["status"])
 

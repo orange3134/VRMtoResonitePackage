@@ -99,7 +99,83 @@ def validation_status(conversion, comparison):
     return "passed" if unity == "matched" else "incomplete"
 
 
-def compare_saved_blink(unity, bindings):
+def slot_path(value):
+    if isinstance(value, list) and all(isinstance(name, str) and name and "/" not in name for name in value):
+        return tuple(value)
+    return None
+
+
+def saved_renderer_paths(unity, report):
+    model_root = slot_path(report.get("modelRoot"))
+    inventory = report.get("rendererPaths")
+    if model_root is None or not isinstance(inventory, list):
+        return {}
+    rig = report.get("rigPaths", {})
+    bones = {role: slot_path(rig.get(role)) for role in ("hips", "head")}
+    roots = {model_root}
+    unresolved_roots = set()
+    source_paths = Counter()
+    if unity.get("projection") == "vrm-humanoid":
+        capture = vrm_reference.checked_json(unity, "bonesAndVisibility")
+        source_bones = {bone["role"].lower(): tuple(bone["path"].split("/")) for bone in capture["bones"]}
+        prefixes = set()
+        for role, saved in bones.items():
+            source = source_bones[role]
+            if (not saved or not all(source) or saved[:len(model_root)] != model_root
+                    or saved[-len(source):] != source or len(saved) < len(model_root) + len(source)):
+                return {}
+            prefixes.add(saved[:-len(source)])
+        if len(prefixes) != 1:
+            return {}
+        roots = prefixes
+    else:
+        if not unity.get("expectedSha256"):
+            return {}
+        capture = avatar_registry.Capture.read(unity["expectedPath"], expected_digest=unity["expectedSha256"],
+                                               label="Unity renderer hierarchy").data
+        transforms = capture["sections"]["transforms"]
+        source_paths.update(t["path"] for t in transforms)
+        root, = (t["name"] for t in transforms if not t["parent"])
+        # FBX import can retain RootNode or the FBX object's same-named root.
+        # Require both rig paths to place a wrapper independently of the blink target.
+        for wrapper in (("RootNode",), (root,), ("RootNode", root)):
+            prefix = model_root + wrapper
+            if (not source_paths[wrapper[0]]
+                    and bones["hips"] != bones["head"]
+                    and all(path and path[:len(prefix)] == prefix and len(path) > len(prefix)
+                            and source_paths["/".join(path[len(prefix):])] == 1 for path in bones.values())):
+                roots.add(prefix)
+            else:
+                unresolved_roots.add(prefix)
+
+    resolved = []
+    uncertain = set()
+    for path in inventory:
+        path = slot_path(path)
+        if path is None:
+            continue
+        root = max((root for root in roots if path[:len(root)] == root), key=len, default=None)
+        if path == () and unity.get("projection") != "vrm-humanoid":
+            resolved.append((path, ""))
+        elif root is not None:
+            identity = "/".join(path[len(root):])
+            alternatives = []
+            for prefix in unresolved_roots:
+                if path[:len(prefix)] != prefix:
+                    continue
+                alternative = "/".join(path[len(prefix):])
+                if (source_paths[alternative]
+                        or (len(prefix) > len(root) and not source_paths[prefix[len(model_root)]])):
+                    alternatives.append(alternative)
+            if alternatives:
+                uncertain.update([identity, *alternatives])
+            else:
+                resolved.append((path, identity))
+    counts = Counter(source for _, source in resolved)
+    return {path: source for path, source in resolved if counts[source] == 1 and source not in uncertain}
+
+
+def compare_saved_blink(unity, report):
     comparison = unity.get("blinkComparison", {})
     if (unity.get("dependencyScope") or comparison.get("status") != "matched"
             or comparison.get("expected") is None or comparison.get("actual") is None):
@@ -110,12 +186,35 @@ def compare_saved_blink(unity, bindings):
         selected = {"Left", "Right"} if separate else {"Combined"}
         source = [binding for binding in source if binding["side"] in selected]
 
-    expected = Counter((b["side"], b["shape"], b["index"]) for b in source)
-    actual = Counter((b["Side"], b["Shape"], b["ShapeIndex"]) for b in bindings)
-    differences = [dict(kind=kind, side=side, shape=shape, index=index, count=count)
-                   for kind, targets in (("missing", expected - actual), ("unexpected", actual - expected))
-                   for (side, shape, index), count in sorted(targets.items())]
-    return dict(status="different" if differences else "matched", differences=differences)
+    bindings = report["bindings"]
+    try:
+        paths = saved_renderer_paths(unity, report) if bindings else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        paths = {}
+    expected = Counter((b["path"], b["side"], b["shape"], b["index"]) for b in source)
+    actual = Counter((paths.get(slot_path(b.get("RendererPath"))), b["Side"], b["Shape"], b["ShapeIndex"])
+                     for b in bindings)
+    unresolved = [b.get("RendererPath") for b in bindings if slot_path(b.get("RendererPath")) not in paths]
+    known = Counter({target: count for target, count in actual.items() if target[0] is not None})
+    missing, unexpected = expected - known, known - expected
+    if unresolved:
+        def shape_counts(targets):
+            counts = Counter()
+            for (_, side, shape, index), count in targets.items():
+                counts[None, side, shape, index] += count
+            return counts
+
+        expected_shapes, actual_shapes = shape_counts(expected), shape_counts(actual)
+        missing = expected_shapes - actual_shapes
+        unexpected = actual_shapes - expected_shapes or unexpected
+    differences = [dict(kind=kind, path=path, side=side, shape=shape, index=index, count=count)
+                   for kind, targets in (("missing", missing), ("unexpected", unexpected))
+                   for (path, side, shape, index), count in sorted(targets.items())]
+    result = dict(status="different" if differences else "unverified" if unresolved else "matched",
+                  differences=differences)
+    if unresolved:
+        result["unresolvedRendererPaths"] = unresolved
+    return result
 
 
 def inspect_blink(item, directory, smoke, timeout):
@@ -132,7 +231,7 @@ def inspect_blink(item, directory, smoke, timeout):
         bindings = report["bindings"]
         if not isinstance(bindings, list) or report["status"] != ("verified" if bindings else "absent"):
             raise ValueError("Blink result does not describe the inspected bindings")
-        comparison = compare_saved_blink(item["unityComparison"], bindings)
+        comparison = compare_saved_blink(item["unityComparison"], report)
         if comparison is not None:
             report["sourceComparison"] = comparison
         return report
@@ -264,9 +363,11 @@ def main():
         item["validationStatus"] = validation_status(item["status"], item["unityComparison"])
         if args.blink_smoke:
             item["blink"] = inspect_blink(item, directory / "blink", args.blink_smoke, args.timeout)
-            if (item["blink"]["status"] == "unverified"
-                    or item["blink"].get("sourceComparison", {}).get("status") == "different"):
+            source_status = item["blink"].get("sourceComparison", {}).get("status")
+            if item["blink"]["status"] == "unverified" or source_status == "different":
                 item["validationStatus"] = "failed"
+            elif source_status == "unverified" and item["validationStatus"] == "passed":
+                item["validationStatus"] = "incomplete"
         item["finishedUtc"] = datetime.now(timezone.utc).isoformat()
         write_json(directory / "result.json", item)
         print(f"{item['status']}: {case_id}", flush=True)
