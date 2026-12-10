@@ -76,7 +76,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | Resonite.UnityShaders（aa22eff、MIT）、lilToon 2.4.1（e698a2f、MIT） | `XSHelperFunctions.cginc` でメイン・法線・発光・反射・遮蔽の UV 変換が個別であることを照合。第1法線の参照座標は lilToon の `lil_common_frag.hlsl` と照合した。UV 変換の合成と共通のベイク格子には既存の ResoPon の計算を使用。比較用の画像と材質も自作し、外部コード・素材の追加はない |
 | Resonite.UnitySDK（fa7ff92d4）、Resonite.UnityShaders（aa22eff）、lilToon 2.4.1（e698a2f） | lilToon 変換のマスク既定値、Xiexe のランプ座標、lilToon の強度・境界・ぼかしマスクを仕様参照。`lil_common_frag.hlsl` で通常・Flat・SDF の強度チャンネルを照合し、変換とテスト材質は独立実装した。保存画像の行順はローカルで測定した。追加の外部コード・素材の同梱はない |
 | lilToon 2.4.1（e698a2f、MIT、lilxyzw） | メインレイヤーを90度回転させたときのサンプリング方向を `lil_common_functions.hlsl` の `lilRotateUV` と照合。UVと画像の行順の変換は独立実装し、テスト画像は色帯から生成した。外部コード・画像の追加はない |
-| lilToon 2.4.1（e698a2f）/ Resonite.UnityShaders（aa22eff） | `lilCalcOutlinePosition` と `XSGeom.cginc` の法線正規化の違いを確認。保存時のスキン姿勢から輪郭幅を計算する処理とテストは独立実装。シェーダーや検証用アバターは同梱しない |
+| lilToon 2.4.1（e698a2f）/ Resonite.UnityShaders（aa22eff） | 通常版・Lite 版の輪郭処理、`lil_tessellation.hlsl` と `XSGeom.cginc` の法線正規化を参照。初期モーフでの法線補間は自作メッシュを Unity 2022.3.22f1 で描画して確認し、輪郭幅の計算とテストを独立実装。シェーダーや検証用アバターは同梱しない |
 | lilToon 2.4.1（e698a2f）/ Resonite.UnityShaders（aa22eff） | 輪郭幅マスクについて `lil_common_vert.hlsl`・`lilGetOutlineWidth` と XSToon の `XSVert.cginc`・`XSGeom.cginc` の UV、赤チャンネル、サンプラーを照合。変換は既存のマスク合成処理を共用し、回帰材質は自作。外部コード・画像の追加はない |
 | lilToon 2.4.1（e698a2f）/ Resonite.UnitySDK（fa7ff92d4） | 通常版・Lite 版の輪郭幅と色の既定値をシェーダー宣言で、輪郭の有効条件と照明の判定を `LilToonXiexeConverter.UpdateOutline` で照合。変換とテスト材質は自作し、外部コード・素材の追加はない |
 | lilToon 2.4.1（e698a2f）/ Resonite.UnitySDK（fa7ff92d4） | 通常版・Lite のフラグメント処理、`lil_replace_keywords.hlsl` の Multi キーワード、SDK の `LilToonXiexeConverter.GetBlendMode` の屈折近似を仕様参照。描画モードの判定とテスト材質は独立実装で、外部コードや素材の同梱はない |

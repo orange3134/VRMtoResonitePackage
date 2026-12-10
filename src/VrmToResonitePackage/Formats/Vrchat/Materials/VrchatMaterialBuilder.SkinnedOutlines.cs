@@ -11,9 +11,11 @@ internal static partial class VrchatMaterialBuilder
     private static void ApplySkinnedOutlineWidths(Slot root, Slot assets, VrchatAvatar avatar,
         IReadOnlyDictionary<Slot, string> sources, IReadOnlyDictionary<XiexeToonMaterial, LilToonInfo> materials)
     {
-        if (materials.Count == 0) return;
-        var uses = materials.Where(pair => pair.Value.OutlineVertexR2Width != 2 && pair.Value.OutlineVectorTexGuid == null)
+        var uses = materials.Where(pair => pair.Value.OutlineVertexR2Width != 2 &&
+                (pair.Value.IsLilToonLite || pair.Value.OutlineVectorTexGuid == null) &&
+                pair.Value.LilToonShaderName?.Contains("lilToonTessellation", StringComparison.Ordinal) != true)
             .ToDictionary(pair => pair.Key, _ => new List<OutlineUse>());
+        if (uses.Count == 0) return;
         foreach (MeshRenderer renderer in root.GetComponentsInChildren<MeshRenderer>())
         {
             var assigned = new List<(XiexeToonMaterial material, int index)>();
@@ -24,6 +26,7 @@ internal static partial class VrchatMaterialBuilder
 
             MeshX mesh = renderer.Mesh.Asset?.Data;
             float4x4?[] frames = null;
+            List<(BlendShapeFrame frame, float factor)> morphFrames = null;
             float sourceScale = 0;
             if (renderer is SkinnedMeshRenderer skin && mesh is { HasNormals: true, HasBoneBindings: true } &&
                 mesh.BoneCount > 0 && skin.Bones.Count > 0 &&
@@ -32,6 +35,7 @@ internal static partial class VrchatMaterialBuilder
                 sourceScale = avatar.ImportScaleFor(guid);
                 if (float.IsFinite(sourceScale) && sourceScale > 0)
                 {
+                    morphFrames = ActiveMorphFrames(mesh, skin.BlendShapeWeights);
                     frames = new float4x4?[mesh.BoneCount];
                     for (int i = 0; i < frames.Length && i < skin.Bones.Count; i++)
                     {
@@ -41,10 +45,17 @@ internal static partial class VrchatMaterialBuilder
                     }
                 }
             }
+            int lastSubmesh = -1;
+            float length = 1f;
             foreach (var (material, index) in assigned)
             {
-                float length = frames != null && index < mesh.SubmeshCount
-                    ? MeanSkinnedNormalLength(mesh, index, frames, sourceScale) ?? 1f : 1f;
+                if (morphFrames != null && mesh.SubmeshCount > 0)
+                {
+                    int submeshIndex = Math.Min(index, mesh.SubmeshCount - 1);
+                    if (submeshIndex != lastSubmesh)
+                        length = MeanSkinnedNormalLength(mesh, submeshIndex, frames, sourceScale, morphFrames) ?? 1f;
+                    lastSubmesh = submeshIndex;
+                }
                 uses[material].Add(new(renderer, index, length));
             }
         }
@@ -85,8 +96,43 @@ internal static partial class VrchatMaterialBuilder
     private static bool SameLength(float a, float b) =>
         MathF.Abs(a - b) <= 0.0001f * MathF.Max(a, b);
 
+    private static List<(BlendShapeFrame frame, float factor)> ActiveMorphFrames(
+        MeshX mesh, IReadOnlyList<float> blendShapeWeights)
+    {
+        var morphFrames = new List<(BlendShapeFrame frame, float factor)>();
+        for (int shapeIndex = 0; shapeIndex < mesh.BlendShapeCount && shapeIndex < blendShapeWeights.Count; shapeIndex++)
+        {
+            float weight = blendShapeWeights[shapeIndex];
+            if (!float.IsFinite(weight)) return null;
+            BlendShape shape = mesh.GetBlendShape(shapeIndex);
+            if (!shape.HasNormals) continue;
+            if (shape.FrameCount == 0) return null;
+            for (int frameIndex = 0; frameIndex < shape.FrameCount; frameIndex++)
+            {
+                BlendShapeFrame frame = shape[frameIndex];
+                if (!float.IsFinite(frame.Weight) ||
+                    frameIndex > 0 && frame.Weight <= shape[frameIndex - 1].Weight ||
+                    frame.RawNormals is not { Length: var length } || length < mesh.VertexCount)
+                    return null;
+            }
+            if (weight == 0 && shape[0].Weight >= 0) continue;
+            int upper = 0;
+            while (upper < shape.FrameCount - 1 && weight > shape[upper].Weight) upper++;
+            float lowerWeight = upper == 0 ? 0 : shape[upper - 1].Weight;
+            float span = shape[upper].Weight - lowerWeight;
+            if (span == 0) return null;
+            float fraction = (weight - lowerWeight) / span;
+            if (!float.IsFinite(fraction)) return null;
+            if (upper > 0 && fraction > 0 && fraction < 1)
+                morphFrames.Add((shape[upper - 1], 1f - fraction));
+            if (fraction != 0) morphFrames.Add((shape[upper], fraction));
+        }
+        return morphFrames;
+    }
+
     private static float? MeanSkinnedNormalLength(MeshX mesh, int submeshIndex,
-        IReadOnlyList<float4x4?> boneTransforms, float sourceScale)
+        IReadOnlyList<float4x4?> boneTransforms, float sourceScale,
+        IReadOnlyList<(BlendShapeFrame frame, float factor)> morphFrames)
     {
         if (mesh.GetSubmesh(submeshIndex) is not TriangleSubmesh triangles || triangles.Count == 0 ||
             triangles.IndicieCount > triangles.RawIndicies.Length)
@@ -100,6 +146,8 @@ internal static partial class VrchatMaterialBuilder
             if (seen[vertex]) continue;
             seen[vertex] = true;
             float3 normal = mesh.GetNormal(vertex);
+            foreach (var (frame, factor) in morphFrames)
+                normal += frame.GetNormalDelta(vertex) * factor;
             if (!float.IsFinite(normal.x) || !float.IsFinite(normal.y) || !float.IsFinite(normal.z))
                 return null;
             BoneBinding binding = mesh.RawBoneBindings[vertex];
@@ -117,8 +165,9 @@ internal static partial class VrchatMaterialBuilder
                 weightSum += weight;
             }
             float magnitude = skinned.Magnitude;
-            if (MathF.Abs(weightSum - 1f) > 0.01f || !float.IsFinite(magnitude) || magnitude <= 0)
+            if (MathF.Abs(weightSum - 1f) > 0.01f || !float.IsFinite(magnitude))
                 return null;
+            if (magnitude == 0) continue;
             total += magnitude;
             count++;
         }
