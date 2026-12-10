@@ -1,3 +1,4 @@
+using VrmToResonitePackage.Expressions;
 using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
@@ -5,7 +6,8 @@ namespace VrmToResonitePackage.Vrchat;
 internal sealed partial class VrchatBlinkLoop
 {
     public static VrchatBlinkLoop ReadSwitchable(UnityScene controller, YamlNode machine, YamlNode settings,
-        Func<YamlNode, YamlNode> clip, Func<string, string, bool> preferredFaceChannel = null)
+        Func<YamlNode, YamlNode> clip, Func<string, string, bool> preferredFaceChannel = null,
+        Func<ExpressionBinding, bool> allowsCompanion = null)
     {
         var children = machine?["m_ChildStates"]?.Seq;
         if (children?.Count != 2 || machine["m_AnyStateTransitions"]?.Seq?.Count > 0 ||
@@ -18,7 +20,7 @@ internal sealed partial class VrchatBlinkLoop
         var on = controller.Doc(playing)?.Root;
         var off = controller.Doc(paused)?.Root;
         if (PlaybackSpeed(on) <= 0) return null;
-        var pulse = Read(clip(on["m_Motion"]), preferredFaceChannel);
+        var pulse = Read(clip(on["m_Motion"]), preferredFaceChannel, allowsCompanion: allowsCompanion);
         if (pulse == null) return null;
         var idle = clip(off?["m_Motion"]);
         if (idle == null || idle["m_FloatCurves"]?.Seq?.Count > 0) return null;

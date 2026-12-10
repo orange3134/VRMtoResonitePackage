@@ -8,6 +8,7 @@ internal sealed partial class VrchatBlinkLoop
 {
     public List<VrchatBlink> Bindings { get; } = new();
     public Dictionary<ExpressionBinding, float> InitialValues { get; } = new();
+    public bool HasDescriptorFacePulse { get; private set; }
 
     private static VrchatBlinkLoop FromOpenBindings(params ExpressionBinding[] bindings)
     {
@@ -62,10 +63,10 @@ internal sealed partial class VrchatBlinkLoop
     }
 
     public static VrchatBlinkLoop Read(YamlNode clip, Func<string, string, bool> preferredFaceChannel = null,
-        (float Min, float Max)? motionTime = null)
+        (float Min, float Max)? motionTime = null, Func<ExpressionBinding, bool> allowsCompanion = null)
     {
         if (clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() != true) return null;
-        return (preferredFaceChannel == null ? null : ReadPulse(clip, null, preferredFaceChannel, motionTime)) ??
+        return (preferredFaceChannel == null ? null : ReadPulse(clip, null, preferredFaceChannel, motionTime, allowsCompanion)) ??
             ReadPulse(clip, null, motionTime: motionTime);
     }
 
@@ -203,20 +204,27 @@ internal sealed partial class VrchatBlinkLoop
     }
 
     private static VrchatBlinkLoop ReadPulse(YamlNode clip, string fallbackFacePath,
-        Func<string, string, bool> preferredFaceChannel = null, (float Min, float Max)? motionTime = null)
+        Func<string, string, bool> preferredFaceChannel = null, (float Min, float Max)? motionTime = null,
+        Func<ExpressionBinding, bool> allowsCompanion = null)
     {
         var result = new VrchatBlinkLoop();
         var curves = clip["m_FloatCurves"]?.Seq ?? new();
+        var facePulses = new List<(VrchatBlink Blink, List<YamlNode> Keys)>();
+        var otherCurves = new List<(ExpressionBinding Binding, List<YamlNode> Keys)>();
         foreach (var curve in curves)
         {
             string attribute = curve["attribute"]?.AsString(), path = curve["path"]?.AsString();
             if (curve["classID"]?.AsInt() != 137 || path == null ||
                 attribute?.StartsWith("blendShape.", StringComparison.Ordinal) != true) continue;
             string name = attribute["blendShape.".Length..];
-            if (preferredFaceChannel?.Invoke(path, name) == false) continue;
+            var keys = curve["curve"]?["m_Curve"]?.Seq;
+            if (preferredFaceChannel?.Invoke(path, name) == false)
+            {
+                if (IsBlinkName(name)) otherCurves.Add((new(path, name), keys));
+                continue;
+            }
             // A loop that also needs an unrelated face reset is not an eyelid-only motion.
             if (fallbackFacePath == null && !IsBlinkName(name)) return null;
-            var keys = curve["curve"]?["m_Curve"]?.Seq;
             if (keys == null || keys.Count == 0) return null;
             if (keys.All(key => key["value"]?.AsFloat(float.NaN) == 0))
             {
@@ -235,11 +243,13 @@ internal sealed partial class VrchatBlinkLoop
                     (path != fallbackFacePath || SidePreset(name) != "blink" ||
                      !(IsBlinkName(name) || name.Contains("eyelash", StringComparison.OrdinalIgnoreCase) ||
                        name.Contains("eyelid", StringComparison.OrdinalIgnoreCase)))) return null;
-                result.Bindings.Add(new VrchatBlink
+                var blink = new VrchatBlink
                 {
                     MeshGameObjectPath = path, MeshGameObjectName = path.Split('/').Last(),
                     BlendShapeName = name, BlendShapeIndex = -1, Preset = SidePreset(name),
-                });
+                };
+                result.Bindings.Add(blink);
+                if (preferredFaceChannel != null) facePulses.Add((blink, played));
             }
             if (!result.InitialValues.TryAdd(new(path, name), 0)) return null;
         }
@@ -247,11 +257,50 @@ internal sealed partial class VrchatBlinkLoop
         if (HasVisibilityCurves(clip, result.InitialValues.Keys)) return null;
         bool binocular = result.Bindings.Any(b => b.Preset == "blink");
         bool paired = result.Bindings.Any(b => b.Preset == "blinkLeft") && result.Bindings.Any(b => b.Preset == "blinkRight");
-        if (preferredFaceChannel != null && !binocular && !paired) return null;
+        if (preferredFaceChannel != null)
+        {
+            if (!binocular && !paired) return null;
+            result.HasDescriptorFacePulse = true;
+            result.AddCompanionPulses(clip, facePulses, otherCurves, allowsCompanion);
+        }
         if (binocular || !paired)
             foreach (var binding in result.Bindings) binding.Preset = "blink";
         return result;
     }
+
+    private void AddCompanionPulses(YamlNode clip, List<(VrchatBlink Blink, List<YamlNode> Keys)> facePulses,
+        List<(ExpressionBinding Binding, List<YamlNode> Keys)> otherCurves, Func<ExpressionBinding, bool> allowsCompanion)
+    {
+        foreach (var curves in otherCurves.GroupBy(curve => curve.Binding))
+        {
+            if (curves.Count() != 1) continue;
+            var (binding, keys) = curves.Single();
+            int separator = binding.Path.LastIndexOf('/');
+            string name = binding.Path[(separator + 1)..];
+            if (keys == null || keys.Count == 0 || !LashRenderer.IsMatch(name)) continue;
+            string parent = binding.Path[..(separator + 1)];
+            string preset = SidePreset(binding.Shape);
+            var played = PlayedBlinkKeys(keys, clip["m_AnimationClipSettings"]);
+            if (!facePulses.Any(face => face.Blink.Preset == preset && face.Blink.MeshGameObjectPath.Length != 0 &&
+                face.Blink.MeshGameObjectPath != binding.Path && face.Blink.MeshGameObjectPath.LastIndexOf('/') == separator &&
+                face.Blink.MeshGameObjectPath.StartsWith(parent, StringComparison.Ordinal) && SameTimedCurve(face.Keys, played))) continue;
+            if (HasVisibilityCurves(clip, [binding]) || allowsCompanion?.Invoke(binding) == false) continue;
+            if (!InitialValues.TryAdd(binding, 0)) continue;
+            Bindings.Add(new VrchatBlink { MeshGameObjectPath = binding.Path, MeshGameObjectName = name,
+                BlendShapeName = binding.Shape, BlendShapeIndex = -1, Preset = preset });
+        }
+
+        static bool SameTimedCurve(List<YamlNode> left, List<YamlNode> right) => left[0]["time"] != null &&
+            left.Select(Key).SequenceEqual(right.Select(Key));
+
+        static (float Time, float Value, float InSlope, float OutSlope, float InWeight, float OutWeight, int WeightedMode) Key(YamlNode node) =>
+            (node["time"]?.AsFloat(float.NaN) ?? float.NaN, node["value"].AsFloat(), node["inSlope"]?.AsFloat() ?? 0,
+                node["outSlope"]?.AsFloat() ?? 0, node["inWeight"]?.AsFloat() ?? 0, node["outWeight"]?.AsFloat() ?? 0,
+                node["weightedMode"]?.AsInt() ?? 0);
+    }
+
+    private static readonly Regex LashRenderer = new(@"(?:^|[._ -])(?:eye[._ -]?)?lash|eyelash|まつげ|まつ毛|睫毛",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static bool HasVisibilityCurves(YamlNode clip, IEnumerable<ExpressionBinding> bindings) =>
         (clip?["m_FloatCurves"]?.Seq ?? new()).Any(curve =>

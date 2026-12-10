@@ -22,7 +22,7 @@ public static class VrchatAnimatorFaceParser
         public Dictionary<ExpressionBinding, float> InheritedDefaults { get; } = new();
         public BlinkEvidence PreferDescriptorFace(Func<string, bool> isFace)
         {
-            bool OnFace(VrchatBlinkLoop loop) => loop.Bindings.All(b => isFace(b.MeshGameObjectPath));
+            bool OnFace(VrchatBlinkLoop loop) => loop.HasDescriptorFacePulse || loop.Bindings.All(b => isFace(b.MeshGameObjectPath));
             if (Loops.Any(OnFace) || States.Any(OnFace) || ExpressionLoops.Any(OnFace) || Exact.Any(s => isFace(s.Renderer)))
             {
                 Loops.RemoveAll(loop => !OnFace(loop));
@@ -54,7 +54,7 @@ public static class VrchatAnimatorFaceParser
         var unsupportedVisemes = new HashSet<int>();
         var editorBlinks = new StartupBlinks();
         var sdkBlinks = new StartupBlinks();
-        var faceChannels = new Dictionary<string, IReadOnlyList<string>>(avatar.DescriptorFaceChannels, StringComparer.Ordinal);
+        var rendererChannels = new Dictionary<string, IReadOnlyList<string>>(avatar.DescriptorFaceChannels, StringComparer.Ordinal);
         Func<string, string, bool> preferredFaceChannel = avatar.VisemeRendererPath != null || avatar.EyelidRendererPath != null
             ? (path, shape) => IsDescriptorFace(path) && !MissingFaceChannel(path, shape) : null;
         var expressionParameters = avatar.Blink == null
@@ -196,7 +196,9 @@ public static class VrchatAnimatorFaceParser
                         _ => null,
                     };
                     bool playsMotion = motionTime != null || VrchatBlinkLoop.PlaybackSpeed(state, multiplier) != 0;
-                    var loop = playsMotion ? VrchatBlinkLoop.Read(clip, preferredFaceChannel, motionTime) : null;
+                    bool AllowsCompanion(ExpressionBinding binding) => !MissingChannel(binding.Path, binding.Shape) &&
+                        !BlocksBlink([binding], states);
+                    var loop = playsMotion ? VrchatBlinkLoop.Read(clip, preferredFaceChannel, motionTime, AllowsCompanion) : null;
                     var candidates = blinks.Loops;
                     bool unmasked = (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
                         (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0;
@@ -214,7 +216,7 @@ public static class VrchatAnimatorFaceParser
                                 blinks.InheritedDefaults[entry.Key] = entry.Value;
                         }
                         if (loop == null && state == null && blinks == editorBlinks)
-                            loop = VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip, preferredFaceChannel);
+                            loop = VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip, preferredFaceChannel, AllowsCompanion);
                     }
                     if (loop == null && independent)
                     {
@@ -524,15 +526,15 @@ public static class VrchatAnimatorFaceParser
                 MeshGameObjectName = shape.Renderer.Split('/').Last(), BlendShapeName = shape.Name });
         }
         bool IsDescriptorFace(string path) => path != null && (path == avatar.VisemeRendererPath || path == avatar.EyelidRendererPath);
-        bool MissingFaceChannel(string path, string shape)
+        bool MissingFaceChannel(string path, string shape) => IsDescriptorFace(path) && MissingChannel(path, shape);
+        bool MissingChannel(string path, string shape)
         {
-            if (!IsDescriptorFace(path)) return false;
-            if (!faceChannels.TryGetValue(path, out var names))
+            if (!rendererChannels.TryGetValue(path, out var names))
             {
                 var renderer = VrchatBlinkLoop.FindSourceRenderer(avatar, path);
                 names = renderer?.SourcePath == null && renderer?.PrefabObjectKey == null ? null :
                     avatar.BlendShapeNamesFor(renderer.FbxGuid, renderer.RendererGameObjectName, renderer.PrefabObjectKey, renderer.SourcePath);
-                faceChannels[path] = names;
+                rendererChannels[path] = names;
             }
             return names != null && !names.Contains(shape, StringComparer.Ordinal);
         }

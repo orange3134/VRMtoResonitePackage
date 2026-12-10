@@ -469,10 +469,14 @@ public static class ResoPonResolvedReferenceSmoke
             pet.SetParent(avatar.transform, false);
             var face = AddRenderer(head, "Face");
             AddRenderer(head, "Lashes");
-            AddRenderer(head, "IndependentLids");
-            AddRenderer(head, "OtherLayerLashes");
+            AddRenderer(head, "LashesLate");
+            var otherLayerSkin = AddRenderer(head, "LashesOtherLayer");
+            AddRenderer(head, "Pet");
             AddRenderer(pet, "Face");
             AddRenderer(pet, "Lashes");
+            var rootFace = AddRenderer(avatar.transform, "Face");
+            AddRenderer(avatar.transform, "Eyelashes");
+            pet.gameObject.AddComponent<SkinnedMeshRenderer>().sharedMesh = mesh;
 
             var pulse = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(.25f, 100f), new Keyframe(.5f, 0f), new Keyframe(1f, 0f));
             var latePulse = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(.5f, 0f), new Keyframe(.75f, 100f), new Keyframe(1f, 0f));
@@ -481,22 +485,40 @@ public static class ResoPonResolvedReferenceSmoke
             AddPair(clip, "Head/Lashes", "lashBlink", pulse);
             SaveLoop(clip, "EyesAndLashes");
             var fx = AnimatorController.CreateAnimatorControllerAtPathWithClip(directory + "/Lashes.controller", clip);
-            CheckCapture("eyes and lashes");
+            fx.layers[0].stateMachine.defaultState.writeDefaultValues = false;
+            CheckCapture("eyes and lashes", face, fx, "Head/Face", "Head/Lashes");
 
             AddPair(clip, "Pet/Face", "eyeBlink", pulse);
             AddPair(clip, "Pet/Lashes", "lashBlink", pulse);
-            AddPair(clip, "Head/IndependentLids", "lashBlink", latePulse);
-            CheckCapture("coanimated pet and a later independent head blink");
+            AddPair(clip, "Head/Pet", "lashBlink", pulse);
+            AddPair(clip, "Head/LashesLate", "lashBlink", latePulse);
+            CheckCapture("coanimated pet and a later independent head blink", face, fx, "Head/Face", "Head/Lashes");
 
             var other = new AnimationClip();
-            AddPair(other, "Head/OtherLayerLashes", "lashBlink", pulse);
+            AddPair(other, "Head/LashesOtherLayer", "lashBlink", pulse);
             SaveLoop(other, "OtherLayer");
             fx.AddLayer("Independent blink");
             var layers = fx.layers;
             layers[1].defaultWeight = 1;
-            layers[1].stateMachine.AddState("Independent loop").motion = other;
+            var otherState = layers[1].stateMachine.AddState("Independent loop");
+            otherState.motion = other;
+            otherState.writeDefaultValues = false;
+            layers[1].stateMachine.defaultState = otherState;
             fx.layers = layers;
-            CheckCapture("an independent layer with synchronized playback");
+            CheckCapture("an independent layer with synchronized playback", face, fx, "Head/Face", "Head/Lashes");
+            var otherCapture = CaptureBlinkFx(avatar, otherLayerSkin, fx);
+            Check(otherCapture.status == "captured" && otherCapture.bindings.Count == 2 &&
+                otherCapture.bindings.All(binding => binding.path == "Head/LashesOtherLayer"),
+                "The independent layer did not play: " + otherCapture.status + " " + otherCapture.reason);
+
+            var rootClip = new AnimationClip();
+            AddPair(rootClip, "Face", "eyeBlink", pulse);
+            AddPair(rootClip, "Eyelashes", "lashBlink", pulse);
+            AddPair(rootClip, "Pet", "lashBlink", pulse);
+            AddPair(rootClip, "Pet/Lashes", "lashBlink", pulse);
+            SaveLoop(rootClip, "RootFaceAndLashes");
+            var rootFx = AnimatorController.CreateAnimatorControllerAtPathWithClip(directory + "/RootLashes.controller", rootClip);
+            CheckCapture("root-level face and lashes", rootFace, rootFx, "Face", "Eyelashes");
             Debug.Log("Companion lash blink PASS");
 
             SkinnedMeshRenderer AddRenderer(Transform parent, string name)
@@ -507,14 +529,14 @@ public static class ResoPonResolvedReferenceSmoke
                 return skin;
             }
 
-            void CheckCapture(string label)
+            void CheckCapture(string label, SkinnedMeshRenderer skin, AnimatorController controller, string facePath, string lashPath)
             {
-                var capture = CaptureBlinkFx(avatar, face, fx);
+                var capture = CaptureBlinkFx(avatar, skin, controller);
                 var observed = capture.bindings.Select(binding => $"{binding.path}/{binding.shape}/{binding.side}/{binding.index}").ToArray();
                 Check(capture.status == "captured" && observed.Length == 4 && observed.ToHashSet().SetEquals(new[]
                 {
-                    "Head/Face/eyeBlinkLeft/Left/0", "Head/Face/eyeBlinkRight/Right/1",
-                    "Head/Lashes/lashBlinkLeft/Left/2", "Head/Lashes/lashBlinkRight/Right/3"
+                    $"{facePath}/eyeBlinkLeft/Left/0", $"{facePath}/eyeBlinkRight/Right/1",
+                    $"{lashPath}/lashBlinkLeft/Left/2", $"{lashPath}/lashBlinkRight/Right/3"
                 }), label + ": " + capture.status + " " + capture.reason + " [" + string.Join(", ", observed) + "]");
             }
 

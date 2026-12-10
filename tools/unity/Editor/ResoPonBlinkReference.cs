@@ -123,6 +123,7 @@ internal sealed class ResoPonBlinkReference
         public bool opened;
         public int closedFrame, reopenedFrame;
         public int lastHiddenFrame;
+        public readonly HashSet<(int Layer, AnimationClip Clip)> closureSources = new HashSet<(int, AnimationClip)>();
         public float minimum = float.PositiveInfinity, maximum = float.NegativeInfinity;
         public float Weight => renderer.GetBlendShapeWeight(binding.index);
         public bool Visible => renderer.enabled && renderer.gameObject.activeInHierarchy;
@@ -136,6 +137,7 @@ internal sealed class ResoPonBlinkReference
             {
                 opened = false;
                 closedFrame = 0;
+                closureSources.Clear();
                 return;
             }
             float value = Weight;
@@ -157,6 +159,8 @@ internal sealed class ResoPonBlinkReference
     private static readonly Regex PairedEyelid = new Regex(@"eye.*(?:lid|close)|(?:lid|close).*eye|目.*閉|閉.*目",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex EyeSide = new Regex(@"left|right|左|右|(^|[._ -])[lr](?=$|[._ -])",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex LashRenderer = new Regex(@"(?:^|[._ -])(?:eye[._ -]?)?lash|eyelash|まつげ|まつ毛|睫毛",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private sealed class ParameterDriverHook : IDisposable
@@ -251,13 +255,13 @@ internal sealed class ResoPonBlinkReference
         UnityEngine.Object expressionParameters)
     {
         var gates = ConnectedGates(fx).ToArray();
-        var observedFacePaths = new HashSet<string>(StringComparer.Ordinal);
+        var observedLidPaths = new HashSet<string>(StringComparer.Ordinal);
         string Sample(bool applySdkSettings)
         {
-            string error = SampleFxPass(root, descriptor, fx, facePaths, observedFacePaths, applySdkSettings, expressionParameters, null);
+            string error = SampleFxPass(root, descriptor, fx, facePaths, observedLidPaths, applySdkSettings, expressionParameters, null);
             foreach (var gate in gates)
             {
-                string gateError = SampleFxPass(root, descriptor, fx, facePaths, observedFacePaths, applySdkSettings, expressionParameters, gate);
+                string gateError = SampleFxPass(root, descriptor, fx, facePaths, observedLidPaths, applySdkSettings, expressionParameters, gate);
                 error = error ?? gateError;
             }
             return error;
@@ -268,7 +272,7 @@ internal sealed class ResoPonBlinkReference
             string sdkError = Sample(true);
             error = error ?? sdkError;
         }
-        foreach (var path in observedFacePaths)
+        foreach (var path in observedLidPaths)
             if (!UniqueRenderer(root, path)) return "Ambiguous eyelid renderer path: " + path;
         return bindings.Count != 0 ? null : error;
     }
@@ -332,7 +336,7 @@ internal sealed class ResoPonBlinkReference
     }
 
     private string SampleFxPass(Transform root, Transform descriptor, RuntimeAnimatorController fx,
-        HashSet<string> facePaths, HashSet<string> observedFacePaths, bool applySdkSettings,
+        HashSet<string> facePaths, HashSet<string> observedLidPaths, bool applySdkSettings,
         UnityEngine.Object expressionParameters, ConnectedGate gate)
     {
         var sourceAnimator = descriptor.GetComponent<Animator>();
@@ -383,11 +387,11 @@ internal sealed class ResoPonBlinkReference
             }
 
             var cycles = signals.Where(s => s.reopenedFrame != 0).ToArray();
-            var lids = cycles.Where(s => s.IsEyelid).ToArray();
-            var otherRenderers = lids.Select(s => s.binding.path).Where(p => !facePaths.Contains(p)).Distinct().ToArray();
-            lids = lids.Where(s => facePaths.Contains(s.binding.path)).ToArray();
+            var eyelids = cycles.Where(s => s.IsEyelid).ToArray();
+            var lids = eyelids.Where(s => facePaths.Contains(s.binding.path)).ToArray();
             if (lids.Length == 0)
             {
+                var otherRenderers = eyelids.Select(s => s.binding.path).Distinct().ToArray();
                 if (otherRenderers.Length != 0)
                     return "Observed blink only outside descriptor facial renderers: " + string.Join(", ", otherRenderers);
                 if (cycles.Length != 0) return "Unidentified blendshape completed an open-close-open cycle";
@@ -395,10 +399,9 @@ internal sealed class ResoPonBlinkReference
                     return "Eyelid moved without an identified full closure and reopening";
                 return null;
             }
-            foreach (var lid in lids)
+            foreach (var lid in eyelids)
             {
                 var b = lid.binding;
-                observedFacePaths.Add(b.path);
                 bool left = Left.IsMatch(b.shape), right = Right.IsMatch(b.shape);
                 b.side = left == right ? "Combined" : left ? "Left" : "Right";
             }
@@ -409,8 +412,15 @@ internal sealed class ResoPonBlinkReference
                 other.closedFrame == lid.closedFrame && other.reopenedFrame == lid.reopenedFrame);
             if (lids.Any(lid => lid.binding.side != "Combined" && !HasMatchingOppositeLid(lid)))
                 return "Unpaired unilateral eyelid cycle";
-            foreach (var lid in lids.Select(s => s.binding))
+            var companions = eyelids.Where(lash => !facePaths.Contains(lash.binding.path) && LashRenderer.IsMatch(lash.renderer.name) &&
+                lids.Any(lid => lash.renderer.transform.parent == lid.renderer.transform.parent && lash.binding.side == lid.binding.side &&
+                    lash.closedFrame == lid.closedFrame && lash.reopenedFrame == lid.reopenedFrame &&
+                    lash.closureSources.Overlaps(lid.closureSources)));
+            foreach (var lid in lids.Concat(companions).Select(s => s.binding))
+            {
+                observedLidPaths.Add(lid.path);
                 if (!bindings.Any(b => b.path == lid.path && b.index == lid.index)) bindings.Add(lid);
+            }
             return null;
         }
         finally { EditorSceneManager.ClosePreviewScene(preview); }
@@ -421,6 +431,8 @@ internal sealed class ResoPonBlinkReference
     {
         const int sampleRate = 60;
         int frame = 0;
+        var closing = new List<Signal>();
+        var pulseTargets = new Dictionary<AnimationClip, HashSet<Signal>>();
         void SampleFrames(int count, bool observeCycles = false)
         {
             for (int step = 0; step < count; step++)
@@ -428,8 +440,17 @@ internal sealed class ResoPonBlinkReference
                 graph.Evaluate(1f / sampleRate);
                 frame++;
                 foreach (var signal in signals)
-                    if (observeCycles) signal.Observe(frame);
+                    if (observeCycles)
+                    {
+                        signal.Observe(frame);
+                        if (signal.closedFrame == frame && signal.IsEyelid) closing.Add(signal);
+                    }
                     else if (!signal.Visible) signal.lastHiddenFrame = frame;
+                if (closing.Count > 0)
+                {
+                    RecordClosureSources(controller, copy, signals, closing, pulseTargets);
+                    closing.Clear();
+                }
             }
         }
         SampleFrames(120 * sampleRate, observeCycles: true);
@@ -454,6 +475,37 @@ internal sealed class ResoPonBlinkReference
             {
                 lid.closedFrame = closedFrame;
                 lid.reopenedFrame = frame;
+            }
+        }
+    }
+
+    private static void RecordClosureSources(AnimatorControllerPlayable controller, GameObject copy, List<Signal> signals,
+        List<Signal> closing, Dictionary<AnimationClip, HashSet<Signal>> pulseTargets)
+    {
+        for (int layer = 0; layer < controller.GetLayerCount(); layer++)
+        {
+            if (layer != 0 && controller.GetLayerWeight(layer) <= 0) continue;
+            foreach (var source in controller.GetCurrentAnimatorClipInfo(layer).Concat(controller.GetNextAnimatorClipInfo(layer)))
+            {
+                if (source.weight <= 0) continue;
+                var clip = source.clip;
+                if (!pulseTargets.TryGetValue(clip, out var targets))
+                {
+                    targets = new HashSet<Signal>();
+                    foreach (var curve in AnimationUtility.GetCurveBindings(clip))
+                    {
+                        if (curve.type != typeof(SkinnedMeshRenderer) || !curve.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) continue;
+                        var skin = AnimationUtility.GetAnimatedObject(copy, curve);
+                        string shape = curve.propertyName.Substring("blendShape.".Length);
+                        var lid = signals.FirstOrDefault(s => s.renderer == skin && s.binding.shape == shape);
+                        if (lid == null || !lid.IsEyelid) continue;
+                        var keys = AnimationUtility.GetEditorCurve(clip, curve).keys;
+                        if (keys.Any(key => key.value <= 1f) && keys.Any(key => key.value >= 99f)) targets.Add(lid);
+                    }
+                    pulseTargets.Add(clip, targets);
+                }
+                foreach (var lid in closing)
+                    if (targets.Contains(lid)) lid.closureSources.Add((layer, clip));
             }
         }
     }

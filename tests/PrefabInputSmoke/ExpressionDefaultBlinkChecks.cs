@@ -294,7 +294,7 @@ MonoBehaviour:
             CurveAt(path, name + "Left", values) + CurveAt(path, name + "Right", values);
         string companionCurves = PairAt("Head/Lashes", "lashBlink", 0, 100, 0);
         string otherCycles = PairAt("Pet/Face", "eyeBlink", 0, 100, 0) + PairAt("Pet/Lashes", "lashBlink", 0, 100, 0) +
-            PairAt("Head/IndependentLids", "lidBlink", 0, 0, 100, 0);
+            PairAt("Head/Pet", "lashBlink", 0, 100, 0) + PairAt("Head/LashesLate", "lashBlink", 0, 0, 100, 0);
         string direct = $$"""
 --- !u!91 &9100000
 AnimatorController:
@@ -312,6 +312,11 @@ AnimatorState:
             CheckLashPair(Parse(graph, pair + companionCurves, descriptor), name);
             CheckLashPair(Parse(graph, pair + companionCurves + otherCycles, descriptor), name + " with other cycles");
         }
+        descriptorFace = "Face";
+        CheckLashPair(Parse(direct, loopClip + PairAt("Face", "eyeBlink", 0, 100, 0) +
+            PairAt("Eyelashes", "lashBlink", 0, 100, 0) + PairAt("Pet", "lashBlink", 0, 100, 0) +
+            PairAt("Pet/Lashes", "lashBlink", 0, 100, 0), descriptor), "root-level face and lashes", "Face", "Eyelashes");
+        descriptorFace = "Head/Face";
         string disabledFx = "customizeAnimationLayers: 0\n" + descriptor;
         Check(Parse(controller, clip, disabledFx).Blink == null,
             "disabled custom playable layers ignore a retained descriptor FX controller");
@@ -488,7 +493,7 @@ AnimatorState:
         Console.WriteLine("PASS: blink in the face loop selected by descriptor expression defaults");
     }
 
-    private static void CheckLashPair(VrchatAvatar avatar, string name)
+    private static void CheckLashPair(VrchatAvatar avatar, string name, string facePath = "Head/Face", string lashPath = "Head/Lashes")
     {
         var model = VrchatModelAdapter.ToVrmModel(avatar);
         Check(model.Expressions.Count == 2, name + " retains separate left and right blink expressions");
@@ -496,15 +501,15 @@ AnimatorState:
         {
             var binds = model.Expressions.Single(expression => expression.Preset == "blink" + side).Binds;
             Check(binds.Count == 2 && binds.All(bind => bind.Weight == 1) && binds.Any(bind =>
-                    model.MeshBindingPaths[bind.MeshIndex] == "Head/Face" && bind.Target is MorphTarget.Named(var face) && face == "eyeBlink" + side) &&
-                binds.Any(bind => model.MeshBindingPaths[bind.MeshIndex] == "Head/Lashes" &&
+                    model.MeshBindingPaths[bind.MeshIndex] == facePath && bind.Target is MorphTarget.Named(var face) && face == "eyeBlink" + side) &&
+                binds.Any(bind => model.MeshBindingPaths[bind.MeshIndex] == lashPath &&
                     bind.Target is MorphTarget.Named(var lashes) && lashes == "lashBlink" + side),
                 name + " drives the descriptor eyelid and its synchronized lash for " + side + ": " +
                 string.Join(", ", binds.Select(bind => model.MeshBindingPaths[bind.MeshIndex] + "/" + bind.Target)));
         }
         Check(avatar.BlinkInitialValues.Count == 4 && avatar.BlinkInitialValues.All(entry => entry.Value == 0 &&
-            (entry.Key.Path == "Head/Face" && entry.Key.Shape is "eyeBlinkLeft" or "eyeBlinkRight" ||
-                entry.Key.Path == "Head/Lashes" && entry.Key.Shape is "lashBlinkLeft" or "lashBlinkRight")),
+            (entry.Key.Path == facePath && entry.Key.Shape is "eyeBlinkLeft" or "eyeBlinkRight" ||
+                entry.Key.Path == lashPath && entry.Key.Shape is "lashBlinkLeft" or "lashBlinkRight")),
             name + " resets only the four imported eyelid and lash shapes");
     }
 
