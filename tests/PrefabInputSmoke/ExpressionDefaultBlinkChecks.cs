@@ -138,9 +138,18 @@ MonoBehaviour:
             "descriptor expression defaults select the authored blink in a mixed startup loop");
         Check(VrchatModelAdapter.ToVrmModel(detected).Expressions.Single(e => e.Preset == "blink")
             .Binds.Single().Weight == 1, "the selected eyelid reaches the avatar adapter at full weight");
-        string StartupPlayback(string properties) => controller
-            .Replace("  m_AnimatorLayers:", "  - m_Name: BlinkTime\n    m_Type: 1\n    m_DefaultFloat: 0\n  m_AnimatorLayers:")
+        string StartupPlayback(string properties, int speedMultiplier = 0) => controller
+            .Replace("  m_AnimatorLayers:", $$"""
+  - m_Name: BlinkTime
+    m_Type: 1
+    m_DefaultFloat: 0
+  - m_Name: BlinkSpeed
+    m_Type: 1
+    m_DefaultFloat: {{speedMultiplier}}
+  m_AnimatorLayers:
+""")
             .Replace("--- !u!1102 &302\nAnimatorState:", "--- !u!1102 &302\nAnimatorState:\n" + properties);
+        const string speedParameter = "  m_SpeedParameterActive: 1\n  m_SpeedParameter: BlinkSpeed";
         string exact = loopClip + Curve("blink", 0, 100);
         foreach (var (path, motion, shape) in new[] { ("direct pulse", pulse, "まばたき"), ("mixed expression", clip, "まばたき"),
             ("exact loop", exact, "blink") })
@@ -148,15 +157,28 @@ MonoBehaviour:
             Check(Parse(StartupPlayback("  m_Speed: 1"), motion, descriptor).Blink?.BlendShapeName == shape,
                 $"a playing SDK startup state supplies the {path} blink");
             foreach (var (mode, playback) in new[] { ("zero speed", "  m_Speed: 0"),
-                ("Motion Time", "  m_TimeParameterActive: 1\n  m_TimeParameter: BlinkTime") })
+                ("Motion Time", "  m_TimeParameterActive: 1\n  m_TimeParameter: BlinkTime"),
+                ("a zero speed multiplier", speedParameter) })
             {
                 var stopped = Parse(StartupPlayback(playback), motion, descriptor);
                 Check(stopped.Blink == null && stopped.AdditionalBlinks.Count == 0 && stopped.BlinkInitialValues.Count == 0,
                     $"an SDK startup state with {mode} cannot supply the {path} blink");
             }
         }
-        Check(Parse(StartupPlayback("  m_Speed: 2"), pulse, descriptor).Blink?.BlendShapeName == "まばたき",
-            "a moving direct loop supplies a blink at a nonunit playback speed");
+        foreach (int speed in new[] { -1, 2 })
+        {
+            string playing = StartupPlayback($"  m_Speed: {speed}");
+            Check(Parse(playing, pulse, descriptor).Blink?.BlendShapeName == "まばたき" &&
+                Parse(playing, exact, descriptor).Blink?.BlendShapeName == "blink",
+                $"a state speed of {speed} plays direct and exact blink loops");
+        }
+        foreach (int multiplier in new[] { -1, 1, 2 })
+        {
+            string playing = StartupPlayback(speedParameter, multiplier);
+            Check(Parse(playing, pulse, descriptor).Blink?.BlendShapeName == "まばたき" &&
+                Parse(playing, exact, descriptor).Blink?.BlendShapeName == "blink",
+                $"a speed multiplier of {multiplier} plays direct and exact blink loops");
+        }
         var neutral = Parse(StartupPlayback("  m_Speed: 0"),
             loopClip + Curve("まばたき", 0) + Curve("Smile", 37), descriptor);
         Check(neutral.Blink?.BlendShapeName == "まばたき" && neutral.BlinkInitialValues.Values.Single() == 0,

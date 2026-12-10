@@ -22,7 +22,7 @@ public static class VrchatAnimatorFaceParser
         public Dictionary<ExpressionBinding, float> InheritedDefaults { get; } = new();
         public BlinkEvidence PreferDescriptorFace(Func<string, bool> isFace)
         {
-            bool OnFace(VrchatBlinkLoop loop) => loop.Bindings.Any(b => isFace(b.MeshGameObjectPath));
+            bool OnFace(VrchatBlinkLoop loop) => loop.Bindings.All(b => isFace(b.MeshGameObjectPath));
             if (Loops.Any(OnFace) || States.Any(OnFace) || ExpressionLoops.Any(OnFace) || Exact.Any(s => isFace(s.Renderer)))
             {
                 Loops.RemoveAll(loop => !OnFace(loop));
@@ -53,6 +53,8 @@ public static class VrchatAnimatorFaceParser
         var editorBlinks = new StartupBlinks();
         var sdkBlinks = new StartupBlinks();
         var faceChannels = new Dictionary<string, IReadOnlyList<string>>(avatar.DescriptorFaceChannels, StringComparer.Ordinal);
+        Func<string, string, bool> preferredFaceChannel = avatar.VisemeRendererPath != null || avatar.EyelidRendererPath != null
+            ? (path, shape) => IsDescriptorFace(path) && !MissingFaceChannel(path, shape) : null;
         var expressionParameters = avatar.Blink == null
             ? VrchatAnimatorDefaults.ReadExpressionParameters(package, descriptor) : new();
         foreach (YamlNode layer in descriptor?["baseAnimationLayers"]?.Seq ?? new())
@@ -180,7 +182,8 @@ public static class VrchatAnimatorFaceParser
                     var machine = controller.Doc(machineId)?.Root;
                     states.TryGetValue(machineId, out YamlNode state);
                     YamlNode clip = Clip(state?["m_Motion"]);
-                    var loop = VrchatBlinkLoop.Read(clip);
+                    bool playsMotion = VrchatBlinkLoop.PlaybackSpeed(state, parameters) != 0;
+                    var loop = playsMotion ? VrchatBlinkLoop.Read(clip, preferredFaceChannel) : null;
                     var candidates = blinks.Loops;
                     bool unmasked = (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
                         (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0;
@@ -198,7 +201,7 @@ public static class VrchatAnimatorFaceParser
                                 blinks.InheritedDefaults[entry.Key] = entry.Value;
                         }
                         if (loop == null && state == null && blinks == editorBlinks)
-                            loop = VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip);
+                            loop = VrchatBlinkLoop.ReadSwitchable(controller, machine, settings, Clip, preferredFaceChannel);
                     }
                     if (loop == null && independent)
                     {
@@ -216,7 +219,7 @@ public static class VrchatAnimatorFaceParser
                         candidates = blinks.Neutral;
                         loop = VrchatBlinkLoop.ReadNeutral(clip);
                     }
-                    if (loop == null && clip == null && independent && unmasked)
+                    if (loop == null && clip == null && independent && unmasked && playsMotion)
                     {
                         candidates = blinks.Recovered;
                         loop = VrchatBlinkLoop.RecoverMissingMotion(package, asset, controller, machine,
@@ -241,14 +244,13 @@ public static class VrchatAnimatorFaceParser
                             return;
                         }
                     }
-                    var shapes = ActiveShapes(clip, requireOpen: true);
-                    if (clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() == true &&
-                        shapes.Count == 1 && MathF.Abs(shapes[0].Peak - 100) < 0.01f &&
-                        string.Equals(shapes[0].Name, "blink", StringComparison.OrdinalIgnoreCase) &&
-                        !HasCompetingBindings(shapes) && !BlocksBlink([new(shapes[0].Renderer, shapes[0].Name)], states))
+                    if (!playsMotion || clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() != true) return;
+                    var exact = (preferredFaceChannel == null ? null : ExactBlink(clip, IsDescriptorFace)) ?? ExactBlink(clip);
+                    if (exact != null && !HasCompetingBindings([exact]) &&
+                        !BlocksBlink([new(exact.Renderer, exact.Name)], states))
                     {
-                        if (MissingFaceChannel(shapes[0].Renderer, shapes[0].Name)) avatar.HasMissingAnimatorBlinkChannel = true;
-                        else blinks.Exact.Add(shapes[0]);
+                        if (MissingFaceChannel(exact.Renderer, exact.Name)) avatar.HasMissingAnimatorBlinkChannel = true;
+                        else blinks.Exact.Add(exact);
                     }
                 }
 
@@ -533,7 +535,15 @@ public static class VrchatAnimatorFaceParser
         }
     }
 
-    private static List<Shape> ActiveShapes(YamlNode clip, bool requireConstant = false, bool requireOpen = false)
+    private static Shape ExactBlink(YamlNode clip, Func<string, bool> includesRenderer = null)
+    {
+        var shapes = ActiveShapes(clip, requireOpen: true, includesRenderer: includesRenderer);
+        return shapes.Count == 1 && MathF.Abs(shapes[0].Peak - 100) < 0.01f &&
+            string.Equals(shapes[0].Name, "blink", StringComparison.OrdinalIgnoreCase) ? shapes[0] : null;
+    }
+
+    private static List<Shape> ActiveShapes(YamlNode clip, bool requireConstant = false, bool requireOpen = false,
+        Func<string, bool> includesRenderer = null)
     {
         var result = new List<Shape>();
         foreach (YamlNode curve in clip?["m_FloatCurves"]?.Seq ?? new())
@@ -541,7 +551,7 @@ public static class VrchatAnimatorFaceParser
             string attribute = curve["attribute"]?.AsString();
             string path = curve["path"]?.AsString();
             if (curve["classID"]?.AsInt() != 137 || attribute?.StartsWith("blendShape.", StringComparison.Ordinal) != true ||
-                path == null) continue;
+                path == null || includesRenderer?.Invoke(path) == false) continue;
             var keys = curve["curve"]?["m_Curve"]?.Seq;
             // A looping closed-eye pose must not become a driver that opens the eyes.
             // Require an authored fully open value as well as the closed peak.

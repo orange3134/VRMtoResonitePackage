@@ -53,10 +53,23 @@ internal sealed partial class VrchatBlinkLoop
         return result.Bindings.Count == 1 && !HasVisibilityCurves(clip, result.InitialValues.Keys) ? result : null;
     }
 
-    public static VrchatBlinkLoop Read(YamlNode clip)
+    internal static float PlaybackSpeed(YamlNode state, IReadOnlyDictionary<string, float> parameters = null)
+    {
+        if (state == null || state["m_TimeParameterActive"]?.AsBool() == true) return 0;
+        float speed = state["m_Speed"]?.AsFloat(float.NaN) ?? 1;
+        if (state["m_SpeedParameterActive"]?.AsBool() == true)
+        {
+            string name = state["m_SpeedParameter"]?.AsString();
+            if (name == null || parameters?.TryGetValue(name, out float multiplier) != true) return 0;
+            speed *= multiplier;
+        }
+        return float.IsFinite(speed) ? speed : 0;
+    }
+
+    public static VrchatBlinkLoop Read(YamlNode clip, Func<string, string, bool> preferredFaceChannel = null)
     {
         if (clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() != true) return null;
-        return ReadPulse(clip, null);
+        return (preferredFaceChannel == null ? null : ReadPulse(clip, null, preferredFaceChannel)) ?? ReadPulse(clip, null);
     }
 
     public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, Func<string, bool> isDescriptorFace,
@@ -170,7 +183,8 @@ internal sealed partial class VrchatBlinkLoop
         return clip?.ClassId == 74 ? ReadPulse(clip.Root, facePath) : null;
     }
 
-    private static VrchatBlinkLoop ReadPulse(YamlNode clip, string fallbackFacePath)
+    private static VrchatBlinkLoop ReadPulse(YamlNode clip, string fallbackFacePath,
+        Func<string, string, bool> preferredFaceChannel = null)
     {
         var result = new VrchatBlinkLoop();
         var curves = clip["m_FloatCurves"]?.Seq ?? new();
@@ -180,6 +194,7 @@ internal sealed partial class VrchatBlinkLoop
             if (curve["classID"]?.AsInt() != 137 || path == null ||
                 attribute?.StartsWith("blendShape.", StringComparison.Ordinal) != true) continue;
             string name = attribute["blendShape.".Length..];
+            if (preferredFaceChannel?.Invoke(path, name) == false) continue;
             // A loop that also needs an unrelated face reset is not an eyelid-only motion.
             if (fallbackFacePath == null && !IsBlinkName(name)) return null;
             var keys = curve["curve"]?["m_Curve"]?.Seq;
@@ -210,10 +225,10 @@ internal sealed partial class VrchatBlinkLoop
         }
         if (result.Bindings.Count == 0 || fallbackFacePath != null && result.Bindings.Count != 1) return null;
         if (HasVisibilityCurves(clip, result.InitialValues.Keys)) return null;
-        // Unlabelled, mixed, or one-sided sets still support ordinary binocular blinking.
-        // Split only complete, unambiguous left/right sets (including eyelash helpers).
-        if (result.Bindings.Any(b => b.Preset == "blink") ||
-            !result.Bindings.Any(b => b.Preset == "blinkLeft") || !result.Bindings.Any(b => b.Preset == "blinkRight"))
+        bool binocular = result.Bindings.Any(b => b.Preset == "blink");
+        bool paired = result.Bindings.Any(b => b.Preset == "blinkLeft") && result.Bindings.Any(b => b.Preset == "blinkRight");
+        if (preferredFaceChannel != null && !binocular && !paired) return null;
+        if (binocular || !paired)
             foreach (var binding in result.Bindings) binding.Preset = "blink";
         return result;
     }
