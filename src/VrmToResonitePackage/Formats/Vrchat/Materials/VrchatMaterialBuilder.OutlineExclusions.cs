@@ -16,10 +16,11 @@ internal static partial class VrchatMaterialBuilder
         Dictionary<XiexeToonMaterial, LilToonInfo> settings)
     {
         using var profile = ConversionProfile.Start("outline-exclusions");
-        if (settings.Count == 0) return;
+        if (!settings.Values.Any(info => info.OutlineDeleteMesh)) return;
         var masks = new Dictionary<XiexeToonMaterial, BakeTexture>();
         foreach (var (material, info) in settings)
         {
+            if (!info.OutlineDeleteMesh) continue;
             // Vertex colors are deliberately not imported on the VRChat path.
             if (info.OutlineVertexR2Width != 0)
             {
