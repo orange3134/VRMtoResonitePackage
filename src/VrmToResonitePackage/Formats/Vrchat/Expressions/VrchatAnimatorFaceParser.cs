@@ -42,6 +42,8 @@ public static class VrchatAnimatorFaceParser
         public HashSet<(string Path, string Shape)> Shapes { get; } = new();
         public HashSet<(string Path, bool Subtree)> CanHide { get; } = new();
         public HashSet<(string Path, bool Subtree)> Shows { get; } = new();
+        public HashSet<string> AnimatorParameters { get; } = new(StringComparer.Ordinal);
+        public bool Complete { get; set; } = true;
     }
 
     public static void Apply(UnityPackage package, YamlNode descriptor, VrchatAvatar avatar)
@@ -182,8 +184,19 @@ public static class VrchatAnimatorFaceParser
                     var machine = controller.Doc(machineId)?.Root;
                     states.TryGetValue(machineId, out YamlNode state);
                     YamlNode clip = Clip(state?["m_Motion"]);
-                    bool playsMotion = VrchatBlinkLoop.PlaybackSpeed(state, parameters) != 0;
-                    var loop = playsMotion ? VrchatBlinkLoop.Read(clip, preferredFaceChannel) : null;
+                    bool usesMotionTime = state?["m_TimeParameterActive"]?.AsBool() == true;
+                    string parameter = usesMotionTime ? state["m_TimeParameter"]?.AsString() :
+                        state?["m_SpeedParameterActive"]?.AsBool() == true ? state["m_SpeedParameter"]?.AsString() : null;
+                    var values = ReadPlaybackParameter(parameter, machineId, states, parameters);
+                    var motionTime = usesMotionTime && values is { } time && time.Min < time.Max ? values : null;
+                    float? multiplier = values switch
+                    {
+                        { Min: >= 0 } speed => speed.Max,
+                        { Max: <= 0 } speed => speed.Min,
+                        _ => null,
+                    };
+                    bool playsMotion = motionTime != null || VrchatBlinkLoop.PlaybackSpeed(state, multiplier) != 0;
+                    var loop = playsMotion ? VrchatBlinkLoop.Read(clip, preferredFaceChannel, motionTime) : null;
                     var candidates = blinks.Loops;
                     bool unmasked = (animatorLayer["m_Mask"]?.FileID ?? 0) == 0 &&
                         (animatorLayer["m_AvatarMask"]?.FileID ?? 0) == 0;
@@ -245,7 +258,8 @@ public static class VrchatAnimatorFaceParser
                         }
                     }
                     if (!playsMotion || clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() != true) return;
-                    var exact = (preferredFaceChannel == null ? null : ExactBlink(clip, IsDescriptorFace)) ?? ExactBlink(clip);
+                    var exact = (preferredFaceChannel == null ? null : ExactBlink(clip, IsDescriptorFace, motionTime)) ??
+                        ExactBlink(clip, motionTime: motionTime);
                     if (exact != null && !HasCompetingBindings([exact]) &&
                         !BlocksBlink([new(exact.Renderer, exact.Name)], states))
                     {
@@ -393,8 +407,54 @@ public static class VrchatAnimatorFaceParser
                 var bindings = new MotionWrites();
                 foreach (long id in graph.Reachable(animatorLayer["m_StateMachine"]?.FileID ?? 0))
                     if (controller.Doc(id) is { ClassId: 1102 } state)
-                        MotionBindings(state.Root?["m_Motion"], out _, bindings);
+                    {
+                        MotionBindings(state.Root?["m_Motion"], out bool complete, bindings);
+                        bindings.Complete &= complete;
+                    }
                 return bindings;
+            }
+
+            (float Min, float Max)? ReadPlaybackParameter(string name, long blinkMachine, Dictionary<long, YamlNode> states,
+                Dictionary<string, float> parameters)
+            {
+                if (name == null || parameterTypes.GetValueOrDefault(name) != 1) return null;
+                (float Min, float Max)? values = parameters.TryGetValue(name, out float value) && float.IsFinite(value)
+                    ? (value, value) : null;
+                if (!layerBindings.Any(writes => writes.AnimatorParameters.Contains(name))) return values;
+                if (graph.Reachable(blinkMachine).Any(id => controller.Doc(id)?.Root?["m_Conditions"]?.Items
+                    .Any(condition => condition["m_ConditionEvent"]?.AsString() == name) == true)) return null;
+
+                for (int i = 0; i < animatorLayers.Count; i++)
+                {
+                    var layer = animatorLayers[i];
+                    float weight = i == 0 ? 1 : layer["m_DefaultWeight"]?.AsFloat(float.NaN) ?? 0;
+                    if (weight == 0) continue;
+                    var writes = layerBindings[i];
+                    bool synced = (layer["m_SyncedLayerIndex"]?.AsInt() ?? -1) >= 0;
+                    if (!writes.Complete || synced) values = null;
+                    if (!writes.AnimatorParameters.Contains(name)) continue;
+
+                    long machine = layer["m_StateMachine"]?.FileID ?? 0;
+                    states.TryGetValue(machine, out var writer);
+                    var clip = Clip(writer?["m_Motion"]);
+                    var curve = clip?["m_FloatCurves"]?.Items.Where(curve => AnimatorParameter(curve) == name).Take(2).ToArray();
+                    var written = weight is > 0 and <= 1 && !synced &&
+                        (layer["m_Mask"]?.FileID ?? 0) == 0 && (layer["m_AvatarMask"]?.FileID ?? 0) == 0 &&
+                        curve is { Length: 1 } && !graph.Reachable(machine).Any(id => controller.Doc(id)?.ClassId == 1101)
+                        ? ReadParameterRange(writer, clip, curve[0]["curve"]?["m_Curve"]?.Items) : null;
+
+                    if (i > 0 && layer["m_BlendingMode"]?.AsInt() == 1)
+                    {
+                        if (written is not { } additive || additive.Min != additive.Max ||
+                            clip["m_AnimationClipSettings"]?["m_HasAdditiveReferencePose"]?.AsBool() == true) values = null;
+                    }
+                    else if (weight == 1) values = written;
+                    else if (values is { } lower && written is { } upper &&
+                        (lower.Min == lower.Max || upper.Min == upper.Max))
+                        values = (lower.Min * (1 - weight) + upper.Min * weight, lower.Max * (1 - weight) + upper.Max * weight);
+                    else values = null;
+                }
+                return values;
             }
 
             MotionWrites MotionBindings(YamlNode motion, out bool complete, MotionWrites bindings = null)
@@ -412,7 +472,9 @@ public static class VrchatAnimatorFaceParser
                         string attribute = curve["attribute"]?.AsString();
                         if (curve["path"]?.AsString() is not string path) continue;
                         int type = curve["classID"]?.AsInt() ?? 0;
-                        if (type == 137 && attribute?.StartsWith("blendShape.", StringComparison.Ordinal) == true)
+                        if (AnimatorParameter(curve) is string parameter)
+                            bindings.AnimatorParameters.Add(parameter);
+                        else if (type == 137 && attribute?.StartsWith("blendShape.", StringComparison.Ordinal) == true)
                             bindings.Shapes.Add((path, attribute["blendShape.".Length..]));
                         else if (type == 137 && attribute == "m_Enabled" || type == 1 && attribute == "m_IsActive")
                         {
@@ -535,15 +597,50 @@ public static class VrchatAnimatorFaceParser
         }
     }
 
-    private static Shape ExactBlink(YamlNode clip, Func<string, bool> includesRenderer = null)
+    private static string AnimatorParameter(YamlNode curve) => curve["classID"]?.AsInt() == 95 &&
+        curve["path"]?.AsString() == "" ? curve["attribute"]?.AsString() : null;
+
+    private static (float Min, float Max)? ReadParameterRange(YamlNode writer, YamlNode clip, IReadOnlyList<YamlNode> keys)
     {
-        var shapes = ActiveShapes(clip, requireOpen: true, includesRenderer: includesRenderer);
+        if (keys is not { Count: > 0 }) return null;
+        var values = keys.Select(key => key["value"]?.AsFloat(float.NaN) ?? float.NaN).ToArray();
+        if (values.Any(value => !float.IsFinite(value))) return null;
+        float min = values.Min(), max = values.Max();
+        var settings = clip["m_AnimationClipSettings"];
+        if (min != max && (settings?["m_LoopTime"]?.AsBool() != true || VrchatBlinkLoop.PlaybackSpeed(writer) == 0)) return null;
+        var times = keys.Select(key => key["time"]?.AsFloat(float.NaN) ?? float.NaN).ToArray();
+        float start = settings?["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+        float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? times[^1];
+        if (min != max && (!float.IsFinite(start) || !float.IsFinite(stop) || stop <= start ||
+            times[0] < start || times[^1] > stop)) return null;
+
+        // The Bezier control points bound each Hermite segment. If all stay between
+        // the keyed extrema, the same interval bounds playback and is swept each loop.
+        for (int i = 1; i < keys.Count; i++)
+        {
+            float outgoing = keys[i - 1]["outSlope"]?.AsFloat(float.NaN) ?? 0;
+            float incoming = keys[i]["inSlope"]?.AsFloat(float.NaN) ?? 0;
+            if (min == max && outgoing == 0 && incoming == 0) continue;
+            if (min == max && (float.IsPositiveInfinity(outgoing) || float.IsPositiveInfinity(incoming))) continue;
+            if ((keys[i - 1]["weightedMode"]?.AsInt() & 2) == 2 || (keys[i]["weightedMode"]?.AsInt() & 1) == 1) return null;
+            double third = ((double)times[i] - times[i - 1]) / 3;
+            double leftControl = values[i - 1] + outgoing * third, rightControl = values[i] - incoming * third;
+            if (!double.IsFinite(third) || third <= 0 || !(leftControl >= min && leftControl <= max &&
+                rightControl >= min && rightControl <= max)) return null;
+        }
+        return (min, max);
+    }
+
+    private static Shape ExactBlink(YamlNode clip, Func<string, bool> includesRenderer = null,
+        (float Min, float Max)? motionTime = null)
+    {
+        var shapes = ActiveShapes(clip, requireOpen: true, includesRenderer: includesRenderer, motionTime: motionTime);
         return shapes.Count == 1 && MathF.Abs(shapes[0].Peak - 100) < 0.01f &&
             string.Equals(shapes[0].Name, "blink", StringComparison.OrdinalIgnoreCase) ? shapes[0] : null;
     }
 
     private static List<Shape> ActiveShapes(YamlNode clip, bool requireConstant = false, bool requireOpen = false,
-        Func<string, bool> includesRenderer = null)
+        Func<string, bool> includesRenderer = null, (float Min, float Max)? motionTime = null)
     {
         var result = new List<Shape>();
         foreach (YamlNode curve in clip?["m_FloatCurves"]?.Seq ?? new())
@@ -560,7 +657,8 @@ public static class VrchatAnimatorFaceParser
                 if (keys == null || keys.Count == 0) return new();
                 keys = VrchatBlinkLoop.PlayedBlinkKeys(keys, clip["m_AnimationClipSettings"]);
                 if (keys.Count == 0 || keys.Any(key => !float.IsFinite(key["value"]?.AsFloat(float.NaN) ?? float.NaN)) ||
-                    MathF.Abs(keys.Min(key => key["value"].AsFloat())) >= 0.01f) return new();
+                    MathF.Abs(keys.Min(key => key["value"].AsFloat())) >= 0.01f ||
+                    motionTime is { } sweep && !VrchatBlinkLoop.MotionTimeReachesBlink(clip, keys, sweep)) return new();
             }
             if (requireConstant)
             {

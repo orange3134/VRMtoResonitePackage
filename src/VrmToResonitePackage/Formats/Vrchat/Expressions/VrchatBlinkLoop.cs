@@ -53,23 +53,20 @@ internal sealed partial class VrchatBlinkLoop
         return result.Bindings.Count == 1 && !HasVisibilityCurves(clip, result.InitialValues.Keys) ? result : null;
     }
 
-    internal static float PlaybackSpeed(YamlNode state, IReadOnlyDictionary<string, float> parameters = null)
+    internal static float PlaybackSpeed(YamlNode state, float? multiplier = null)
     {
         if (state == null || state["m_TimeParameterActive"]?.AsBool() == true) return 0;
         float speed = state["m_Speed"]?.AsFloat(float.NaN) ?? 1;
-        if (state["m_SpeedParameterActive"]?.AsBool() == true)
-        {
-            string name = state["m_SpeedParameter"]?.AsString();
-            if (name == null || parameters?.TryGetValue(name, out float multiplier) != true) return 0;
-            speed *= multiplier;
-        }
+        if (state["m_SpeedParameterActive"]?.AsBool() == true) speed *= multiplier ?? 0;
         return float.IsFinite(speed) ? speed : 0;
     }
 
-    public static VrchatBlinkLoop Read(YamlNode clip, Func<string, string, bool> preferredFaceChannel = null)
+    public static VrchatBlinkLoop Read(YamlNode clip, Func<string, string, bool> preferredFaceChannel = null,
+        (float Min, float Max)? motionTime = null)
     {
         if (clip?["m_AnimationClipSettings"]?["m_LoopTime"]?.AsBool() != true) return null;
-        return (preferredFaceChannel == null ? null : ReadPulse(clip, null, preferredFaceChannel)) ?? ReadPulse(clip, null);
+        return (preferredFaceChannel == null ? null : ReadPulse(clip, null, preferredFaceChannel, motionTime)) ??
+            ReadPulse(clip, null, motionTime: motionTime);
     }
 
     public static VrchatBlinkLoop ReadExpressionDefault(YamlNode state, YamlNode clip, Func<string, bool> isDescriptorFace,
@@ -116,6 +113,28 @@ internal sealed partial class VrchatBlinkLoop
         keys[0]["value"]?.AsFloat(float.NaN) == 0 && keys[^1]["value"]?.AsFloat(float.NaN) == 0 &&
         keys.All(key => key["value"]?.AsFloat(float.NaN) is >= 0 and <= 100) &&
         keys.Any(key => key["value"]?.AsFloat(float.NaN) == 100);
+
+    internal static bool MotionTimeReachesBlink(YamlNode clip, IReadOnlyList<YamlNode> keys, (float Min, float Max) sweep)
+    {
+        if (sweep.Min <= 0 && sweep.Max >= 1) return true;
+        var settings = clip["m_AnimationClipSettings"];
+        float start = settings?["m_StartTime"]?.AsFloat(float.NaN) ?? 0;
+        float stop = settings?["m_StopTime"]?.AsFloat(float.NaN) ?? (clip["m_FloatCurves"]?.Items ?? [])
+            .SelectMany(curve => curve["curve"]?["m_Curve"]?.Items ?? [])
+            .Select(key => key["time"]?.AsFloat(float.NaN) ?? float.NaN).DefaultIfEmpty(float.NaN).Max();
+        float duration = stop - start;
+        if (!float.IsFinite(duration) || duration <= 0) return false;
+        bool open = false, closed = false;
+        foreach (var key in keys)
+        {
+            float normalized = ((key["time"]?.AsFloat(float.NaN) ?? float.NaN) - start) / duration;
+            if (!(normalized >= sweep.Min && normalized <= sweep.Max)) continue;
+            float weight = key["value"]?.AsFloat(float.NaN) ?? float.NaN;
+            open |= MathF.Abs(weight) < 0.01f;
+            closed |= MathF.Abs(weight - 100) < 0.01f;
+        }
+        return open && closed;
+    }
 
     internal static List<YamlNode> PlayedBlinkKeys(List<YamlNode> keys, YamlNode settings)
     {
@@ -184,7 +203,7 @@ internal sealed partial class VrchatBlinkLoop
     }
 
     private static VrchatBlinkLoop ReadPulse(YamlNode clip, string fallbackFacePath,
-        Func<string, string, bool> preferredFaceChannel = null)
+        Func<string, string, bool> preferredFaceChannel = null, (float Min, float Max)? motionTime = null)
     {
         var result = new VrchatBlinkLoop();
         var curves = clip["m_FloatCurves"]?.Seq ?? new();
@@ -210,7 +229,8 @@ internal sealed partial class VrchatBlinkLoop
             }
             else
             {
-                if (!IsFullPulse(fallbackFacePath == null ? PlayedBlinkKeys(keys, clip["m_AnimationClipSettings"]) : keys) ||
+                var played = fallbackFacePath == null ? PlayedBlinkKeys(keys, clip["m_AnimationClipSettings"]) : keys;
+                if (!IsFullPulse(played) || motionTime is { } sweep && !MotionTimeReachesBlink(clip, played, sweep) ||
                     fallbackFacePath != null &&
                     (path != fallbackFacePath || SidePreset(name) != "blink" ||
                      !(IsBlinkName(name) || name.Contains("eyelash", StringComparison.OrdinalIgnoreCase) ||

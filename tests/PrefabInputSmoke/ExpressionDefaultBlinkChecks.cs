@@ -183,46 +183,68 @@ MonoBehaviour:
         var playbackFailures = new List<string>();
         CheckPlayback("speed written to zero", "BlinkSpeed", "0", "0", plays: false, defaultSpeed: 1);
         CheckPlayback("speed written to one", "BlinkSpeed", "1", "1", plays: true);
+        CheckPlayback("speed curves from zero to forward", "BlinkSpeed", "0", "1", plays: true);
+        CheckPlayback("speed curves from zero to reverse", "BlinkSpeed", "0", "-1", plays: true);
+        CheckPlayback("upper speed one overrides base zero", "BlinkSpeed", "1", "1", plays: true, baseValue: "0");
+        CheckPlayback("upper speed zero overrides base one", "BlinkSpeed", "0", "0", plays: false, baseValue: "1");
+        CheckPlayback("half-weight speed one", "BlinkSpeed", "1", "1", plays: true, writerWeight: "0.5");
+        CheckPlayback("half-weight speed zero", "BlinkSpeed", "0", "0", plays: true, defaultSpeed: 1, writerWeight: "0.5");
+        CheckPlayback("additive constant one over default zero", "BlinkSpeed", "1", "1", plays: false, additive: true);
+        CheckPlayback("additive constant zero over default one", "BlinkSpeed", "0", "0", plays: true, defaultSpeed: 1, additive: true);
         CheckPlayback("full Motion Time ramp", "BlinkTime", "0", "1", plays: true);
         CheckPlayback("reversed Motion Time ramp", "BlinkTime", "1", "0", plays: true);
+        CheckPlayback("Motion Time with zero target speed", "BlinkTime", "0", "1", plays: true, targetSpeed: 0);
+        CheckPlayback("Motion Time reaches both pulse poses", "BlinkTime", "0", "0.6", plays: true, exactPlays: false);
+        CheckPlayback("Motion Time reaches only the closed pose", "BlinkTime", "0.1", "0.4", plays: false);
         CheckPlayback("partial Motion Time ramp", "BlinkTime", "0", "0.1", plays: false);
         CheckPlayback("constant Motion Time", "BlinkTime", "0.25", "0.25", plays: false);
         CheckPlayback("stopped Motion Time writer", "BlinkTime", "0", "1", plays: false, writerSpeed: 0);
-        CheckPlayback("zero-weight Motion Time writer", "BlinkTime", "0", "1", plays: false, writerWeight: 0);
+        CheckPlayback("zero-weight Motion Time writer", "BlinkTime", "0", "1", plays: false, writerWeight: "0");
         CheckPlayback("trimmed Motion Time writer", "BlinkTime", "0", "1", plays: false, writerStop: "0.1");
         Check(playbackFailures.Count == 0, string.Join("\n", playbackFailures));
         asset("Assets/OverrideFace.anim", overrideGuid, overridePose);
 
         void CheckPlayback(string name, string parameter, string from, string to, bool plays,
-            int defaultSpeed = 0, int writerWeight = 1, int writerSpeed = 1, string writerStop = "1")
+            int defaultSpeed = 0, string writerWeight = "1", int writerSpeed = 1, string writerStop = "1",
+            string baseValue = null, bool additive = false, int targetSpeed = 1, bool? exactPlays = null)
         {
-            string writer = $$"""
+            string Writer(string start, string end, string stop) => $$"""
 {{clipHeader}}  m_AnimationClipSettings:
     m_StartTime: 0
-    m_StopTime: {{writerStop}}
+    m_StopTime: {{stop}}
     m_LoopTime: 1
   m_FloatCurves:
   - curve:
       m_Curve:
       - time: 0
-        value: {{from}}
+        value: {{start}}
       - time: 1
-        value: {{to}}
+        value: {{end}}
     attribute: {{parameter}}
     path:
     classID: 95
     flags: 16
 """;
-            asset("Assets/OverrideFace.anim", overrideGuid, writer);
-            string graph = StartupPlayback(parameter == "BlinkTime" ? timeParameter : speedParameter, defaultSpeed)
+            asset("Assets/OverrideFace.anim", overrideGuid, Writer(from, to, writerStop));
+            string playback = parameter == "BlinkTime" ? timeParameter : speedParameter;
+            string graph = StartupPlayback(playback + $"\n  m_Speed: {targetSpeed}", defaultSpeed)
                 .Replace("    m_DefaultWeight: 0", $"    m_DefaultWeight: {writerWeight}")
                 .Replace("--- !u!1102 &501\nAnimatorState:", $"--- !u!1102 &501\nAnimatorState:\n  m_Speed: {writerSpeed}");
-            foreach (var (motion, shape) in new[] { (pulse, "まばたき"), (exact, "blink") })
+            if (additive)
+                graph = graph.Replace("- m_StateMachine: {fileID: 500}", "- m_StateMachine: {fileID: 500}\n    m_BlendingMode: 1");
+            if (baseValue != null)
+            {
+                const string baseWriterGuid = "74ba0100000000000000000000000007";
+                asset("Assets/BasePlayback.anim", baseWriterGuid, Writer(baseValue, baseValue, "1"));
+                graph = graph.Replace("--- !u!1102 &101\nAnimatorState:\n  m_Motion: {fileID: 0}",
+                    $"--- !u!1102 &101\nAnimatorState:\n  m_Motion: {{fileID: 7400000, guid: {baseWriterGuid}}}");
+            }
+            foreach (var (motion, shape, expected) in new[] { (pulse, "まばたき", plays), (exact, "blink", exactPlays ?? plays) })
             {
                 var blink = Parse(graph, motion, descriptor);
-                if (plays ? blink.Blink?.BlendShapeName != shape :
+                if (expected ? blink.Blink?.BlendShapeName != shape :
                     blink.Blink != null || blink.AdditionalBlinks.Count != 0 || blink.BlinkInitialValues.Count != 0)
-                    playbackFailures.Add($"{name} ({shape}) expected {(plays ? shape : "no blink")}, found {blink.Blink?.BlendShapeName ?? "no blink"}");
+                    playbackFailures.Add($"{name} ({shape}) expected {(expected ? shape : "no blink")}, found {blink.Blink?.BlendShapeName ?? "no blink"}");
             }
         }
         var neutral = Parse(StartupPlayback("  m_Speed: 0"),
