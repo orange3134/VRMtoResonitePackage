@@ -312,6 +312,7 @@ AnimatorState:
             CheckLashPair(Parse(graph, pair + companionCurves, descriptor), name);
             CheckLashPair(Parse(graph, pair + companionCurves + otherCycles, descriptor), name + " with other cycles");
         }
+        CheckPlayedLashCurves(curves => Parse(direct, loopClip + curves, descriptor));
         descriptorFace = "Face";
         CheckLashPair(Parse(direct, loopClip + PairAt("Face", "eyeBlink", 0, 100, 0) +
             PairAt("Eyelashes", "lashBlink", 0, 100, 0) + PairAt("Pet", "lashBlink", 0, 100, 0) +
@@ -491,6 +492,59 @@ AnimatorState:
         asset("Assets/EmptyFace.anim", emptyGuid, empty.Replace("  m_FloatCurves: []\n", "  m_FloatCurves:\n" + Curve("Mouth", 20)));
         Check(Parse(controller, clip, descriptor).Blink == null, "an animated state cannot be crossed as an empty relay");
         Console.WriteLine("PASS: blink in the face loop selected by descriptor expression defaults");
+    }
+
+    private static void CheckPlayedLashCurves(Func<string, VrchatAvatar> parse)
+    {
+        string Key(string time, int value, string incoming = "0", string outgoing = "0", string weights = "") =>
+            $"      - time: {time}\n        value: {value}\n        inSlope: {incoming}\n        outSlope: {outgoing}\n{weights}";
+        string Weight(int mode, string incoming, string outgoing) =>
+            $"        weightedMode: {mode}\n        inWeight: {incoming}\n        outWeight: {outgoing}\n";
+        string Pair(string path, string name, string keys) => string.Concat(new[] { "Left", "Right" }.Select(side =>
+            $"  - curve:\n      m_Curve:\n{keys}    attribute: blendShape.{name}{side}\n    path: {path}\n    classID: 137\n"));
+        VrchatAvatar Parse(string face, string lashes) =>
+            parse(Pair("Head/Face", "eyeBlink", face) + Pair("Head/Lashes", "lashBlink", lashes));
+
+        string held = Key("0", 0) + Key("1", 0) + Key("2", 100) + Key("3", 0);
+        string smooth = Key("0", 0) + Key("2", 100) + Key("4", 0);
+        string line = Key("0", 0, outgoing: "50") + Key("2", 100, "50", "-50") + Key("4", 0, incoming: "-50");
+        string stepped = Key("0", 0, outgoing: "Infinity") + Key("2", 100, outgoing: "Infinity") + Key("4", 0);
+        var failures = new List<string>();
+        foreach (var (name, face, lashes) in new[]
+        {
+            ("extra open hold key", held, Key("0", 0) + Key("0.5", 0) + held[Key("0", 0).Length..]),
+            ("unused weights", smooth, Key("0", 0, weights: Weight(0, "0.2", "0.7")) + Key("2", 100) + Key("4", 0)),
+            ("subdivided Hermite segment", smooth, Key("0", 0) + Key("1", 50, "75", "75") + Key("2", 100) + Key("4", 0)),
+            ("subdivided linear segment", line, Key("0", 0, outgoing: "50") + Key("1", 50, "50", "50") +
+                Key("2", 100, "50", "-50") + Key("4", 0, incoming: "-50")),
+            ("weighted linear segment", line, Key("0", 0, outgoing: "50", weights: Weight(2, "0", "0.2")) +
+                Key("2", 100, "50", "-50", Weight(1, "0.7", "0")) + Key("4", 0, incoming: "-50")),
+            ("subdivided step", stepped, Key("0", 0) + Key("1", 0, outgoing: "Infinity") +
+                Key("2", 100, "Infinity") + Key("4", 0, "Infinity")),
+        })
+        {
+            try { CheckLashPair(Parse(face, lashes), name); }
+            catch (Exception ex) { failures.Add(ex.Message); }
+        }
+        Check(failures.Count == 0, string.Join("\n", failures));
+
+        foreach (var (name, face, lashes) in new[]
+        {
+            ("shifted closure", smooth, Key("0", 0) + Key("2.25", 100) + Key("4", 0)),
+            ("different tangent", smooth, Key("0", 0, outgoing: "10") + Key("2", 100) + Key("4", 0)),
+            ("different active weight", smooth, Key("0", 0, weights: Weight(2, "0", "0.7")) + Key("2", 100) + Key("4", 0)),
+            ("different step timing", stepped, Key("0", 0, outgoing: "Infinity") + Key("2", 100) + Key("4", 0)),
+            ("duplicate time", smooth, Key("0", 0) + Key("2", 0) + Key("2", 100) + Key("4", 0)),
+            ("missing value", smooth, smooth.Replace("        value: 0\n", "")),
+            ("invalid tangent", smooth, Key("0", 0, outgoing: "invalid") + Key("2", 100) + Key("4", 0)),
+            ("invalid active weight", smooth, Key("0", 0, weights: Weight(2, "0", "2")) + Key("2", 100) + Key("4", 0)),
+        })
+        {
+            var avatar = Parse(face, lashes);
+            Check(avatar.Blink?.Preset == "blinkLeft" && avatar.AdditionalBlinks.SingleOrDefault()?.Preset == "blinkRight" &&
+                avatar.BlinkInitialValues.Count == 2 && avatar.BlinkInitialValues.Keys.All(key => key.Path == "Head/Face"),
+                name + " imports only the descriptor face blink");
+        }
     }
 
     private static void CheckLashPair(VrchatAvatar avatar, string name, string facePath = "Head/Face", string lashPath = "Head/Lashes")
