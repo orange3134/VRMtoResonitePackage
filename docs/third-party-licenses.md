@@ -16,7 +16,7 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 
 ## 使用範囲
 
-Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab の展開・保存と依存アセットの列挙を行う独立実装。拡張の配布対象は C# スクリプトで、Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
+Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab の展開・保存と依存アセットの列挙を行う独立実装。拡張の配布対象は C# スクリプトと `ResoPonLogo.png`。この PNG はデスクトップ版の `Application/Desktop/Images/logo.svg` を、Unity のテーマ色で描画できるよう白色・背景透過で書き出したもの。ResoPon のロゴ制作は YOUR さん（[利用者ガイド](user-guide/ja.md)）。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
 
 FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復元は、本リポジトリの解析結果と
 インストール済みResoniteのMeshX APIによる独立実装。登録アバターのUnity採取値はローカルで照合し、
@@ -139,7 +139,7 @@ EditorOnly の所有元を持つコライダーの扱いは、既存の prefab �
 無効なコライダーの扱いはインストール済み FrooxEngine.dll の `DynamicBoneChain.Simulate`
 による静的参照の読み取りを確認した。エンジンの実装コードは取り込んでいない。
 
-`Application/Desktop/Images/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
+`Application/Desktop/Images/ResoPon.png`、`.ico`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。
 
 ## Unity参照データの採取ツール

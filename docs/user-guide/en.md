@@ -42,7 +42,7 @@ Once conversion finishes, launch Resonite, enter a world, and drag the icon on s
 
 ![image.png](assets/import-to-resonite.png)
 
-To convert in Unity on Windows, copy [ResoPonPrefabConverter.cs](../../tools/unity/Editor/ResoPonPrefabConverter.cs) into `Assets/Editor/`. Right-click the Prefab in the Project window and choose **ResonitePackageへ変換**. Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
+To convert in Unity on Windows, copy [ResoPonPrefabConverter.cs](https://github.com/orange3134/VRMtoResonitePackage/blob/main/tools/unity/Editor/ResoPonPrefabConverter.cs) and [ResoPonLogo.png](https://github.com/orange3134/VRMtoResonitePackage/blob/main/tools/unity/Editor/ResoPonLogo.png) into `Assets/Editor/`. Right-click the Prefab in the Project window and choose **ResonitePackageへ変換**. Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
 
 Your avatar shows up!
 

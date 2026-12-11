@@ -21,6 +21,15 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private double started;
     private double finished;
     private Vector2 scroll;
+    private Texture2D logo;
+
+    private void OnEnable()
+    {
+        string scriptPath = AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(this));
+        string folder = Path.GetDirectoryName(scriptPath);
+        if (!string.IsNullOrEmpty(folder))
+            logo = AssetDatabase.LoadAssetAtPath<Texture2D>(folder.Replace('\\', '/') + "/ResoPonLogo.png");
+    }
 
     private void OnInspectorUpdate()
     {
@@ -30,6 +39,11 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private void OnGUI()
     {
         GUILayout.Space(8);
+        if (logo)
+        {
+            Rect header = GUILayoutUtility.GetRect(0, 44, GUILayout.ExpandWidth(true));
+            GUI.DrawTexture(header, logo, ScaleMode.ScaleToFit, true, 0, EditorStyles.label.normal.textColor, 0, 0);
+        }
         EditorGUILayout.LabelField(prefabName, EditorStyles.boldLabel);
         var elapsed = TimeSpan.FromSeconds((finished == 0 ? EditorApplication.timeSinceStartup : finished) - started);
         EditorGUILayout.LabelField("経過時間", $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
@@ -94,7 +108,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         window.prefabName = Path.GetFileName(path);
         window.started = EditorApplication.timeSinceStartup;
         window.stage = "Unity で Prefab と依存アセットを準備中…";
-        window.minSize = new Vector2(360, 155);
+        window.minSize = new Vector2(360, 205);
         window.ShowUtility();
         EditorApplication.LockReloadAssemblies();
         try

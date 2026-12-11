@@ -70,7 +70,7 @@ Unity Editorの起動は不要で、変換の対応範囲・制限は既存の `
 
 #### Unityの右クリックメニューから変換する
 
-1. Windows の Unity プロジェクトの `Assets/Editor/` に [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs) をコピーします。フォルダがなければ作成してください。
+1. Windows の Unity プロジェクトの `Assets/Editor/` に [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs) と [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png) をコピーします。フォルダがなければ作成してください。
 2. Unity の Project ウィンドウで `Assets` 内のアバターの `.prefab` を右クリックし、**ResonitePackageへ変換** を選びます。
 3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。**ResoPon 変換** ウィンドウに現在の工程と経過時間が表示されます。
 4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。保存先は Prefab と同じフォルダです。失敗した場合は同じウィンドウに理由が表示されます。
