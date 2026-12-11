@@ -43,6 +43,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             EditorGUILayout.HelpBox("変換が完了しました", MessageType.Info);
             GUILayout.Label(outputFile, EditorStyles.wordWrappedLabel);
+            if (GUILayout.Button("クリップボードにコピー")) GUIUtility.systemCopyBuffer = outputFile;
             if (GUILayout.Button("エクスプローラーで表示")) EditorUtility.RevealInFinder(outputFile);
         }
         else
@@ -129,7 +130,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                     throw new IOException(("ResoPon の出力ファイルを確認できません。\n" + error).TrimEnd());
                 if (chooseExecutable) EditorPrefs.SetString(ExePreference, exe);
                 AssetDatabase.Refresh();
-                if (window) window.outputFile = package;
+                if (window) window.outputFile = Path.GetFullPath(package);
                 Debug.Log($"ResoPon 変換完了: {package}");
             }
         }
