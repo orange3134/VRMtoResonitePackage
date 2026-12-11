@@ -29,7 +29,7 @@
 | 比較スクリプト、Prefab 入力、シーン生成、表情をテストする | [変更内容別の実行コマンド・必要環境・確認範囲](../tests/README.md) |
 
 同じ入力・選択アバターで比較する。変換の成否、Unity解析との一致、保存後の検査、クライアントでの装着・動作確認はそれぞれ記録する。
-[tools/unity/Editor](../tools/unity/Editor) は Unity 側の基準値を採取する。[scripts](../scripts) はケースの選択・変換・比較を実行し、[tests](../tests) は変換前・保存後のデータ採取と回帰テストを担う。`.local/` は再利用するケース登録と基準値、`.tmp_verify/` は一時ビルドと実行ごとの結果の保存先。
+[tools/unity/Editor](../tools/unity/Editor) には Unity 側の基準値を採取するスクリプトと、利用者が導入する[右クリック変換拡張](../tools/unity/Editor/ResoPonPrefabConverter.cs)がある。[scripts](../scripts) はケースの選択・変換・比較を実行し、[tests](../tests) は変換前・保存後のデータ採取と回帰テストを担う。`.local/` は再利用するケース登録と基準値、`.tmp_verify/` は一時ビルドと実行ごとの結果の保存先。
 
 ## 変換処理を調べる
 

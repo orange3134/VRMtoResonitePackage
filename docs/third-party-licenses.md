@@ -16,6 +16,8 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 
 ## 使用範囲
 
+Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab の展開・保存と依存アセットの列挙を行う独立実装。拡張の配布対象は C# スクリプトで、Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
+
 FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復元は、本リポジトリの解析結果と
 インストール済みResoniteのMeshX APIによる独立実装。登録アバターのUnity採取値はローカルで照合し、
 回帰試験には自作のメッシュとウェイトを使う。追加の外部コード・アバターデータは配布しない。

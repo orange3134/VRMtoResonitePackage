@@ -68,6 +68,14 @@ ResoPon.exe "D:\MyUnityProject\Assets\Avatar\Avatar.prefab" -o "D:\ConvertedAvat
 入力アセットは変更せず、出力先の既定値はPrefabと同じフォルダです。
 Unity Editorの起動は不要で、変換の対応範囲・制限は既存の `.unitypackage` 変換と同じです。
 
+#### Unityの右クリックメニューから変換する
+
+1. Windows の Unity プロジェクトの `Assets/Editor/` に [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs) をコピーします。フォルダがなければ作成してください。
+2. Unity の Project ウィンドウで `Assets` 内のアバターの `.prefab` を右クリックし、**ResonitePackageへ変換** を選びます。
+3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。変換が完了すると Unity の Console に出力先が表示されます。`.resonitepackage` は選んだ Prefab と同じフォルダに保存されます。
+
+Unity は保存済み Prefab のコピーを展開し、Variant の上書き、入れ子の階層、Renderer の参照を含む Prefab と依存アセットの場所を ResoPon に渡します。元の Prefab や編集中のシーンは変更しません。NDMF のビルド処理は実行しません。
+
 開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
 でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。
 テストアバター一覧のPrefabをまとめて検証する場合は、同じコマンドに

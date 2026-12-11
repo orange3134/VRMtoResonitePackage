@@ -43,9 +43,36 @@ public sealed partial class UnityPackage : IDisposable
         ? new[] { InputPrefab }
         : ByExtension(".prefab").Concat(ByExtension(".unity")).Where(asset => !asset.IsReferenceOnly);
 
-    public static UnityPackage Open(string path) =>
-        string.Equals(Path.GetExtension(path), ".prefab", StringComparison.OrdinalIgnoreCase)
-            ? OpenProjectPrefab(path) : Extract(path);
+    public static UnityPackage Open(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".prefab" => OpenProjectPrefab(path),
+        ".resoponinput" => OpenEditorInput(path),
+        _ => Extract(path),
+    };
+
+    private sealed record EditorAsset(string Guid, string LogicalPath, string DiskPath);
+    private sealed record EditorInput(int Version, string PrefabGuid, EditorAsset[] Assets);
+
+    private static UnityPackage OpenEditorInput(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var input = System.Text.Json.JsonSerializer.Deserialize<EditorInput>(stream);
+        if (input is not { Version: 1, Assets: not null } || !Guid.TryParseExact(input.PrefabGuid, "N", out _))
+            throw new InvalidDataException("Unityから受け取った変換データの形式を確認してください。");
+
+        var assets = new Dictionary<string, UnityAsset>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in input.Assets)
+        {
+            if (entry == null || !Guid.TryParseExact(entry.Guid, "N", out _) || string.IsNullOrWhiteSpace(entry.LogicalPath)
+                || string.IsNullOrEmpty(entry.DiskPath) || !Path.IsPathFullyQualified(entry.DiskPath) || !File.Exists(entry.DiskPath))
+                throw new InvalidDataException($"Unityの参照アセットを読み込めません: {entry?.LogicalPath}");
+            assets.Add(entry.Guid, new UnityAsset { Guid = entry.Guid, LogicalPath = entry.LogicalPath,
+                DiskPath = entry.DiskPath, MetaPath = entry.DiskPath + ".meta" });
+        }
+        if (!assets.TryGetValue(input.PrefabGuid, out var prefab) || prefab.Extension != ".prefab")
+            throw new InvalidDataException("Unityの変換データに対象Prefabがありません。");
+        return new UnityPackage(null, assets) { InputPrefab = prefab };
+    }
 
     private static UnityPackage OpenProjectPrefab(string path)
     {

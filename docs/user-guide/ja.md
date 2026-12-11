@@ -17,6 +17,7 @@ VRChat向けアバターのUnitypackageとPrefab、またはVRMに対応！（VR
 [Booth](https://orange3134.booth.pm/items/8515694)または[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases)からResoPonをダウンロードしてください。
 
 Resoniteが自動検出されない場合は、ResoPonの歯車アイコンから「Resoniteフォルダ」を指定してください。
+Unity の右クリックメニューを使う場合は、`ResoPon.exe` と同じフォルダに `resonite-path.txt` を置き、Resonite のインストール先を1行で記入してください。
 
 ## 🔰使ってみる
 
@@ -40,6 +41,8 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 変換完了したら、Resoniteを起動してワールドに入り、画面上のアイコンをResoniteの画面にドラッグしてください。
 
 ![image.png](assets/import-to-resonite.png)
+
+Windows の Unity から直接変換する場合は、[右クリックメニューの導入手順](../../README.md#unityの右クリックメニューから変換する)に従い、Project ウィンドウの Prefab で **ResonitePackageへ変換** を選びます。変換が完了したら、Prefab と同じフォルダの `.resonitepackage` をエクスプローラーから Resonite にドラッグします。
 
 アバターが出てきました！
 

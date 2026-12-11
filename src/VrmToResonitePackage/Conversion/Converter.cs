@@ -99,8 +99,7 @@ internal static partial class Converter
                 Console.WriteLine($"=== 変換中: {Path.GetFileName(inputFile)} ===");
                 try
                 {
-                    bool isUnityPackage = string.Equals(Path.GetExtension(inputFile), ".prefab", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(Path.GetExtension(inputFile), ".unitypackage", StringComparison.OrdinalIgnoreCase);
+                    bool isUnityPackage = Path.GetExtension(inputFile).ToLowerInvariant() is ".prefab" or ".unitypackage" or ".resoponinput";
                     string output = isUnityPackage
                         ? await ConvertVrchat(world, inputFile, options, packages).ConfigureAwait(false)
                         : await ConvertVrm(world, inputFile, options, packages).ConfigureAwait(false);

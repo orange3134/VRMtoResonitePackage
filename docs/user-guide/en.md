@@ -17,6 +17,7 @@ Install [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japane
 Please download ResoPon from [Booth](https://orange3134.booth.pm/items/8515694) or the [GitHub releases](https://github.com/orange3134/VRMtoResonitePackage/releases).
 
 If Resonite isn't detected automatically, open the gear icon in ResoPon and set the "Resonite folder."
+For the Unity context menu, write the Resonite installation path on one line in a file named `resonite-path.txt` next to `ResoPon.exe` if automatic detection fails.
 
 ## 🔰Getting Started
 
@@ -40,6 +41,8 @@ The resulting `.resonitepackage` is saved next to the input file by default. To 
 Once conversion finishes, launch Resonite, enter a world, and drag the icon on screen into the Resonite window.
 
 ![image.png](assets/import-to-resonite.png)
+
+To convert in Unity on Windows, copy [ResoPonPrefabConverter.cs](../../tools/unity/Editor/ResoPonPrefabConverter.cs) into `Assets/Editor/`. Right-click the Prefab in the Project window and choose **ResonitePackageへ変換**. Select the matching ResoPon executable on first use. When conversion finishes, drag the `.resonitepackage` next to the Prefab from File Explorer into Resonite.
 
 Your avatar shows up!
 
