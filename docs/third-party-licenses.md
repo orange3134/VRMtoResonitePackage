@@ -18,6 +18,8 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 
 Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab の展開・保存と依存アセットの列挙を行う独立実装。拡張の配布対象は C# スクリプトと `ResoPonLogo.png`。この PNG はデスクトップ版の `Application/Desktop/Images/logo.svg` を、Unity のテーマ色で描画できるよう白色・背景透過で書き出したもの。ResoPon のロゴ制作は YOUR さん（[利用者ガイド](user-guide/ja.md)）。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
 
+変換ウィンドウの配置では、Unity がユーティリティウィンドウの位置を保存・復元する条件を UnityCsReference 2022.3 で確認した。参照範囲は [EditorWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/EditorWindow.cs) と [ContainerWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/ContainerWindow.cs)。コードの取り込みはなく、追加の配布通知はない。
+
 FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復元は、本リポジトリの解析結果と
 インストール済みResoniteのMeshX APIによる独立実装。登録アバターのUnity採取値はローカルで照合し、
 回帰試験には自作のメッシュとウェイトを使う。追加の外部コード・アバターデータは配布しない。

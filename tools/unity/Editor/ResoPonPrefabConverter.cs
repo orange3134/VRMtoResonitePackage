@@ -13,6 +13,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
 {
     private const string Menu = "Assets/ResonitePackageへ変換";
     private const string ExePreference = "ResoPon.ConverterExecutable";
+    private const string PlacementInitialized = "ResoPon.ConversionWindow.PlacementInitialized";
 
     private string prefabName;
     private string stage;
@@ -110,9 +111,14 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         window.stage = "Unity で Prefab と依存アセットを準備中…";
         window.minSize = new Vector2(360, 205);
         window.ShowUtility();
-        var bounds = window.position;
-        bounds.size = new Vector2(600, 300);
-        window.position = bounds;
+        // Unity restores utility windows itself. Replace the old top-left placement once.
+        if (!EditorPrefs.GetBool(PlacementInitialized))
+        {
+            var size = new Vector2(600, 300);
+            var center = EditorGUIUtility.GetMainWindowPosition().center;
+            window.position = new Rect(center - size / 2, size);
+            EditorPrefs.SetBool(PlacementInitialized, true);
+        }
         EditorApplication.LockReloadAssemblies();
         try
         {
