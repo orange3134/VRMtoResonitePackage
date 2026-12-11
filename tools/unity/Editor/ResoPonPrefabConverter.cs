@@ -110,6 +110,9 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         window.stage = "Unity で Prefab と依存アセットを準備中…";
         window.minSize = new Vector2(360, 205);
         window.ShowUtility();
+        var bounds = window.position;
+        bounds.size = new Vector2(600, 300);
+        window.position = bounds;
         EditorApplication.LockReloadAssemblies();
         try
         {
