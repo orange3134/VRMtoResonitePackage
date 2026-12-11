@@ -3,17 +3,54 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
-public static class ResoPonPrefabConverter
+public sealed class ResoPonPrefabConverter : EditorWindow
 {
     private const string Menu = "Assets/ResonitePackageへ変換";
     private const string ExePreference = "ResoPon.ConverterExecutable";
+
+    private string prefabName;
+    private string stage;
+    private string outputFile;
+    private string failure;
+    private double started;
+    private double finished;
+    private Vector2 scroll;
+
+    private void OnInspectorUpdate()
+    {
+        if (finished == 0) Repaint();
+    }
+
+    private void OnGUI()
+    {
+        GUILayout.Space(8);
+        EditorGUILayout.LabelField(prefabName, EditorStyles.boldLabel);
+        var elapsed = TimeSpan.FromSeconds((finished == 0 ? EditorApplication.timeSinceStartup : finished) - started);
+        EditorGUILayout.LabelField("経過時間", $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
+        scroll = EditorGUILayout.BeginScrollView(scroll);
+        if (!string.IsNullOrEmpty(failure))
+        {
+            EditorGUILayout.HelpBox("変換に失敗しました", MessageType.Error);
+            GUILayout.Label(failure, EditorStyles.wordWrappedLabel);
+        }
+        else if (!string.IsNullOrEmpty(outputFile))
+        {
+            EditorGUILayout.HelpBox("変換が完了しました", MessageType.Info);
+            GUILayout.Label(outputFile, EditorStyles.wordWrappedLabel);
+            if (GUILayout.Button("エクスプローラーで表示")) EditorUtility.RevealInFinder(outputFile);
+        }
+        else
+        {
+            EditorGUILayout.HelpBox(stage ?? "変換を準備中…", MessageType.Info);
+        }
+        EditorGUILayout.EndScrollView();
+    }
 
     [Serializable]
     private class Input
@@ -51,11 +88,20 @@ public static class ResoPonPrefabConverter
         }
 
         string work = Path.GetFullPath(Path.Combine("Library", "ResoPon", Guid.NewGuid().ToString("N")));
+        var window = CreateInstance<ResoPonPrefabConverter>();
+        window.titleContent = new GUIContent("ResoPon 変換");
+        window.prefabName = Path.GetFileName(path);
+        window.started = EditorApplication.timeSinceStartup;
+        window.stage = "Unity で Prefab と依存アセットを準備中…";
+        window.minSize = new Vector2(360, 155);
+        window.ShowUtility();
         EditorApplication.LockReloadAssemblies();
         try
         {
+            await Task.Yield();
             Directory.CreateDirectory(work);
             string input = ExportInput(path, work);
+            if (window) window.stage = "ResoPon を起動中…";
             string output = Path.GetDirectoryName(Path.GetFullPath(path));
             var start = new ProcessStartInfo(exe, $"\"{input}\" -o \"{output}\"")
             {
@@ -70,30 +116,57 @@ public static class ResoPonPrefabConverter
             using (var process = Process.Start(start))
             {
                 Debug.Log($"ResoPon で変換中: {path}");
-                var messages = process.StandardOutput.ReadToEndAsync();
+                IProgress<string> progress = new Progress<string>(line =>
+                {
+                    if (window && window.finished == 0) window.stage = line;
+                });
                 var errors = process.StandardError.ReadToEndAsync();
-                await Task.Run(() => process.WaitForExit());
+                string package = await Task.Run(() => ReadConversionOutput(process, progress));
                 string error = await errors;
                 if (process.ExitCode != 0)
                     throw new InvalidOperationException($"ResoPon 終了コード {process.ExitCode}\n{error}");
-                const string prefix = "RESOPON_OUTPUT:";
-                string result = (await messages).Split('\n').LastOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal));
-                string package = result?.Substring(prefix.Length).Trim();
-                if (!File.Exists(package)) throw new IOException("ResoPon の出力ファイルを確認できません。");
+                if (!File.Exists(package))
+                    throw new IOException(("ResoPon の出力ファイルを確認できません。\n" + error).TrimEnd());
                 if (chooseExecutable) EditorPrefs.SetString(ExePreference, exe);
                 AssetDatabase.Refresh();
+                if (window) window.outputFile = package;
                 Debug.Log($"ResoPon 変換完了: {package}");
             }
         }
         catch (Exception error)
         {
+            if (window) window.failure = error.Message;
             Debug.LogException(error);
         }
         finally
         {
+            if (window)
+            {
+                window.finished = EditorApplication.timeSinceStartup;
+                window.Repaint();
+            }
             EditorApplication.UnlockReloadAssemblies();
             if (Directory.Exists(work)) Directory.Delete(work, true);
         }
+    }
+
+    private static string ReadConversionOutput(Process process, IProgress<string> progress)
+    {
+        string package = null;
+        const string prefix = "RESOPON_OUTPUT:";
+        while (process.StandardOutput.ReadLine() is string line)
+        {
+            if (line.StartsWith(prefix, StringComparison.Ordinal)) package = line.Substring(prefix.Length).Trim();
+            else if (line.StartsWith("FrooxEngineをヘッドレスで起動", StringComparison.Ordinal))
+                progress.Report("Resonite エンジンを起動中…");
+            else if (line.StartsWith("=== 変換中:", StringComparison.Ordinal))
+                progress.Report("Prefab を解析中…");
+            else if (line == "FBXをインポート中..." || line.StartsWith("追加FBXをインポート中...", StringComparison.Ordinal)
+                || line == "アセットの読み込みを待機中..." || line == "アバターをセットアップ中..."
+                || line == "パッケージを書き出し中...") progress.Report(line);
+        }
+        process.WaitForExit();
+        return package;
     }
 
     private static string ExportInput(string source, string work)

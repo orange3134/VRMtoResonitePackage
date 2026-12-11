@@ -42,7 +42,7 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 
 ![image.png](assets/import-to-resonite.png)
 
-Windows の Unity から直接変換する場合は、[右クリックメニューの導入手順](../../README.md#unityの右クリックメニューから変換する)に従い、Project ウィンドウの Prefab で **ResonitePackageへ変換** を選びます。変換が完了したら、Prefab と同じフォルダの `.resonitepackage` をエクスプローラーから Resonite にドラッグします。
+Windows の Unity から直接変換する場合は、[右クリックメニューの導入手順](../../README.md#unityの右クリックメニューから変換する)に従い、Project ウィンドウの Prefab で **ResonitePackageへ変換** を選びます。**ResoPon 変換** ウィンドウで工程と経過時間を確認できます。完了したら **エクスプローラーで表示** を押し、生成された `.resonitepackage` を Resonite にドラッグします。
 
 アバターが出てきました！
 
