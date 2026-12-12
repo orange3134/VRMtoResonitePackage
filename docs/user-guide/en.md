@@ -31,7 +31,7 @@ Drag the avatar file you want to upload onto the ResoPon window. Unitypackage, P
 
 - VRM 0.x and 1.0 are supported.
 - If a `.unitypackage` contains multiple avatars, select the one you want to convert.
-- Select a `.prefab` inside its original Unity project. A Prefab copied out on its own won't work. You don't need to launch Unity Editor, but the related assets and required packages must be resolvable within the project. ResoPon does not run Modular Avatar / NDMF builds.
+- The standalone app can convert `.unitypackage` and `.prefab` files without Unity Editor installed. Select a `.prefab` inside its original Unity project with the related assets and required packages available. ResoPon does not run Modular Avatar / NDMF builds.
 
 Conversion starts. The time required depends on your avatar and PC.
 The resulting `.resonitepackage` is saved next to the input file by default. To change this, open the gear icon and set the "Output folder."

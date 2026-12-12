@@ -27,20 +27,31 @@ DescriptorのfileIDで区別できる。CLIでは `--vrchat-dump` の候補一�
 `--avatar-id` に指定できる。入力の更新で候補が消えた場合、ID指定の変換はエラーになる。
 `--avatar` の名前指定では、大文字小文字まで一致する候補を優先する。
 
-Unity 拡張の「ResonitePackageへ変換」を Project から実行すると、プレビュー用シーンで Prefab を展開し、
-保存したコピーと `AssetDatabase.GetDependencies` の結果を渡す。`.resoponinput` の
-`Version` は 1。`PrefabGuid` が今回のコピーを選択し、`Assets` の各要素が
-`Guid`、`LogicalPath`、`DiskPath` を対応付ける。ResoPon はこの一覧から
-入力 Prefab と参照アセットを開く。メッシュ・材質・表情の変換とパッケージ出力は共通の処理を使う。
+#### Unity 拡張の受け渡し形式 `.resoponinput`
 
-Hierarchy からの変換は `.resoponinput` の `Version` 2 を使う。Unity は選択した GameObject 以下を非アクティブな子も含めて走査し、
-`SceneObjects` に各オブジェクトのインスタンス ID、所有者、親 Transform、スクリプト識別子と `EditorJsonUtility` の JSON を格納する。
-JSON だけではボーンなどのシーン内参照が失われるため、選択した階層内の参照について `SerializedObject` からプロパティパスと参照先 ID を取得し、`References` に記録する。
-`UnityPackage.ReadEditorScene` はこれらから `UnityScene` を組み立てる。外部アセットは `Assets` の一覧から開く。
-中間ファイルは変換後に削除し、シーンや Prefab の保存は行わない。
+Project では `ExportPrefab` が保存済み Prefab をプレビューシーンに配置し、出力名に使うルート名をファイル名に合わせる。
+Hierarchy では編集中の GameObject をそのまま使う。両方とも `ExportScene` が非アクティブな子も含めて階層を走査する。
+プレビューシーンは取得直後に閉じる。シーンや一時 Prefab の保存は行わない。
 
-Prefab を ResoPon に直接渡す場合は、Unity Editorを起動せず、プロジェクトの保存済みYAML・meta・FBXから次の順序で変換する。
-UnityのLibraryやVRChat SDKの実行環境は不要。
+拡張は変換ごとに `Library/ResoPon/<識別子>/avatar.resoponinput` に JSON を書き、パスを ResoPon.exe に渡す。
+現行の `Version` は 2。変換終了時に拡張が作業フォルダを削除する。
+
+| 項目 | 内容 |
+|---|---|
+| `SceneObjects` | GameObject と対応するコンポーネントを 1 件ずつ格納する。`Id` はその取得時のインスタンス ID。`Owner` は所属 GameObject の ID、`Parent` は親 Transform の ID。該当しない値は 0。 |
+| `Data` | `EditorJsonUtility` が出力した JSON 文字列。名前、位置、表示状態、外部アセット参照などを含む。 |
+| `ScriptGuid`・`ScriptId` | MonoBehaviour のスクリプトを識別する GUID とファイル ID。 |
+| `References` | `SerializedObject` から取得した階層内参照。`Path` が `m_Bones.Array.data[0]` なら、`Target` は先頭のボーンの Transform の `Id`。 |
+| `Assets` | 外部アセットの `Guid`、Unity 上の `LogicalPath`、実ファイルの絶対パス `DiskPath` の対応表。FBX やテクスチャの本体は参照先から読み込む。 |
+
+取得対象のコンポーネントは Transform（RectTransform を含む）、Animator、MeshFilter、MeshRenderer、SkinnedMeshRenderer、MonoBehaviour。
+`UnityPackage.OpenEditorInput` はバージョン 2 を `ReadEditorScene` で `UnityScene` に復元する。
+旧拡張のバージョン 1 も読み込める。こちらは `PrefabGuid` で `Assets` 内の展開済み Prefab を指定する。
+
+#### ResoPon 単独での変換
+
+単独実行では Unity Editor のインストールも `.resoponinput` も不要。`.unitypackage` は ResoPon が展開し、
+`.prefab` はプロジェクトの保存済み YAML・meta・FBX と必要な依存アセットから次の順序で変換する。
 
 1. `UnityPrefabInstances` が選択範囲を切り出し、各配置に固有の識別子を割り当てる。
    `UnityAsset.SourceGuid` は元アセット、`OccurrencePath` は配置経路を表す。

@@ -66,7 +66,7 @@ ResoPon.exe "D:\MyUnityProject\Assets\Avatar\Avatar.prefab" -o "D:\ConvertedAvat
 一致するキャッシュがない、または複数候補から特定できない場合は、Unityでパッケージを解決してください。
 外部フォルダのローカルパッケージやシンボリックリンク先は走査対象外です。
 入力アセットは変更せず、出力先の既定値はPrefabと同じフォルダです。
-Unity Editorの起動は不要で、変換の対応範囲・制限は既存の `.unitypackage` 変換と同じです。
+ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Editor のインストールは不要です。
 
 #### Unityの右クリックメニューから変換する
 
@@ -77,9 +77,9 @@ Unity Editorの起動は不要で、変換の対応範囲・制限は既存の `
 3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。**ResoPon 変換** ウィンドウに現在の工程と経過時間が表示されます。
 4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。
 
-Hierarchy からの変換には、拡張スクリプトと `ResoPon.exe` を一緒に更新してください。Unity は Prefab を作らず、選んだ GameObject とその子のコンポーネントを直接読み取ります。ボーンなどのシーン内参照は選択した階層内で解決します。メッシュやマテリアルはプロジェクトに保存したアセットを使います。
+拡張スクリプトと `ResoPon.exe` は一緒に更新してください。Project では保存済み Prefab をプレビューシーンに配置し、Hierarchy では編集中の GameObject を使います。どちらも一時 Prefab を作らずに、対象の GameObject とその子のコンポーネントを直接読み取ります。
 
-Project からの変換では、保存済み Prefab のコピーを展開して Variant の上書きと入れ子の階層を反映します。どちらの操作でも NDMF のビルド処理は実行しません。
+ボーンなどのシーン内参照は対象の階層内で解決します。メッシュやマテリアルはプロジェクトに保存したアセットを使います。どちらの操作でも NDMF のビルド処理は実行しません。
 
 開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
 でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。

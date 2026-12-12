@@ -72,8 +72,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     [Serializable]
     private class Input
     {
-        public int Version = 1;
-        public string PrefabGuid;
+        public int Version = 2;
         public List<Asset> Assets = new List<Asset>();
         public List<SceneObject> SceneObjects = new List<SceneObject>();
     }
@@ -158,7 +157,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             await Task.Yield();
             Directory.CreateDirectory(work);
-            string input = fromScene ? ExportScene(sceneRoot, work) : ExportInput(path, work);
+            string input = fromScene ? ExportScene(sceneRoot, work) : ExportPrefab(path, work);
             if (window) window.stage = "ResoPon を起動中…";
             string output = fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
             var start = new ProcessStartInfo(exe, $"\"{input}\" -o \"{output}\"")
@@ -227,9 +226,26 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         return package;
     }
 
+    private static string ExportPrefab(string path, string work)
+    {
+        var scene = EditorSceneManager.NewPreviewScene();
+        try
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var root = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
+            // Version 2 uses the root name as the output filename.
+            root.name = Path.GetFileNameWithoutExtension(path);
+            return ExportScene(root, work);
+        }
+        finally
+        {
+            EditorSceneManager.ClosePreviewScene(scene);
+        }
+    }
+
     private static string ExportScene(GameObject root, string work)
     {
-        var input = new Input { Version = 2 };
+        var input = new Input();
         var assets = new HashSet<string>();
         foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
         {
@@ -260,7 +276,9 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         var paths = new List<string>(assets);
         foreach (string logical in AssetDatabase.GetDependencies(paths.ToArray(), true))
             AddAsset(input, logical);
-        return WriteInput(work, input);
+        string manifest = Path.Combine(work, "avatar.resoponinput");
+        File.WriteAllText(manifest, JsonUtility.ToJson(input));
+        return manifest;
     }
 
     // EditorJsonUtility omits links to scene objects, including bones and the viseme renderer.
@@ -300,50 +318,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             Guid = AssetDatabase.AssetPathToGUID(logical), LogicalPath = logical,
             DiskPath = Path.GetFullPath(FileUtil.GetPhysicalPath(logical)),
         });
-    }
-
-    private static string WriteInput(string work, Input input)
-    {
-        string manifest = Path.Combine(work, "avatar.resoponinput");
-        File.WriteAllText(manifest, JsonUtility.ToJson(input));
-        return manifest;
-    }
-
-    private static string ExportInput(string source, string work)
-    {
-        string folderGuid = AssetDatabase.CreateFolder("Assets", "ResoPonExport_" + Guid.NewGuid().ToString("N"));
-        string folder = AssetDatabase.GUIDToAssetPath(folderGuid);
-        if (string.IsNullOrEmpty(folder)) throw new IOException("一時Prefabのフォルダを作成できません。");
-        try
-        {
-            string staged = folder + "/" + Path.GetFileName(source);
-            var scene = EditorSceneManager.NewPreviewScene();
-            try
-            {
-                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(source);
-                var root = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
-                PrefabUtility.UnpackPrefabInstance(root, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
-                PrefabUtility.SaveAsPrefabAsset(root, staged, out bool saved);
-                if (!saved) throw new IOException($"変換用Prefabを保存できません: {source}");
-            }
-            finally
-            {
-                EditorSceneManager.ClosePreviewScene(scene);
-            }
-
-            string snapshot = Path.Combine(work, "resolved.prefab");
-            File.Copy(staged, snapshot);
-            File.Copy(staged + ".meta", snapshot + ".meta");
-            var input = new Input { PrefabGuid = AssetDatabase.AssetPathToGUID(staged) };
-            input.Assets.Add(new Asset { Guid = input.PrefabGuid, LogicalPath = source, DiskPath = snapshot });
-            foreach (string logical in AssetDatabase.GetDependencies(staged, true))
-                if (logical != staged) AddAsset(input, logical);
-            return WriteInput(work, input);
-        }
-        finally
-        {
-            AssetDatabase.DeleteAsset(folder);
-        }
     }
 }
 #endif
