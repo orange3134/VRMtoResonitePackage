@@ -89,6 +89,7 @@ static void Run()
         Check(package.InputPrefab.LogicalPath == "Assets/Selected.prefab" &&
             VrchatAvatarParser.ListAvatars(package).Single().Name == "EditorResolved",
             "Unity editor conversion reads the resolved snapshot and keeps the selected prefab filename");
+    CheckSceneInput(editorInput);
     string descriptorWithAudio = Asset("Assets/DescriptorWithAudio.prefab", "acd00000000000000000000000000001",
         Avatar("DescriptorWithAudio").Replace("fileID: 11500000", "fileID: 542108242") + """
 
@@ -2517,6 +2518,35 @@ static void CheckCapsuleEndpoints()
     var shortCapsule = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
     Check(capsule.Tail == null && shortCapsule.Offset == up && shortCapsule.CapsuleDirection == up && shortCapsule.CapsuleHeight == .375f,
         "Short capsules retain their authored height");
+}
+
+static void CheckSceneInput(string path)
+{
+    File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
+    {
+        Version = 2, Assets = Array.Empty<object>(),
+        SceneObjects = new object[]
+        {
+            new { Id = -1, Data = """{"GameObject":{"m_Name":"Live"}}""" },
+            new { Id = -2, Owner = -1, Data = """{"Transform":{}}""" },
+            new { Id = -3, Owner = -1, ScriptGuid = "67cc4cb7839cd3741b63733d5adf0442", ScriptId = 542108242,
+                Data = """{"MonoBehaviour":{"VisemeSkinnedMesh":{"instanceID":0}}}""",
+                References = new[] { new { Path = "VisemeSkinnedMesh", Target = -6 } } },
+            new { Id = -4, Data = """{"GameObject":{"m_Name":"Face","m_IsActive":false}}""" },
+            new { Id = -5, Owner = -4, Parent = -2, Data = """{"Transform":{}}""" },
+            new { Id = -6, Owner = -4,
+                Data = """{"SkinnedMeshRenderer":{"m_Bones":[{"instanceID":0}],"m_Mesh":{"fileID":9223372036854775806,"guid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}""",
+                References = new[] { new { Path = "m_Bones.Array.data[0]", Target = -2 } } },
+        },
+    }));
+    using var package = UnityPackage.Open(path);
+    var scene = package.ReadScene(package.InputPrefab);
+    var renderer = scene.Doc(scene.Doc(-3).Root["VisemeSkinnedMesh"].FileID.Value);
+    Check(VrchatAvatarParser.ListAvatars(package).Single().Name == "Live" &&
+        scene.RootGameObjects().Single().FileId == -1 && scene.Doc(-2).Root["m_Children"].Items.Single().FileID == -5 &&
+        scene.OwnerGameObject(renderer).Root["m_IsActive"].AsInt(1) == 0 &&
+        renderer.Root["m_Bones"].Items.Single().FileID == -2 && renderer.Root["m_Mesh"].FileID == 9223372036854775806,
+        "GameObject input preserves hierarchy, inactive nodes, local references and 64-bit mesh IDs without a prefab");
 }
 
 static void CheckUnityChanMainTexture()

@@ -42,7 +42,11 @@ Once conversion finishes, launch Resonite, enter a world, and drag the icon on s
 
 ![image.png](assets/import-to-resonite.png)
 
-To convert in Unity on Windows, copy [ResoPonPrefabConverter.cs](https://github.com/orange3134/VRMtoResonitePackage/blob/main/tools/unity/Editor/ResoPonPrefabConverter.cs) and [ResoPonLogo.png](https://github.com/orange3134/VRMtoResonitePackage/blob/main/tools/unity/Editor/ResoPonLogo.png) into `Assets/Editor/`. Right-click the Prefab in the Project window and choose **ResonitePackageへ変換**. Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
+To convert in Unity on Windows, copy [ResoPonPrefabConverter.cs](https://github.com/orange3134/VRMtoResonitePackage/blob/main/tools/unity/Editor/ResoPonPrefabConverter.cs) and [ResoPonLogo.png](https://github.com/orange3134/VRMtoResonitePackage/blob/main/tools/unity/Editor/ResoPonLogo.png) into `Assets/Editor/`. Update the script and ResoPon executable together.
+
+In the Hierarchy, right-click the GameObject with the Avatar Descriptor and choose **ResonitePackageへ変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. Keep the referenced bones inside the selected hierarchy and save meshes and materials as project assets. You can also right-click a saved Prefab in the Project window to save the package beside it.
+
+Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
 
 Your avatar shows up!
 

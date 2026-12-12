@@ -27,11 +27,17 @@ DescriptorのfileIDで区別できる。CLIでは `--vrchat-dump` の候補一�
 `--avatar-id` に指定できる。入力の更新で候補が消えた場合、ID指定の変換はエラーになる。
 `--avatar` の名前指定では、大文字小文字まで一致する候補を優先する。
 
-Unity 拡張の「ResonitePackageへ変換」はプレビュー用シーンで Prefab を展開し、
+Unity 拡張の「ResonitePackageへ変換」を Project から実行すると、プレビュー用シーンで Prefab を展開し、
 保存したコピーと `AssetDatabase.GetDependencies` の結果を渡す。`.resoponinput` の
 `Version` は 1。`PrefabGuid` が今回のコピーを選択し、`Assets` の各要素が
 `Guid`、`LogicalPath`、`DiskPath` を対応付ける。ResoPon はこの一覧から
 入力 Prefab と参照アセットを開く。メッシュ・材質・表情の変換とパッケージ出力は共通の処理を使う。
+
+Hierarchy からの変換は `.resoponinput` の `Version` 2 を使う。Unity は選択した GameObject 以下を非アクティブな子も含めて走査し、
+`SceneObjects` に各オブジェクトのインスタンス ID、所有者、親 Transform、スクリプト識別子と `EditorJsonUtility` の JSON を格納する。
+JSON だけではボーンなどのシーン内参照が失われるため、選択した階層内の参照について `SerializedObject` からプロパティパスと参照先 ID を取得し、`References` に記録する。
+`UnityPackage.ReadEditorScene` はこれらから `UnityScene` を組み立てる。外部アセットは `Assets` の一覧から開く。
+中間ファイルは変換後に削除し、シーンや Prefab の保存は行わない。
 
 Prefab を ResoPon に直接渡す場合は、Unity Editorを起動せず、プロジェクトの保存済みYAML・meta・FBXから次の順序で変換する。
 UnityのLibraryやVRChat SDKの実行環境は不要。

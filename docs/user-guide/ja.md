@@ -42,7 +42,11 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 
 ![image.png](assets/import-to-resonite.png)
 
-Windows の Unity から直接変換する場合は、[右クリックメニューの導入手順](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unityの右クリックメニューから変換する)に従い、Project ウィンドウの Prefab で **ResonitePackageへ変換** を選びます。**ResoPon 変換** ウィンドウで工程と経過時間を確認できます。完了したら **エクスプローラーで表示** を押し、生成された `.resonitepackage` を Resonite にドラッグします。
+Windows の Unity では、[右クリックメニューの導入手順](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unityの右クリックメニューから変換する)に従って拡張と対応する ResoPon.exe を用意します。シーンで編集中のアバターは Hierarchy で Avatar Descriptor が付いた GameObject を右クリックし、**ResonitePackageへ変換** を選びます。Prefab を作成せずに変換でき、プロジェクト直下の `ResoPon/` に出力されます。参照するボーンは選択した階層内に置き、メッシュとマテリアルはプロジェクトに保存してください。
+
+Project で保存済みの Prefab を右クリックした場合は、Prefab と同じフォルダに出力されます。
+
+**ResoPon 変換** ウィンドウで工程と経過時間を確認できます。完了したら **エクスプローラーで表示** を押し、生成された `.resonitepackage` を Resonite にドラッグします。
 
 アバターが出てきました！
 

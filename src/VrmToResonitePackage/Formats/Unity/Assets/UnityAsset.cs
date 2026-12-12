@@ -3,6 +3,7 @@ namespace VrmToResonitePackage.Unity;
 /// <summary>One asset inside a .unitypackage, keyed by its Unity GUID.</summary>
 public sealed class UnityAsset
 {
+    internal UnityScene EditorScene { get; init; }
     internal long? SubAssetId { get; init; }
     internal bool IsReferenceOnly { get; init; }
     public string Guid { get; init; }

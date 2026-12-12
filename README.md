@@ -71,11 +71,15 @@ Unity Editorの起動は不要で、変換の対応範囲・制限は既存の `
 #### Unityの右クリックメニューから変換する
 
 1. Windows の Unity プロジェクトの `Assets/Editor/` に [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs) と [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png) をコピーします。フォルダがなければ作成してください。
-2. Unity の Project ウィンドウで `Assets` 内のアバターの `.prefab` を右クリックし、**ResonitePackageへ変換** を選びます。
+2. 変換するアバターを右クリックし、**ResonitePackageへ変換** を選びます。
+   - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。出力先はプロジェクト直下の `ResoPon/` です。
+   - **Project** では、`Assets` 内の `.prefab` を選びます。出力先は Prefab と同じフォルダです。
 3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。**ResoPon 変換** ウィンドウに現在の工程と経過時間が表示されます。
-4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。保存先は Prefab と同じフォルダです。失敗した場合は同じウィンドウに理由が表示されます。
+4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。
 
-Unity は保存済み Prefab のコピーを展開し、Variant の上書き、入れ子の階層、Renderer の参照を含む Prefab と依存アセットの場所を ResoPon に渡します。元の Prefab や編集中のシーンは変更しません。NDMF のビルド処理は実行しません。
+Hierarchy からの変換には、拡張スクリプトと `ResoPon.exe` を一緒に更新してください。Unity は Prefab を作らず、選んだ GameObject とその子のコンポーネントを直接読み取ります。ボーンなどのシーン内参照は選択した階層内で解決します。メッシュやマテリアルはプロジェクトに保存したアセットを使います。
+
+Project からの変換では、保存済み Prefab のコピーを展開して Variant の上書きと入れ子の階層を反映します。どちらの操作でも NDMF のビルド処理は実行しません。
 
 開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
 でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。

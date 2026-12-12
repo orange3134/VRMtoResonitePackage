@@ -12,10 +12,11 @@ using Debug = UnityEngine.Debug;
 public sealed class ResoPonPrefabConverter : EditorWindow
 {
     private const string Menu = "Assets/ResonitePackageへ変換";
+    private const string SceneMenu = "GameObject/ResonitePackageへ変換";
     private const string ExePreference = "ResoPon.ConverterExecutable";
     private const string PlacementInitialized = "ResoPon.ConversionWindow.PlacementInitialized";
 
-    private string prefabName;
+    private string targetName;
     private string stage;
     private string outputFile;
     private string failure;
@@ -45,7 +46,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             Rect header = GUILayoutUtility.GetRect(0, 44, GUILayout.ExpandWidth(true));
             GUI.DrawTexture(header, logo, ScaleMode.ScaleToFit, true, 0, EditorStyles.label.normal.textColor, 0, 0);
         }
-        EditorGUILayout.LabelField(prefabName, EditorStyles.boldLabel);
+        EditorGUILayout.LabelField(targetName, EditorStyles.boldLabel);
         var elapsed = TimeSpan.FromSeconds((finished == 0 ? EditorApplication.timeSinceStartup : finished) - started);
         EditorGUILayout.LabelField("経過時間", $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
         scroll = EditorGUILayout.BeginScrollView(scroll);
@@ -74,6 +75,23 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         public int Version = 1;
         public string PrefabGuid;
         public List<Asset> Assets = new List<Asset>();
+        public List<SceneObject> SceneObjects = new List<SceneObject>();
+    }
+
+    [Serializable]
+    private class SceneObject
+    {
+        public int Id, Owner, Parent;
+        public string Data, ScriptGuid;
+        public long ScriptId;
+        public List<SceneReference> References = new List<SceneReference>();
+    }
+
+    [Serializable]
+    private class SceneReference
+    {
+        public string Path;
+        public int Target;
     }
 
     [Serializable]
@@ -92,9 +110,25 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     }
 
     [MenuItem(Menu)]
-    private static async void Convert()
+    private static void Convert() => StartConversion(AssetDatabase.GetAssetPath(Selection.activeObject), null);
+
+    [MenuItem(SceneMenu, true)]
+    private static bool CanConvertScene(MenuCommand command)
     {
-        string path = AssetDatabase.GetAssetPath(Selection.activeObject);
+        var root = command.context as GameObject ?? Selection.activeGameObject;
+        return Selection.gameObjects.Length == 1 && root && root.scene.isLoaded && !EditorUtility.IsPersistent(root);
+    }
+
+    [MenuItem(SceneMenu, false, 49)]
+    private static void ConvertScene(MenuCommand command)
+    {
+        var root = command.context as GameObject ?? Selection.activeGameObject;
+        StartConversion(root.name, root);
+    }
+
+    private static async void StartConversion(string path, GameObject sceneRoot)
+    {
+        bool fromScene = sceneRoot;
         string exe = EditorPrefs.GetString(ExePreference);
         bool chooseExecutable = !File.Exists(exe);
         if (chooseExecutable)
@@ -106,9 +140,9 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         string work = Path.GetFullPath(Path.Combine("Library", "ResoPon", Guid.NewGuid().ToString("N")));
         var window = CreateInstance<ResoPonPrefabConverter>();
         window.titleContent = new GUIContent("ResoPon 変換");
-        window.prefabName = Path.GetFileName(path);
+        window.targetName = fromScene ? path : Path.GetFileName(path);
         window.started = EditorApplication.timeSinceStartup;
-        window.stage = "Unity で Prefab と依存アセットを準備中…";
+        window.stage = fromScene ? "Unity で GameObject と依存アセットを取得中…" : "Unity で Prefab と依存アセットを準備中…";
         window.minSize = new Vector2(360, 205);
         window.ShowUtility();
         // Unity restores utility windows itself. Replace the old top-left placement once.
@@ -124,9 +158,9 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             await Task.Yield();
             Directory.CreateDirectory(work);
-            string input = ExportInput(path, work);
+            string input = fromScene ? ExportScene(sceneRoot, work) : ExportInput(path, work);
             if (window) window.stage = "ResoPon を起動中…";
-            string output = Path.GetDirectoryName(Path.GetFullPath(path));
+            string output = fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
             var start = new ProcessStartInfo(exe, $"\"{input}\" -o \"{output}\"")
             {
                 UseShellExecute = false,
@@ -145,14 +179,14 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                     if (window && window.finished == 0) window.stage = line;
                 });
                 var errors = process.StandardError.ReadToEndAsync();
-                string package = await Task.Run(() => ReadConversionOutput(process, progress));
+                string package = await Task.Run(() => ReadConversionOutput(process, progress, fromScene));
                 string error = await errors;
                 if (process.ExitCode != 0)
                     throw new InvalidOperationException($"ResoPon 終了コード {process.ExitCode}\n{error}");
                 if (!File.Exists(package))
                     throw new IOException(("ResoPon の出力ファイルを確認できません。\n" + error).TrimEnd());
                 if (chooseExecutable) EditorPrefs.SetString(ExePreference, exe);
-                AssetDatabase.Refresh();
+                if (!fromScene) AssetDatabase.Refresh();
                 if (window) window.outputFile = Path.GetFullPath(package);
                 Debug.Log($"ResoPon 変換完了: {package}");
             }
@@ -174,7 +208,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
     }
 
-    private static string ReadConversionOutput(Process process, IProgress<string> progress)
+    private static string ReadConversionOutput(Process process, IProgress<string> progress, bool fromScene)
     {
         string package = null;
         const string prefix = "RESOPON_OUTPUT:";
@@ -184,13 +218,95 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             else if (line.StartsWith("FrooxEngineをヘッドレスで起動", StringComparison.Ordinal))
                 progress.Report("Resonite エンジンを起動中…");
             else if (line.StartsWith("=== 変換中:", StringComparison.Ordinal))
-                progress.Report("Prefab を解析中…");
+                progress.Report(fromScene ? "GameObject を解析中…" : "Prefab を解析中…");
             else if (line == "FBXをインポート中..." || line.StartsWith("追加FBXをインポート中...", StringComparison.Ordinal)
                 || line == "アセットの読み込みを待機中..." || line == "アバターをセットアップ中..."
                 || line == "パッケージを書き出し中...") progress.Report(line);
         }
         process.WaitForExit();
         return package;
+    }
+
+    private static string ExportScene(GameObject root, string work)
+    {
+        var input = new Input { Version = 2 };
+        var assets = new HashSet<string>();
+        foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
+        {
+            var go = transform.gameObject;
+            input.SceneObjects.Add(new SceneObject { Id = go.GetInstanceID(), Data = EditorJsonUtility.ToJson(go) });
+            foreach (var component in go.GetComponents<Component>())
+            {
+                if (component is not (Transform or Animator or MeshFilter or MeshRenderer or SkinnedMeshRenderer or MonoBehaviour))
+                    continue;
+                var item = new SceneObject
+                {
+                    Id = component.GetInstanceID(), Owner = go.GetInstanceID(), Data = EditorJsonUtility.ToJson(component),
+                };
+                if (component is Transform)
+                {
+                    if (go != root) item.Parent = transform.parent.GetInstanceID();
+                }
+                else
+                {
+                    if (component is MonoBehaviour behaviour)
+                        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(MonoScript.FromMonoBehaviour(behaviour),
+                            out item.ScriptGuid, out item.ScriptId);
+                    CollectReferences(component, root.transform, item, assets);
+                }
+                input.SceneObjects.Add(item);
+            }
+        }
+        var paths = new List<string>(assets);
+        foreach (string logical in AssetDatabase.GetDependencies(paths.ToArray(), true))
+            AddAsset(input, logical);
+        return WriteInput(work, input);
+    }
+
+    // EditorJsonUtility omits links to scene objects, including bones and the viseme renderer.
+    private static void CollectReferences(Component component, Transform root, SceneObject item, HashSet<string> assets)
+    {
+        using var serialized = new SerializedObject(component);
+        var field = serialized.GetIterator();
+        bool descend = true;
+        while (field.Next(descend))
+        {
+            descend = field.propertyType == SerializedPropertyType.Generic;
+            if (field.propertyType != SerializedPropertyType.ObjectReference ||
+                field.propertyPath is "m_GameObject" or "m_CorrespondingSourceObject" or "m_PrefabInstance" or "m_PrefabAsset")
+                continue;
+            var target = field.objectReferenceValue;
+            if (!target) continue;
+            if (EditorUtility.IsPersistent(target))
+            {
+                assets.Add(AssetDatabase.GetAssetPath(target));
+                continue;
+            }
+            var transform = target is GameObject go ? go.transform : (target as Component)?.transform;
+            if (transform && transform.IsChildOf(root))
+                item.References.Add(new SceneReference { Path = field.propertyPath, Target = target.GetInstanceID() });
+            else if (target is Mesh or Material)
+                throw new InvalidOperationException($"「{target.name}」をプロジェクトに保存してから変換してください。");
+        }
+    }
+
+    private static void AddAsset(Input input, string logical)
+    {
+        if (!logical.StartsWith("Assets/", StringComparison.Ordinal)
+            && !logical.StartsWith("Packages/", StringComparison.Ordinal)) return;
+        if (AssetDatabase.IsValidFolder(logical)) return;
+        input.Assets.Add(new Asset
+        {
+            Guid = AssetDatabase.AssetPathToGUID(logical), LogicalPath = logical,
+            DiskPath = Path.GetFullPath(FileUtil.GetPhysicalPath(logical)),
+        });
+    }
+
+    private static string WriteInput(string work, Input input)
+    {
+        string manifest = Path.Combine(work, "avatar.resoponinput");
+        File.WriteAllText(manifest, JsonUtility.ToJson(input));
+        return manifest;
     }
 
     private static string ExportInput(string source, string work)
@@ -219,21 +335,10 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             File.Copy(staged, snapshot);
             File.Copy(staged + ".meta", snapshot + ".meta");
             var input = new Input { PrefabGuid = AssetDatabase.AssetPathToGUID(staged) };
+            input.Assets.Add(new Asset { Guid = input.PrefabGuid, LogicalPath = source, DiskPath = snapshot });
             foreach (string logical in AssetDatabase.GetDependencies(staged, true))
-            {
-                if (!logical.StartsWith("Assets/", StringComparison.Ordinal)
-                    && !logical.StartsWith("Packages/", StringComparison.Ordinal)) continue;
-                if (AssetDatabase.IsValidFolder(logical)) continue;
-                input.Assets.Add(new Asset
-                {
-                    Guid = AssetDatabase.AssetPathToGUID(logical),
-                    LogicalPath = logical == staged ? source : logical,
-                    DiskPath = logical == staged ? snapshot : Path.GetFullPath(FileUtil.GetPhysicalPath(logical)),
-                });
-            }
-            string manifest = Path.Combine(work, "avatar.resoponinput");
-            File.WriteAllText(manifest, JsonUtility.ToJson(input));
-            return manifest;
+                if (logical != staged) AddAsset(input, logical);
+            return WriteInput(work, input);
         }
         finally
         {
