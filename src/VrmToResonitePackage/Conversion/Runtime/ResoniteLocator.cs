@@ -8,7 +8,7 @@ namespace VrmToResonitePackage;
 /// FrooxEngine and its dependencies load directly from that folder.
 /// The Resonite DLLs are never copied or redistributed with this application.
 /// </summary>
-internal static class ResoniteLocator
+public static class ResoniteLocator
 {
     private const string DefaultSteamPath = @"C:\Program Files (x86)\Steam\steamapps\common\Resonite";
 

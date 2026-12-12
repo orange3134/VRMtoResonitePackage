@@ -70,14 +70,20 @@ ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Ed
 
 #### Unityの右クリックメニューから変換する
 
-1. Windows の Unity プロジェクトの `Assets/Editor/` に [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs) と [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png) をコピーします。フォルダがなければ作成してください。
+[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
+
+1. Windows の Unity プロジェクトに `Assets/Editor/` を作成し、次の 4 ファイルをコピーします。以前の拡張を使っている場合も、4 ファイルと `ResoPon.exe` を同じ版にそろえてください。
+   - [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs)
+   - [ResoPonAvatarExporter.cs](tools/unity/Editor/ResoPonAvatarExporter.cs)
+   - [AvatarInput.cs](src/ResoPon.Contracts/AvatarInput.cs)（ビルド済みの `ResoPon.Contracts.dll` がある場合は、どちらか一方だけを配置）
+   - [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)
 2. 変換するアバターを右クリックし、**ResonitePackageへ変換** を選びます。
    - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。出力先はプロジェクト直下の `ResoPon/` です。
    - **Project** では、`Assets` 内の `.prefab` を選びます。出力先は Prefab と同じフォルダです。
 3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。**ResoPon 変換** ウィンドウに現在の工程と経過時間が表示されます。
 4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。
 
-拡張スクリプトと `ResoPon.exe` は一緒に更新してください。Project では保存済み Prefab をプレビューシーンに配置し、Hierarchy では編集中の GameObject を使います。どちらも一時 Prefab を作らずに、対象の GameObject とその子のコンポーネントを直接読み取ります。
+Project では保存済み Prefab をプレビューシーンに配置し、Hierarchy では編集中の GameObject を使います。どちらも一時 Prefab を作らずに、対象の GameObject とその子のコンポーネントを直接読み取ります。
 
 ボーンなどのシーン内参照は対象の階層内で解決します。メッシュやマテリアルはプロジェクトに保存したアセットを使います。どちらの操作でも NDMF のビルド処理は実行しません。
 

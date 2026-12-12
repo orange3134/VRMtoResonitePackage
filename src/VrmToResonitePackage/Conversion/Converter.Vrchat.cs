@@ -4,7 +4,7 @@ using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage;
 
-internal static partial class Converter
+public static partial class Converter
 {
     /// <summary>
     /// Converts a VRChat avatar packaged as a .unitypackage: extracts it, parses the primary
@@ -12,7 +12,7 @@ internal static partial class Converter
     /// through Resonite's importer, then reuses the same rig/viseme/blink/spring setup as VRM via
     /// an adapter, and builds liltoon-derived XiexeToon materials.
     /// </summary>
-    private static async Task<string> ConvertVrchat(World world, string packagePath, CliOptions options, PackageOutput packages)
+    private static async Task<string> ConvertVrchat(World world, string packagePath, ConversionOptions options, PackageOutput packages)
     {
         using var profile = ConversionProfile.Start("vrchat");
         using Unity.UnityPackage package = Unity.UnityPackage.Open(packagePath);

@@ -1288,10 +1288,10 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
               objectReference: {fileID: 0}
         """);
     File.WriteAllText(variantPath + ".meta", "guid: cdefabcdefabcdefabcdefabcdefabcd");
-    var optionsType = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.CliOptions")!;
-    object options = Activator.CreateInstance(optionsType)!;
-    optionsType.GetProperty("NoAvatar")!.SetValue(options, true);
-    optionsType.GetProperty("OutputDirectory")!.SetValue(options, Path.Combine(temp, "Output"));
+    var options = new VrmToResonitePackage.ConversionOptions
+    {
+        NoAvatar = true, OutputDirectory = Path.Combine(temp, "Output"),
+    };
     string output = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, variantPath, options, new VrmToResonitePackage.PackageOutput());
     Check(File.Exists(output) && (int)Call("VrmToResonitePackage.PackageInspector", "Inspect", output, false) == 0,
         "A project Prefab Variant converts with the production pipeline and its saved package can be decoded");
@@ -1329,7 +1329,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         .GetMethod("Compute", BindingFlags.Static | BindingFlags.NonPublic)!
         .Invoke(null, new object[] { "SkinnedMeshRenderer", "//" + removalPath + "/SkinnedMeshRenderer", 0 })!;
     File.AppendAllText(variantPath, $"\n    m_RemovedComponents:\n    - {{guid: {modelGuid}, fileID: {removedComponent}}}\n");
-    optionsType.GetProperty("OutputDirectory")!.SetValue(options, Path.Combine(temp, "RemovedOutput"));
+    options.OutputDirectory = Path.Combine(temp, "RemovedOutput");
     string removedOutput = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, variantPath, options, new VrmToResonitePackage.PackageOutput());
     using var removedPackage = Elements.Assets.RecordPackage.Decode(removedOutput);
     using var removedAsset = removedPackage.ReadAsset(Elements.Assets.RecordPackage.GetAssetSignature(new Uri(removedPackage.MainRecord.AssetURI)));
@@ -1363,7 +1363,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         "Production conversion honors a direct FBX renderer removal while the saved package retains its GameObject");
 
     File.AppendAllText(modelPath + ".meta", "\nModelImporter:\n  meshes:\n    importBlendShapes: 0\n");
-    optionsType.GetProperty("OutputDirectory")!.SetValue(options, Path.Combine(temp, "NoMorphOutput"));
+    options.OutputDirectory = Path.Combine(temp, "NoMorphOutput");
     string noMorphOutput = await (Task<string>)Call("VrmToResonitePackage.Converter", "ConvertVrchat", world, basePath, options, new VrmToResonitePackage.PackageOutput());
     await world.Coroutines.StartTask(async () =>
     {

@@ -134,8 +134,8 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 ### GUIの子プロセス結果を一度に取得する
 
 [MainWindow.RunConversionProcessAsync](../src/VrmToResonitePackage/Application/Desktop/MainWindow.cs) がジョブ単位で変換を依頼する。
-[ConversionProcess.RunBatch](../src/VrmToResonitePackage/Conversion/ConversionProcess.cs) はワーカーの標準出力と標準エラーを並行して読み取り、終了を待つ。
-[ConversionRunResult](../src/VrmToResonitePackage/Conversion/ConversionRunResult.cs) は両ストリームの全文をメモリに保持し、終了コードと出力ファイルからジョブの成否を判定する。
+[ConversionProcess.RunBatch](../src/VrmToResonitePackage/Application/ConversionProcess.cs) はワーカーの標準出力と標準エラーを並行して読み取り、終了を待つ。
+[WorkerOutput.CaptureAsync](../src/VrmToResonitePackage/Application/WorkerOutput.cs) が両ストリームの全文をメモリに保持する。`FromChildProcess` が終了コードと出力ファイルからジョブの成否を判定し、`ConversionRunResult` にまとめる。
 
 ## ログの読み違いを避ける
 

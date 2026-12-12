@@ -2535,6 +2535,17 @@ static void CheckSceneInput(string path)
         scene.OwnerGameObject(renderer).Root["m_IsActive"].AsInt(1) == 0 &&
         renderer.Root["m_Bones"].Items.Single().FileID == -2 && renderer.Root["m_Mesh"].FileID == 9223372036854775806,
         "GameObject input preserves hierarchy, inactive nodes, local references and 64-bit mesh IDs without a prefab");
+
+    var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)).AsObject();
+    json.Remove("Assets");
+    File.WriteAllText(path, json.ToJsonString());
+    ExpectInvalid(() => UnityPackage.Open(path).Dispose());
+    json["Assets"] = new System.Text.Json.Nodes.JsonArray();
+    json["Version"] = 1;
+    File.WriteAllText(path, json.ToJsonString());
+    try { UnityPackage.Open(path).Dispose(); }
+    catch (System.Text.Json.JsonException) { return; }
+    throw new Exception("Expected rejection of a versioned Unity input");
 }
 
 static void CheckUnityChanMainTexture()

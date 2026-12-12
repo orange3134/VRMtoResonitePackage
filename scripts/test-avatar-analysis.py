@@ -74,6 +74,14 @@ def main():
         parser.error(str(error))
     if "referenceConverter" in binaries and binary_hashes["referenceConverter"] != binary_hashes["converter"]:
         parser.error("--converter must match ResoPon.dll beside --reference-dump")
+    try:
+        binary_hashes.update(avatar_registry.library_hashes(binaries["converter"].parent))
+        if "referenceConverter" in binaries:
+            for name, digest in avatar_registry.library_hashes(binaries["referenceConverter"].parent).items():
+                if binary_hashes[name] != digest:
+                    parser.error(f"--converter must match {name} beside --reference-dump")
+    except OSError as error:
+        parser.error(str(error))
     # Never reuse output directories or overwrite an earlier result.
     output.mkdir(parents=True, exist_ok=False)
     repo = Path(__file__).resolve().parents[1]

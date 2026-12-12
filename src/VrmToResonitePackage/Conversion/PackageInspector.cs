@@ -7,7 +7,7 @@ namespace VrmToResonitePackage;
 /// Diagnostic utility: decodes a .resonitepackage and prints the saved slot/component
 /// structure without launching the engine. Used to verify converter output.
 /// </summary>
-internal static class PackageInspector
+public static class PackageInspector
 {
     public static int Inspect(string packagePath, bool verbose)
     {

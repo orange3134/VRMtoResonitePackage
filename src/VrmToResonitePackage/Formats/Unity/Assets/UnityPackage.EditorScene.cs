@@ -1,18 +1,15 @@
 using System.Globalization;
 using System.Text.Json;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage.Unity;
 
 public sealed partial class UnityPackage
 {
-    private sealed record EditorSceneObject(int Id, int Owner, int Parent, string Data,
-        string ScriptGuid, long ScriptId, EditorReference[] References);
-    private sealed record EditorReference(string Path, int Target);
-
     // Instance IDs are local to this snapshot. Persistent references already have GUIDs and file IDs.
-    private static UnityScene ReadEditorScene(EditorSceneObject[] objects)
+    private static UnityScene ReadEditorScene(IReadOnlyList<SceneObject> objects)
     {
-        if (objects is not { Length: > 0 })
+        if (objects is not { Count: > 0 })
             throw new InvalidDataException("Unity から GameObject を取得できませんでした。");
         var documents = new Dictionary<int, YamlDocument>();
         foreach (var item in objects)

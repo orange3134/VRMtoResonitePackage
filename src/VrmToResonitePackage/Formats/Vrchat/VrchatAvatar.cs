@@ -340,10 +340,10 @@ public sealed record VrchatAvatarChoice(
     bool IsPrefabVariant,
     bool IsComposedPrefab)
 {
-    internal AvatarCandidateId Id { get; init; }
+    public AvatarCandidateId Id { get; init; }
 }
 
-internal sealed record AvatarCandidateId(string SourceGuid, long DescriptorId)
+public sealed record AvatarCandidateId(string SourceGuid, long DescriptorId)
 {
     public override string ToString() => FormattableString.Invariant($"{SourceGuid}:{DescriptorId}");
 

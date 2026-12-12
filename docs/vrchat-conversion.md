@@ -29,11 +29,13 @@ DescriptorのfileIDで区別できる。CLIでは `--vrchat-dump` の候補一�
 
 #### Unity 拡張の受け渡し形式 `avatar.json`
 
+[ResoPonAvatarExporter](../tools/unity/Editor/ResoPonAvatarExporter.cs) が Unity の情報を読み、[共通の AvatarInput](../src/ResoPon.Contracts/AvatarInput.cs) を返す。
 Project では `ExportPrefab` が保存済み Prefab をプレビューシーンに配置し、出力名に使うルート名をファイル名に合わせる。
 Hierarchy では編集中の GameObject をそのまま使う。両方とも `ExportScene` が非アクティブな子も含めて階層を走査する。
 プレビューシーンは取得直後に閉じる。シーンや一時 Prefab の保存は行わない。
 
-拡張は変換ごとに `Library/ResoPon/<識別子>/avatar.json` に JSON を書き、パスを ResoPon.exe に渡す。
+[ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は変換ごとに `Library/ResoPon/<識別子>/avatar.json` に JSON を書き、パスを ResoPon.exe に渡す。
+ResoPon.Core の `UnityPackage.OpenEditorInput` が同じ `AvatarInput` 型に読み戻す。
 最上位の項目は `Assets` と `SceneObjects` の 2 つ。拡張と ResoPon.exe は同じリリースのものを使い、現行形式だけを読み込む。
 変換終了時に拡張が作業フォルダを削除する。
 

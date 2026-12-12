@@ -11,22 +11,16 @@ namespace VrmToResonitePackage;
 /// through Resonite's own model importer, performs the avatar setup and writes the result
 /// out as a .resonitepackage.
 /// </summary>
-internal static partial class Converter
+public static partial class Converter
 {
-    public static async Task<int> Run(CliOptions options, string resonitePath)
-    {
-        ConversionRunResult result = await RunDetailed(options, resonitePath).ConfigureAwait(false);
-        ConversionProcess.SaveWorkerResult(options.BatchCheckpoint, result);
-        return result.ExitCode;
-    }
-
-    public static async Task<ConversionRunResult> RunDetailed(CliOptions options, string resonitePath)
+    /// <summary>Run once in a worker process with the Resonite assembly resolver installed.</summary>
+    public static async Task<ConversionRunResult> RunAsync(ConversionOptions options, string resonitePath,
+        string applicationVersion, string logPath, Action<string> packageSaved = null)
     {
         string appData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ResoPon");
-        string logPath = ConversionRunResult.NewLogPath(Path.Combine(AppContext.BaseDirectory, "Logs"), "convert");
-        Directory.CreateDirectory(Path.GetDirectoryName(logPath));
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(logPath)));
         using var logWriter = new StreamWriter(logPath) { AutoFlush = true };
         TextWriter synchronizedLog = TextWriter.Synchronized(logWriter);
         TextWriter originalOut = Console.Out;
@@ -38,13 +32,11 @@ internal static partial class Converter
         Action unhookLogging = HookLogging(synchronizedLog);
         try
         {
-        originalOut.WriteLine(ConversionRunResult.LogPrefix + logPath);
-
         using var runProfile = ConversionProfile.Start("run");
 
         // Written straight to the log file (not the console) so every log starts with the build
         // version for bug reports, without duplicating the console header printed by Program.Main.
-        logWriter.WriteLine($"ResoPonバージョン: {AppVersion.Display}");
+        logWriter.WriteLine($"ResoPonバージョン: {applicationVersion}");
         logWriter.WriteLine($"Resoniteバージョン: {Engine.CurrentVersion}");
         logWriter.WriteLine(DescribeResoniteBinary(resonitePath));
         Console.WriteLine($"ログ: {logPath}");
@@ -89,7 +81,7 @@ internal static partial class Converter
 
         int failures = 0;
         var outputs = new List<string>();
-        var packages = new PackageOutput(Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable));
+        var packages = new PackageOutput(options.PreviousOutputsFile);
         try
         {
             for (int i = 0; i < options.InputFiles.Count; i++)
@@ -104,7 +96,7 @@ internal static partial class Converter
                         ? await ConvertVrchat(world, inputFile, options, packages).ConfigureAwait(false)
                         : await ConvertVrm(world, inputFile, options, packages).ConfigureAwait(false);
                     outputs.Add(output);
-                    Console.WriteLine(ConversionRunResult.OutputPrefix + output);
+                    packageSaved?.Invoke(output);
                     Console.WriteLine($"=== 完了: {output} ===");
                 }
                 catch (Exception ex)
@@ -128,7 +120,7 @@ internal static partial class Converter
             LocalDbMaintenance.CurrentUser.PreserveRunIdentity(dataDirectory);
         }
         int exitCode = outputs.Count + failures < options.InputFiles.Count
-            ? ConversionProcess.RestartAfterTimeout : failures == 0 ? 0 : 1;
+            ? ConversionRunResult.RestartAfterTimeout : failures == 0 ? 0 : 1;
         return new ConversionRunResult(exitCode, outputs, logPath, failures);
         }
         catch (Exception error)
@@ -247,10 +239,10 @@ internal static partial class Converter
         }
     }
 
-    private static async Task WithWorkingDirectory(CliOptions options, Func<string, Task> convert)
+    private static async Task WithWorkingDirectory(ConversionOptions options, Func<string, Task> convert)
     {
-        string parent = options.BatchCheckpoint != null && !options.KeepWorkingFiles
-            ? Path.GetDirectoryName(options.BatchCheckpoint) : Path.Combine(Path.GetTempPath(), "ResoPon");
+        string parent = options.WorkingDirectory != null && !options.KeepWorkingFiles
+            ? options.WorkingDirectory : Path.Combine(Path.GetTempPath(), "ResoPon");
         string directory = Directory.CreateDirectory(Path.Combine(parent, Guid.NewGuid().ToString("N"))).FullName;
         bool pendingImport = false;
         try { await convert(directory).ConfigureAwait(false); }

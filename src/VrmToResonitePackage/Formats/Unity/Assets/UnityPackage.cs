@@ -1,6 +1,8 @@
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage.Unity;
 
@@ -51,14 +53,16 @@ public sealed partial class UnityPackage : IDisposable
         _ => Extract(path),
     };
 
-    private sealed record EditorAsset(string Guid, string LogicalPath, string DiskPath);
-    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    private sealed record EditorInput(EditorAsset[] Assets, EditorSceneObject[] SceneObjects);
+    private static readonly JsonSerializerOptions EditorJson = new()
+    {
+        IncludeFields = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
 
     private static UnityPackage OpenEditorInput(string path)
     {
         using var stream = File.OpenRead(path);
-        var input = System.Text.Json.JsonSerializer.Deserialize<EditorInput>(stream);
+        var input = JsonSerializer.Deserialize<AvatarInput>(stream, EditorJson);
         if (input is not { Assets: not null, SceneObjects: not null })
             throw new InvalidDataException("Unityから受け取った変換データの形式を確認してください。");
 

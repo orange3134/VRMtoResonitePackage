@@ -10,6 +10,10 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def library_hashes(directory):
+    return {name: sha256(directory / name) for name in ("ResoPon.Core.dll", "ResoPon.Contracts.dll")}
+
+
 def _parse_json(raw):
     return json.loads(raw.decode("utf-8-sig"))
 

@@ -80,7 +80,8 @@ def compare_unity(case, input_path, directory, build, repo, timeout):
         report_path = output / "report.json"
         replay = json.loads(report_path.read_text(encoding="utf-8"))
         result, = replay["cases"]
-        if result["id"] != case["id"] or replay["converterSha256"] != sha256(build / "ResoPon.dll"):
+        if (result["id"] != case["id"] or replay["converterSha256"] != sha256(build / "ResoPon.dll")
+                or replay.get("librarySha256") != avatar_registry.library_hashes(build)):
             raise ValueError("Unity replay case/converter identity mismatch")
         if run.returncode != 0 and result["status"] == "matched":
             raise ValueError("Unity replay failed despite a matched case")
@@ -300,6 +301,7 @@ def main():
         write_json(root / "report.json", report)
         return 1
     report["converterSha256"] = sha256(build / "ResoPon.dll")
+    report["librarySha256"] = avatar_registry.library_hashes(build)
     report["referenceDumpSha256"] = sha256(build / "UnityReferenceDump.dll")
 
     def convert(case):

@@ -4,33 +4,15 @@ using System.Text.Json.Serialization;
 namespace VrmToResonitePackage;
 
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
-internal sealed class CliOptions
+internal sealed class CliOptions : ConversionOptions
 {
-    public List<string> InputFiles { get; } = new();
-    public string OutputDirectory { get; set; }
     public string ResonitePath { get; set; }
     public bool ShowHelp { get; set; }
-    public bool NoAvatar { get; set; }
-    public bool FaceTracking { get; set; }
-    public bool NoProtection { get; set; }
-    public bool NoExpressionMenu { get; set; }
-    public bool DefaultUserScale { get; set; }
-    public bool KeepWorkingFiles { get; set; }
-    public float? ViewForward { get; set; }
-    public float? ViewUp { get; set; }
-    public float? NearClip { get; set; }
-    internal const int DefaultImportTimeoutSeconds = 300;
-    public double ImportTimeoutSeconds { get; set; } = DefaultImportTimeoutSeconds;
-    public HashSet<string> TransparentCutoutMaterials { get; } = new(StringComparer.Ordinal);
     public bool InspectMode { get; set; }
     public bool InspectVerbose { get; set; }
     public bool AssimpDump { get; set; }
     public bool VrchatDump { get; set; }
 
-    /// <summary>Selects a specific avatar by name when a .unitypackage contains several.</summary>
-    public string AvatarName { get; set; }
-    [JsonInclude]
-    internal Vrchat.AvatarCandidateId AvatarId { get; set; }
     internal string BatchCheckpoint { get; set; }
 
     public static CliOptions Parse(string[] args)

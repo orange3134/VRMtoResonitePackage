@@ -1,11 +1,9 @@
 #if UNITY_EDITOR_WIN
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
@@ -69,35 +67,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         EditorGUILayout.EndScrollView();
     }
 
-    [Serializable]
-    private class Input
-    {
-        public List<Asset> Assets = new List<Asset>();
-        public List<SceneObject> SceneObjects = new List<SceneObject>();
-    }
-
-    [Serializable]
-    private class SceneObject
-    {
-        public int Id, Owner, Parent;
-        public string Data, ScriptGuid;
-        public long ScriptId;
-        public List<SceneReference> References = new List<SceneReference>();
-    }
-
-    [Serializable]
-    private class SceneReference
-    {
-        public string Path;
-        public int Target;
-    }
-
-    [Serializable]
-    private class Asset
-    {
-        public string Guid, LogicalPath, DiskPath;
-    }
-
     [MenuItem(Menu, true)]
     private static bool CanConvert()
     {
@@ -156,7 +125,9 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             await Task.Yield();
             Directory.CreateDirectory(work);
-            string input = fromScene ? ExportScene(sceneRoot, work) : ExportPrefab(path, work);
+            var avatar = fromScene ? ResoPonAvatarExporter.ExportScene(sceneRoot) : ResoPonAvatarExporter.ExportPrefab(path);
+            string input = Path.Combine(work, "avatar.json");
+            File.WriteAllText(input, JsonUtility.ToJson(avatar, prettyPrint: true));
             if (window) window.stage = "ResoPon を起動中…";
             string output = fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
             var start = new ProcessStartInfo(exe, $"\"{input}\" -o \"{output}\"")
@@ -223,100 +194,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
         process.WaitForExit();
         return package;
-    }
-
-    private static string ExportPrefab(string path, string work)
-    {
-        var scene = EditorSceneManager.NewPreviewScene();
-        try
-        {
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            var root = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
-            // The converter uses the root name as the output filename.
-            root.name = Path.GetFileNameWithoutExtension(path);
-            return ExportScene(root, work);
-        }
-        finally
-        {
-            EditorSceneManager.ClosePreviewScene(scene);
-        }
-    }
-
-    private static string ExportScene(GameObject root, string work)
-    {
-        var input = new Input();
-        var assets = new HashSet<string>();
-        foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
-        {
-            var go = transform.gameObject;
-            input.SceneObjects.Add(new SceneObject { Id = go.GetInstanceID(), Data = EditorJsonUtility.ToJson(go) });
-            foreach (var component in go.GetComponents<Component>())
-            {
-                if (component is not (Transform or Animator or MeshFilter or MeshRenderer or SkinnedMeshRenderer or MonoBehaviour))
-                    continue;
-                var item = new SceneObject
-                {
-                    Id = component.GetInstanceID(), Owner = go.GetInstanceID(), Data = EditorJsonUtility.ToJson(component),
-                };
-                if (component is Transform)
-                {
-                    if (go != root) item.Parent = transform.parent.GetInstanceID();
-                }
-                else
-                {
-                    if (component is MonoBehaviour behaviour)
-                        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(MonoScript.FromMonoBehaviour(behaviour),
-                            out item.ScriptGuid, out item.ScriptId);
-                    CollectReferences(component, root.transform, item, assets);
-                }
-                input.SceneObjects.Add(item);
-            }
-        }
-        var paths = new List<string>(assets);
-        foreach (string logical in AssetDatabase.GetDependencies(paths.ToArray(), true))
-            AddAsset(input, logical);
-        string manifest = Path.Combine(work, "avatar.json");
-        File.WriteAllText(manifest, JsonUtility.ToJson(input, prettyPrint: true));
-        return manifest;
-    }
-
-    // EditorJsonUtility omits links to scene objects, including bones and the viseme renderer.
-    private static void CollectReferences(Component component, Transform root, SceneObject item, HashSet<string> assets)
-    {
-        using var serialized = new SerializedObject(component);
-        var field = serialized.GetIterator();
-        bool descend = true;
-        while (field.Next(descend))
-        {
-            descend = field.propertyType == SerializedPropertyType.Generic;
-            if (field.propertyType != SerializedPropertyType.ObjectReference ||
-                field.propertyPath is "m_GameObject" or "m_CorrespondingSourceObject" or "m_PrefabInstance" or "m_PrefabAsset")
-                continue;
-            var target = field.objectReferenceValue;
-            if (!target) continue;
-            if (EditorUtility.IsPersistent(target))
-            {
-                assets.Add(AssetDatabase.GetAssetPath(target));
-                continue;
-            }
-            var transform = target is GameObject go ? go.transform : (target as Component)?.transform;
-            if (transform && transform.IsChildOf(root))
-                item.References.Add(new SceneReference { Path = field.propertyPath, Target = target.GetInstanceID() });
-            else if (target is Mesh or Material)
-                throw new InvalidOperationException($"「{target.name}」をプロジェクトに保存してから変換してください。");
-        }
-    }
-
-    private static void AddAsset(Input input, string logical)
-    {
-        if (!logical.StartsWith("Assets/", StringComparison.Ordinal)
-            && !logical.StartsWith("Packages/", StringComparison.Ordinal)) return;
-        if (AssetDatabase.IsValidFolder(logical)) return;
-        input.Assets.Add(new Asset
-        {
-            Guid = AssetDatabase.AssetPathToGUID(logical), LogicalPath = logical,
-            DiskPath = Path.GetFullPath(FileUtil.GetPhysicalPath(logical)),
-        });
     }
 }
 #endif

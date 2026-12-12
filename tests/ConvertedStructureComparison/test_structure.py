@@ -767,7 +767,7 @@ class RunnerTests(unittest.TestCase):
                 if command[1] == 'build':
                     build = Path(command[-1])
                     build.mkdir(exist_ok=True)
-                    for name in ('ResoPon', 'UnityReferenceDump', 'PackageRegressionDump'):
+                    for name in ('ResoPon', 'ResoPon.Core', 'ResoPon.Contracts', 'UnityReferenceDump', 'PackageRegressionDump'):
                         (build / (name + '.dll')).write_bytes(b'synthetic binary')
                 elif Path(command[1]).name == 'UnityReferenceDump.dll':
                     if scenario == 'parser-failure':

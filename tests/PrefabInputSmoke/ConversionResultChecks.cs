@@ -7,39 +7,39 @@ internal static class ConversionResultChecks
         CheckNumericOptions();
         CheckWorkerRequest(directory);
         string package = Path.Combine(directory, "変換済み.resonitepackage");
-        string failedLog = ConversionRunResult.NewLogPath(directory, "convert");
-        string successLog = ConversionRunResult.NewLogPath(directory, "convert");
+        string failedLog = WorkerOutput.NewLogPath(directory, "convert");
+        string successLog = WorkerOutput.NewLogPath(directory, "convert");
         File.WriteAllText(package, "existing package");
         File.WriteAllText(failedLog, "first job failed");
         File.WriteAllText(successLog, "another job succeeded");
-        string output = ConversionRunResult.OutputPrefix + package;
-        var failed = ConversionRunResult.FromChildProcess(1, ConversionRunResult.LogPrefix + failedLog,
+        string output = WorkerOutput.OutputPrefix + package;
+        var failed = WorkerOutput.FromChildProcess(1, WorkerOutput.LogPrefix + failedLog,
             "", 2, directory);
-        var success = ConversionRunResult.FromChildProcess(0, ConversionRunResult.LogPrefix + successLog + "\r\n" + output,
+        var success = WorkerOutput.FromChildProcess(0, WorkerOutput.LogPrefix + successLog + "\r\n" + output,
             "", 1, directory);
-        var partial = ConversionRunResult.FromChildProcess(1, ConversionRunResult.LogPrefix + failedLog + "\n" + output,
+        var partial = WorkerOutput.FromChildProcess(1, WorkerOutput.LogPrefix + failedLog + "\n" + output,
             "", 3, directory);
-        var batch = ConversionRunResult.Combine([failed, success]);
+        var batch = WorkerOutput.Combine([failed, success]);
         if (failed.OutputFiles.Count != 0 || failed.Failures != 2 || batch.LogPath != failedLog ||
             batch.ExitCode != 1 || batch.Failures != 2 || !batch.OutputFiles.SequenceEqual([package]) ||
             partial.Failures != 2 || !partial.OutputFiles.SequenceEqual([package]))
             throw new Exception("Mixed GUI results must keep the failed child's log and only confirmed packages");
 
-        var startupFailure = ConversionRunResult.FromChildProcess(3, "", "early startup error", 1, directory);
-        var missing = ConversionRunResult.FromChildProcess(0, output + ".missing", "", 1, directory);
+        var startupFailure = WorkerOutput.FromChildProcess(3, "", "early startup error", 1, directory);
+        var missing = WorkerOutput.FromChildProcess(0, output + ".missing", "", 1, directory);
         if (!File.ReadAllText(startupFailure.LogPath).Contains("early startup error") ||
             missing.ExitCode == 0 || missing.OutputFiles.Count != 0 || !File.ReadAllText(missing.LogPath).Contains("found 0") ||
             startupFailure.LogPath == missing.LogPath)
             throw new Exception("Early process failures and missing outputs must have their own diagnostics");
         Console.WriteLine("PASS: Parallel and mixed GUI jobs retain their own logs and confirmed outputs");
 
-        var launchFailure = ConversionRunResult.CaptureAsync((_, _) =>
+        var launchFailure = WorkerOutput.CaptureAsync((_, _) =>
             {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(directory, "missing-converter.exe")));
                 throw new Exception("Expected a worker launch error");
             },
             2, directory).GetAwaiter().GetResult();
-        var mixed = ConversionRunResult.Combine([success, launchFailure]);
+        var mixed = WorkerOutput.Combine([success, launchFailure]);
         if (mixed.Failures != 2 || mixed.LogPath != launchFailure.LogPath || !File.Exists(mixed.LogPath) ||
             !mixed.OutputFiles.SequenceEqual([package]))
             throw new Exception("A child that cannot launch must retain the other jobs' outputs");

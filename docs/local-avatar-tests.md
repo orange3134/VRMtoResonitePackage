@@ -76,7 +76,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-local-avatar.ps
 
 実行ごとのログ、生成パッケージ、`result.json` は `.tmp_verify/local-avatar-tests/<id>/<実行ID>/`、
 各ケース・モードの直近結果は `.local/avatar-test-results/<id>.<Convert|Dump>.json` に保存する。
-結果には入力と実行DLLの SHA-256、Git HEAD、未コミット変更の有無、コマンド引数、終了コードを残す。
+結果には入力と実行 DLL（ResoPon・Core・Contracts）の SHA-256、Git HEAD、未コミット変更の有無、コマンド引数、終了コードを残す。
 終了コード 0 は変換・パッケージ構造の確認までを示す。外観や動作の目視確認は別途記録する。
 
 コミット前に `git check-ignore .local/avatar-tests.json` と `git diff --cached` で、
@@ -128,7 +128,7 @@ Prefab入力の依存記録はAssets/Packages内のserialized GUID参照とパ�
 
 終了コード0は、選択した全ケースの解析結果と、`verified` のUnity参照が一致したことを示す。
 Unity参照を照合するケースでは、`--converter` と `--reference-dump` の隣にある
-`ResoPon.dll` のSHA-256を開始時に照合する。別ディレクトリの同一ビルドも指定できる。
+`ResoPon.dll`、`ResoPon.Core.dll`、`ResoPon.Contracts.dll` の SHA-256 を開始時に照合する。別ディレクトリの同一ビルドも指定できる。
 Unity参照の照合時には、登録引数で本番パーサが選ぶPrefabのGUIDも検証する。
 複数の `--avatar` は最後の指定を使う。指定を省略したケースでは既定選択を照合する。
 1は実行失敗・ハッシュ変更・差分、2はコマンド引数の誤りを示す。
@@ -271,9 +271,9 @@ Windows の GUI EXE を PowerShell から検証するときは `Start-Process -W
 表情の修正ではログの割り当て数と保存済みパッケージの再生も確認する。
 アバターと検証結果は引き続き `.tmp_verify/` に置く。
 
-単一ファイル publish は、出力先に以前からある `ResoPon.dll` を更新しない。
-DLL を併置して直接実行・参照する環境では、同じ publish ビルドの
-`bin/Release/win-x64/ResoPon.dll` も揃え、古い併置 DLL を検証対象にしない。
+単一ファイル publish は、出力先に以前からある DLL を更新しない。
+DLL を直接実行・参照する環境では、同じ publish ビルドの `src/VrmToResonitePackage/bin/Release/win-x64/` から
+`ResoPon.dll`、`ResoPon.Core.dll`、`ResoPon.Contracts.dll` をそろえる。
 EXE の実変換ログのバージョンと、参照する DLL のバージョン・SHA-256を確認する。
 
 ## 保存パッケージの構造を自動検査する

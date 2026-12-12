@@ -146,6 +146,7 @@ def main():
     report = {'format': 'resopon.converted-batch-review', 'schemaVersion': 1, 'status': 'running',
               'batchPath': str(batch_path), 'batchSha256': batch_capture.digest,
               'conversionGitHead': batch['gitHead'], 'converterSha256': batch['converterSha256'],
+              'librarySha256': batch.get('librarySha256'),
               'dumpSha256': comparison.sha256(dump),
               'comparisonSourceSha256': comparison.sha256(Path(comparison.__file__)),
               'geometrySourceSha256': comparison.sha256(comparison.geometry.__file__),

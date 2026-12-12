@@ -308,7 +308,8 @@ FBX一時ファイルは `--work` に置く。期待値・登録一覧を更新�
 まばたきが `unverified` で他の項目が一致したケースは、差分0件でも `incomplete` になる。
 Unity未採取の登録ケースは `not-captured` として別集計する。選択した採取済みケースがすべて
 一致した場合だけ終了コード0、それ以外は1。未採取を含む登録全体の網羅を意味しない。
-各結果は入力・期待値・実値のハッシュ、実行したダンプと本番DLL・比較ソースのハッシュを保持する。
+各結果は入力・期待値・実値、実行したダンプ、比較ソースのハッシュを保持する。
+`converterSha256` は `ResoPon.dll`、`librarySha256` は `ResoPon.Core.dll` と `ResoPon.Contracts.dll` のハッシュを記録する。
 
 網羅テストの `convert-all-local-avatars.py` はこの比較を各ケースの変換前に必ず実行する。
 登録coverageのケースを複製して `conversionArguments` を付け、`UnityReferenceDump` の

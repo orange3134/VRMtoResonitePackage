@@ -4,7 +4,7 @@ using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage;
 
-internal static partial class Converter
+public static partial class Converter
 {
     private static (Slot DescriptorRoot, Vrchat.VrchatSkinRetargeter Skins) ApplyVrchatPrefabHierarchy(Slot importRoot, Vrchat.VrchatAvatar avatar,
         Dictionary<string, Slot> importedFbxRoots, Dictionary<Slot, string> importedMeshSources,

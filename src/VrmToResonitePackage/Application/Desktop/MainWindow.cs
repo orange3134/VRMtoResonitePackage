@@ -5,7 +5,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using VrmToResonitePackage.Vrm;
 using VrmToResonitePackage.Vrchat;
 
 namespace VrmToResonitePackage;
@@ -415,7 +414,7 @@ internal sealed class MainWindow : Window
             {
                 if (batchFile != null) File.Delete(batchFile);
             }
-            ShowComplete(ConversionRunResult.Combine(results));
+            ShowComplete(WorkerOutput.Combine(results));
         }
         catch (Exception ex)
         {
@@ -468,7 +467,7 @@ internal sealed class MainWindow : Window
                 string.Equals(extension, ".vrm", StringComparison.OrdinalIgnoreCase))
             {
                 ShowConverting(AppLocalization.Format("AnalyzingFile", Path.GetFileName(file)));
-                IReadOnlyList<string> transparentMaterials = await Task.Run(() => ListMtoonTransparentMaterials(file));
+                IReadOnlyList<string> transparentMaterials = await Task.Run(() => ConversionPreview.ListMtoonTransparentMaterials(file));
                 if (transparentMaterials.Count > 0)
                 {
                     IReadOnlyList<string> cutoutMaterials = SelectTransparentModes(transparentMaterials);
@@ -492,7 +491,7 @@ internal sealed class MainWindow : Window
                 string.Equals(extension, ".prefab", StringComparison.OrdinalIgnoreCase))
             {
                 ShowConverting(AppLocalization.Format("AnalyzingFile", Path.GetFileName(file)));
-                IReadOnlyList<VrchatAvatarChoice> avatars = await Task.Run(() => ListPackageAvatars(file));
+                IReadOnlyList<VrchatAvatarChoice> avatars = await Task.Run(() => ConversionPreview.ListPackageAvatars(file));
                 VrchatAvatarChoice selected = avatars.Count == 1 ? avatars[0] : null;
                 if (avatars.Count > 1)
                 {
@@ -508,7 +507,7 @@ internal sealed class MainWindow : Window
                 if (_settings.PromptMtoonTransparentBlendMode)
                 {
                     IReadOnlyList<string> transparentMaterials = await Task.Run(() =>
-                        ListUnityTransparentMaterials(file, option.AvatarId));
+                        ConversionPreview.ListUnityTransparentMaterials(file, option.AvatarId));
                     if (transparentMaterials.Count > 0)
                     {
                         IReadOnlyList<string> cutoutMaterials = SelectTransparentModes(transparentMaterials);
@@ -555,40 +554,6 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private static IReadOnlyList<VrchatAvatarChoice> ListPackageAvatars(string path)
-    {
-        using var profile = ConversionProfile.Start("avatar-list");
-        try
-        {
-            using Unity.UnityPackage package = Unity.UnityPackage.Open(path);
-            profile?.Mark("package-open");
-            return Vrchat.VrchatAvatarParser.ListAvatars(package);
-        }
-        catch
-        {
-            // If listing fails, fall through to a normal (auto-select) conversion.
-            return Array.Empty<VrchatAvatarChoice>();
-        }
-    }
-
-    private static IReadOnlyList<string> ListMtoonTransparentMaterials(string path)
-    {
-        VrmModel model = VrmParser.Parse(path);
-        return model.Materials.Values
-            .Where(material => material.IsMToon && material.AlphaMode == "blend")
-            .Select(material => material.Name)
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-    }
-
-    private static IReadOnlyList<string> ListUnityTransparentMaterials(string path, AvatarCandidateId id)
-    {
-        using Unity.UnityPackage package = Unity.UnityPackage.Open(path);
-        Vrchat.VrchatAvatar avatar = Vrchat.VrchatAvatarParser.Parse(package, null, id);
-        return Vrchat.VrchatMaterialBuilder.ListTransparentMaterials(avatar, package);
-    }
-
     private VrchatAvatarChoice SelectAvatar(string packageFile, IReadOnlyList<VrchatAvatarChoice> avatars)
     {
         var dialog = new AvatarSelectionWindow(Path.GetFileName(packageFile), avatars) { Owner = this };
@@ -605,7 +570,7 @@ internal sealed class MainWindow : Window
         CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
-        return ConversionRunResult.CaptureAsync((output, error) =>
+        return WorkerOutput.CaptureAsync((output, error) =>
             Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile)),
             options.InputFiles.Count, logsDirectory);
     }

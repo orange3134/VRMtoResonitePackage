@@ -4,11 +4,17 @@
 
 ## ソースの配置
 
-`src/VrmToResonitePackage/` では、変更する対象で最初のフォルダを選ぶ。
+ビルド時の参照は `ResoPon.exe → ResoPon.Core → ResoPon.Contracts` の一方向。配布用の単一 EXE には両ライブラリが含まれる。
+
+- [ResoPon.Contracts](../src/ResoPon.Contracts) は Unity と変換処理が共有する入力型を定義する。リポジトリ直下で `dotnet build src/ResoPon.Contracts -c Release` を実行すると、`src/ResoPon.Contracts/bin/Release/netstandard2.1/ResoPon.Contracts.dll` ができる。Unity への配置は[導入手順](../README.md#unityの右クリックメニューから変換する)を参照。
+- [ResoPon.Core](../src/ResoPon.Core) は `ConversionOptions` を受け取る `Converter.RunAsync`、候補の取得、診断処理を提供する。下表の `Formats/` と `Conversion/` もこのライブラリにコンパイルする。画像処理には WPF を使う。
+- [ResoPon.exe](../src/VrmToResonitePackage) は GUI・CLI とワーカープロセスを管理する。ワーカーが Resonite の DLL 解決を設定してから変換処理を呼ぶ。Unity 拡張は同じ EXE を別プロセスで起動する。
+
+`src/VrmToResonitePackage/` のソースは次の場所にある。
 
 | フォルダ | 担当すること | 主な配置 |
 |---|---|---|
-| [Application](../src/VrmToResonitePackage/Application) | アプリの起動、操作、設定、更新 | `Program.cs` が起動方法を選ぶ。`Cli/` は引数と診断コマンド、`Desktop/` は WPF の画面とその翻訳・画像・テーマを持つ。 |
+| [Application](../src/VrmToResonitePackage/Application) | アプリの起動、操作、設定、更新 | `Program.cs` が起動方法を選ぶ。`Cli/` は引数の解析、`Desktop/` は WPF の画面とその翻訳・画像・テーマを持つ。診断レポートは [Core の Diagnostics](../src/ResoPon.Core/Diagnostics) で作る。 |
 | [Formats](../src/VrmToResonitePackage/Formats) | 元のアバター形式に固有のデータを読み、変換に反映する | `Vrm/` は GLB 前処理と VRM の材質・表情・メタデータ、`Unity/` はアセット・Prefab・FBX の読み取りと参照解決、`Vrchat/` はその上で Descriptor・PhysBone・材質・FX を解釈する。 |
 | [Conversion](../src/VrmToResonitePackage/Conversion) | 変換の実行順を決め、Resonite のアバターを組み立ててパッケージを保存・検査する | `Converter*.cs` は形式ごとの工程をつなぐ。`Runtime/` は DLL の検出と LocalDB の管理、`Avatar/` はリグ・描画・揺れもの、`Expressions/` は共通の表情モデルと再生処理を持つ。 |
 

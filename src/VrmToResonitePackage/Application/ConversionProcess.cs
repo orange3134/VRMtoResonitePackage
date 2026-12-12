@@ -7,6 +7,8 @@ namespace VrmToResonitePackage;
 
 internal static class ConversionProcess
 {
+    private const string BatchFileVariable = "RESOPON_BATCH_OUTPUTS_FILE";
+
     private sealed record WorkerResult(int Processed, IReadOnlyList<string> OutputFiles)
     {
         public bool Completed(int expected) =>
@@ -15,7 +17,6 @@ internal static class ConversionProcess
         public bool CanResume(int remaining) =>
             Processed > 0 && Processed < remaining && OutputFiles?.Count < Processed;
     }
-    internal const int RestartAfterTimeout = 4;
 
     internal static void WatchController()
     {
@@ -29,6 +30,18 @@ internal static class ConversionProcess
             Environment.Exit(1);
         }) { IsBackground = true, Name = "Conversion controller monitor" };
         monitor.Start();
+    }
+
+    internal static async Task<int> RunWorker(CliOptions options, string resonitePath)
+    {
+        options.WorkingDirectory = Path.GetDirectoryName(options.BatchCheckpoint);
+        options.PreviousOutputsFile = Environment.GetEnvironmentVariable(BatchFileVariable);
+        string logPath = WorkerOutput.NewLogPath(Path.Combine(AppContext.BaseDirectory, "Logs"), "convert");
+        Console.WriteLine(WorkerOutput.LogPrefix + logPath);
+        var result = await Converter.RunAsync(options, resonitePath, AppVersion.Display, logPath,
+            output => Console.WriteLine(WorkerOutput.OutputPrefix + output)).ConfigureAwait(false);
+        SaveWorkerResult(options.BatchCheckpoint, result);
+        return result.ExitCode;
     }
 
     internal static void SaveWorkerResult(string path, ConversionRunResult result)
@@ -49,7 +62,7 @@ internal static class ConversionProcess
         {
             string request = Path.Combine(directory, "request.json");
             WriteRequest(request, options);
-            string inherited = previousOutputs ?? Environment.GetEnvironmentVariable(PackageOutput.BatchFileVariable);
+            string inherited = previousOutputs ?? Environment.GetEnvironmentVariable(BatchFileVariable);
             if (inherited != null) File.Copy(inherited, manifest);
             else File.WriteAllText(manifest, "");
             int next = 0;
@@ -58,11 +71,11 @@ internal static class ConversionProcess
                 string workerDirectory = Directory.CreateDirectory(Path.Combine(directory, $"worker-{next}")).FullName;
                 string checkpoint = Path.Combine(workerDirectory, "result.json");
                 var start = CreateWorkerStartInfo(request, next, checkpoint, resonitePath);
-                start.Environment[PackageOutput.BatchFileVariable] = manifest;
+                start.Environment[BatchFileVariable] = manifest;
                 using var worker = Process.Start(start);
                 await Task.WhenAll(Forward(worker.StandardOutput, output), Forward(worker.StandardError, error),
                     worker.WaitForExitAsync());
-                if (worker.ExitCode is not (0 or RestartAfterTimeout))
+                if (worker.ExitCode is not (0 or ConversionRunResult.RestartAfterTimeout))
                     return next == 0 ? worker.ExitCode : 1;
                 var result = File.Exists(checkpoint) ? JsonSerializer.Deserialize<WorkerResult>(File.ReadAllText(checkpoint)) : null;
                 int remaining = options.InputFiles.Count - next;

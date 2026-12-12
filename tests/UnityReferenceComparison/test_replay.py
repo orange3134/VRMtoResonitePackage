@@ -40,6 +40,8 @@ class ReplayTests(unittest.TestCase):
         binary = self.root / "UnityReferenceDump.dll"
         binary.write_bytes(b"mock")
         binary.with_name("ResoPon.dll").write_bytes(b"mock production")
+        binary.with_name("ResoPon.Core.dll").write_bytes(b"mock core")
+        binary.with_name("ResoPon.Contracts.dll").write_bytes(b"mock contracts")
         self.output = self.root / "output"
         self.arguments = [str(self.coverage), "--reference-dump", str(binary), "--output", str(self.output),
                           "--work", str(self.root / "work")]

@@ -144,7 +144,7 @@ internal static class Program
         }
         return (options.BatchCheckpoint == null
             ? ConversionProcess.RunBatch(options, resonitePath, Console.Out, Console.Error)
-            : Converter.Run(options, resonitePath)).GetAwaiter().GetResult();
+            : ConversionProcess.RunWorker(options, resonitePath)).GetAwaiter().GetResult();
     }
 
     /// <summary>

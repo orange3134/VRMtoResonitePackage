@@ -5,9 +5,9 @@ using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage;
 
-internal static partial class Converter
+public static partial class Converter
 {
-    private static async Task<string> ConvertVrm(World world, string vrmPath, CliOptions options, PackageOutput packages)
+    private static async Task<string> ConvertVrm(World world, string vrmPath, ConversionOptions options, PackageOutput packages)
     {
         VrmModel vrm = VrmParser.Parse(vrmPath);
         string displayName = !string.IsNullOrWhiteSpace(vrm.Title)
