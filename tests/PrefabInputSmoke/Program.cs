@@ -77,19 +77,7 @@ static void Run()
     string otherGuid = new('b', 32);
     string materialGuid = new('c', 32);
     string selected = Asset("Assets/Selected.prefab", selectedGuid, Avatar("Selected"));
-    string snapshot = Path.Combine(root, "resolved.prefab");
-    File.WriteAllText(snapshot, Avatar("EditorResolved"));
-    string editorInput = Path.Combine(root, "selected.resoponinput");
-    File.WriteAllText(editorInput, System.Text.Json.JsonSerializer.Serialize(new
-    {
-        Version = 1, PrefabGuid = selectedGuid,
-        Assets = new[] { new { Guid = selectedGuid, LogicalPath = "Assets/Selected.prefab", DiskPath = snapshot } },
-    }));
-    using (var package = UnityPackage.Open(editorInput))
-        Check(package.InputPrefab.LogicalPath == "Assets/Selected.prefab" &&
-            VrchatAvatarParser.ListAvatars(package).Single().Name == "EditorResolved",
-            "Unity editor conversion reads the resolved snapshot and keeps the selected prefab filename");
-    CheckSceneInput(editorInput);
+    CheckSceneInput(Path.Combine(root, "avatar.json"));
     string descriptorWithAudio = Asset("Assets/DescriptorWithAudio.prefab", "acd00000000000000000000000000001",
         Avatar("DescriptorWithAudio").Replace("fileID: 11500000", "fileID: 542108242") + """
 
@@ -2524,7 +2512,7 @@ static void CheckSceneInput(string path)
 {
     File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
     {
-        Version = 2, Assets = Array.Empty<object>(),
+        Assets = Array.Empty<object>(),
         SceneObjects = new object[]
         {
             new { Id = -1, Data = """{"GameObject":{"m_Name":"Live"}}""" },

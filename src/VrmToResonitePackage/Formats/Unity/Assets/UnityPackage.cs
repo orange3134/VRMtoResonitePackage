@@ -1,5 +1,6 @@
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Text.Json.Serialization;
 
 namespace VrmToResonitePackage.Unity;
 
@@ -46,18 +47,19 @@ public sealed partial class UnityPackage : IDisposable
     public static UnityPackage Open(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".prefab" => OpenProjectPrefab(path),
-        ".resoponinput" => OpenEditorInput(path),
+        ".json" => OpenEditorInput(path),
         _ => Extract(path),
     };
 
     private sealed record EditorAsset(string Guid, string LogicalPath, string DiskPath);
-    private sealed record EditorInput(int Version, string PrefabGuid, EditorAsset[] Assets, EditorSceneObject[] SceneObjects);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed record EditorInput(EditorAsset[] Assets, EditorSceneObject[] SceneObjects);
 
     private static UnityPackage OpenEditorInput(string path)
     {
         using var stream = File.OpenRead(path);
         var input = System.Text.Json.JsonSerializer.Deserialize<EditorInput>(stream);
-        if (input is not { Version: 1 or 2, Assets: not null })
+        if (input is not { Assets: not null, SceneObjects: not null })
             throw new InvalidDataException("Unityから受け取った変換データの形式を確認してください。");
 
         var assets = new Dictionary<string, UnityAsset>(StringComparer.OrdinalIgnoreCase);
@@ -69,23 +71,16 @@ public sealed partial class UnityPackage : IDisposable
             assets.Add(entry.Guid, new UnityAsset { Guid = entry.Guid, LogicalPath = entry.LogicalPath,
                 DiskPath = entry.DiskPath, MetaPath = entry.DiskPath + ".meta" });
         }
-        if (input.Version == 2)
+        var scene = ReadEditorScene(input.SceneObjects);
+        var root = scene.RootGameObjects().Single();
+        string name = scene.GameObjectName(root.FileId) ?? "Avatar";
+        var source = new UnityAsset
         {
-            var scene = ReadEditorScene(input.SceneObjects);
-            var root = scene.RootGameObjects().Single();
-            string name = scene.GameObjectName(root.FileId) ?? "Avatar";
-            var source = new UnityAsset
-            {
-                Guid = Guid.NewGuid().ToString("N"), LogicalPath = name.Replace('/', '_').Replace('\\', '_') + ".unity",
-                DiskPath = Path.GetFullPath(path), EditorScene = scene,
-            };
-            assets.Add(source.Guid, source);
-            return new UnityPackage(null, assets) { InputPrefab = source };
-        }
-        if (!Guid.TryParseExact(input.PrefabGuid, "N", out _) ||
-            !assets.TryGetValue(input.PrefabGuid, out var prefab) || prefab.Extension != ".prefab")
-            throw new InvalidDataException("Unityの変換データに対象Prefabがありません。");
-        return new UnityPackage(null, assets) { InputPrefab = prefab };
+            Guid = Guid.NewGuid().ToString("N"), LogicalPath = name.Replace('/', '_').Replace('\\', '_') + ".unity",
+            DiskPath = Path.GetFullPath(path), EditorScene = scene,
+        };
+        assets.Add(source.Guid, source);
+        return new UnityPackage(null, assets) { InputPrefab = source };
     }
 
     private static UnityPackage OpenProjectPrefab(string path)

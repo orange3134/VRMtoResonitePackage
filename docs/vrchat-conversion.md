@@ -27,14 +27,15 @@ DescriptorのfileIDで区別できる。CLIでは `--vrchat-dump` の候補一�
 `--avatar-id` に指定できる。入力の更新で候補が消えた場合、ID指定の変換はエラーになる。
 `--avatar` の名前指定では、大文字小文字まで一致する候補を優先する。
 
-#### Unity 拡張の受け渡し形式 `.resoponinput`
+#### Unity 拡張の受け渡し形式 `avatar.json`
 
 Project では `ExportPrefab` が保存済み Prefab をプレビューシーンに配置し、出力名に使うルート名をファイル名に合わせる。
 Hierarchy では編集中の GameObject をそのまま使う。両方とも `ExportScene` が非アクティブな子も含めて階層を走査する。
 プレビューシーンは取得直後に閉じる。シーンや一時 Prefab の保存は行わない。
 
-拡張は変換ごとに `Library/ResoPon/<識別子>/avatar.resoponinput` に JSON を書き、パスを ResoPon.exe に渡す。
-現行の `Version` は 2。変換終了時に拡張が作業フォルダを削除する。
+拡張は変換ごとに `Library/ResoPon/<識別子>/avatar.json` に JSON を書き、パスを ResoPon.exe に渡す。
+最上位の項目は `Assets` と `SceneObjects` の 2 つ。拡張と ResoPon.exe は同じリリースのものを使い、現行形式だけを読み込む。
+変換終了時に拡張が作業フォルダを削除する。
 
 | 項目 | 内容 |
 |---|---|
@@ -45,12 +46,11 @@ Hierarchy では編集中の GameObject をそのまま使う。両方とも `Ex
 | `Assets` | 外部アセットの `Guid`、Unity 上の `LogicalPath`、実ファイルの絶対パス `DiskPath` の対応表。FBX やテクスチャの本体は参照先から読み込む。 |
 
 取得対象のコンポーネントは Transform（RectTransform を含む）、Animator、MeshFilter、MeshRenderer、SkinnedMeshRenderer、MonoBehaviour。
-`UnityPackage.OpenEditorInput` はバージョン 2 を `ReadEditorScene` で `UnityScene` に復元する。
-旧拡張のバージョン 1 も読み込める。こちらは `PrefabGuid` で `Assets` 内の展開済み Prefab を指定する。
+`UnityPackage.OpenEditorInput` は `Assets` の参照先を確認し、`ReadEditorScene` で `SceneObjects` から `UnityScene` を復元する。
 
 #### ResoPon 単独での変換
 
-単独実行では Unity Editor のインストールも `.resoponinput` も不要。`.unitypackage` は ResoPon が展開し、
+単独実行では Unity Editor のインストールも `avatar.json` も不要。`.unitypackage` は ResoPon が展開し、
 `.prefab` はプロジェクトの保存済み YAML・meta・FBX と必要な依存アセットから次の順序で変換する。
 
 1. `UnityPrefabInstances` が選択範囲を切り出し、各配置に固有の識別子を割り当てる。

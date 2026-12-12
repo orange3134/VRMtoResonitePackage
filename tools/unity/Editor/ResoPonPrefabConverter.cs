@@ -72,7 +72,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     [Serializable]
     private class Input
     {
-        public int Version = 2;
         public List<Asset> Assets = new List<Asset>();
         public List<SceneObject> SceneObjects = new List<SceneObject>();
     }
@@ -233,7 +232,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             var root = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
-            // Version 2 uses the root name as the output filename.
+            // The converter uses the root name as the output filename.
             root.name = Path.GetFileNameWithoutExtension(path);
             return ExportScene(root, work);
         }
@@ -276,8 +275,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         var paths = new List<string>(assets);
         foreach (string logical in AssetDatabase.GetDependencies(paths.ToArray(), true))
             AddAsset(input, logical);
-        string manifest = Path.Combine(work, "avatar.resoponinput");
-        File.WriteAllText(manifest, JsonUtility.ToJson(input));
+        string manifest = Path.Combine(work, "avatar.json");
+        File.WriteAllText(manifest, JsonUtility.ToJson(input, prettyPrint: true));
         return manifest;
     }
 
