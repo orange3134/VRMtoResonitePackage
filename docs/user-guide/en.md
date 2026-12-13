@@ -54,7 +54,7 @@ To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange
 
 Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
 
-In the Hierarchy, right-click that GameObject and choose **ResonitePackageへ変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. ResoPon skips expressions from Animator Override Controllers. You can also right-click a saved Prefab in the Project window to save the package beside it.
+In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. ResoPon skips expressions from Animator Override Controllers. You can also right-click a saved Prefab in the Project window to save the package beside it.
 
 The extension uses the Resonite location, face tracking, expression menu, original scale, viewpoint offsets, and NearClip you saved in ResoPon. The selected item determines the output folder. The extension always runs avatar setup with protection enabled. Unity removes temporary files after conversion.
 

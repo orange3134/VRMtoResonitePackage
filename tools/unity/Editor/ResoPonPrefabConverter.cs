@@ -10,8 +10,8 @@ using Debug = UnityEngine.Debug;
 
 public sealed class ResoPonPrefabConverter : EditorWindow
 {
-    private const string Menu = "Assets/ResonitePackageへ変換";
-    private const string SceneMenu = "GameObject/ResonitePackageへ変換";
+    private const string Menu = "Assets/ResoPonで変換";
+    private const string SceneMenu = "GameObject/ResoPonで変換";
     private const string ExePreference = "ResoPon.ConverterExecutable";
     private const string PlacementInitialized = "ResoPon.ConversionWindow.PlacementInitialized";
 

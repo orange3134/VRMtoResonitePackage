@@ -83,7 +83,7 @@ Unity プロジェクトに VRChat SDK を導入し、Prefab とシーンのど�
    - [ResoPonPhysicsExporter.cs](tools/unity/Editor/ResoPonPhysicsExporter.cs)
    - [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`、`ConversionMessage.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 5 本を置かずに DLL だけをコピーします。
    - [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)（ロゴ制作 YOUR さん）
-2. 変換するアバターを右クリックし、**ResonitePackageへ変換** を選びます。
+2. 変換するアバターを右クリックし、**ResoPonで変換** を選びます。
    - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。出力先はプロジェクト直下の `ResoPon/` です。
    - **Project** では、`Assets` 内の `.prefab` を選びます。出力先は Prefab と同じフォルダです。
 3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。**ResoPon 変換** ウィンドウに現在の工程と経過時間が表示されます。
