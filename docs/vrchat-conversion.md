@@ -24,7 +24,7 @@
 
 両方のパーサーは、レンダラーとボーンの参照を解決して [VrchatFaceDescriptor](../src/VrmToResonitePackage/Formats/Vrchat/VrchatFaceDescriptor.cs) に渡す。`Apply` が視線、口パク、瞬き、表情に使うメッシュを決める。FX の解析も同じ `VrchatLipSync` 型を使う。
 
-[VrchatModelAdapter.ToVrmModel](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) は両経路で骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `VrmModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `VrmModel` を作る。
+[VrchatModelAdapter.ToAvatarModel](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) は両経路で骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `AvatarModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `AvatarModel` を作る。
 
 VRChat の両経路では、メッシュとスロットを用意した後に [VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) が表情の参照先と初期値を確定する。単独変換では Merge Armature による移動の前にこの処理を行う。
 `BuildAsync` は揺れものの準備、リグ、マテリアル、一人称表示、シーンの状態、揺れものの接続、表情の順で処理する。マテリアルとシーン状態の適用方法は各入力側が渡す。

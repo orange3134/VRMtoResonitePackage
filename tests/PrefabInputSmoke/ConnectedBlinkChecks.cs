@@ -144,7 +144,7 @@ AnimatorStateTransition:
         Check(detected.Blink?.BlendShapeName == "vrc.blink" && detected.Blink.MeshGameObjectPath == "Body" &&
             detected.BlinkInitialValues.Count == 1 && detected.BlinkInitialValues.Single().Value == 0,
             "connected closed and open FX states identify one eyelid without resetting unrelated shapes");
-        Check(VrchatModelAdapter.ToVrmModel(detected).Expressions.Single(e => e.Preset == "blink")
+        Check(VrchatModelAdapter.ToAvatarModel(detected).Expressions.Single(e => e.Preset == "blink")
             .Binds.Single().Weight == 1, "connected FX eyelid reaches the avatar model");
         var closedAtStartup = Parse(controller, initialWeight: 100);
         Check(closedAtStartup.Blink == null && closedAtStartup.BlinkInitialValues.Count == 0 &&

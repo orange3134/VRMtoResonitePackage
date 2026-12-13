@@ -24,7 +24,7 @@ internal static class MaterialTuner
         GreenToRgb,
     }
 
-    public static async Task Apply(Slot root, Slot assetsSlot, VrmModel vrm, string vrmPath,
+    public static async Task Apply(Slot root, Slot assetsSlot, AvatarModel vrm, string vrmPath,
         IReadOnlySet<string> mtoonTransparentCutoutMaterials = null)
     {
         int tuned = 0;
@@ -49,7 +49,7 @@ internal static class MaterialTuner
         UniLog.Log($"マテリアルを {tuned} 件調整しました。");
     }
 
-    private static VrmMaterialInfo FindInfo(VrmModel vrm, string slotName)
+    private static VrmMaterialInfo FindInfo(AvatarModel vrm, string slotName)
     {
         if (string.IsNullOrEmpty(slotName))
         {

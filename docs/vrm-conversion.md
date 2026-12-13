@@ -6,7 +6,7 @@
 
 ## 変換パイプライン
 
-1. `VrmParser` がVRM 0.x / 1.0を共通の `VrmModel` へ読み込む。
+1. `VrmParser` がVRM 0.x / 1.0を共通の `AvatarModel` へ読み込む。
 2. `GlbPreprocessor` がResonite `ModelImporter` 向けの互換修正をGLBへ適用する。
 3. 一時的に `.glb` としてResoniteへインポートする。
 4. `AvatarSetup` がBipedRig、VRIK、視点、口パク・瞬き・視線の追跡、FirstPersonを構築する。
@@ -74,7 +74,7 @@ VRMのメタデータ解析、インポート用の書き換え、サムネイ�
   同じアクセサを参照する頂点カラーは元の値と範囲を保つ。
 - バイナリを追記する前に、元の埋め込みバッファの宣言長で埋め込みbufferViewの範囲を検証する。
   コピーして引き継ぐ `sparse.indices` も、元のビュー内に指定個数のインデックスが収まることを確認する。
-- コライダーオフセットは `VrmModel.OrientationMirroredX` とVRM世代を考慮して変換する。
+- コライダーオフセットは `AvatarModel.OrientationMirroredX` とVRM世代を考慮して変換する。
 
 ## VRMのアバター設定と表情取り込み
 

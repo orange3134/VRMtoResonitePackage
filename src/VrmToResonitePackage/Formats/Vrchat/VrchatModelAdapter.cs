@@ -4,15 +4,15 @@ using VrmToResonitePackage.Vrm;
 namespace VrmToResonitePackage.Vrchat;
 
 /// <summary>
-/// Adapts a parsed <see cref="VrchatAvatar"/> into the <see cref="VrmModel"/> shape the downstream
-/// avatar/rig/spring setup consumes. Synthetic node/mesh indices retain prefab object and model
-/// identities where available, alongside GameObject names, Animator paths and shape names/indices.
+/// Converts a parsed <see cref="VrchatAvatar"/> to the <see cref="AvatarModel"/> that VRM and VRChat
+/// share for rig and spring bone setup. Synthetic node and mesh indices preserve prefab and model
+/// identities where available, alongside GameObject names, Animator paths and shape names and indices.
 /// </summary>
 public static class VrchatModelAdapter
 {
-    public static VrmModel ToVrmModel(VrchatAvatar avatar)
+    public static AvatarModel ToAvatarModel(VrchatAvatar avatar)
     {
-        var model = new VrmModel
+        var model = new AvatarModel
         {
             Source = ModelSource.VrchatFbx,
             Title = avatar.Name,
@@ -122,7 +122,7 @@ public static class VrchatModelAdapter
         return model;
     }
 
-    private static void AddFace(VrchatAvatar avatar, VrmModel model, Func<string, string, VrchatBoneTarget, int> meshFor)
+    private static void AddFace(VrchatAvatar avatar, AvatarModel model, Func<string, string, VrchatBoneTarget, int> meshFor)
     {
         model.ExpressionVisemeNames.UnionWith(avatar.ExpressionVisemeNames);
 
@@ -159,7 +159,7 @@ public static class VrchatModelAdapter
         }
     }
 
-    private sealed class Physics(VrmModel model)
+    private sealed class Physics(AvatarModel model)
     {
         private readonly Dictionary<(int Node, System.Numerics.Vector3 Center,
             System.Numerics.Vector3 Direction, float Height, float Radius), int> colliderIndices = new();

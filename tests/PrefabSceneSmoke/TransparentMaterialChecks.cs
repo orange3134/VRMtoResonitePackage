@@ -598,7 +598,7 @@ internal static class TransparentMaterialChecks
     {
         var root = parent.AddSlot("VRM transparent cutoff regression");
         var assets = root.AddSlot("Assets");
-        var model = new VrmModel();
+        var model = new AvatarModel();
         foreach (var info in new[]
         {
             new VrmMaterialInfo { Name = "Selected", IsMToon = true, AlphaMode = "blend", AlphaCutoff = 0.005f },

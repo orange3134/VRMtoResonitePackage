@@ -23,7 +23,7 @@ public static class ConversionPreview
 
     public static IReadOnlyList<string> ListMtoonTransparentMaterials(string path)
     {
-        VrmModel model = VrmParser.Parse(path);
+        AvatarModel model = VrmParser.Parse(path);
         return model.Materials.Values
             .Where(material => material.IsMToon && material.AlphaMode == "blend")
             .Select(material => material.Name)

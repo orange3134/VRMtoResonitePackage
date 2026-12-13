@@ -10,7 +10,7 @@ public static partial class Converter
 {
     private static async Task<string> ConvertVrm(World world, string vrmPath, ConversionOptions options, PackageOutput packages)
     {
-        VrmModel vrm = VrmParser.Parse(vrmPath);
+        AvatarModel vrm = VrmParser.Parse(vrmPath);
         string displayName = !string.IsNullOrWhiteSpace(vrm.Title)
             ? vrm.Title
             : Path.GetFileNameWithoutExtension(vrmPath);
@@ -104,7 +104,7 @@ public static partial class Converter
     /// attaches an <see cref="ItemTextureThumbnailSource"/> to the package root so it shows up as
     /// the inventory/item thumbnail. A missing or unextractable thumbnail is non-fatal.
     /// </summary>
-    private static async Task SetupThumbnail(Slot root, Slot assetsSlot, VrmModel vrm, string vrmPath)
+    private static async Task SetupThumbnail(Slot root, Slot assetsSlot, AvatarModel vrm, string vrmPath)
     {
         if (!vrm.ThumbnailImageIndex.HasValue)
         {

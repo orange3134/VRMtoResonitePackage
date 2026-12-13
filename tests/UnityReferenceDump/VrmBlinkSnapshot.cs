@@ -1,10 +1,10 @@
-using VrmToResonitePackage.Vrm;
+using VrmToResonitePackage;
 
 internal static class VrmBlinkSnapshot
 {
     private sealed record Binding(string path, string shape, int index, string side);
 
-    public static object Capture(VrmModel model, Func<int, string> nodePath)
+    public static object Capture(AvatarModel model, Func<int, string> nodePath)
     {
         var bindings = new HashSet<Binding>();
         var renderers = model.MeshToNodes.Values.SelectMany(nodes => nodes).ToLookup(nodePath);

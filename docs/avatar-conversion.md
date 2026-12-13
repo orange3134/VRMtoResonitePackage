@@ -8,10 +8,9 @@
 
 ## 共通モデルと処理の責務
 
-VRMは `VrmParser`、VRChatはパーサーと `VrchatModelAdapter` が共通の `VrmModel` を生成する。
-`VrmModel` はVRM専用の実行経路を意味せず、VRChatでは `Source=ModelSource.VrchatFbx` として
-入力形式を区別する。骨・表情・揺れものの取り込み規則と参照解決は各入力経路が担当し、
-解決した情報からResoniteのコンポーネントを構築する処理を共有する。
+すべての入力形式で、Resonite のコンポーネントを構築するために [AvatarModel](../src/VrmToResonitePackage/Conversion/Avatar/AvatarModel.cs) を使う。
+VRM では `VrmParser.Parse` が、VRChat では単独変換と Unity 拡張のどちらでも `VrchatModelAdapter.ToAvatarModel` がこのモデルを生成する。
+各入力経路で骨・表情・揺れものの参照を解決する。座標変換などで入力形式を区別するときは `AvatarModel.Source` を参照する。
 
 - `AvatarSetup` がリグ、視点、口パク・瞬き・視線の追跡、FirstPersonを構築する。
 - マテリアルは各経路で適用し、その後に `AvatarSetup.ApplyFirstPersonAutoAsync` を実行して
@@ -108,7 +107,7 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
 
 ## アバターセットアップ
 
-- BipedRigは `VrmModel.HumanBones` を正とし、インポータが名前推測で付けた分類を消してから
+- BipedRigは `AvatarModel.HumanBones` を正とし、インポータが名前推測で付けた分類を消してから
   割り当てる。装飾ボーンの誤分類を残さない。対応表を得る方法は各入力形式の仕様に従う。
 - BipedRigとVRIKはモデル子ではなくアバタールートへ作成する。
 - 手の基準方向は両手とも `+Z=手首から中指`、`+Y=手の甲`。

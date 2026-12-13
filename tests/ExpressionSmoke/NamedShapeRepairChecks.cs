@@ -35,7 +35,7 @@ internal static class NamedShapeRepairChecks
             for (int i = 0; i < 7200 && renderers.Any(r => r.MeshBlendshapeCount != 1 || r.BlendShapeWeights.Count != 1); i++) await default(NextUpdate);
             Check(renderers.All(r => r.MeshBlendshapeCount == 1 && r.BlendShapeWeights.Count == 1), "fixture meshes loaded");
             face.GetBlendShape("Existing").Value = 0.37f;
-            var faceModel = new VrmToResonitePackage.Vrm.VrmModel { ExpressionFaceMeshIndex = 0, MeshBindingRootPath = "Descriptor" };
+            var faceModel = new VrmToResonitePackage.AvatarModel { ExpressionFaceMeshIndex = 0, MeshBindingRootPath = "Descriptor" };
             faceModel.MeshBindingPaths[0] = "Face";
             var faceResolver = new VrmToResonitePackage.BlendshapeResolver(root, faceModel);
             var bindings = new[] { new ExpressionBinding("Face", "Existing"), new ExpressionBinding("Other/Face", "Existing"),

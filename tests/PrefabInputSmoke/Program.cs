@@ -185,7 +185,7 @@ AnimationClip:
             Check(face.Visemes.Single(v => v.ResonitePreset == preset).BlendShapeName == $"face{slot}", "Animator mapping " + preset);
         face.Blink = new VrchatBlink { MeshGameObjectName = "Body", BlendShapeIndex = 0 };
         face.FbxBlendShapeNames["Body"] = new List<string> { "blink" };
-        var model = VrchatModelAdapter.ToVrmModel(face);
+        var model = VrchatModelAdapter.ToAvatarModel(face);
         Check(face.Visemes.Select(v => v.MeshGameObjectPath).Distinct().Count() == 15 &&
               model.MeshBindingPaths.Values.ToHashSet().SetEquals(Enumerable.Range(0, 15).Select(i => $"Branch{i}/Body")),
             "Same-named Animator renderers retain full distinct binding paths through adaptation");
@@ -195,7 +195,7 @@ AnimationClip:
         face.HumanBones["leftEye"] = "HumanoidEye";
         face.LeftEyeBoneName = "DescriptorEye.L";
         face.RightEyeBoneName = "DescriptorEye.R";
-        var eyes = VrchatModelAdapter.ToVrmModel(face);
+        var eyes = VrchatModelAdapter.ToAvatarModel(face);
         Check(eyes.GetNodeName(eyes.HumanBones["leftEye"]) == "DescriptorEye.L" &&
               eyes.GetNodeName(eyes.HumanBones["rightEye"]) == "DescriptorEye.R",
             "Descriptor eye references override and supplement humanoid eye mappings");
@@ -227,7 +227,7 @@ AnimationClip:
         using var package = UnityPackage.Open(selected);
         var face = new VrchatAvatar();
         VrchatAnimatorFaceParser.Apply(package, UnityYaml.ParseFlatDocument($"lipSync: 4\nbaseAnimationLayers:\n- type: 5\n  animatorController: {{guid: {controllerGuid}}}\n"), face);
-        var model = VrchatModelAdapter.ToVrmModel(face);
+        var model = VrchatModelAdapter.ToAvatarModel(face);
         Check(face.Visemes.Single(v => v.ResonitePreset == "PP").MeshGameObjectPath == "" &&
               model.MeshBindingPaths[model.Expressions.Single(e => e.Preset == "PP").Binds.Single().MeshIndex] == "",
             "Empty Animator curve path preserves the root viseme through adaptation");
@@ -1085,12 +1085,12 @@ Transform:
         + Change("VisemeSkinnedMesh", "{fileID: 0}", true)
         + Change("customEyeLookSettings.eyelidsBlendshapes.Array.size", "0") + localObjects);
     Check(cleared.Visemes.Count == 0 && cleared.Blink == null &&
-          VrchatModelAdapter.ToVrmModel(cleared).Expressions.Count == 0,
+          VrchatModelAdapter.ToAvatarModel(cleared).Expressions.Count == 0,
         "Descriptor arrays can shrink and object references can be explicitly cleared");
     var noBlink = Read(settings
         + Change("customEyeLookSettings.eyelidsBlendshapes", "ffffffff1300000014000000")
         + Change("customEyeLookSettings.eyelidsBlendshapes.Array.data[0]", "-1") + localObjects);
-    Check(noBlink.Blink == null && VrchatModelAdapter.ToVrmModel(noBlink).Expressions.All(e => e.Preset != "blink"),
+    Check(noBlink.Blink == null && VrchatModelAdapter.ToAvatarModel(noBlink).Expressions.All(e => e.Preset != "blink"),
         "Descriptor Blink=-1 never substitutes LookingUp/LookingDown indices (Plum layout)");
     Check(Read(settings + Change("enableEyeLook", "0") + localObjects).LeftEyeBoneName == null,
         "Variant can disable inherited eye settings");
@@ -1284,7 +1284,7 @@ Transform:
     var hair = excludedCollider.PhysBones.Single(p => p.RootBoneName == "HairRoot");
     Check(excludedCollider.EditorOnlyPrefabObjects[hair.RootBoneTarget.PrefabGuid].Contains(7) &&
           excludedCollider.PhysBones.All(p => p.Colliders.Count == 0) &&
-          VrchatModelAdapter.ToVrmModel(excludedCollider).SpringColliders.Count == 0,
+          VrchatModelAdapter.ToAvatarModel(excludedCollider).SpringColliders.Count == 0,
         "A visible bone must not restore a collider whose component owner is EditorOnly");
     string modifications = $$"""
     m_Modifications:
@@ -1323,7 +1323,7 @@ Transform:
         File.WriteAllText(input, rootText.Replace("    m_TransformParent: {fileID: 33}\n",
             "    m_TransformParent: {fileID: 33}\n" + colliderChange + "\n"));
         var changed = Read();
-        var springs = VrchatModelAdapter.ToVrmModel(changed);
+        var springs = VrchatModelAdapter.ToAvatarModel(changed);
         Check(changed.PhysBones.Single(p => p.RootBoneName == "OverrideBone").Colliders.Single().Enabled == enabled &&
               springs.SpringColliders.Count == (enabled ? 1 : 0) &&
               springs.SpringChains.Single(c => c.Name == "OverrideBone").ColliderIndices.Count == (enabled ? 1 : 0),
@@ -1741,7 +1741,7 @@ MonoBehaviour:
         var descriptor = new YamlDocument { Root = UnityYaml.ParseFlatDocument(
             "lipSync: 3\nVisemeSkinnedMesh: {fileID: 2}\nVisemeBlendShapes: [Blink]\nenableEyeLook: 1\ncustomEyeLookSettings:\n  eyelidType: 2\n  eyelidsSkinnedMesh: {fileID: 2}\n  eyelidsBlendshapes: 00000000\n") };
         InvokeParser("ParseDescriptor", bakedPackage, bakedScene, descriptor, bakedAvatar, bakedPackage.InputPrefab.Guid);
-        var adapted = VrchatModelAdapter.ToVrmModel(bakedAvatar);
+        var adapted = VrchatModelAdapter.ToAvatarModel(bakedAvatar);
         bool authoredFace = adapted.Expressions.Count == 2 && adapted.Expressions.All(e =>
             adapted.NodeTargets[adapted.MeshToNodes[e.Binds.Single().MeshIndex].Single()] is { } target &&
             target.PrefabGuid == bakedPackage.InputPrefab.Guid && target.TransformFileId == 3);
@@ -2362,7 +2362,7 @@ AnimatorState:
     Check(Read(inactiveSibling).Blink?.BlendShapeName == "blink", "Inactive sibling Any State cannot disable blink");
     Check(Read(anyStateDisabled).Blink == null, "Any State disable takes precedence over default blink state");
     Check(Read(controller).Blink?.BlendShapeName == "blink", "Startup parameter driver enables Body blink across layers");
-    var blinkModel = VrchatModelAdapter.ToVrmModel(Read(controller));
+    var blinkModel = VrchatModelAdapter.ToAvatarModel(Read(controller));
     Check(blinkModel.MeshBindingPaths[blinkModel.Expressions.Single(e => e.Preset == "blink").Binds.Single().MeshIndex] == "Face/Body",
         "Animator blink retains its full renderer path through adaptation");
     string blinkClip = File.ReadAllText(blinkPath);
@@ -2377,7 +2377,7 @@ AnimatorState:
         "Blink with an additional neutral Smile requirement cannot become a single-shape driver");
     File.WriteAllText(blinkPath, blinkClip);
     File.WriteAllText(blinkPath, blinkClip.Replace("path: Face/Body", "path:"));
-    var rootBlink = VrchatModelAdapter.ToVrmModel(Read(controller));
+    var rootBlink = VrchatModelAdapter.ToAvatarModel(Read(controller));
     Check(rootBlink.MeshBindingPaths[rootBlink.Expressions.Single(e => e.Preset == "blink").Binds.Single().MeshIndex] == "",
         "Empty Animator curve path preserves the root blink through adaptation");
     File.WriteAllText(blinkPath, blinkClip);
@@ -2500,12 +2500,12 @@ static void CheckCapsuleEndpoints()
     capsule.SetCapsule(up, up, 1.5f);
     Check(capsule.Offset == up * .5f && capsule.Tail == up * 1.5f, "Capsule exposes both public endpoints");
     capsule.Tail = up * 2;
-    var edited = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    var edited = VrchatModelAdapter.ToAvatarModel(avatar).SpringColliders.Single();
     Check(edited.Offset == up * 1.25f && edited.CapsuleDirection == up && edited.CapsuleHeight == 2f,
         "Endpoint edits reach capsule conversion");
     capsule.SetCapsule(up, up, .375f);
     capsule.Offset = up;
-    var shortCapsule = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    var shortCapsule = VrchatModelAdapter.ToAvatarModel(avatar).SpringColliders.Single();
     Check(capsule.Tail == null && shortCapsule.Offset == up && shortCapsule.CapsuleDirection == up && shortCapsule.CapsuleHeight == .375f,
         "Short capsules retain their authored height");
 }
@@ -2550,7 +2550,7 @@ static void CheckSceneInput(string path)
     ExpectInvalid(() => EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels));
     actual.Descriptor.Fx.Clear();
     var face = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
-    var model = VrchatModelAdapter.ToVrmModel(face);
+    var model = VrchatModelAdapter.ToAvatarModel(face);
     var spring = model.SpringChains.Single();
     Check(spring.RootNodes.Single() == 2 && spring.ComponentOwnerNode == 0 &&
         spring.ExcludedRootNodes.Single() == 1 && spring.HitRadius == .04f &&
@@ -2565,7 +2565,7 @@ static void CheckSceneInput(string path)
     actual.Descriptor.LeftEye = 2;
     actual.HumanBones.Add(new() { Name = "LeftEye", Node = 1 });
     face = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
-    model = VrchatModelAdapter.ToVrmModel(face);
+    model = VrchatModelAdapter.ToAvatarModel(face);
     Check(model.HumanBones["leftEye"] == 2 && face.ViewPosition == new System.Numerics.Vector3(0, 1.5f, 0),
         "Descriptor eye overrides the humanoid mapping and preserves the view offset");
     var blink = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
@@ -2612,7 +2612,7 @@ static void CheckSceneInput(string path)
     actual.Descriptor.Animations.Add(new() { Guid = guid, Path = "Assets/Base.controller" });
     actual.Descriptor.Animations.Add(new() { Guid = clipGuid, Path = "Assets/Base.anim" });
     face = EditorAvatar.Parse(actual, folder, channels);
-    model = VrchatModelAdapter.ToVrmModel(face);
+    model = VrchatModelAdapter.ToAvatarModel(face);
     Check(model.FxExpressions.Clips.Single().Curves.Single().Binding.Shape == "Smile" &&
         model.BaseExpressionInitialValues.Count == 1 && model.BaseExpressionInitialValues[new("Face", "Smile")] == .5f,
         "Editor FX defaults exclude curves outside imported expressions");

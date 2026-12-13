@@ -23,7 +23,7 @@ public static partial class Converter
             if (renderer.Skinned) channels[renderer.Node] = meshes[renderer.Mesh].BlendShapes;
 
         var avatar = EditorAvatar.Parse(input, directory, channels);
-        var model = VrchatModelAdapter.ToVrmModel(avatar);
+        var model = VrchatModelAdapter.ToAvatarModel(avatar);
         await WithAvatarRoot(world, title, async root =>
         {
             var nodes = new Slot[input.Nodes.Count];

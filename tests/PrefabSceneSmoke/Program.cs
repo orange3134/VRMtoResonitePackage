@@ -563,7 +563,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             var headAvatar = new VrchatAvatar { FbxGuid = "body" };
             headAvatar.HumanBones["hips"] = "Hips";
             headAvatar.HumanBones["head"] = "Head";
-            var headModel = VrchatModelAdapter.ToVrmModel(headAvatar);
+            var headModel = VrchatModelAdapter.ToAvatarModel(headAvatar);
             var headSources = (Dictionary<Slot, string>)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "CaptureImportedObjects",
                 new Dictionary<string, Slot> { ["clothing"] = clothingRoot, ["body"] = bodyRoot });
             var headPaths = (Dictionary<Slot, string>)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "CaptureImportedPaths",
@@ -592,7 +592,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             trueHead.Destroy();
             Check(Call("VrmToResonitePackage.AvatarSetup", "ResolveFirstPersonBone", headRoot, headModel, headNames, headNodes) == null,
                 "Destroyed explicit first-person head cannot fall back to a namesake");
-            var vrm = new VrmToResonitePackage.Vrm.VrmModel();
+            var vrm = new VrmToResonitePackage.AvatarModel();
             var head = bodyRoot.AddSlot("Head");
             var mask = head.AddSlot("Mask");
             vrm.NodeNames.AddRange(["Head", "Head", "Mask"]);
@@ -618,7 +618,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             LeftEyeBoneTarget = new VrchatBoneTarget(null, "Eye", null, "eyes", 21),
             RightEyeBoneTarget = new VrchatBoneTarget(null, "Eye", null, "eyes", 31),
         };
-        var eyeModel = VrchatModelAdapter.ToVrmModel(eyeAvatar);
+        var eyeModel = VrchatModelAdapter.ToAvatarModel(eyeAvatar);
         var eyeSlots = new Dictionary<int, Slot>
         {
             [eyeModel.HumanBones["leftEye"]] = eyeLeft,
@@ -983,7 +983,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         var faceAvatar = new VrchatAvatar();
         faceAvatar.Visemes.Add(new VrchatViseme { ResonitePreset = "aa", MeshGameObjectName = rendererName,
             MeshGameObjectPath = "Copy parent B/" + rendererName, BlendShapeName = sameB.BlendShapeName(0) });
-        var faceModel = VrchatModelAdapter.ToVrmModel(faceAvatar);
+        var faceModel = VrchatModelAdapter.ToAvatarModel(faceAvatar);
         var resolverType = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.BlendshapeResolver")!;
         {
             var bakedDescriptor = root.AddSlot("Baked descriptor");
@@ -994,7 +994,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
                 "ExpressionBindingRoot", baked, bakedDescriptor);
             Check(BindingRoot() == null,
                 "Baked standalone meshes retain imported-path expression matching after root placement");
-            var bakedModel = new VrmToResonitePackage.Vrm.VrmModel();
+            var bakedModel = new VrmToResonitePackage.AvatarModel();
             var bakedResolver = Activator.CreateInstance(resolverType, root, bakedModel)!;
             object ResolveBaked(string path) => resolverType.GetMethod("ResolveExpression")!.Invoke(bakedResolver,
                 new object[] { new VrmToResonitePackage.Expressions.ExpressionBinding(path, sameB.BlendShapeName(0)) });
@@ -1030,7 +1030,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             MeshTarget = descriptorTarget, BlendShapeName = sameB.BlendShapeName(0) });
         descriptorAvatar.Blink = new VrchatBlink { MeshGameObjectName = rendererName,
             MeshTarget = descriptorTarget, BlendShapeIndex = 0 };
-        var descriptorModel = VrchatModelAdapter.ToVrmModel(descriptorAvatar);
+        var descriptorModel = VrchatModelAdapter.ToAvatarModel(descriptorAvatar);
         var descriptorNodes = descriptorModel.NodeTargets.ToDictionary(pair => pair.Key, pair => sameB.Slot);
         var descriptorResolver = Activator.CreateInstance(resolverType, root, descriptorModel, descriptorNodes, null)!;
         foreach (var expression in descriptorModel.Expressions)
@@ -1052,7 +1052,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         Check(ResolveFace() == null, "Missing Animator shape cannot use a synthetic index as an FBX shape index");
         var unnamedAvatar = new VrchatAvatar { Blink = new VrchatBlink { MeshGameObjectName = rendererName, BlendShapeIndex = 0 } };
         unnamedAvatar.Visemes.Add(new VrchatViseme { MeshGameObjectName = rendererName, ResonitePreset = "aa", BlendShapeName = "MissingShape" });
-        var unnamedModel = VrchatModelAdapter.ToVrmModel(unnamedAvatar);
+        var unnamedModel = VrchatModelAdapter.ToAvatarModel(unnamedAvatar);
         var unnamedResolver = new VrmToResonitePackage.BlendshapeResolver(sameB.Slot, unnamedModel);
         Check(unnamedResolver.Resolve(unnamedModel.FindPreset("aa").Binds.Single()) == null &&
               unnamedResolver.Resolve(unnamedModel.FindPreset("blink").Binds.Single()) == sameB.BlendShapeWeights.GetElement(0),
@@ -1062,7 +1062,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             "An eyelid index cannot choose between same-named renderers");
         unnamedAvatar.Blink.MeshGameObjectName = null;
         unnamedAvatar.Visemes[0].MeshGameObjectName = null;
-        var missingModel = VrchatModelAdapter.ToVrmModel(unnamedAvatar);
+        var missingModel = VrchatModelAdapter.ToAvatarModel(unnamedAvatar);
         var missingResolver = new VrmToResonitePackage.BlendshapeResolver(sameB.Slot, missingModel);
         Check(missingModel.Expressions.All(e => missingResolver.Resolve(e.Binds.Single()) == null),
             "An unresolved viseme name or eyelid renderer cannot bind an unrelated mesh channel");
@@ -1118,7 +1118,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             RootBoneTarget = new VrchatBoneTarget("shared", "Joint", "Joint", "prefab", 1) });
         physicsAvatar.PhysBones.Add(new VrchatPhysBone { RootBoneName = "Joint",
             RootBoneTarget = new VrchatBoneTarget("shared", "Joint", "Joint", "prefab", 2) });
-        var physicsModel = VrchatModelAdapter.ToVrmModel(physicsAvatar);
+        var physicsModel = VrchatModelAdapter.ToAvatarModel(physicsAvatar);
         var physicsSources = new Dictionary<Slot, string> { [leftJoint] = "left", [rightJoint] = "right" };
         var physicsPaths = new Dictionary<Slot, string> { [leftJoint] = "", [rightJoint] = "" };
         var authoredPhysicsSlots = new Dictionary<string, Slot> { ["prefab:1"] = leftJoint, ["prefab:2"] = rightJoint };

@@ -2,7 +2,6 @@ using Elements.Core;
 using FrooxEngine;
 using VrmToResonitePackage.Expressions;
 using VrmToResonitePackage.Vrchat;
-using VrmToResonitePackage.Vrm;
 using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
@@ -11,13 +10,13 @@ internal sealed class VrchatAvatarBuilder
 {
     private readonly Slot root;
     private readonly Slot assets;
-    private readonly VrmModel model;
+    private readonly AvatarModel model;
     private readonly IReadOnlyDictionary<int, Slot> nodes;
     private readonly BlendshapeResolver resolver;
     private readonly Dictionary<ExpressionBinding, float> initial;
     private readonly float3? viewPosition;
 
-    internal VrchatAvatarBuilder(Slot root, Slot assets, VrmModel model, IReadOnlyDictionary<int, Slot> nodes,
+    internal VrchatAvatarBuilder(Slot root, Slot assets, AvatarModel model, IReadOnlyDictionary<int, Slot> nodes,
         float3? viewPosition)
     {
         this.root = root;

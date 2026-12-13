@@ -90,7 +90,7 @@ internal static class VrchatBlendShapeRepair
         return repaired;
     }
 
-    internal static async Task<int> ApplyVrm(Slot root, Vrm.VrmModel model, IReadOnlyDictionary<int, Slot> resolvedNodes = null)
+    internal static async Task<int> ApplyVrm(Slot root, AvatarModel model, IReadOnlyDictionary<int, Slot> resolvedNodes = null)
     {
         int repaired = 0;
         var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>();

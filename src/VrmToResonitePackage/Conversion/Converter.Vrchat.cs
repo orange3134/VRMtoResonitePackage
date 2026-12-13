@@ -1,6 +1,5 @@
 using Elements.Core;
 using FrooxEngine;
-using VrmToResonitePackage.Vrm;
 using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
@@ -31,7 +30,7 @@ public static partial class Converter
             Vrchat.VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
             throw;
         }
-        VrmModel model = Vrchat.VrchatModelAdapter.ToVrmModel(avatar);
+        AvatarModel model = Vrchat.VrchatModelAdapter.ToAvatarModel(avatar);
 
         string displayName = !string.IsNullOrWhiteSpace(avatar.Name)
             ? avatar.Name

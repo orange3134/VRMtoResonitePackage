@@ -1,6 +1,5 @@
 using Elements.Core;
 using FrooxEngine;
-using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage;
 
@@ -206,7 +205,7 @@ public static partial class Converter
         primaryRoot.Destroy();
     }
 
-    private static void AlignVrchatImportUp(Slot importRoot, VrmModel model,
+    private static void AlignVrchatImportUp(Slot importRoot, AvatarModel model,
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         if (!model.HumanBones.TryGetValue("hips", out int hipsIndex) ||

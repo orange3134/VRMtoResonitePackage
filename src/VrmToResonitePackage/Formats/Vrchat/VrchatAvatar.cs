@@ -5,9 +5,9 @@ using VrmToResonitePackage.Vrm;
 namespace VrmToResonitePackage.Vrchat;
 
 /// <summary>
-/// Engine-independent representation of a VRChat avatar parsed from a .unitypackage, mirroring
-/// the role <see cref="Vrm.VrmModel"/> plays for VRM. Model paths and authored object identities
-/// distinguish same-named objects; display names are retained for diagnostics and legacy input.
+/// VRChat avatar data that <see cref="VrchatModelAdapter"/> maps to the shared <see cref="AvatarModel"/>.
+/// Model paths and authored object identities distinguish objects with the same name.
+/// Display names support diagnostics and legacy input.
 /// </summary>
 public sealed class VrchatAvatar
 {

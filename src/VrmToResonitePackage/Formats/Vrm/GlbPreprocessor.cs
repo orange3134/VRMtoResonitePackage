@@ -24,7 +24,7 @@ internal static class GlbPreprocessor
     /// <summary>
     /// Copies the VRM to <paramref name="targetPath"/> as an import-ready GLB.
     /// Returns true when a Y180 orientation bake was applied (VRM0 only), which the caller
-    /// records on the <see cref="VrmModel"/> so collider offsets are converted correctly.
+    /// records on the <see cref="AvatarModel"/> so collider offsets are converted correctly.
     /// <paramref name="mirroredX"/> is set when a proper-handed VRM1 (Blender add-on style)
     /// was X-mirrored to match the UniVRM/VRoid ReverseX convention.
     /// </summary>

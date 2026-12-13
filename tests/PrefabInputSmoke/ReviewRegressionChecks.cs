@@ -46,7 +46,7 @@ internal static class ReviewRegressionChecks
             var descriptor = new YamlDocument { Root = UnityYaml.ParseFlatDocument("lipSync: 3\nVisemeSkinnedMesh: {fileID: 0}\nVisemeBlendShapes: [Blink]\n") };
             var avatar = new VrchatAvatar();
             Call("ParseDescriptor", package, package.ReadScene(package.InputPrefab), descriptor, avatar, baseGuid);
-            Require(VrchatModelAdapter.ToVrmModel(avatar).Expressions.Count == 0);
+            Require(VrchatModelAdapter.ToAvatarModel(avatar).Expressions.Count == 0);
         });
         Case("descriptor face bindings retain the second same-named object identity", () =>
         {
@@ -59,7 +59,7 @@ internal static class ReviewRegressionChecks
             var descriptor = new YamlDocument { Root = UnityYaml.ParseFlatDocument($"lipSync: 3\nVisemeSkinnedMesh: {{fileID: 22, guid: {guid}}}\nVisemeBlendShapes: [Blink]\nenableEyeLook: 1\ncustomEyeLookSettings:\n  eyelidType: 2\n  eyelidsSkinnedMesh: {{fileID: 22, guid: {guid}}}\n  eyelidsBlendshapes: 00000000\n") };
             var avatar = new VrchatAvatar();
             Call("ParseDescriptor", package, package.ReadScene(package.InputPrefab), descriptor, avatar, guid);
-            var model = VrchatModelAdapter.ToVrmModel(avatar);
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
             Require(model.Expressions.Count == 2);
             foreach (var expression in model.Expressions)
             {
@@ -99,7 +99,7 @@ internal static class ReviewRegressionChecks
             var avatar = new VrchatAvatar();
             Call("ParseDescriptor", package, package.ReadScene(package.InputPrefab), descriptor, avatar, guid);
             Call("ParsePhysics", package, guid, avatar, null);
-            var model = VrchatModelAdapter.ToVrmModel(avatar);
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
             Require(model.HumanBones["leftEye"] != model.HumanBones["rightEye"] &&
                 model.NodeTargets[model.HumanBones["leftEye"]] is { PrefabGuid: guid, TransformFileId: 21 } &&
                 model.NodeTargets[model.HumanBones["rightEye"]] is { PrefabGuid: guid, TransformFileId: 31 });
@@ -116,7 +116,7 @@ internal static class ReviewRegressionChecks
                 $"enableEyeLook: 1\ncustomEyeLookSettings:\n  leftEye: {{fileID: {Id("Left")}, guid: {branchesGuid}}}\n  rightEye: {{fileID: {Id("Right")}, guid: {branchesGuid}}}\n") };
             var avatar = new VrchatAvatar { FbxGuid = branchesGuid };
             Call("ParseDescriptor", package, package.ReadScene(package.InputPrefab), descriptor, avatar, baseGuid);
-            var model = VrchatModelAdapter.ToVrmModel(avatar);
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
             Require(model.NodeTargets[model.HumanBones["leftEye"]] is { } left && left.FbxGuid == branchesGuid &&
                 left.Path == "RootNode/Left/Shared" &&
                 model.NodeTargets[model.HumanBones["rightEye"]].Path == "RootNode/Right/Shared");
@@ -274,7 +274,7 @@ MonoBehaviour:
                 var model = ReadColliderCase(duplicateRootGuid, 400044, enabled: !referenced, referenced: referenced);
                 var parsed = model.PhysBones.Single();
                 Require(parsed.Colliders.Count == (referenced ? 2 : 1) &&
-                    VrchatModelAdapter.ToVrmModel(model).SpringColliders.Count == 1 &&
+                    VrchatModelAdapter.ToAvatarModel(model).SpringColliders.Count == 1 &&
                     !model.PhysicsPlacements.Any(p => p.Transforms.Any(t => t.Key == $"{legacyGuid}:31")));
             }
             var ambiguous = ReadColliderCase(duplicateRootGuid, 400000, referenced: false, colliderRoot: 400044);
@@ -293,11 +293,11 @@ MonoBehaviour:
             using var package = UnityPackage.Open(baseFile);
             var avatar = new VrchatAvatar { FbxGuid = guid };
             Call("ParseHumanoid", package, avatar);
-            var model = VrchatModelAdapter.ToVrmModel(avatar);
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
             Require(model.NodeTargets[model.HumanBones["head"]] is { FbxGuid: guid, Path: "RootNode/Left" } &&
                 model.NodeTargets[model.HumanBones["neck"]] is { FbxGuid: guid, Name: "Shared", Path: null });
             avatar.HumanBoneTargets.Clear();
-            model = VrchatModelAdapter.ToVrmModel(avatar);
+            model = VrchatModelAdapter.ToAvatarModel(avatar);
             Require(model.NodeTargets[model.HumanBones["head"]] is { FbxGuid: guid, Name: "Left" });
         });
         Case("authored lowercase root excludes only its own branch", () =>
@@ -339,7 +339,7 @@ MonoBehaviour:
             var avatar = new VrchatAvatar { Blink = new VrchatBlink { MeshGameObjectName = name, BlendShapeIndex = 0 } };
             avatar.FbxBlendShapeNames[name] = new[] { "Blink" };
             VrchatAvatarParser.CollectAuthoredMeshCopy(package, baseGuid, scene, smr, avatar);
-            var model = VrchatModelAdapter.ToVrmModel(avatar);
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
             var bind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
             Require(bind.Target is MorphTarget.Named("Blink"));
             var copy = avatar.MeshCopies.Single();
@@ -357,7 +357,7 @@ MonoBehaviour:
             string blink = VrchatAvatarParser.ResolveReferencedBlendShape(package, scene, reference, 0, new());
             Require(blink == "Shrink");
             avatar.Blink.BlendShapeName = blink;
-            model = VrchatModelAdapter.ToVrmModel(avatar);
+            model = VrchatModelAdapter.ToAvatarModel(avatar);
             bind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
             Require(bind.Target is MorphTarget.Named("Shrink"));
         });
@@ -382,7 +382,7 @@ MonoBehaviour:
             foreach (long id in new[] { 31L, 41L })
                 avatar.PhysBones.Add(new VrchatPhysBone { RootBoneName = "Shared",
                     RootBoneTarget = new VrchatBoneTarget(modelGuid, "Shared", "Shared", baseGuid, id) });
-            var model = VrchatModelAdapter.ToVrmModel(avatar);
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
             Require(model.SpringChains.SelectMany(c => c.RootNodes).Distinct().Count() == 2 &&
                 model.NodeTargets.Values.Select(t => t.TransformFileId).ToHashSet().SetEquals(new[] { 31L, 41L }));
         });
@@ -579,7 +579,7 @@ MonoBehaviour:
                 .GetMethod("CreateView")!.Invoke(null, new object[] { source, outerGuid, null })!;
             var avatar = new VrchatAvatar();
             Call("ParsePhysics", view, outerGuid, avatar, null!);
-            var model = VrchatModelAdapter.ToVrmModel(avatar);
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
             Require(model.SpringChains.Count == 2 && model.SpringChains.SelectMany(c => c.RootNodes).Distinct().Count() == 2);
         });
         if (failures.Count > 0) throw new Exception("Review regressions failed: " + string.Join(", ", failures));
