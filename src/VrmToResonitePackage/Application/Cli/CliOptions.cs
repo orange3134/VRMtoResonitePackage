@@ -21,6 +21,8 @@ internal sealed class CliOptions : ConversionOptions
             return ConversionProcess.ReadWorkerOptions(request, first, checkpoint, installation);
 
         var options = new CliOptions();
+        bool useSettings = false;
+        double? explicitTimeout = null;
         for (int i = 0; i < args.Length; i++)
         {
             string arg = args[i];
@@ -30,6 +32,9 @@ internal sealed class CliOptions : ConversionOptions
                 case "--help":
                 case "/?":
                     options.ShowHelp = true;
+                    break;
+                case "--use-settings":
+                    useSettings = true;
                     break;
                 case "-o":
                 case "--output":
@@ -89,7 +94,7 @@ internal sealed class CliOptions : ConversionOptions
                     if (!double.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeout) ||
                         !IsSupportedImportTimeout(timeout))
                         throw new ArgumentException($"{arg} の値が不正です: {seconds}（0.001～4294967.294 秒）");
-                    options.ImportTimeoutSeconds = timeout;
+                    explicitTimeout = timeout;
                     break;
                 case "--transparent-cutout":
                 case "--mtoon-transparent-cutout":
@@ -108,6 +113,8 @@ internal sealed class CliOptions : ConversionOptions
                     break;
             }
         }
+        if (useSettings) GuiSettings.Load().ApplyConversionDefaults(options);
+        if (explicitTimeout.HasValue) options.ImportTimeoutSeconds = explicitTimeout.Value;
         return options;
     }
 
@@ -149,6 +156,7 @@ internal sealed class CliOptions : ConversionOptions
         Console.WriteLine();
         Console.WriteLine("オプション:");
         Console.WriteLine("  -o, --output <dir>       出力先フォルダ");
+        Console.WriteLine("  --use-settings           GUI の変換設定を使用（出力先・保護の無効化・作業ファイル保持は除く。引数を優先）");
         Console.WriteLine("  --resonite-path <dir>    Resoniteのインストールフォルダ");
         Console.WriteLine("  --avatar <name>          パッケージ内のアバターを名前で選択");
         Console.WriteLine("  --avatar-id <guid:fileID>  --vrchat-dump に表示された候補IDで選択");

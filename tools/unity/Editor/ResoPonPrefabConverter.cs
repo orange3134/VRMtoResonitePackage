@@ -143,7 +143,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             }
             if (window) window.stage = "ResoPon を起動中…";
             string output = fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
-            var start = new ProcessStartInfo(exe, $"\"{input}\" -o \"{output}\"")
+            var start = new ProcessStartInfo(exe, $"--use-settings \"{input}\" -o \"{output}\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,

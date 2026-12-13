@@ -6,6 +6,7 @@ internal static class ConversionResultChecks
     internal static void Run(string directory)
     {
         CheckProgress();
+        CheckConversionDefaults(directory);
         CheckNumericOptions();
         CheckWorkerRequest(directory);
         string package = Path.Combine(directory, "変換済み.resonitepackage");
@@ -47,6 +48,31 @@ internal static class ConversionResultChecks
             throw new Exception("A child that cannot launch must retain the other jobs' outputs");
 
         CheckPackageWrites(directory).GetAwaiter().GetResult();
+    }
+
+    private static void CheckConversionDefaults(string directory)
+    {
+        var settings = new GuiSettings
+        {
+            ResonitePath = "custom", OutputDirectory = directory, NoAvatar = true, FaceTracking = true,
+            NoProtection = true, NoExpressionMenu = true, DefaultUserScale = true, KeepWorkingFiles = true,
+            ViewForward = 0.1f, ViewUp = -0.02f, NearClip = 0.075f, ImportTimeoutSeconds = 120
+        };
+        var gui = settings.ToCliOptions([]);
+        var editor = new CliOptions();
+        settings.ApplyConversionDefaults(editor);
+        if (editor.OutputDirectory != null || editor.NoProtection || editor.KeepWorkingFiles ||
+            !gui.NoProtection || !gui.KeepWorkingFiles || gui.OutputDirectory != Path.GetFullPath(directory) ||
+            editor.ResonitePath != gui.ResonitePath || !editor.NoAvatar || !editor.FaceTracking ||
+            !editor.NoExpressionMenu || !editor.DefaultUserScale || editor.ImportTimeoutSeconds != 120 ||
+            editor.ViewForward != gui.ViewForward || editor.ViewUp != gui.ViewUp || editor.NearClip != gui.NearClip)
+            throw new Exception("Shared conversion settings must leave output, protection and cleanup to the caller");
+        var cli = CliOptions.Parse(["--near-clip", "0", "--import-timeout", "0.25", "--use-settings",
+            "--resonite-path", "other", "-o", directory]);
+        if (cli.NearClip != 0 || cli.ResonitePath != "other" || cli.OutputDirectory != Path.GetFullPath(directory) ||
+            cli.ImportTimeoutSeconds != 0.25 || cli.NoProtection || cli.KeepWorkingFiles)
+            throw new Exception("Explicit CLI values must override shared settings");
+        Console.WriteLine("PASS: GUI and editor share conversion defaults and retain caller-specific options");
     }
 
     private static void CheckProgress()
