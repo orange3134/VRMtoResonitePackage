@@ -11,22 +11,21 @@ public static partial class VrchatAvatarParser
         ApplyHumanoid(avatar, input.Humanoid);
         var face = ApplyDescriptor(avatar, input.Descriptor);
         var fx = input.Fx;
-        VrchatAnimatorFaceParser.ApplyFx(input.Assets, avatar, fx.Controllers, face.LipSync,
-            avatar.Blink == null ? VrchatAnimatorDefaults.Defaults(fx.Parameters) : new());
+        if (fx.Controllers.Length > 0)
+            VrchatAnimatorFaceParser.ApplyFx(input.Assets, avatar, fx.Controllers, face.LipSync,
+                avatar.Blink == null ? VrchatAnimatorDefaults.Defaults(fx.Parameters) : new());
         avatar.Expressions = VrchatExpressionParser.ParseFx(input.Assets, fx.Controllers, fx.ModularComponents);
         VrchatExpressionDefaults.KeepImportedBindings(avatar);
         if (avatar.BaseExpressionInitialValues.Count > 0)
             UniLog.Log($"Animator base expression defaults: {avatar.BaseExpressionInitialValues.Count} constant binding(s).");
 
-        // An FX binding identifies a renderer by path. Only direct scene nodes can
-        // be looked up this way, since prefab paths may be relative to a model.
-        static VrchatBoneTarget Target(string path, AuthoredFaceRenderer primary, AuthoredFaceRenderer fallback) =>
+        static VrchatBoneTarget ResolveBindingPath(string path, AuthoredFaceRenderer primary, AuthoredFaceRenderer fallback) =>
             path == null ? null : path == primary?.BindingPath ? primary.Target :
             path == fallback?.BindingPath ? fallback.Target : null;
         foreach (var viseme in avatar.Visemes)
-            viseme.MeshTarget ??= Target(viseme.MeshGameObjectPath, face.Mouth, face.Eyelids);
+            viseme.MeshTarget ??= ResolveBindingPath(viseme.MeshGameObjectPath, face.Mouth, face.Eyelids);
         foreach (var blink in avatar.AdditionalBlinks.Prepend(avatar.Blink))
-            if (blink != null) blink.MeshTarget ??= Target(blink.MeshGameObjectPath, face.Eyelids, face.Mouth);
+            if (blink != null) blink.MeshTarget ??= ResolveBindingPath(blink.MeshGameObjectPath, face.Eyelids, face.Mouth);
 
         ApplyPhysics(avatar, input.Physics);
         if (input.Prefab != null)
@@ -38,8 +37,7 @@ public static partial class VrchatAvatarParser
     {
         foreach (var bone in humanoid)
         {
-            // The skeleton mapper already returns VRM roles, including the thumb remapping.
-            string role = bone.Inferred ? bone.Role : VrchatConstants.NormalizeHumanName(bone.Role);
+            string role = bone.IsVrmRole ? bone.Role : VrchatConstants.NormalizeHumanName(bone.Role);
             if (role == null) continue;
             avatar.HumanBones[role] = bone.Target.Name;
             avatar.HumanBoneTargets[role] = bone.Target;

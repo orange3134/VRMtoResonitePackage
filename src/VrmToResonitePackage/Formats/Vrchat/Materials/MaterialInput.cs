@@ -3,11 +3,13 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
-// Identity is the index in Sources. Several Editor materials can share a GUID, path or name.
 internal sealed record MaterialSource(string Guid, string Path, LilToonInfo Info);
 
-// Bindings run in order. Missing slots keep their existing provider. A null source clears a slot.
-internal readonly record struct MaterialSlot(int Index, int? Source);
+internal readonly record struct MaterialSlot(int Index, int? SourceIndex)
+{
+    public static MaterialSlot Clear(int index) => new(index, null);
+}
+
 internal sealed record MaterialBinding(MeshRenderer Renderer, int? SlotCount, IReadOnlyList<MaterialSlot> Slots);
 
 internal sealed class MaterialInput : IDisposable
@@ -19,24 +21,24 @@ internal sealed class MaterialInput : IDisposable
     internal IReadOnlyDictionary<Slot, float> ImportScales { get; }
     private readonly bool ownsTextures;
 
-    // The converter owns the package and its extracted files through export.
-    internal MaterialInput(IReadOnlyList<MaterialSource> sources, IReadOnlyList<MaterialBinding> bindings,
-        UnityPackage package, IReadOnlyDictionary<Slot, float> importScales)
+    private MaterialInput(IReadOnlyList<MaterialSource> sources, IReadOnlyList<MaterialBinding> bindings,
+        UnityPackage textures, StringComparer comparer, IReadOnlyDictionary<Slot, float> importScales, bool ownsTextures)
     {
         Sources = sources;
         Bindings = bindings;
-        Textures = package;
-        TextureComparer = StringComparer.OrdinalIgnoreCase;
+        Textures = textures;
+        TextureComparer = comparer;
         ImportScales = importScales;
+        this.ownsTextures = ownsTextures;
     }
 
-    // Editor image files have case-sensitive IDs and need a temporary asset lookup.
-    internal MaterialInput(IReadOnlyList<MaterialSource> sources, IReadOnlyList<MaterialBinding> bindings,
-        Dictionary<string, UnityAsset> textures) : this(sources, bindings, UnityPackage.FromAssets(textures), null)
-    {
-        TextureComparer = StringComparer.Ordinal;
-        ownsTextures = true;
-    }
+    internal static MaterialInput FromImport(IReadOnlyList<MaterialSource> sources, IReadOnlyList<MaterialBinding> bindings,
+        UnityPackage package, IReadOnlyDictionary<Slot, float> importScales) =>
+        new(sources, bindings, package, StringComparer.OrdinalIgnoreCase, importScales, ownsTextures: false);
+
+    internal static MaterialInput FromEditor(IReadOnlyList<MaterialSource> sources, IReadOnlyList<MaterialBinding> bindings,
+        Dictionary<string, UnityAsset> textures) =>
+        new(sources, bindings, UnityPackage.FromAssets(textures), StringComparer.Ordinal, null, ownsTextures: true);
 
     public void Dispose()
     {

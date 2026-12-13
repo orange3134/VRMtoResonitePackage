@@ -4,8 +4,6 @@ using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
-// The scene carries the already resolved model and node identities. Parsing fills in
-// its VRChat components once, while the selected view or animation assets are open.
 internal sealed record VrchatAvatarInput(
     VrchatAvatar Scene, IReadOnlyList<HumanBoneInput> Humanoid, DescriptorInput Descriptor,
     FxInput Fx, IReadOnlyList<PhysBoneInput> Physics, UnityPackage Assets,
@@ -17,7 +15,7 @@ internal sealed record VrchatAvatarInput(
 internal sealed record PrefabContext(string SourceGuid, (string Guid, long Id) DescriptorRoot,
     IReadOnlyDictionary<string, HashSet<long>> IncludedObjects);
 
-internal sealed record HumanBoneInput(string Role, VrchatBoneTarget Target, bool Inferred = false);
+internal sealed record HumanBoneInput(string Role, VrchatBoneTarget Target, bool IsVrmRole = false);
 
 internal sealed record DescriptorInput(Vector3? ViewPosition, VrchatLipSync LipSync,
     FaceRendererInput Mouth, FaceRendererInput Eyelids, VrchatBoneTarget LeftEye,
@@ -26,7 +24,7 @@ internal sealed record DescriptorInput(Vector3? ViewPosition, VrchatLipSync LipS
 internal sealed record FaceRendererInput(AuthoredFaceRenderer Renderer, string AnimationPath,
     IReadOnlyList<string> Channels, (string Guid, long Id)? Identity = null);
 
-internal sealed record FxInput(FxController[] Controllers, IReadOnlyList<ExpressionParameter> Parameters,
+internal sealed record FxInput(FxController[] Controllers, IEnumerable<ExpressionParameter> Parameters,
     IReadOnlyList<YamlNode> ModularComponents = null);
 
 internal sealed class PhysBoneInput

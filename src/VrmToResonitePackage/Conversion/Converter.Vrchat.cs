@@ -1,221 +1,101 @@
-using Elements.Core;
 using FrooxEngine;
 using ResoPon.Contracts;
+using VrmToResonitePackage.Vrchat;
 
 namespace VrmToResonitePackage;
 
 public static partial class Converter
 {
-    /// <summary>
-    /// Converts a VRChat avatar packaged as a .unitypackage: extracts it, parses the primary
-    /// avatar (VRCAvatarDescriptor + PhysBones + liltoon material assignments), imports the FBX
-    /// through Resonite's importer, then reuses the same rig/viseme/blink/spring setup as VRM via
-    /// an adapter, and builds liltoon-derived XiexeToon materials.
-    /// </summary>
-    private static async Task<string> ConvertVrchat(World world, string packagePath, ConversionOptions options, PackageOutput packages)
+    private static async Task<string> ConvertVrchat(World world, string path, ConversionOptions options, PackageOutput packages)
     {
         using var profile = ConversionProfile.Start("vrchat");
-        using Unity.UnityPackage package = Unity.UnityPackage.Open(packagePath);
-        profile?.Mark("package-open");
-        Vrchat.VrchatDiagnostics.LogPackageSummary(package, packagePath);
-        Vrchat.VrchatAvatar avatar = null;
+        string directory = Path.GetDirectoryName(Path.GetFullPath(path));
+        var editor = Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase)
+            ? EditorAvatar.Read(path) : null;
+        using var package = editor == null ? Unity.UnityPackage.Open(path) : null;
+        VrchatAvatar avatar = null;
         try
         {
-            avatar = Vrchat.VrchatAvatarParser.Parse(package, options.AvatarName, options.AvatarId);
-            profile?.Mark("avatar-parse");
-            Vrchat.VrchatDiagnostics.LogAvatarSummary(package, avatar, "parsed");
-        }
-        catch (Exception ex)
-        {
-            Vrchat.VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
-            throw;
-        }
-        AvatarModel model = Vrchat.VrchatModelAdapter.ToAvatarModel(avatar);
-
-        string displayName = !string.IsNullOrWhiteSpace(avatar.Name)
-            ? avatar.Name
-            : Path.GetFileNameWithoutExtension(packagePath);
-        Console.WriteLine($"VRChatアバター: {displayName}");
-        Console.WriteLine($"Prefab: {Path.GetFileName(avatar.PrefabPath)}");
-        Console.WriteLine($"ヒューマノイドボーン: {avatar.HumanBones.Count}, ビセーム: {avatar.Visemes.Count}, " +
-                          $"瞬き: {(avatar.Blink != null ? "あり" : "なし")}, PhysBone: {avatar.PhysBones.Count}");
-
-        string prefabName = Path.GetFileNameWithoutExtension(avatar.PrefabPath);
-        string outputPath = PackagePath(options.OutputDirectory ?? Path.GetDirectoryName(packagePath),
-            string.IsNullOrWhiteSpace(prefabName) ? displayName : prefabName);
-
-        // The extracted FBX content file is named "asset"; Resonite's importer keys off the
-        // extension, so copy it to a real .fbx path.
-        try { await WithWorkingDirectory(options, ConvertModels).ConfigureAwait(false); }
-        catch (Exception ex)
-        {
-            Vrchat.VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
-            throw;
-        }
-
-        return outputPath;
-
-        async Task ConvertModels(string workDirectory)
-        {
-            string fbxPath = Path.Combine(workDirectory, SanitizeFileName(displayName) + ".fbx");
-            File.Copy(avatar.FbxPath, fbxPath, overwrite: true);
-            var additionalFbxPaths = new List<(string Path, Vrchat.VrchatFbxAsset Asset)>();
-            for (int i = 0; i < avatar.AdditionalFbxs.Count; i++)
+            AvatarMeshAsset[] meshes = null;
+            VrchatAvatarInput input;
+            if (editor != null)
             {
-                Vrchat.VrchatFbxAsset additional = avatar.AdditionalFbxs[i];
-                string path = Path.Combine(workDirectory,
-                    $"{SanitizeFileName(displayName)}_additional_{i + 1}.fbx");
-                File.Copy(additional.Path, path, overwrite: true);
-                additionalFbxPaths.Add((path, additional));
-            }
-
-            // ModelImporter always welds vertices using base attributes. Retain distinct
-            // control points where morph deltas differ, before handing it the temporary FBX.
-            string PrepareModel(string path, string guid) => Unity.UnityFbxMorphSeams.Prepare(path,
-                !avatar.ModelsWithoutBlendShapes.Contains(guid), shapeGeometryNames: avatar.ShapeGeometryNamesByModel.GetValueOrDefault(guid),
-                matchUnityPolygons: true, skinWeights: avatar.ModelSkinWeights.GetValueOrDefault(guid, Unity.UnitySkinWeights.Standard));
-            fbxPath = PrepareModel(fbxPath, avatar.FbxGuid);
-            for (int i = 0; i < additionalFbxPaths.Count; i++)
-            {
-                var (path, asset) = additionalFbxPaths[i];
-                additionalFbxPaths[i] = (PrepareModel(path, asset.Guid), asset);
-            }
-            profile?.Mark("prepare-fbx");
-            await WithAvatarRoot(world, displayName, async root =>
-            {
-                Slot assetsSlot = root.AddSlot("Assets");
-
-                Slot importRoot = root.AddSlot("FBX Import Alignment");
-                var importedFbxRoots = new Dictionary<string, Slot>(StringComparer.OrdinalIgnoreCase);
-                Slot primaryFbxRoot = importRoot.AddSlot(avatar.FbxInstanceName
-                    ?? Path.GetFileNameWithoutExtension(avatar.PrefabPath));
-                importedFbxRoots[avatar.FbxGuid] = primaryFbxRoot;
-
+                Console.WriteLine($"Unity アバター: {editor.Nodes[0].Name}");
                 Report(ConversionStage.LoadingMeshes);
-                Console.WriteLine("FBXをインポート中...");
-                await ImportModel(fbxPath, primaryFbxRoot, assetsSlot, options.ImportTimeoutSeconds, unityFbx: true);
-                await default(ToWorld);
-                profile?.Mark("import-primary-fbx");
+                Console.WriteLine("Unity のメッシュを読み込み中...");
+                meshes = await EditorMeshes.ReadAsync(directory, editor.Renderers, world.Engine.LocalDB).ConfigureAwait(false);
+                var channels = new Dictionary<int, string[]>();
+                foreach (var renderer in editor.Renderers)
+                    if (renderer.Skinned) channels[renderer.Node] = meshes[renderer.Mesh].BlendShapes;
+                input = EditorAvatar.Extract(editor, directory, channels);
+            }
+            else
+            {
+                profile?.Mark("package-open");
+                VrchatDiagnostics.LogPackageSummary(package, path);
+                input = VrchatAvatarParser.Extract(package, options.AvatarName, options.AvatarId);
+            }
 
-                for (int i = 0; i < additionalFbxPaths.Count; i++)
+            using (input) avatar = VrchatAvatarParser.Parse(input);
+            profile?.Mark("avatar-parse");
+            var model = VrchatModelAdapter.ToAvatarModel(avatar);
+            string displayName = string.IsNullOrWhiteSpace(avatar.Name) ? Path.GetFileNameWithoutExtension(path) : avatar.Name;
+            string prefabName = Path.GetFileNameWithoutExtension(avatar.PrefabPath);
+            string output = PackagePath(options.OutputDirectory ?? directory,
+                string.IsNullOrWhiteSpace(prefabName) ? displayName : prefabName);
+
+            if (package != null)
+            {
+                VrchatDiagnostics.LogAvatarSummary(package, avatar, "parsed");
+                Console.WriteLine($"VRChatアバター: {displayName}");
+                Console.WriteLine($"Prefab: {Path.GetFileName(avatar.PrefabPath)}");
+                Console.WriteLine($"ヒューマノイドボーン: {avatar.HumanBones.Count}, ビセーム: {avatar.Visemes.Count}, " +
+                                  $"瞬き: {(avatar.Blink != null ? "あり" : "なし")}, PhysBone: {avatar.PhysBones.Count}");
+                await WithWorkingDirectory(options, work =>
                 {
-                    (string path, Vrchat.VrchatFbxAsset additional) = additionalFbxPaths[i];
-                    Slot additionalRoot = importRoot.AddSlot(additional.InstanceName ?? $"Additional FBX {i + 1}");
-                    importedFbxRoots[additional.Guid] = additionalRoot;
+                    var files = PrepareFbx(avatar, displayName, work);
+                    profile?.Mark("prepare-fbx");
+                    return Build(files);
+                }).ConfigureAwait(false);
+            }
+            else
+                await Build(null).ConfigureAwait(false);
+            return output;
 
-                    Console.WriteLine($"追加FBXをインポート中... ({i + 1}/{additionalFbxPaths.Count})");
-                    await ImportModel(path, additionalRoot, assetsSlot, options.ImportTimeoutSeconds, unityFbx: true);
-                    await default(ToWorld);
-                    profile?.Mark($"import-additional-fbx-{i + 1}");
-                }
+            Task Build(PreparedFbx files) => WithAvatarRoot(world, displayName, async root =>
+            {
+                Slot assets = root.AddSlot("Assets");
+                var prefab = files == null ? null : new PrefabImport(root, avatar, package);
+                var scene = prefab == null ? AvatarSceneInput.FromEditor(editor, meshes)
+                    : await prefab.Load(files, assets, model, options, profile);
+                var bindings = await scene.Build(root, assets);
+                var view = prefab == null ? VrchatSceneSetup.ResolveViewPosition(avatar, root) : prefab.ViewPosition;
 
-                // Capture model identity before wrappers are collapsed or moved. Instance names
-                // are not unique (different clothing models may both be named "armature.1").
-                var importedMeshSources = Vrchat.VrchatSceneSetup.CaptureImportedObjects(importedFbxRoots);
-                var importedNodePaths = Vrchat.VrchatSceneSetup.CaptureImportedPaths(importedFbxRoots);
-                await Vrchat.VrchatGeneratedMeshes.AddTemplates(importRoot, assetsSlot, avatar, importedMeshSources, importedNodePaths);
-
-                var replacedTemplateSlots = new HashSet<Slot>();
-                var (descriptorRoot, skins) = ApplyVrchatPrefabHierarchy(importRoot, avatar, importedFbxRoots,
-                    importedMeshSources, importedNodePaths, out var authoredObjects, out var prefabSlots,
-                    replacedTemplateSlots);
-                var alignmentNodes = model.HumanBones.Values.Distinct().Where(model.NodeTargets.ContainsKey)
-                    .ToDictionary(index => index, index => Vrchat.VrchatSceneSetup.ResolveImportedTarget(
-                        model.NodeTargets[index], importedMeshSources, importedNodePaths, prefabSlots));
-                // Saved Unity skeleton poses already use Unity's world axes. Inferring
-                // up from hips/head would straighten an intentionally authored lean.
-                bool authoredPrimaryPose = avatar.HasUnpackedRootPlacement && avatar.AuthoredBoneTransforms.Keys.Any(
-                    target => target.FbxGuid == avatar.FbxGuid &&
-                        !Unity.UnityModelPath.Normalize(target.Path).Contains('/'));
-                if (!authoredPrimaryPose)
-                    AlignVrchatImportUp(importRoot, model, alignmentNodes);
-                // Resolve the descriptor origin after model alignment, adding the SDK's
-                // already-Unity-axis offset before its wrapper is collapsed.
-                float3? viewPosition = Vrchat.VrchatSceneSetup.ResolveViewPosition(avatar, descriptorRoot);
-                CollapsePrimaryFbxWrapper(importRoot, avatar, importedFbxRoots, importedMeshSources, importedNodePaths);
-                RemoveImportAlignment(importRoot, root, importedFbxRoots, importedMeshSources, importedNodePaths);
-                profile?.Mark("prefab-hierarchy");
-
-                Console.WriteLine("アセットの読み込みを待機中...");
-                await WaitForAssets(assetsSlot);
-                profile?.Mark("import-assets-ready");
-
-                // Unity may fold the model root while Assimp retains an extra node. Keep this
-                // animation basis separate from descriptor placement and physical transforms.
-                Slot expressionRoot = avatar.ExpressionRootTarget == null ? descriptorRoot :
-                    Vrchat.VrchatSceneSetup.ResolveImportedTarget(avatar.ExpressionRootTarget,
-                        importedMeshSources, importedNodePaths, prefabSlots) ?? descriptorRoot;
-                expressionRoot = Vrchat.VrchatSceneSetup.ExpressionBindingRoot(avatar, expressionRoot);
-                int repairedBlendshapeMeshes = await Vrchat.VrchatBlendShapeRepair.Apply(root, avatar,
-                    importedMeshSources, authoredObjects, importedNodePaths, expressionRoot, prefabSlots);
-                profile?.Mark("blendshape-repair");
-                if (repairedBlendshapeMeshes > 0)
-                {
-                    await WaitForAssets(assetsSlot);
-                }
-                profile?.Mark("repaired-assets-ready");
-                await Vrchat.VrchatBlendShapeNormals.Apply(root, assetsSlot, avatar, package,
-                    importedMeshSources, authoredObjects);
-                profile?.Mark("blendshape-normals");
-                var weights = Vrchat.VrchatSceneSetup.InitialWeights(root, avatar, importedMeshSources, authoredObjects, importedNodePaths);
-
-                // Drop meshes the selected prefab deleted from the shared FBX, before any setup runs.
-                // Finish asset reloads first: deleting their last renderer can unload providers.
-                Vrchat.VrchatSceneSetup.RemoveEditorOnlyObjects(avatar, importedMeshSources, importedNodePaths);
-                Vrchat.VrchatSceneSetup.RemoveDeletedMeshes(root, avatar, importedMeshSources, authoredObjects,
-                    importedNodePaths, replacedTemplateSlots);
-                // Merge Armature matches effective Unity names (including prefix/suffix
-                // overrides), while import filtering and identity resolution use source paths.
-                Vrchat.VrchatSceneSetup.ApplyModelObjectNames(avatar, importedMeshSources, importedNodePaths);
-                var scene = AvatarSceneInput.FromImport(root, model, target =>
-                    Vrchat.VrchatSceneSetup.ResolveImportedTarget(target, importedMeshSources, importedNodePaths, prefabSlots), weights);
-                var physicsNodes = (await scene.Build(root, assetsSlot)).Nodes;
-                if (expressionRoot is { IsDestroyed: false })
-                {
-                    var parts = new Stack<string>();
-                    for (Slot slot = expressionRoot; slot != null && slot != root; slot = slot.Parent) parts.Push(slot.Name);
-                    model.MeshBindingRootPath = string.Join("/", parts);
-                }
-                // Retain authored paths before Merge Armature or eye pivots move renderers.
-                var builder = new VrchatAvatarBuilder(root, assetsSlot, model, physicsNodes, viewPosition);
-                var metersPerUnit = model.SpringChains.Count > 0 || avatar.ModularBoneProxies.Any(p => p.MatchScale)
-                    ? Vrchat.VrchatSceneSetup.CaptureTransformUnits(root, avatar, importedMeshSources, authoredObjects) : null;
-                await Vrchat.VrchatSceneSetup.ApplyModularAvatar(root, avatar, physicsNodes,
-                    target => Vrchat.VrchatSceneSetup.ResolveImportedTarget(target, importedMeshSources,
-                        importedNodePaths, prefabSlots), descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins, metersPerUnit);
+                // Capture animation paths before Merge Armature or eye pivots move renderers.
+                var builder = new VrchatAvatarBuilder(root, assets, model, bindings.Nodes, view);
+                if (prefab != null)
+                    await prefab.ApplyModularAvatar(bindings.Nodes, model.SpringChains.Count > 0);
                 profile?.Mark("scene-and-modular-avatar");
-                var physicsOrder = model.SpringChains.Count == 0 ? null : Vrchat.VrchatSceneSetup.ResolveHierarchyOrder(
-                    avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
-                await builder.BuildAsync(options,
-                    () => Vrchat.VrchatMaterialBuilder.Project(root, avatar, package, importedMeshSources,
-                        authoredObjects, importedNodePaths),
-                    () => Vrchat.VrchatSceneSetup.Apply(root, avatar, importedMeshSources, authoredObjects,
-                        importedNodePaths, prefabSlots, importedFbxRoots),
-                    metersPerUnit, physicsOrder, profile);
-
-                var retainedAuthoredSlots = prefabSlots.Values.Concat(authoredObjects.Values).Concat(physicsNodes.Values).Append(descriptorRoot)
-                        .Concat(avatar.AuthoredImportedBones.Select(target => Vrchat.VrchatSceneSetup.ResolveImportedTarget(
-                            target, importedMeshSources, importedNodePaths, prefabSlots))).ToArray();
-                Vrchat.VrchatSceneSetup.RemoveUnusedSkeletonTemplateNodes(root, avatar, importedMeshSources, retainedAuthoredSlots);
-                Vrchat.VrchatSceneSetup.RemoveEmptyMeshTemplates(root, replacedTemplateSlots, retainedAuthoredSlots);
-                Vrchat.VrchatSceneSetup.RemoveUnusedMeshTemplateModels(root,
-                    avatar.AdditionalFbxs.Where(model => model.IsMeshTemplate && model.Guid != avatar.FbxGuid &&
-                            importedFbxRoots.ContainsKey(model.Guid))
-                        .ToDictionary(model => model.Guid, model => importedFbxRoots[model.Guid]),
-                    importedMeshSources, importedNodePaths,
-                    retainedAuthoredSlots);
-
-                outputPath = await ExportPackage(world, root, assetsSlot, displayName, outputPath, packages,
-                    FinalizeHierarchy, profile);
+                await builder.BuildAsync(options, ProjectMaterials, prefab == null ? bindings.ApplyActiveStates : prefab.ApplyState,
+                    prefab?.MetersPerUnit, prefab?.PhysicsOrder, profile);
+                prefab?.RemoveTemplates(bindings.Nodes);
+                output = await ExportPackage(world, root, assets, displayName, output, packages,
+                    prefab == null ? null : prefab.FinalizeHierarchy, profile);
                 profile?.Mark("export-package");
 
-                void FinalizeHierarchy()
+                MaterialInput ProjectMaterials()
                 {
-                    Vrchat.VrchatSceneSetup.ApplyHierarchyOrder(avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
-                    Vrchat.VrchatHierarchyCleanup.CollapseUnpackedWrappers(root, avatar, descriptorRoot,
-                        importedFbxRoots.GetValueOrDefault(avatar.FbxGuid), importedMeshSources, importedNodePaths);
+                    if (prefab != null) return prefab.ProjectMaterials();
+                    Console.WriteLine("Unity のマテリアルを変換中...");
+                    return EditorMaterials.Project(directory, editor.Materials, editor.Renderers.Select(r => r.Materials).ToList(),
+                        bindings.Renderers);
                 }
-            }).ConfigureAwait(false);
+            });
+        }
+        catch (Exception ex) when (package != null)
+        {
+            VrchatDiagnostics.LogFailureDiagnostics(package, avatar, ex);
+            throw;
         }
     }
 }

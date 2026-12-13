@@ -805,9 +805,9 @@ internal static class VrchatSceneSetup
                         physicsNodes[id] = replacement;
             foreach (var edit in step.Edits)
             {
-                if (edit.Destination is int destination)
-                    slots[edit.Source].SetParent(slots[destination], keepGlobalTransform: true);
-                else
+                if (edit is VrchatModularAvatarPlan.Reparent move)
+                    slots[move.Source].SetParent(slots[move.Parent], keepGlobalTransform: true);
+                else if (edit is VrchatModularAvatarPlan.Remove)
                     slots[edit.Source].Destroy();
             }
             merged += rewritten;
@@ -818,7 +818,6 @@ internal static class VrchatSceneSetup
         await skins.SaveMeshes();
         foreach (var move in plan.Proxies)
         {
-            // Earlier proxies can have changed this world pose since the hierarchy snapshot.
             Slot source = slots[move.Source];
             float3 position = source.GlobalPosition;
             floatQ rotation = source.GlobalRotation;

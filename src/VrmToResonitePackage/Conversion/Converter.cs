@@ -98,8 +98,7 @@ public static partial class Converter
                     Report(ConversionStage.LoadingAvatar);
                     var conversion = Path.GetExtension(inputFile).ToLowerInvariant() switch
                     {
-                        ".json" => ConvertEditorAvatar(world, inputFile, options, packages),
-                        ".prefab" or ".unitypackage" => ConvertVrchat(world, inputFile, options, packages),
+                        ".json" or ".prefab" or ".unitypackage" => ConvertVrchat(world, inputFile, options, packages),
                         _ => ConvertVrm(world, inputFile, options, packages),
                     };
                     string output = await conversion.ConfigureAwait(false);

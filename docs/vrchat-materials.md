@@ -3,6 +3,7 @@
 単独変換では[Prefab の参照](vrchat-conversion.md)から材質と Material Variant の継承元を解決し、`MaterialProperties.FromYaml` で保存済みの値を取り込む。
 Unity 拡張では [EditorMaterials.Parse](../src/VrmToResonitePackage/Conversion/EditorMaterials.cs) が `avatar.json` の値から直接 [MaterialProperties](../src/VrmToResonitePackage/Formats/Vrchat/Materials/MaterialProperties.cs) を作る。
 両経路とも `VrchatMaterialBuilder.ParseMaterial` がシェーダーを判定し、色、キーワード、数値、テクスチャと UV 変換を解釈する。
+単独変換の `VrchatMaterialBuilder.Project` と Unity 拡張の `EditorMaterials.Project` は、材質とレンダラーの割り当てを [MaterialInput](../src/VrmToResonitePackage/Formats/Vrchat/Materials/MaterialInput.cs) にまとめる。`VrchatMaterialBuilder.Apply` が材質を生成して各スロットに設定する。割り当てがないスロットでは既存の材質を保持し、明示的な空参照では材質を外す。
 lilToon は `m_Floats` を読む。Toon Standard と汎用変換では `m_Ints` も読み、名前が同じなら `m_Floats` を優先する。
 
 ## 変換先と材質の選択

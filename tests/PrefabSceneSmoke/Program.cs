@@ -95,6 +95,7 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         WrapperCleanupChecks.Run(root);
         ViewpointChecks.Run(root);
         await NativeMeshSceneChecks.Run(root, temp);
+        await AvatarSceneInputChecks.Run(root);
         await MaterialLayerChecks.Run(assets, temp);
         await TransparentMaterialChecks.Run(assets, temp);
         await EmissionUvChecks.Run(assets, temp);

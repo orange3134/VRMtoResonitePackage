@@ -1,3 +1,4 @@
+using AssetsTools.NET;
 using System.Numerics;
 using ResoPon.Contracts;
 using VrmToResonitePackage;
@@ -99,6 +100,55 @@ internal static class AvatarInputChecks
         if (saved.Physics.Single().Root is not { PrefabGuid: prefab, TransformFileId: 11 } ||
             live.Physics.Single().Root.NodeIndex != 1)
             throw new Exception("Resolved prefab and Editor node identities must survive interpretation.");
+        CheckUnusedParameters(asset, File.ReadAllText(path));
         Console.WriteLine("PASS: prefab and Editor inputs share humanoid, face and PhysBone interpretation");
+    }
+
+    private static void CheckUnusedParameters(Func<string, string, string, string> asset, string prefab)
+    {
+        const string guid = "cf129abf68fb4996b4f04ec79a2ab381";
+        string path = asset("Assets/UnusedParameters.asset", guid, "");
+        var file = new AssetsFile
+        {
+            Header = new() { Version = 22, Endianness = false },
+            Metadata = new()
+            {
+                UnityVersion = "2022.3.22f1", TargetPlatform = 19, TypeTreeEnabled = false, TypeTreeTypes = new(),
+                AssetInfos = new List<AssetFileInfo>(), ScriptTypes = new(), Externals = new(), RefTypes = new(), UserInformation = ""
+            }
+        };
+        using (var output = new AssetsFileWriter(path)) file.Write(output);
+
+        VrchatAvatar Parse(string name, string id, bool enabled, bool blink)
+        {
+            string settings = $$"""
+                  customExpressions: 1
+                  expressionParameters: {fileID: 11400000, guid: {{guid}}}
+                  customizeAnimationLayers: {{(enabled ? 1 : 0)}}
+                  baseAnimationLayers:
+                  - type: 5
+                    isDefault: 0
+                    animatorController: {fileID: 9100000, guid: 847b61e418d64344af311d0e95fcbc30}
+                  enableEyeLook: {{(blink ? 1 : 0)}}
+                  customEyeLookSettings:
+                    eyelidType: 2
+                    eyelidsSkinnedMesh: {fileID: 12}
+                    eyelidsBlendshapes: 00000000
+                """;
+            var source = asset($"Assets/{name}.prefab", id, prefab.Replace("  lipSync: 3", settings + "\n  lipSync: 3"));
+            using var package = UnityPackage.Open(source);
+            return VrchatAvatarParser.Parse(package);
+        }
+
+        try
+        {
+            Parse("NeedsParameters", "c47b8a9b94784eee9ef693520a16f329", true, false);
+            throw new Exception("The active FX layer did not read the test parameter asset.");
+        }
+        catch (InvalidDataException e) when (e.Message.Contains("no embedded type tree")) { }
+        Parse("DisabledFx", "579c1e12d5904928930bc042630bbcb1", false, false);
+        if (Parse("DescriptorBlink", "07db62f1b56443dcba0ad5a2a65e8cc2", true, true).Blink == null)
+            throw new Exception("Expected an explicit descriptor blink.");
+        Console.WriteLine("PASS: Disabled FX and explicit blinks skip unreadable expression parameters");
     }
 }

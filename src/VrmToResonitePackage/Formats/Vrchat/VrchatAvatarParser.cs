@@ -1523,7 +1523,7 @@ public static partial class VrchatAvatarParser
         if (bones.Count > 0) return bones;
 
         foreach (var (role, name) in HumanoidSkeletonMapper.Infer(meta))
-            bones.Add(new(role, Target(name), Inferred: true));
+            bones.Add(new(role, Target(name), IsVrmRole: true));
         UniLog.Warning(bones.Count > 0
             ? $"FBXのhumanDescription.humanが空のため、skeletonの階層・位置・名前から {bones.Count} 個のヒューマノイドボーンを推定しました。"
             : "FBXのhumanDescription.humanが空で、skeletonから必須15部位を一意に推定できませんでした。");

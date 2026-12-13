@@ -19,8 +19,8 @@ internal static class EditorMaterials
         var textures = ReadTextures(directory, materials);
         var sources = materials.Select(m => new MaterialSource(m.Guid, m.Path, Parse(m))).ToArray();
         var targets = bindings.Select((ids, i) => new MaterialBinding(renderers[i], ids.Length,
-            ids.Select((id, index) => new MaterialSlot(index, id < 0 ? null : id)).ToArray())).ToArray();
-        return new MaterialInput(sources, targets, textures);
+            ids.Select((id, index) => id < 0 ? MaterialSlot.Clear(index) : new MaterialSlot(index, id)).ToArray())).ToArray();
+        return MaterialInput.FromEditor(sources, targets, textures);
     }
 
     internal static Dictionary<string, UnityAsset> ReadTextures(string directory, List<AvatarMaterial> materials)

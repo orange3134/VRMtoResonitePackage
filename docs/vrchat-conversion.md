@@ -1,6 +1,6 @@
 # VRChatアバターの変換
 
-この資料は `Formats/Unity/`、`Formats/Vrchat/`、`Converter.ConvertVrchat`、`Converter.ConvertEditorAvatar` を変更するときに読む。
+この資料は `Formats/Unity/`、`Formats/Vrchat/`、`Converter.ConvertVrchat` を変更するときに読む。
 
 リグ・追跡設定、装着者判定、FirstPersonの描画制御、読み込み中の表示、揺れものの共通出力は
 [アバター変換の共通実装](avatar-conversion.md)を参照する。
@@ -15,19 +15,37 @@
 
 ## 全体設計
 
-単独起動と Unity 拡張は、Resonite のスロットを作る前に同じ変換モデルを生成する。
+[Converter.ConvertVrchat](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) は入力ごとに参照を解決し、共通の型をメモリ上で組み立てる。`avatar.json` は Unity 拡張が ResoPon.exe に情報を渡すときだけ使う。
 
-| 入力 | `VrchatAvatar` を生成する処理 | ノードの識別方法 |
-|---|---|---|
-| `.unitypackage`、`.prefab` | `VrchatAvatarParser.Parse` | Prefab の配置と fileID、または FBX とモデル内のパス |
-| Unity 拡張の `avatar.json` | `EditorAvatar.Parse` | Unity が書き出したノード番号。同名の兄弟も区別する |
+```mermaid
+flowchart TD
+    P[".unitypackage / .prefab"] --> S["VrchatAvatarParser.Extract"]
+    E["avatar.json / meshes.bin"] --> U["EditorAvatar.Extract"]
+    S --> I[VrchatAvatarInput]
+    U --> I
+    I --> A["VrchatAvatarParser.Parse → VrchatAvatar"]
+    A --> M["VrchatModelAdapter → AvatarModel"]
+    M -->|単独| F["PrefabImport.Load → FromImport"]
+    M -->|Unity 拡張| J["FromEditor"]
+    F --> B[AvatarSceneInput.Build]
+    J --> B
+    B --> R["VrchatAvatarBuilder が表情の参照先と初期値を確定"]
+    R -->|単独| H["Modular Avatar の処理とスキンの保存"]
+    R -->|Unity 拡張| C[VrchatAvatarBuilder.BuildAsync]
+    H --> C
+    C --> O["ExportPackage → .resonitepackage"]
+```
 
-両方のパーサーは、レンダラーとボーンの参照を解決して [VrchatFaceDescriptor](../src/VrmToResonitePackage/Formats/Vrchat/VrchatFaceDescriptor.cs) に渡す。`Apply` が視線、口パク、瞬き、表情に使うメッシュを決める。FX の解析も同じ `VrchatLipSync` 型を使う。
+[VrchatAvatarInput](../src/VrmToResonitePackage/Formats/Vrchat/VrchatAvatarInput.cs) は Humanoid、Avatar Descriptor、FX、PhysBone の入力と、参照先のアセットを保持する。単独起動では Prefab の配置と fileID、または FBX とモデル内のパスから参照先を求める。Unity 拡張ではノード番号が同名の兄弟を区別する。
+`VrchatAvatarParser.Parse` がこれらの情報を解釈する。[VrchatModelAdapter.ToAvatarModel](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) は骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `AvatarModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `AvatarModel` を作る。
 
-[VrchatModelAdapter.ToAvatarModel](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) は両経路で骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `AvatarModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `AvatarModel` を作る。
+[AvatarSceneInput](../src/VrmToResonitePackage/Conversion/Avatar/AvatarSceneInput.cs) は階層、レンダラー、スキンのボーンを番号で関連付ける。単独起動では [PrefabImport](../src/VrmToResonitePackage/Conversion/Converter.PrefabImport.cs) が FBX を読み込み、配置やブレンドシェイプを補正する。`Build` は既存のスロットとメッシュを再利用する。Unity 拡張では `Build` が階層を作り、保存済みの MeshX を各レンダラーに割り当てる。
 
-VRChat の両経路では、メッシュとスロットを用意した後に [VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) が表情の参照先と初期値を確定する。単独変換では Merge Armature による移動の前にこの処理を行う。
-`BuildAsync` は揺れものの準備、リグ、マテリアル、一人称表示、シーンの状態、揺れものの接続、表情の順で処理する。マテリアルとシーン状態の適用方法は各入力側が渡す。
+FX コントローラーがあり、Avatar Descriptor で瞬きが決まらなかった場合に、表情パラメーターの初期値を使って瞬きを探す。
+
+単独起動では [VrchatModularAvatarPlan](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModularAvatarPlan.cs) がノード番号を使って Merge Armature の統合先と Bone Proxy の移動先を決める。`VrchatSceneSetup.ApplyModularAvatar` がスキンと物理用のボーン参照を更新し、スロットを移動する。Unity 拡張でベイクした階層にはこの処理を繰り返さない。
+
+[VrchatAvatarBuilder.BuildAsync](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) は揺れものの準備、リグ、マテリアル、一人称表示、シーンの状態、揺れものの接続、表情の順で処理する。単独起動では保存前に不要なテンプレートを除去し、兄弟順とラッパーを整理する。
 
 ### Prefab解決と変換の責務
 
@@ -64,7 +82,7 @@ Unity 2022.3 ではプレビューシーンをアクティブにできないた�
 頂点、法線、接線、頂点色、UV0～7、サブメッシュごとの三角形、バインドポーズ、頂点ごとに最大 4 個のボーンウェイト、ブレンドシェイプの差分を扱う。
 [EditorMeshes](../src/VrmToResonitePackage/Conversion/EditorMeshes.cs) はこれを MeshX に変換する。各 Renderer は同じメッシュを参照でき、ボーンと表情の初期値は個別に設定できる。
 
-[EditorAvatar.Read](../src/VrmToResonitePackage/Conversion/EditorAvatar.cs) が JSON の参照を検査する。`EditorMeshes.ReadAsync` はメッシュを一つずつ読み、MeshX の保存先と表情名を保持する。`EditorAvatar.Parse` が表情名を使ってまぶたの番号などを解決する。変換モデルを生成した後、[Converter.Editor.cs](../src/VrmToResonitePackage/Conversion/Converter.Editor.cs) がノード番号に対応するスロットを作り、保存済みの MeshX を割り当てる。
+[EditorAvatar.Read](../src/VrmToResonitePackage/Conversion/EditorAvatar.cs) が JSON の参照を検査する。`EditorMeshes.ReadAsync` はメッシュを一つずつ読み、MeshX の保存先と表情名を保持する。`EditorAvatar.Extract` はまぶたのブレンドシェイプ番号と表情名の一覧を渡す。`VrchatAvatarParser.ApplyDescriptor` が番号を検査し、瞬きに使う表情名を決める。
 この経路では `UnityScene` を復元せず、元の FBX も読み直さない。FX は保存済みの Controller を指定する。拡張が依存する `.controller`、`.anim`、`.asset` を作業フォルダへコピーし、ResoPon が単独実行と共通の処理で表情を解析する。
 
 #### ResoPon 単独での変換
@@ -149,7 +167,7 @@ CLIの `--avatar` を使う。出力名は入力package名ではなく選択し�
 NDMF Manual Bake等で保存した`.asset`は、YAMLだけでなくUnity SerializedFileのバイナリ形式でも
 読み込む。`UnitySerializedAssets`がAssetsTools.NETとファイル内のtype treeを使い、既存の
 `YamlDocument`/`YamlNode`へ変換する。Unity Editor、Libraryのインポート結果、外部class databaseは不要。
-元のファイルは変更しない。型ツリーを含まないバイナリは対応外として停止する。
+元のファイルは変更しない。参照先のクラス ID はメタデータだけで判定できる。ドキュメント本体を読み込む際に、埋め込みの型ツリーがなければ変換を停止する。
 
 - 識別子はGUIDと符号付き64bitのfileID。ファイル先頭のMeshやMaterialを代用しない。
   バイナリPPtrの外部参照はexternal tableのGUIDへ、同じファイル内のClip等は元のGUIDとfileIDへ解決する。

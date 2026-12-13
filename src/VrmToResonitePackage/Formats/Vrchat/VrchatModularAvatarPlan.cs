@@ -1,14 +1,14 @@
 namespace VrmToResonitePackage.Vrchat;
 
-/// <summary>Indices refer to the original hierarchy throughout the plan. Node zero is the export root.</summary>
 internal sealed record VrchatModularAvatarPlan(
     IReadOnlyList<VrchatModularAvatarPlan.Merge> Merges,
     IReadOnlyList<VrchatModularAvatarPlan.Proxy> Proxies)
 {
     public readonly record struct Node(string Name, int Parent, bool HasRenderer = false, float MetersPerUnit = 1f);
     public sealed record Merge(IReadOnlyDictionary<int, int> Mappings, IReadOnlyList<Edit> Edits, string Warning = null);
-    // A null destination removes the consumed bone. Other edits preserve the child's world pose.
-    public readonly record struct Edit(int Source, int? Destination);
+    public abstract record Edit(int Source);
+    public sealed record Reparent(int Source, int Parent) : Edit(Source);
+    public sealed record Remove(int Source) : Edit(Source);
     public readonly record struct Proxy(int Source, int Target, bool KeepWorldPosition, bool KeepWorldRotation, float? LocalScale);
 
     public static VrchatModularAvatarPlan Create(IReadOnlyList<Node> nodes,
@@ -28,6 +28,7 @@ internal sealed record VrchatModularAvatarPlan(
 
     private sealed class Hierarchy
     {
+        private const int ExportRoot = 0;
         private readonly Node[] _nodes;
         private readonly List<int>[] _children;
         private readonly Dictionary<VrchatBoneTarget, int> _identities;
@@ -56,7 +57,7 @@ internal sealed record VrchatModularAvatarPlan(
             int source = -1;
             IEnumerable<int> candidates = merge.SourceBoneTarget != null
                 ? [Resolve(merge.SourceBoneTarget)]
-                : Traverse(0).Where(i => MatchesName(i, merge.SourceName) || MatchesName(i, merge.TargetName));
+                : Traverse(ExportRoot).Where(i => MatchesName(i, merge.SourceName) || MatchesName(i, merge.TargetName));
             foreach (int candidate in candidates)
             {
                 // Clothing can already be nested under the body. Never consume an ancestor of the target.
@@ -84,14 +85,13 @@ internal sealed record VrchatModularAvatarPlan(
                 {
                     if (mappings.ContainsKey(child)) continue;
                     Move(child, dst);
-                    edits.Add(new(child, dst));
+                    edits.Add(new Reparent(child, dst));
                 }
-                // Children are processed first. Only branches retaining a renderer can remain.
                 if (!_nodes[src].HasRenderer && _children[src].Count == 0)
                 {
                     _children[_nodes[src].Parent].Remove(src);
                     if (src == _descriptorRoot) _descriptorRoot = -1;
-                    edits.Add(new(src, null));
+                    edits.Add(new Remove(src));
                 }
             }
             return new(mappings, edits);
@@ -127,7 +127,7 @@ internal sealed record VrchatModularAvatarPlan(
         {
             int source = proxy.SourceBoneTarget != null ? Resolve(proxy.SourceBoneTarget) : FindByName(proxy.SourceName);
             int target = proxy.TargetBoneTarget != null ? Resolve(proxy.TargetBoneTarget) :
-                proxy.TargetPath != null ? _descriptorRoot ?? 0 : FindByName(proxy.TargetName, source);
+                proxy.TargetPath != null ? _descriptorRoot ?? ExportRoot : FindByName(proxy.TargetName, source);
             if (target >= 0 && proxy.TargetPath != null)
                 target = ResolvePath(target, proxy.TargetPath);
             return (proxy, source, target);
@@ -135,7 +135,7 @@ internal sealed record VrchatModularAvatarPlan(
 
         public Proxy? Attach(VrchatModularBoneProxy proxy, int source, int target)
         {
-            if (source <= 0 || target < 0 || Contains(source, target)) return null;
+            if (source <= ExportRoot || target < 0 || Contains(source, target)) return null;
             Move(source, target);
             return new Proxy(source, target, proxy.AttachmentMode is 2 or 4, proxy.AttachmentMode is 2 or 3,
                 proxy.MatchScale ? _nodes[source].MetersPerUnit / _nodes[target].MetersPerUnit : null);
@@ -167,7 +167,7 @@ internal sealed record VrchatModularAvatarPlan(
             : _nodes[i].Name?.StartsWith(name, StringComparison.Ordinal) == true;
 
         private int FindByName(string name, int except = -1) => string.IsNullOrEmpty(name) ? -1 :
-            Traverse(0).FirstOrDefault(i => i != except && _nodes[i].Name == name, -1);
+            Traverse(ExportRoot).FirstOrDefault(i => i != except && _nodes[i].Name == name, -1);
 
         private IEnumerable<int> Traverse(int root)
         {
@@ -187,7 +187,7 @@ internal sealed record VrchatModularAvatarPlan(
         private int Depth(int node)
         {
             int depth = 0;
-            for (; node != 0; node = _nodes[node].Parent) depth++;
+            for (; node != ExportRoot; node = _nodes[node].Parent) depth++;
             return depth;
         }
     }

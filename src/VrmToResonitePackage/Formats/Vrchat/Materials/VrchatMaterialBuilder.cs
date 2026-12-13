@@ -12,10 +12,6 @@ using Vec4 = System.Numerics.Vector4;
 
 namespace VrmToResonitePackage.Vrchat;
 
-/// <summary>
-/// Builds materials once per input source and applies ordered renderer slot assignments
-/// from either the Editor export or resolved prefab and FBX mappings.
-/// </summary>
 internal static partial class VrchatMaterialBuilder
 {
     private static IEnumerable<string> ReferencedMaterialGuids(VrchatAvatar avatar) =>
@@ -94,13 +90,13 @@ internal static partial class VrchatMaterialBuilder
             var slots = new List<MaterialSlot>();
             for (int i = 0; i < rm.MaterialGuids.Count; i++)
             {
-                if (rm.ClearedMaterialSlots.Contains(i)) slots.Add(new(i, null));
+                if (rm.ClearedMaterialSlots.Contains(i)) slots.Add(MaterialSlot.Clear(i));
                 else if (rm.MaterialGuids[i] is string guid && indices.TryGetValue(guid, out int id))
                     slots.Add(new(i, id));
             }
             bindings.Add(new(renderer, rm.HasMaterialSlotCount ? rm.MaterialGuids.Count : null, slots));
         }
-        return new MaterialInput(materials, bindings, package, importScales);
+        return MaterialInput.FromImport(materials, bindings, package, importScales);
     }
 
     internal static async Task Apply(Slot root, Slot assetsSlot, MaterialInput input,
@@ -134,11 +130,14 @@ internal static partial class VrchatMaterialBuilder
                 while (targets.Count > size) targets.RemoveAt(targets.Count - 1);
                 while (targets.Count < size) targets.Add();
             }
-            foreach (var (index, source) in slots)
+            foreach (var (index, sourceIndex) in slots)
             {
-                // An unresolved override preserves the imported material, including its slot count.
-                var material = source is int id ? converted[id] : null;
-                if (source.HasValue && material == null) continue;
+                IAssetProvider<FrooxEngine.Material> material = null;
+                if (sourceIndex is int id)
+                {
+                    material = converted[id];
+                    if (material == null) continue;
+                }
                 while (targets.Count <= index) targets.Add();
                 targets[index] = material;
                 assigned++;

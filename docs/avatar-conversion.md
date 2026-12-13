@@ -2,7 +2,7 @@
 
 リグや揺れものを構築する順序は、VRM では `Converter.Vrm.cs`、VRChat では
 [VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) で確認できる。
-単独起動の `Converter.Vrchat.cs` と Unity 拡張の `Converter.Editor.cs` は同じビルダーを使う。
+VRChat では単独起動と Unity 拡張の両方で [Converter.ConvertVrchat](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) がこのビルダーを呼び、パッケージを保存する。
 入力形式ごとの解析・前処理・マテリアル変換は
 [VRM変換](vrm-conversion.md)と[VRChat変換](vrchat-conversion.md)を参照する。
 

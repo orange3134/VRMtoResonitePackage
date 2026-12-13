@@ -34,8 +34,8 @@ internal static class ModularAvatarPlanChecks
                 new() { SourceName = "Pin", TargetPath = "Arm/Hips" }
             ]);
         if (plan.Merges[0].Mappings[4] != 2 || plan.Merges[1].Mappings[2] != 9 ||
-            !plan.Merges[0].Edits.SequenceEqual([new Plan.Edit(5, 2), new(4, null), new(3, null)]) ||
-            !plan.Merges[1].Edits.SequenceEqual([new Plan.Edit(5, 9), new(2, null), new(1, null)]) ||
+            !plan.Merges[0].Edits.SequenceEqual([new Plan.Reparent(5, 2), new Plan.Remove(4), new Plan.Remove(3)]) ||
+            !plan.Merges[1].Edits.SequenceEqual([new Plan.Reparent(5, 9), new Plan.Remove(2), new Plan.Remove(1)]) ||
             identities[hips] != 4 || nodes[5].Parent != 4)
             throw new Exception("Nested merges must forward identities and move helpers before consuming their bones.");
         if (!plan.Proxies.SequenceEqual([new Plan.Proxy(6, 5, true, true, 0.01f),

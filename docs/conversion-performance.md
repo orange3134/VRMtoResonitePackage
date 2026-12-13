@@ -23,7 +23,7 @@ LocalDBへの取り込みも含むため、圧縮単体の時間は別の保存�
 |---|---|
 | `run` | ログ初期化後のエンジン起動、ワールド作成、変換全体 |
 | `vrchat` | 展開、解析、FBX前処理・import、階層、表情補修、材質、FirstPerson、書き出し |
-| `parse-input` / `parse-view` | 候補探索、選択範囲の合成、モデル、Renderer、表情、PhysBone、MA |
+| `parse-input` / `parse-view` | 単独起動の候補探索、選択範囲の合成、モデル、Renderer、FX と PhysBone の入力抽出。後続の FX 解釈と `FinishPrefab` は `vrchat` の `avatar-parse` に含む |
 | `fbx-fileids:<asset>` | FBX参照解決器の構築。繰り返し回数と合計時間も調べる |
 | `repair-mesh:<renderer>` | メッシュ複製、shape編集、LocalDB保存 |
 | `materials` / `outline-mesh:<renderer>` | 材質生成、輪郭線補正の複製・三角形分類・保存 |

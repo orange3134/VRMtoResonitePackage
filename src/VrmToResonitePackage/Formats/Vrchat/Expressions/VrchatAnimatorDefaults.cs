@@ -5,21 +5,22 @@ namespace VrmToResonitePackage.Vrchat;
 
 internal static class VrchatAnimatorDefaults
 {
-    internal static ExpressionParameter[] ExtractParameters(UnityPackage package, YamlNode descriptor)
+    internal static IEnumerable<ExpressionParameter> ExtractParameters(UnityPackage package, YamlNode descriptor)
     {
         var reference = descriptor?["expressionParameters"];
         if (descriptor?["customExpressions"]?.AsBool() != true || reference?.Guid == null ||
-            (reference.FileID ?? 0) == 0) return [];
+            (reference.FileID ?? 0) == 0) yield break;
         var document = package.ReadAssetDocument(reference.Guid, reference.FileID.Value);
         var script = document?.Root?["m_Script"];
         if (document?.ClassId != 114 || script?.Guid != VrchatConstants.AvatarDescriptorScriptGuid ||
-            script.FileID != -1506855854) return [];
-        return (document.Root["parameters"]?.Seq ?? new()).Select(p => new ExpressionParameter
-        {
-            Name = p["name"]?.AsString(),
-            Type = p["valueType"]?.AsInt(-1) ?? -1,
-            Value = p["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN,
-        }).ToArray();
+            script.FileID != -1506855854) yield break;
+        foreach (var p in document.Root["parameters"]?.Seq ?? new())
+            yield return new ExpressionParameter
+            {
+                Name = p["name"]?.AsString(),
+                Type = p["valueType"]?.AsInt(-1) ?? -1,
+                Value = p["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN,
+            };
     }
 
     internal static Dictionary<string, (int Type, float Value)> Defaults(IEnumerable<ExpressionParameter> parameters)
