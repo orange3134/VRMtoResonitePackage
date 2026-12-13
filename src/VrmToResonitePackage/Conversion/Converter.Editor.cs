@@ -45,7 +45,7 @@ public static partial class Converter
             if (!options.NoAvatar)
             {
                 Console.WriteLine("アバターをセットアップ中...");
-                var setup = VrchatSetupOptions(options);
+                var setup = AvatarSetupOptions.From(options);
                 setup.ViewPosition = root.GlobalPosition + Vector(input.Descriptor.ViewPosition);
                 AvatarSetup.Build(root, assets, model, setup, resolver, resolved);
             }

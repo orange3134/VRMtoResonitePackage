@@ -5,6 +5,20 @@ namespace VrmToResonitePackage;
 /// <summary>Tunable knobs for the avatar setup; defaults match typical VRM avatars.</summary>
 internal sealed class AvatarSetupOptions
 {
+    internal static AvatarSetupOptions From(ConversionOptions options)
+    {
+        var setup = new AvatarSetupOptions
+        {
+            FaceTracking = options.FaceTracking,
+            Protect = !options.NoProtection,
+            DefaultUserScale = options.DefaultUserScale,
+            ViewForward = options.ViewForward,
+            ViewUp = options.ViewUp,
+        };
+        if (options.NearClip.HasValue) setup.NearClip = options.NearClip.Value;
+        return setup;
+    }
+
     public bool FaceTracking { get; set; }
     public bool Protect { get; set; } = true;
 

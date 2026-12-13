@@ -6,20 +6,6 @@ namespace VrmToResonitePackage;
 
 public static partial class Converter
 {
-    private static AvatarSetupOptions VrchatSetupOptions(ConversionOptions options)
-    {
-        var setup = new AvatarSetupOptions
-        {
-            FaceTracking = options.FaceTracking,
-            Protect = !options.NoProtection,
-            DefaultUserScale = options.DefaultUserScale,
-            ViewForward = options.ViewForward,
-            ViewUp = options.ViewUp,
-        };
-        if (options.NearClip.HasValue) setup.NearClip = options.NearClip.Value;
-        return setup;
-    }
-
     private static async Task BuildVrchatExpressions(Slot root, Vrchat.VrchatAvatar avatar,
         BlendshapeResolver resolver, ConversionOptions options)
     {
@@ -222,23 +208,20 @@ public static partial class Converter
                     avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
                 var attachSpringBones = SpringBoneSetup.Prepare(root, model, physicsNodes, metersPerUnit, physicsOrder);
 
-                if (options.NoAvatar)
-                {
-                    await Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources, authoredObjects, importedNodePaths,
-                        options.TransparentCutoutMaterials);
-                    profile?.Mark("materials");
-                }
-                else
+                if (!options.NoAvatar)
                 {
                     Console.WriteLine("アバターをセットアップ中...");
-                    var setupOptions = VrchatSetupOptions(options);
+                    var setupOptions = AvatarSetupOptions.From(options);
                     setupOptions.ViewPosition = viewPosition;
                     setupOptions.RigViewpoint = avatar.RigViewpoint;
                     AvatarSetup.Build(root, assetsSlot, model, setupOptions, faceResolver, physicsNodes);
                     profile?.Mark("avatar-setup");
-                    await Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources, authoredObjects, importedNodePaths,
-                        options.TransparentCutoutMaterials);
-                    profile?.Mark("materials");
+                }
+                await Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources, authoredObjects, importedNodePaths,
+                    options.TransparentCutoutMaterials);
+                profile?.Mark("materials");
+                if (!options.NoAvatar)
+                {
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, model, physicsNodes);
                     profile?.Mark("first-person");
                 }

@@ -70,30 +70,16 @@ public static partial class Converter
                 if (await Vrchat.VrchatBlendShapeRepair.ApplyVrm(root, vrm, nodeSlots) > 0)
                     await WaitForAssets(assetsSlot);
 
-                if (options.NoAvatar)
-                {
-                    await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
-                        options.TransparentCutoutMaterials);
-                }
-                else
+                BlendshapeResolver expressionResolver = null;
+                if (!options.NoAvatar)
                 {
                     Console.WriteLine("アバターをセットアップ中...");
-                    var setupOptions = new AvatarSetupOptions
-                    {
-                        FaceTracking = options.FaceTracking,
-                        Protect = !options.NoProtection,
-                        DefaultUserScale = options.DefaultUserScale,
-                        ViewForward = options.ViewForward,
-                        ViewUp = options.ViewUp,
-                    };
-                    if (options.NearClip.HasValue)
-                    {
-                        setupOptions.NearClip = options.NearClip.Value;
-                    }
-                    var expressionResolver = new BlendshapeResolver(root, vrm, nodeSlots);
-                    AvatarSetup.Build(root, assetsSlot, vrm, setupOptions, expressionResolver, nodeSlots);
-                    await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
-                        options.TransparentCutoutMaterials);
+                    expressionResolver = new BlendshapeResolver(root, vrm, nodeSlots);
+                    AvatarSetup.Build(root, assetsSlot, vrm, AvatarSetupOptions.From(options), expressionResolver, nodeSlots);
+                }
+                await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath, options.TransparentCutoutMaterials);
+                if (!options.NoAvatar)
+                {
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm, nodeSlots);
                     await Expressions.VrmExpressionAdapter.BuildAsync(root, vrm, expressionResolver, !options.NoExpressionMenu);
                 }
