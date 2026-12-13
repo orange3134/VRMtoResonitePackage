@@ -771,240 +771,67 @@ internal static class VrchatSceneSetup
         Func<VrchatBoneTarget, Slot> resolveTarget = null, Slot descriptorRoot = null, VrchatSkinRetargeter skins = null,
         Func<Slot, float> metersPerUnit = null)
     {
-        // Capture identities before any merge destroys their original slots.
-        var mergeTargets = avatar.ModularMergeArmatures
+        skins ??= new VrchatSkinRetargeter();
+        if (avatar.ModularMergeArmatures.Count == 0 && avatar.ModularBoneProxies.Count == 0)
+        {
+            await skins.SaveMeshes();
+            return;
+        }
+
+        var slots = EnumerateSlots(root).ToArray();
+        var indices = slots.Select((slot, index) => (slot, index)).ToDictionary(pair => pair.slot, pair => pair.index);
+        int Index(Slot slot) => slot != null ? indices.GetValueOrDefault(slot, -1) : -1;
+        bool captureUnits = metersPerUnit != null && avatar.ModularBoneProxies.Any(p => p.MatchScale);
+        var nodes = slots.Select(slot => new VrchatModularAvatarPlan.Node(slot.Name, Index(slot.Parent),
+            slot.GetComponent<MeshRenderer>() != null, captureUnits ? metersPerUnit(slot) : 1f)).ToArray();
+        var identities = avatar.ModularMergeArmatures
             .SelectMany(m => new[] { m.SourceBoneTarget, m.TargetBoneTarget })
             .Concat(avatar.ModularBoneProxies.SelectMany(p => new[] { p.SourceBoneTarget, p.TargetBoneTarget }))
-            .Where(t => t != null).Distinct().ToDictionary(t => t, t => resolveTarget?.Invoke(t));
-        skins ??= new VrchatSkinRetargeter();
+            .Where(t => t != null).Distinct().ToDictionary(t => t, t => Index(resolveTarget?.Invoke(t)));
+        var plan = VrchatModularAvatarPlan.Create(nodes, identities, descriptorRoot == null ? null : Index(descriptorRoot),
+            avatar.ModularMergeArmatures, avatar.ModularBoneProxies);
+
         int merged = 0;
-        foreach (VrchatModularMergeArmature merge in avatar.ModularMergeArmatures)
+        foreach (var (merge, step) in avatar.ModularMergeArmatures.Zip(plan.Merges))
         {
-            int rewritten = ApplyMergeArmature(root, merge, physicsNodes,
-                t => mergeTargets.GetValueOrDefault(t), descriptorRoot, mergeTargets, skins);
+            if (step.Warning != null) UniLog.Warning(step.Warning);
+            var mappings = step.Mappings.ToDictionary(pair => slots[pair.Key], pair => slots[pair.Value]);
+            // Capture each bind correction before moving or consuming bones. Physics roles
+            // follow the same replacements, including destinations of previous merges.
+            int rewritten = mappings.Count == 0 ? 0 : skins.Retarget(root, mappings);
+            if (physicsNodes != null)
+                foreach (var (id, bone) in physicsNodes.ToArray())
+                    if (bone != null && mappings.TryGetValue(bone, out Slot replacement))
+                        physicsNodes[id] = replacement;
+            foreach (var edit in step.Edits)
+            {
+                if (edit.Destination is int destination)
+                    slots[edit.Source].SetParent(slots[destination], keepGlobalTransform: true);
+                else
+                    slots[edit.Source].Destroy();
+            }
             merged += rewritten;
             UniLog.Log($"Modular Avatar Merge Armature: {merge.SourceName} -> {merge.TargetName}, " +
                        $"{rewritten} bone reference(s) rewritten.");
         }
 
         await skins.SaveMeshes();
-        int proxied = 0;
-        // Resolve paths before any proxy moves a parent used by another proxy's path.
-        var proxyTargets = avatar.ModularBoneProxies.Select(proxy =>
+        foreach (var move in plan.Proxies)
         {
-            Slot source = proxy.SourceBoneTarget != null ? mergeTargets.GetValueOrDefault(proxy.SourceBoneTarget) :
-                FindFirstSlot(root, proxy.SourceName);
-            Slot target = proxy.TargetBoneTarget != null ? mergeTargets.GetValueOrDefault(proxy.TargetBoneTarget) :
-                proxy.TargetPath != null ? descriptorRoot ?? root :
-                FindFirstSlot(root, proxy.TargetName, candidate => candidate != source);
-            if (target is { IsDestroyed: false } && proxy.TargetPath != null)
-                target = ResolveAvatarPath(target, proxy.TargetPath);
-            return (Proxy: proxy, Source: source, Target: target);
-        }).ToArray();
-        foreach (var (proxy, source, target) in proxyTargets)
-        {
-            if (ApplyBoneProxy(root, proxy, source, target, metersPerUnit))
-            {
-                proxied++;
-            }
+            // Earlier proxies can have changed this world pose since the hierarchy snapshot.
+            Slot source = slots[move.Source];
+            float3 position = source.GlobalPosition;
+            floatQ rotation = source.GlobalRotation;
+            source.Parent = slots[move.Target];
+            if (move.KeepWorldPosition) source.GlobalPosition = position;
+            else source.LocalPosition = float3.Zero;
+            if (move.KeepWorldRotation) source.GlobalRotation = rotation;
+            else source.LocalRotation = floatQ.Identity;
+            if (move.LocalScale is float scale) source.LocalScale = float3.One * scale;
         }
 
-        if (merged > 0 || proxied > 0)
-        {
-            UniLog.Log($"Modular Avatar applied: {merged} Merge Armature bone mapping(s), {proxied} Bone Proxy move(s).");
-        }
-    }
-
-    private static int ApplyMergeArmature(Slot root, VrchatModularMergeArmature merge, IDictionary<int, Slot> physicsNodes,
-        Func<VrchatBoneTarget, Slot> resolveTarget, Slot descriptorRoot, IDictionary<VrchatBoneTarget, Slot> mergeTargets,
-        VrchatSkinRetargeter skins)
-    {
-        Slot target = merge.TargetBoneTarget != null ? resolveTarget?.Invoke(merge.TargetBoneTarget) :
-            descriptorRoot != null && merge.TargetPath != null ? ResolveAvatarPath(descriptorRoot, merge.TargetPath) :
-            FindFirstSlot(root, merge.TargetName);
-        if (target == null)
-        {
-            UniLog.Warning($"Merge Armature target missing: {merge.TargetBoneTarget} ({merge.TargetPath})");
-            return 0;
-        }
-
-        Slot source = null;
-        var mappings = new Dictionary<Slot, Slot>();
-        IEnumerable<Slot> candidates = merge.SourceBoneTarget != null
-            ? new[] { resolveTarget?.Invoke(merge.SourceBoneTarget) }.Where(slot => slot != null &&
-                slot != target && !IsDescendantOf(target, slot))
-            : FindMergeSourceCandidates(root, merge, target);
-        foreach (Slot candidate in candidates)
-        {
-            var candidateMappings = new Dictionary<Slot, Slot>();
-            CollectBoneMappings(candidate, target, merge, candidateMappings);
-            if (merge.SourceBoneTarget != null || candidateMappings.Count > mappings.Count)
-            {
-                source = candidate;
-                mappings = candidateMappings;
-            }
-        }
-        if (source == null)
-        {
-            UniLog.Warning($"Merge Armature source missing: {merge.SourceBoneTarget} ({merge.SourceName})");
-            return 0;
-        }
-
-        // The component also merges its owner, including bones bound directly to the
-        // armature root and unmatched helper branches immediately beneath it.
-        mappings[source] = target;
-        int rewritten = skins.Retarget(root, mappings);
-        // Resolve identities before merging, then remap every physics role (root, ignore,
-        // collider) with the same mapping as the skin. Updating each merge also handles
-        // destinations that become sources of a later Merge Armature component.
-        if (physicsNodes != null)
-            foreach (int node in physicsNodes.Keys.ToArray())
-                if (physicsNodes[node] == source)
-                    physicsNodes[node] = target;
-                else if (physicsNodes[node] is {} slot && mappings.TryGetValue(slot, out Slot mapped))
-                    physicsNodes[node] = mapped;
-        foreach (var identity in mergeTargets.Keys.ToArray())
-            if (mergeTargets[identity] is {} resolved && mappings.TryGetValue(resolved, out Slot replacement))
-                mergeTargets[identity] = replacement;
-        foreach ((Slot src, Slot dst) in mappings.OrderByDescending(pair => Depth(pair.Key)))
-        {
-            MoveUnmappedChildren(src, dst, mappings);
-            if (!HasRendererInSubtree(src))
-            {
-                src.Destroy();
-            }
-        }
-        if (!source.IsDestroyed && !source.Children.Any() && !HasRendererInSubtree(source))
-        {
-            source.Destroy();
-        }
-        return rewritten;
-    }
-
-    private static Slot ResolveAvatarPath(Slot root, string path)
-    {
-        if (path == "$$AVATAR") return root;
-        foreach (string part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var children = root.Children.Where(child => child.Name == part).ToArray();
-            if (children.Length != 1) return null;
-            root = children[0];
-        }
-        return root;
-    }
-
-    private static IEnumerable<Slot> FindMergeSourceCandidates(Slot root, VrchatModularMergeArmature merge,
-        Slot target)
-    {
-        string sourceName = merge.SourceName ?? "";
-        string targetName = merge.TargetName ?? "";
-        return EnumerateSlots(root).Where(slot =>
-            slot != target &&
-            // A composed clothing FBX can be prefab-parented under the target armature before
-            // Modular Avatar merges it. Keep descendant candidates; the matching-child score
-            // below distinguishes the nested source armature from unrelated same-name slots.
-            !IsDescendantOf(target, slot) &&
-            (string.Equals(slot.Name, sourceName, StringComparison.Ordinal) ||
-             string.Equals(slot.Name, targetName, StringComparison.Ordinal) ||
-             (!string.IsNullOrEmpty(sourceName) && (slot.Name ?? "").StartsWith(sourceName, StringComparison.Ordinal)) ||
-             (!string.IsNullOrEmpty(targetName) && (slot.Name ?? "").StartsWith(targetName, StringComparison.Ordinal))));
-    }
-
-    private static void CollectBoneMappings(Slot source, Slot target, VrchatModularMergeArmature merge,
-        Dictionary<Slot, Slot> mappings)
-    {
-        foreach (Slot sourceChild in source.Children.ToList())
-        {
-            string targetName = StripAffixes(sourceChild.Name, merge.Prefix, merge.Suffix);
-            Slot targetChild = target.Children.FirstOrDefault(child =>
-                string.Equals(child.Name, targetName, StringComparison.Ordinal));
-            if (targetChild == null)
-            {
-                continue;
-            }
-            mappings[sourceChild] = targetChild;
-            CollectBoneMappings(sourceChild, targetChild, merge, mappings);
-        }
-    }
-
-    private static string StripAffixes(string name, string prefix, string suffix)
-    {
-        name ??= "";
-        prefix ??= "";
-        suffix ??= "";
-        if (name.Length <= prefix.Length + suffix.Length ||
-            !name.StartsWith(prefix, StringComparison.Ordinal) ||
-            !name.EndsWith(suffix, StringComparison.Ordinal))
-        {
-            return null;
-        }
-        return name.Substring(prefix.Length, name.Length - prefix.Length - suffix.Length);
-    }
-
-    private static void MoveUnmappedChildren(Slot source, Slot target, Dictionary<Slot, Slot> mappings)
-    {
-        foreach (Slot child in source.Children.ToList())
-        {
-            if (mappings.ContainsKey(child))
-            {
-                continue;
-            }
-            // Like Modular Avatar, keep the authored world pose when removing an intermediate
-            // bone. Source and target local units/axes can differ even for the same bone name.
-            child.SetParent(target, keepGlobalTransform: true);
-        }
-    }
-
-    private static bool ApplyBoneProxy(Slot root, VrchatModularBoneProxy proxy,
-        Slot source, Slot target, Func<Slot, float> metersPerUnit)
-    {
-        if (source == null || target == null || source.IsDestroyed || target.IsDestroyed || source == root || target == source ||
-            IsDescendantOf(target, source))
-        {
-            return false;
-        }
-
-        float3 position = source.GlobalPosition;
-        floatQ rotation = source.GlobalRotation;
-        source.Parent = target;
-
-        switch (proxy.AttachmentMode)
-        {
-            case 2: // AsChildKeepWorldPose
-                source.GlobalPosition = position;
-                source.GlobalRotation = rotation;
-                break;
-            case 3: // AsChildKeepRotation
-                source.LocalPosition = float3.Zero;
-                source.GlobalRotation = rotation;
-                break;
-            case 4: // AsChildKeepPosition
-                source.GlobalPosition = position;
-                source.LocalRotation = floatQ.Identity;
-                break;
-            default:
-                source.LocalPosition = float3.Zero;
-                source.LocalRotation = floatQ.Identity;
-                break;
-        }
-        if (proxy.MatchScale)
-        {
-            // A local scale of one in Unity can span different imported units.
-            float ratio = metersPerUnit == null ? 1f : metersPerUnit(source) / metersPerUnit(target);
-            source.LocalScale = float3.One * ratio;
-        }
-        return true;
-    }
-
-    private static Slot FindFirstSlot(Slot root, string name, Func<Slot, bool> predicate = null)
-    {
-        if (string.IsNullOrEmpty(name))
-        {
-            return null;
-        }
-        return EnumerateSlots(root).FirstOrDefault(slot =>
-            string.Equals(slot.Name, name, StringComparison.Ordinal) &&
-            (predicate == null || predicate(slot)));
+        if (merged > 0 || plan.Proxies.Count > 0)
+            UniLog.Log($"Modular Avatar applied: {merged} Merge Armature bone mapping(s), {plan.Proxies.Count} Bone Proxy move(s).");
     }
 
     private static bool IsDescendantOf(Slot slot, Slot ancestor)
@@ -1028,9 +855,6 @@ internal static class VrchatSceneSetup
         }
         return depth;
     }
-
-    private static bool HasRendererInSubtree(Slot slot)
-        => slot.GetComponentsInChildren<MeshRenderer>().Any();
 
     private static void ApplyInactiveStates(Slot root, VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
         IReadOnlyDictionary<Slot, string> importedPaths)

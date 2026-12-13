@@ -152,6 +152,7 @@ AnimationClip:
     ConnectedBlinkChecks.Run(Asset, selected);
     ExpressionDefaultChecks.Run(Asset, selected);
     ModularArmatureChecks.Run(Asset);
+    ModularAvatarPlanChecks.Run();
     CheckAnimatorBlink(Asset, selected);
     CheckFbxDefaultOccurrences();
     AnimatorReachabilityChecks.Run(Asset, selected);
