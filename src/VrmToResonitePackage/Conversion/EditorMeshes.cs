@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Elements.Assets;
 using Elements.Core;
-using FrooxEngine;
 using FrooxEngine.Store;
 using ResoPon.Contracts;
 
@@ -9,13 +8,11 @@ namespace VrmToResonitePackage;
 
 internal static class EditorMeshes
 {
-    internal sealed record MeshAsset(string Name, Uri Url, string[] BlendShapes);
-
-    internal static async Task<MeshAsset[]> ReadAsync(string directory, List<AvatarRenderer> renderers, LocalDB database)
+    internal static async Task<AvatarMeshAsset[]> ReadAsync(string directory, List<AvatarRenderer> renderers, LocalDB database)
     {
         if (renderers.Count == 0) return [];
         var groups = renderers.ToLookup(r => r.Mesh);
-        var assets = new MeshAsset[groups.Count];
+        var assets = new AvatarMeshAsset[groups.Count];
         using var reader = new BinaryReader(File.OpenRead(Path.Combine(directory, "meshes.bin")));
         for (int i = 0; i < assets.Length; i++)
         {
@@ -27,47 +24,11 @@ internal static class EditorMeshes
                 if (source.Skinned && source.Weights.Length != mesh.BlendShapeCount)
                     throw new InvalidDataException($"Invalid renderer references for {name}.");
             }
-            var shapes = mesh.BlendShapes.Select(shape => shape.Name).ToArray();
-            var uri = await MeshAssetWriter.SaveAsync(database, mesh).ConfigureAwait(false);
-            assets[i] = new MeshAsset(name, uri ?? throw new IOException($"Could not save mesh {name}."), shapes);
+            assets[i] = await AvatarMeshAsset.StoreAsync(database, name, mesh).ConfigureAwait(false);
         }
         if (reader.BaseStream.Position != reader.BaseStream.Length)
             throw new InvalidDataException("Unused data in meshes.bin.");
         return assets;
-    }
-
-    internal static async Task<MeshRenderer[]> Build(MeshAsset[] meshes, List<AvatarRenderer> renderers, Slot[] nodes, Slot assetsSlot)
-    {
-        var providers = new StaticMesh[meshes.Length];
-        for (int i = 0; i < providers.Length; i++)
-        {
-            var provider = assetsSlot.AddSlot(meshes[i].Name).AttachComponent<StaticMesh>();
-            provider.URL.Value = meshes[i].Url;
-            providers[i] = provider;
-        }
-
-        var result = new MeshRenderer[renderers.Count];
-        for (int i = 0; i < result.Length; i++)
-        {
-            var source = renderers[i];
-            var node = nodes[source.Node];
-            var renderer = source.Skinned ? node.AttachComponent<SkinnedMeshRenderer>() : node.AttachComponent<MeshRenderer>();
-            renderer.Enabled = source.Enabled;
-            renderer.Mesh.Target = providers[source.Mesh];
-            if (renderer is SkinnedMeshRenderer skin)
-            {
-                foreach (int bone in source.Bones) skin.Bones.Add().Target = bone < 0 ? null : nodes[bone];
-                foreach (float weight in source.Weights) skin.BlendShapeWeights.Add(weight / 100f);
-            }
-            result[i] = renderer;
-        }
-        var deadline = DateTime.UtcNow.AddMinutes(2);
-        while (providers.Any(p => !p.IsAssetAvailable || p.Asset?.Data == null))
-        {
-            if (DateTime.UtcNow >= deadline) throw new TimeoutException("Unity meshes did not finish loading.");
-            await default(NextUpdate);
-        }
-        return result;
     }
 
     internal static MeshX ReadMesh(BinaryReader reader)

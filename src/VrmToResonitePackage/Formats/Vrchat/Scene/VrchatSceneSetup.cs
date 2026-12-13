@@ -125,8 +125,7 @@ internal static class VrchatSceneSetup
                 var mesh = meshRenderer.Mesh.Target;
                 var materials = meshRenderer.Materials.ToArray();
                 meshRenderer.Destroy();
-                meshRenderer = duplicate.AttachComponent<MeshRenderer>();
-                meshRenderer.Mesh.Target = mesh;
+                meshRenderer = new RendererInput(false, copy.Enabled, mesh, [], []).Bind(duplicate);
                 foreach (var material in materials) meshRenderer.Materials.Add().Target = material;
             }
             meshRenderer.Enabled = copy.Enabled;
@@ -151,11 +150,8 @@ internal static class VrchatSceneSetup
         foreach (var (copy, slot) in copies)
         {
             if (copy.Transform is not {} transform) continue;
-            slot.Parent = resolveParent(copy);
-            slot.LocalPosition = new float3(transform.LocalPosition.X, transform.LocalPosition.Y, transform.LocalPosition.Z) /
-                avatar.ImportScaleFor(copy.ParentFbxGuid);
-            slot.LocalRotation = new floatQ(transform.LocalRotation.X, transform.LocalRotation.Y, transform.LocalRotation.Z, transform.LocalRotation.W);
-            slot.LocalScale = new float3(transform.LocalScale.X, transform.LocalScale.Y, transform.LocalScale.Z);
+            AvatarPose.FromUnity(transform.LocalPosition, transform.LocalRotation, transform.LocalScale,
+                avatar.ImportScaleFor(copy.ParentFbxGuid)).Place(resolveParent(copy), slot.Name, slot);
             // Static mesh vertices use their source units (meters for native meshes and primitives).
             if (!copy.IsSkinned && !copy.RendererRemoved)
             {
@@ -176,13 +172,15 @@ internal static class VrchatSceneSetup
             foreach (var (copy, slot) in copies)
             {
                 var renderer = slot.GetComponent<SkinnedMeshRenderer>();
-                for (int i = 0; i < (renderer?.Bones.Count ?? 0); i++)
+                if (renderer == null) continue;
+                var bones = renderer.Bones.ToArray();
+                for (int i = 0; i < bones.Length; i++)
                 {
                     int sourceIndex = sourceBoneIndices.TryGetValue(slot, out var indices) ? indices[i] : i;
                     if (!copy.BoneTargets.TryGetValue(sourceIndex, out var target)) continue;
                     if (target.Name == null)
                     {
-                        renderer.Bones[i] = null;
+                        bones[i] = null;
                         continue;
                     }
                     Slot bone = ResolveImportedTarget(target, capturedSources, importedPaths, prefabSlots);
@@ -204,7 +202,7 @@ internal static class VrchatSceneSetup
                             if (ratio != 1f)
                                 skins.CorrectBindPose(renderer, i, float4x4.Scale(float3.One * ratio));
                         }
-                        renderer.Bones[i] = bone;
+                        bones[i] = bone;
                         continue;
                     }
                     // Unpacking loses the FBX identity of local transforms. A renamed bone's
@@ -217,6 +215,7 @@ internal static class VrchatSceneSetup
                     }
                     throw new InvalidDataException($"複製メッシュのボーン参照を特定できません: {copy.Name} / {target.Name}");
                 }
+                new RendererInput(true, copy.Enabled, renderer.Mesh.Target, bones, []).Bind(slot, renderer);
             }
             // Import units correct this renderer's mesh only. Unity-authored child transforms
             // must not inherit the extra factor, including attachments created before the copy.
@@ -1095,50 +1094,29 @@ internal static class VrchatSceneSetup
     public static void ApplyInitialBlendShapes(Slot root, VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
         IReadOnlyDictionary<string, Slot> authoredObjects = null, IReadOnlyDictionary<Slot, string> importedPaths = null)
     {
-        List<SkinnedMeshRenderer> renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>().ToList();
-        var assignedRendererSlots = new HashSet<Slot>();
+        foreach (var (renderer, weights) in InitialWeights(root, avatar, sources, authoredObjects, importedPaths))
+            foreach (var (index, weight) in weights)
+                RendererInput.SetWeight(renderer, index, weight);
+    }
 
-        int applied = 0;
-        foreach (VrchatRendererMaterials rm in avatar.RendererMaterials)
+    internal static Dictionary<SkinnedMeshRenderer, IReadOnlyList<(int Index, float Weight)>> InitialWeights(
+        Slot root, VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
+        IReadOnlyDictionary<string, Slot> authoredObjects, IReadOnlyDictionary<Slot, string> importedPaths)
+    {
+        var result = new Dictionary<SkinnedMeshRenderer, IReadOnlyList<(int, float)>>();
+        var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>().ToArray();
+        var assigned = new HashSet<Slot>();
+        foreach (var record in avatar.RendererMaterials)
         {
-            SkinnedMeshRenderer renderer = renderers.FirstOrDefault(candidate =>
-                !assignedRendererSlots.Contains(candidate.Slot) &&
-                MatchesRenderer(root, candidate.Slot, rm, avatar, sources, authoredObjects, importedPaths));
-            if (renderer == null)
-            {
-                continue;
-            }
-            assignedRendererSlots.Add(renderer.Slot);
-            if (rm.InitialBlendShapes.Count == 0)
-            {
-                continue;
-            }
+            var renderer = renderers.FirstOrDefault(r => !assigned.Contains(r.Slot) &&
+                MatchesRenderer(root, r.Slot, record, avatar, sources, authoredObjects, importedPaths));
+            if (renderer == null) continue;
+            assigned.Add(renderer.Slot);
+            if (record.InitialBlendShapes.Count == 0) continue;
             int count = renderer.MeshBlendshapeCount;
-            var appliedNames = new List<string>();
-            foreach ((int index, float weight) in rm.InitialBlendShapes)
-            {
-                if (index < 0 || index >= count)
-                {
-                    continue;
-                }
-                while (renderer.BlendShapeWeights.Count <= index)
-                {
-                    renderer.BlendShapeWeights.Add();
-                }
-                // Unity blendshape weights are 0-100; Resonite's are 0-1 (1 = full shape).
-                renderer.SetBlendShapeWeight(index, weight / 100f);
-                appliedNames.Add($"{index}:{renderer.BlendShapeName(index)}={weight:G6}");
-                applied++;
-            }
-            if (appliedNames.Count > 0)
-            {
-                UniLog.Log($"Initial blendshapes on {rm.RendererGameObjectName}: {string.Join(", ", appliedNames)}");
-            }
+            result.Add(renderer, record.InitialBlendShapes.Where(pair => (uint)pair.Index < count).ToArray());
         }
-        if (applied > 0)
-        {
-            UniLog.Log($"初期ブレンドシェイプ値を {applied} 件反映しました。");
-        }
+        return result;
     }
 
     private static IEnumerable<Slot> EnumerateSlots(Slot root)

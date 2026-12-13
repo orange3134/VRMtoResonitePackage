@@ -13,11 +13,8 @@ using Vec4 = System.Numerics.Vector4;
 namespace VrmToResonitePackage.Vrchat;
 
 /// <summary>
-/// Builds XiexeToon materials from the avatar's Unity .mat files (textures + tone parameters)
-/// and assigns them to the imported renderers per the prefab's material slot order. The FBX import
-/// only produces bare materials (Unity FBX avatars keep materials/textures in separate files), so
-/// these are created here rather than tuned in place. The conversion targets the same XiexeToon
-/// look the VRM path produces.
+/// Builds materials once per input source and applies ordered renderer slot assignments
+/// from either the Editor export or resolved prefab and FBX mappings.
 /// </summary>
 internal static partial class VrchatMaterialBuilder
 {
@@ -52,107 +49,106 @@ internal static partial class VrchatMaterialBuilder
         toon.RenderQueue.Value = 2450;
     }
 
-    public static async Task Apply(Slot root, Slot assetsSlot, VrchatAvatar avatar, UnityPackage package,
+    internal static MaterialInput Project(Slot root, VrchatAvatar avatar, UnityPackage package,
         IReadOnlyDictionary<Slot, string> sources, IReadOnlyDictionary<string, Slot> authoredObjects = null,
-        IReadOnlyDictionary<Slot, string> importedPaths = null,
-        IReadOnlySet<string> transparentCutoutMaterials = null)
+        IReadOnlyDictionary<Slot, string> importedPaths = null)
     {
-        using var profile = ConversionProfile.Start("materials");
-        var textureCache = new Dictionary<string, StaticTexture2D>(StringComparer.OrdinalIgnoreCase);
-        var metallicGlossCache = new Dictionary<string, MetallicGlossResult>(
-            StringComparer.OrdinalIgnoreCase);
-        var materialCache = new Dictionary<string, IAssetProvider<FrooxEngine.Material>>(
-            StringComparer.OrdinalIgnoreCase);
-        var outlineSettings = new Dictionary<XiexeToonMaterial, LilToonInfo>();
-
-        // Build one XiexeToon material per unique Unity .mat referenced by the avatar.
+        var materials = new List<MaterialSource>();
+        var indices = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (string guid in ReferencedMaterialGuids(avatar))
         {
             var info = ResolveMaterialInfo(guid, package);
-            IAssetProvider<FrooxEngine.Material> material = await BuildMaterial(
-                assetsSlot, info, package, textureCache, metallicGlossCache);
-            if (material != null)
+            indices.Add(guid, materials.Count);
+            materials.Add(new(guid, package.ByGuid(guid)?.LogicalPath, info));
+        }
+
+        var bindings = new List<MaterialBinding>();
+        var importScales = new Dictionary<Slot, float>();
+        var renderers = root.GetComponentsInChildren<MeshRenderer>().ToList();
+        // Stripped model variants can have only ModelImporter mappings. Apply these
+        // defaults first, even when the prefab also overrides individual slots.
+        foreach (var renderer in renderers)
+        {
+            if (sources.TryGetValue(renderer.Slot, out string model) && !string.IsNullOrEmpty(model))
+                importScales[renderer.Slot] = avatar.ImportScaleFor(model);
+            var mappings = FbxMaterialGuidsForRenderer(root, renderer, avatar, sources);
+            var slots = new List<MaterialSlot>();
+            for (int i = 0; i < renderer.Materials.Count; i++)
             {
-                materialCache[guid] = material;
-                if (material is XiexeToonMaterial toon)
-                {
-                    ApplyCutout(toon, info, guid, package.ByGuid(guid).LogicalPath, transparentCutoutMaterials);
-                    if (info?.IsLilToon == true && info.UseOutline)
-                        outlineSettings[toon] = info;
-                }
+                string name = MaterialName((renderer.Materials[i] as Component)?.Slot?.Name);
+                if (name != null && mappings.TryGetValue(name, out string guid) && indices.TryGetValue(guid, out int id))
+                    slots.Add(new(i, id));
             }
-            else
+            if (slots.Count > 0) bindings.Add(new(renderer, null, slots));
+        }
+
+        // Composed FBXs can contain identically named renderers. Match by owning FBX and authored identity.
+        var assignedRendererSlots = new HashSet<Slot>();
+        foreach (var rm in avatar.RendererMaterials)
+        {
+            var renderer = renderers.FirstOrDefault(candidate =>
+                !assignedRendererSlots.Contains(candidate.Slot) &&
+                VrchatSceneSetup.MatchesRenderer(root, candidate.Slot, rm, avatar, sources, authoredObjects, importedPaths));
+            if (renderer == null) continue;
+            assignedRendererSlots.Add(renderer.Slot);
+            var slots = new List<MaterialSlot>();
+            for (int i = 0; i < rm.MaterialGuids.Count; i++)
             {
-                UnityAsset asset = package.ByGuid(guid);
-                UniLog.Warning($"Could not convert referenced Unity material: " +
-                               $"{asset?.LogicalPath ?? guid} (guid {guid}).");
+                if (rm.ClearedMaterialSlots.Contains(i)) slots.Add(new(i, null));
+                else if (rm.MaterialGuids[i] is string guid && indices.TryGetValue(guid, out int id))
+                    slots.Add(new(i, id));
+            }
+            bindings.Add(new(renderer, rm.HasMaterialSlotCount ? rm.MaterialGuids.Count : null, slots));
+        }
+        return new MaterialInput(materials, bindings, package, importScales);
+    }
+
+    internal static async Task Apply(Slot root, Slot assetsSlot, MaterialInput input,
+        IReadOnlySet<string> transparentCutoutMaterials = null)
+    {
+        using var profile = ConversionProfile.Start("materials");
+        var textureCache = new Dictionary<string, StaticTexture2D>(input.TextureComparer);
+        var metallicGlossCache = new Dictionary<string, MetallicGlossResult>(input.TextureComparer);
+        var converted = new IAssetProvider<FrooxEngine.Material>[input.Sources.Count];
+        var outlineSettings = new Dictionary<XiexeToonMaterial, LilToonInfo>();
+        for (int i = 0; i < converted.Length; i++)
+        {
+            var (guid, path, info) = input.Sources[i];
+            converted[i] = await BuildMaterial(assetsSlot, info, input.Textures, textureCache, metallicGlossCache);
+            if (converted[i] == null)
+                UniLog.Warning($"Could not convert referenced Unity material: {path ?? guid} (guid {guid}).");
+            if (converted[i] is XiexeToonMaterial toon)
+            {
+                ApplyCutout(toon, info, guid, path, transparentCutoutMaterials);
+                if (info.IsLilToon && info.UseOutline) outlineSettings.Add(toon, info);
             }
         }
 
         profile?.Mark("build-materials");
-        // FBX prefab variants keep their renderer hierarchy as stripped objects, so the prefab
-        // doesn't contain normal SkinnedMeshRenderer documents to read. ModelImporter mappings
-        // associate embedded FBX material names with Unity .mat assets; replace the imported
-        // placeholder materials by that mapping before applying per-renderer prefab overrides.
         int assigned = 0;
-        foreach (MeshRenderer renderer in root.GetComponentsInChildren<MeshRenderer>())
+        foreach (var (renderer, count, slots) in input.Bindings)
         {
-            Dictionary<string, string> fbxMaterialGuids = FbxMaterialGuidsForRenderer(root, renderer, avatar, sources);
-            for (int i = 0; i < renderer.Materials.Count; i++)
+            var targets = renderer.Materials;
+            if (count is int size)
             {
-                IAssetProvider<FrooxEngine.Material> placeholder = renderer.Materials[i];
-                string name = MaterialName((placeholder as Component)?.Slot?.Name);
-                if (name != null &&
-                    fbxMaterialGuids.TryGetValue(name, out string guid) &&
-                    materialCache.TryGetValue(guid, out IAssetProvider<FrooxEngine.Material> material))
-                {
-                    renderer.Materials[i] = material;
-                    assigned++;
-                }
+                while (targets.Count > size) targets.RemoveAt(targets.Count - 1);
+                while (targets.Count < size) targets.Add();
             }
-        }
-
-        // Composed FBXs can contain identically named renderers. Keep variant overrides on the
-        // model they came from by matching both the slot name and its owning FBX.
-        List<MeshRenderer> renderers = root.GetComponentsInChildren<MeshRenderer>().ToList();
-        var assignedRendererSlots = new HashSet<Slot>();
-
-        foreach (VrchatRendererMaterials rm in avatar.RendererMaterials)
-        {
-            MeshRenderer renderer = renderers.FirstOrDefault(candidate =>
-                !assignedRendererSlots.Contains(candidate.Slot) &&
-                VrchatSceneSetup.MatchesRenderer(root, candidate.Slot, rm, avatar, sources, authoredObjects, importedPaths));
-            if (renderer == null)
+            foreach (var (index, source) in slots)
             {
-                continue;
-            }
-            assignedRendererSlots.Add(renderer.Slot);
-            if (rm.HasMaterialSlotCount)
-            {
-                while (renderer.Materials.Count > rm.MaterialGuids.Count)
-                    renderer.Materials.RemoveAt(renderer.Materials.Count - 1);
-                while (renderer.Materials.Count < rm.MaterialGuids.Count) renderer.Materials.Add();
-            }
-            for (int i = 0; i < rm.MaterialGuids.Count; i++)
-            {
-                string guid = rm.MaterialGuids[i];
-                IAssetProvider<FrooxEngine.Material> material = null;
-                if (!rm.ClearedMaterialSlots.Contains(i) &&
-                    (guid == null || !materialCache.TryGetValue(guid, out material)))
-                {
-                    continue;
-                }
-                while (renderer.Materials.Count <= i)
-                {
-                    renderer.Materials.Add();
-                }
-                renderer.Materials[i] = material;
+                // An unresolved override preserves the imported material, including its slot count.
+                var material = source is int id ? converted[id] : null;
+                if (source.HasValue && material == null) continue;
+                while (targets.Count <= index) targets.Add();
+                targets[index] = material;
                 assigned++;
             }
         }
+        var materialCache = converted.Where(material => material != null).ToHashSet();
         UniLog.Log($"liltoonマテリアルを {materialCache.Count} 件生成し、{assigned} スロットに割り当てました。");
-        await ApplyOutlineExclusions(root, assetsSlot, package, outlineSettings);
-        ApplySkinnedOutlineWidths(root, assetsSlot, avatar, sources, outlineSettings);
+        await ApplyOutlineExclusions(root, assetsSlot, input.Textures, outlineSettings);
+        if (input.ImportScales == null) return;
+        ApplySkinnedOutlineWidths(root, assetsSlot, input.ImportScales, outlineSettings);
 
         // The FBX import created bare placeholder materials; drop the ones no renderer references now.
         var referenced = new HashSet<RefID>();
@@ -169,7 +165,7 @@ internal static partial class VrchatMaterialBuilder
         int removed = 0;
         foreach (XiexeToonMaterial material in root.GetComponentsInChildren<XiexeToonMaterial>())
         {
-            if (!referenced.Contains(material.ReferenceID) && !materialCache.ContainsValue(material))
+            if (!referenced.Contains(material.ReferenceID) && !materialCache.Contains(material))
             {
                 material.Slot.Destroy();
                 removed++;

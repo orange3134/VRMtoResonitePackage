@@ -891,7 +891,8 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         avatar.RendererMaterials.Add(rm);
         Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ApplyInitialBlendShapes", root, avatar, sources);
         Check(Math.Abs(copy.BlendShapeWeights[0] - 0.37f) < 0.001f, "Reparented copy receives initial morph override");
-        await (Task)Call("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder", "Apply", root, assets, avatar, package, sources);
+        using (var materials = VrchatMaterialBuilder.Project(root, avatar, package, sources))
+            await VrchatMaterialBuilder.Apply(root, assets, materials);
         Check(((Component)copy.Materials[0]).Slot.Name == "Material: ReviewMaterial", "Reparented copy receives explicit material");
         Check(((Component)defaultCopy.Materials[0]).Slot.Name == "Material: ReviewDefault", "Reparented copy uses source model's default material mapping");
         Check(unrelated.Materials.Count == 0, "Same-named primary renderer remains untouched");
@@ -938,7 +939,8 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         var staticMaterials = new VrchatRendererMaterials { FbxGuid = "additional", RendererGameObjectName = "StaticCopy" };
         staticMaterials.MaterialGuids.Add(materialGuid);
         staticAvatar.RendererMaterials.Add(staticMaterials);
-        await (Task)Call("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder", "Apply", root, assets, staticAvatar, package, sources);
+        using (var materials = VrchatMaterialBuilder.Project(root, staticAvatar, package, sources))
+            await VrchatMaterialBuilder.Apply(root, assets, materials);
         Check(((Component)staticCopy.Materials[0]).Slot.Name == "Material: ReviewMaterial",
             "Reparented static mesh copy receives its prefab material assignment");
         avatar.InactiveGameObjects.Add(new VrchatGameObjectReference("additional", "ExplicitCopy"));
@@ -974,7 +976,8 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
             sameNameAvatar.RendererMaterials.Add(distinct);
         }
         Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ApplyInitialBlendShapes", root, sameNameAvatar, sources, authoredObjects);
-        await (Task)Call("VrmToResonitePackage.Vrchat.VrchatMaterialBuilder", "Apply", root, assets, sameNameAvatar, package, sources, authoredObjects);
+        using (var materials = VrchatMaterialBuilder.Project(root, sameNameAvatar, package, sources, authoredObjects))
+            await VrchatMaterialBuilder.Apply(root, assets, materials);
         Check(Math.Abs(sameA.BlendShapeWeights[0] - 0.25f) < 0.001f &&
               Math.Abs(sameB.BlendShapeWeights[0] - 0.75f) < 0.001f &&
               ((Component)sameA.Materials[0]).Slot.Name == "Material: ReviewMaterial" &&

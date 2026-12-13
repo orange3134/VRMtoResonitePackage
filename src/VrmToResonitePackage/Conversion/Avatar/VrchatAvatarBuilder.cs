@@ -30,7 +30,7 @@ internal sealed class VrchatAvatarBuilder
         resolver.ApplyInitialOverrides(model.BlinkInitialValues, updateBaseline: true);
     }
 
-    internal async Task BuildAsync(ConversionOptions options, Func<Task> applyMaterials, Action applySceneState,
+    internal async Task BuildAsync(ConversionOptions options, Func<MaterialInput> projectMaterials, Action applySceneState,
         Func<Slot, float> metersPerUnit = null, IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> childOrder = null,
         ConversionProfile profile = null)
     {
@@ -46,7 +46,8 @@ internal sealed class VrchatAvatarBuilder
             profile?.Mark("avatar-setup");
         }
         Converter.Report(ConversionStage.ConvertingMaterials);
-        await applyMaterials();
+        using (var materials = projectMaterials())
+            await VrchatMaterialBuilder.Apply(root, assets, materials, options.TransparentCutoutMaterials);
         profile?.Mark("materials");
         if (!options.NoAvatar)
         {

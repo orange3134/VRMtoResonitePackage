@@ -22,16 +22,10 @@ public static partial class Converter
             float parentUnits = avatar.ImportScaleFor(model.ParentFbxGuid);
             Slot parent = ResolvePrefabParent(importRoot, new(model.ParentFbxGuid, model.ParentNodeName, model.ParentNodePath),
                 model.ParentTransforms, importedFbxRoots, slots, importedMeshSources, importedNodePaths, parentUnits);
-            instanceRoot.Parent = parent;
             if (!string.IsNullOrEmpty(model.InstanceName)) instanceRoot.Name = model.InstanceName;
-
-            // Convert the authored translation and model units at the parent FBX boundary.
-            float3 position = new float3(model.LocalPosition.X, model.LocalPosition.Y, model.LocalPosition.Z) / parentUnits;
-            floatQ rotation = new(model.LocalRotation.X, model.LocalRotation.Y, model.LocalRotation.Z, model.LocalRotation.W);
-            float3 scale = new float3(model.LocalScale.X, model.LocalScale.Y, model.LocalScale.Z) * (model.ImportScale / parentUnits);
-            instanceRoot.LocalPosition = position;
-            instanceRoot.LocalRotation = rotation;
-            instanceRoot.LocalScale = scale;
+            var pose = AvatarPose.FromUnity(model.LocalPosition, model.LocalRotation, model.LocalScale,
+                parentUnits, model.ImportScale / parentUnits);
+            pose.Place(parent, instanceRoot.Name, instanceRoot);
 
             bool unityRoot = IsUnityRootNode(model.TransformNodeName);
             // Search the imported model below the wrapper. The prefab can name the wrapper RootNode too.
@@ -45,9 +39,7 @@ public static partial class Converter
                 instanceRoot.LocalPosition = float3.Zero;
                 instanceRoot.LocalRotation = floatQ.Identity;
                 instanceRoot.LocalScale = float3.One;
-                sourceNode.LocalPosition = position;
-                sourceNode.LocalRotation = rotation;
-                sourceNode.LocalScale = scale;
+                pose.Place(instanceRoot, sourceNode.Name, sourceNode);
                 if (unityRoot && model != avatar.PrimaryFbx)
                 {
                     Vrchat.VrchatSceneSetup.RemapImportedRoot(instanceRoot, sourceNode, importedFbxRoots,
@@ -120,18 +112,9 @@ public static partial class Converter
                 parent = existing;
                 continue;
             }
-            Slot slot = parent.AddSlot(transform.Name ?? "GameObject");
+            var pose = AvatarPose.FromUnity(transform.LocalPosition, transform.LocalRotation, transform.LocalScale, parentUnits);
+            Slot slot = pose.Place(parent, transform.Name ?? "GameObject");
             slot.ActiveSelf = transform.Active;
-            // New bones below a reused FBX bone share its source-unit basis and
-            // bind poses. Convert each authored meter translation, keeping scales
-            // dimensionless so inserted parents do not shrink the whole skin.
-            slot.LocalPosition = new float3(
-                transform.LocalPosition.X, transform.LocalPosition.Y, transform.LocalPosition.Z) / parentUnits;
-            slot.LocalRotation = new floatQ(
-                transform.LocalRotation.X, transform.LocalRotation.Y,
-                transform.LocalRotation.Z, transform.LocalRotation.W);
-            slot.LocalScale = new float3(
-                transform.LocalScale.X, transform.LocalScale.Y, transform.LocalScale.Z);
             if (!string.IsNullOrEmpty(transform.Key))
             {
                 prefabSlots[transform.Key] = slot;

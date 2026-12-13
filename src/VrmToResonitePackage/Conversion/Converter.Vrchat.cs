@@ -157,7 +157,7 @@ public static partial class Converter
                 await Vrchat.VrchatBlendShapeNormals.Apply(root, assetsSlot, avatar, package,
                     importedMeshSources, authoredObjects);
                 profile?.Mark("blendshape-normals");
-                Vrchat.VrchatSceneSetup.ApplyInitialBlendShapes(root, avatar, importedMeshSources, authoredObjects, importedNodePaths);
+                var weights = Vrchat.VrchatSceneSetup.InitialWeights(root, avatar, importedMeshSources, authoredObjects, importedNodePaths);
 
                 // Drop meshes the selected prefab deleted from the shared FBX, before any setup runs.
                 // Finish asset reloads first: deleting their last renderer can unload providers.
@@ -167,8 +167,9 @@ public static partial class Converter
                 // Merge Armature matches effective Unity names (including prefix/suffix
                 // overrides), while import filtering and identity resolution use source paths.
                 Vrchat.VrchatSceneSetup.ApplyModelObjectNames(avatar, importedMeshSources, importedNodePaths);
-                var physicsNodes = model.NodeTargets.ToDictionary(entry => entry.Key, entry =>
-                    Vrchat.VrchatSceneSetup.ResolveImportedTarget(entry.Value, importedMeshSources, importedNodePaths, prefabSlots));
+                var scene = AvatarSceneInput.FromImport(root, model, target =>
+                    Vrchat.VrchatSceneSetup.ResolveImportedTarget(target, importedMeshSources, importedNodePaths, prefabSlots), weights);
+                var physicsNodes = (await scene.Build(root, assetsSlot)).Nodes;
                 if (expressionRoot is { IsDestroyed: false })
                 {
                     var parts = new Stack<string>();
@@ -186,8 +187,8 @@ public static partial class Converter
                 var physicsOrder = model.SpringChains.Count == 0 ? null : Vrchat.VrchatSceneSetup.ResolveHierarchyOrder(
                     avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
                 await builder.BuildAsync(options,
-                    () => Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources,
-                        authoredObjects, importedNodePaths, options.TransparentCutoutMaterials),
+                    () => Vrchat.VrchatMaterialBuilder.Project(root, avatar, package, importedMeshSources,
+                        authoredObjects, importedNodePaths),
                     () => Vrchat.VrchatSceneSetup.Apply(root, avatar, importedMeshSources, authoredObjects,
                         importedNodePaths, prefabSlots, importedFbxRoots),
                     metersPerUnit, physicsOrder, profile);

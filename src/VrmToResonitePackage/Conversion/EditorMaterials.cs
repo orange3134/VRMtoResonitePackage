@@ -9,41 +9,18 @@ namespace VrmToResonitePackage;
 
 internal static class EditorMaterials
 {
-    internal static async Task Apply(string directory, List<AvatarMaterial> materials, List<int[]> bindings,
-        MeshRenderer[] renderers, Slot assetsSlot, ConversionOptions options)
+    internal static MaterialInput Project(string directory, List<AvatarMaterial> materials,
+        IReadOnlyList<int[]> bindings, MeshRenderer[] renderers)
     {
-        using var profile = ConversionProfile.Start("materials");
         if (bindings.Count != renderers.Length ||
             bindings.Any(ids => ids == null || ids.Any(id => id < -1 || id >= materials.Count)))
             throw new InvalidDataException("Unity のマテリアル参照が不正です。");
 
-        using var package = UnityPackage.FromAssets(ReadTextures(directory, materials));
-        var textures = new Dictionary<string, StaticTexture2D>();
-        var metallicGloss = new Dictionary<string, VrchatMaterialBuilder.MetallicGlossResult>();
-        var outlines = new Dictionary<XiexeToonMaterial, LilToonInfo>();
-        var converted = new IAssetProvider<Material>[materials.Count];
-        for (int i = 0; i < materials.Count; i++)
-        {
-            var source = materials[i];
-            var info = Parse(source);
-            converted[i] = await VrchatMaterialBuilder.BuildMaterial(assetsSlot, info, package, textures, metallicGloss);
-            if (converted[i] is XiexeToonMaterial toon)
-            {
-                VrchatMaterialBuilder.ApplyCutout(toon, info, source.Guid, source.Path, options.TransparentCutoutMaterials);
-                if (info.IsLilToon && info.UseOutline) outlines.Add(toon, info);
-            }
-        }
-        for (int i = 0; i < renderers.Length; i++)
-        {
-            var slots = renderers[i].Materials;
-            slots.Clear();
-            foreach (int id in bindings[i])
-            {
-                slots.Add();
-                slots[slots.Count - 1] = id < 0 ? null : converted[id];
-            }
-        }
-        await VrchatMaterialBuilder.ApplyOutlineExclusions(assetsSlot.Parent, assetsSlot, package, outlines);
+        var textures = ReadTextures(directory, materials);
+        var sources = materials.Select(m => new MaterialSource(m.Guid, m.Path, Parse(m))).ToArray();
+        var targets = bindings.Select((ids, i) => new MaterialBinding(renderers[i], ids.Length,
+            ids.Select((id, index) => new MaterialSlot(index, id < 0 ? null : id)).ToArray())).ToArray();
+        return new MaterialInput(sources, targets, textures);
     }
 
     internal static Dictionary<string, UnityAsset> ReadTextures(string directory, List<AvatarMaterial> materials)

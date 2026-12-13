@@ -1,6 +1,5 @@
 using Elements.Core;
 using FrooxEngine;
-using FrooxEngine.Store;
 using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
@@ -19,24 +18,21 @@ internal static class VrchatGeneratedMeshes
                 var sphere = assets.AddSlot("Unity Sphere").AttachComponent<SphereMesh>();
                 sphere.Radius.Value = .5f;
                 var template = root.AddSlot(copy.SourceName);
-                template.AttachComponent<MeshRenderer>().Mesh.Target = sphere;
+                new RendererInput(false, true, sphere, [], []).Bind(template);
                 sources[template] = copy.FbxGuid;
                 paths[template] = copy.SourcePath;
                 continue;
             }
+            var database = root.Engine.LocalDB;
+            await default(ToBackground);
             var mesh = UnityNativeMesh.Decode(copy.GeneratedMesh);
-            var provider = assets.AddSlot("Generated Mesh: " + copy.SourceName).AttachComponent<StaticMesh>();
-            provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
+            var asset = await AvatarMeshAsset.StoreAsync(database, "Generated Mesh: " + copy.SourceName, mesh).ConfigureAwait(false);
             await default(ToWorld);
+            var provider = asset.Attach(assets);
             providers.Add(provider);
             var slot = root.AddSlot(copy.SourceName);
-            MeshRenderer renderer = copy.IsSkinned ? slot.AttachComponent<SkinnedMeshRenderer>() : slot.AttachComponent<MeshRenderer>();
-            renderer.Mesh.Target = provider;
-            if (renderer is SkinnedMeshRenderer skin)
-            {
-                for (int i = 0; i < mesh.BoneCount; i++) skin.Bones.Add();
-                foreach (var shape in mesh.BlendShapes) skin.BlendShapeWeights.Add(0f);
-            }
+            new RendererInput(copy.IsSkinned, true, provider, new Slot[mesh.BoneCount],
+                asset.BlendShapes.Select((_, i) => (i, 0f)).ToArray()).Bind(slot);
             sources[slot] = copy.FbxGuid;
             paths[slot] = copy.SourcePath;
             UniLog.Log($"Generated Unity mesh: {copy.SourceName}, vertices={mesh.VertexCount}, submeshes={mesh.SubmeshCount}, bones={mesh.BoneCount}, shapes={mesh.BlendShapes.Count()}");

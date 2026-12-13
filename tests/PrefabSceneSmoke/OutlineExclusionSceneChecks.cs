@@ -182,7 +182,8 @@ internal static class OutlineExclusionSceneChecks
         }
         signed.SetBlendShapeWeight(0, 0f);
         morphed.Add((signed, 0.4714045f));
-        await VrchatMaterialBuilder.Apply(root, assets, avatar, package, sources);
+        using var projected = VrchatMaterialBuilder.Project(root, avatar, package, sources);
+        await VrchatMaterialBuilder.Apply(root, assets, projected);
         float Width(SkinnedMeshRenderer skin, int index) => ((XiexeToonMaterial)skin.Materials[index]).OutlineWidth.Value;
         float x = Width(cloth, 0), y = Width(cloth, 1);
         Check(Math.Abs(x - 0.25f) < 0.0001f && Math.Abs(y - 0.5f) < 0.0001f &&
