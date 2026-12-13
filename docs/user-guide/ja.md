@@ -48,6 +48,8 @@ Windows の Unity では、[GitHub Releases](https://github.com/orange3134/VRMto
 
 Project で保存済みの Prefab を右クリックした場合は、Prefab と同じフォルダに出力されます。
 
+NDMF を導入したプロジェクトでは、どちらの右クリック操作でもアバターの複製に Manual Bake を自動実行し、Modular Avatar などの処理結果を変換します。Bake に失敗した場合は、NDMF のエラーレポートと Unity Console を確認してください。NDMF がない場合はそのまま変換します。
+
 **ResoPon 変換** ウィンドウで工程と経過時間を確認できます。完了したら **エクスプローラーで表示** を押し、生成された `.resonitepackage` を Resonite にドラッグします。
 
 アバターが出てきました！

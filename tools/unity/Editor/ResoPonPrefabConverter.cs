@@ -125,7 +125,15 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             await Task.Yield();
             Directory.CreateDirectory(work);
-            var avatar = fromScene ? ResoPonAvatarExporter.ExportScene(sceneRoot) : ResoPonAvatarExporter.ExportPrefab(path);
+            using var exporter = new ResoPonAvatarExporter();
+            if (ResoPonAvatarExporter.HasNdmf)
+            {
+                if (window) window.stage = "NDMF Manual Bake を実行中…";
+                await Task.Yield();
+            }
+            if (fromScene && !sceneRoot)
+                throw new InvalidOperationException("変換対象の GameObject が見つかりません。");
+            var avatar = exporter.Export(path, sceneRoot);
             string input = Path.Combine(work, "avatar.json");
             File.WriteAllText(input, JsonUtility.ToJson(avatar, prettyPrint: true));
             if (window) window.stage = "ResoPon を起動中…";

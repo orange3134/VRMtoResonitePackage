@@ -42,6 +42,12 @@ Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。下
 
 ソース ZIP を展開した場合は、たとえば `dotnet run --project tests/PrefabInputSmoke -c Release -p:UseAppHost=false` でインストール済みの `dotnet` から実行する。他の Smoke も同様にプロジェクト名を指定し、テストに渡す引数は `--` の後に置く。
 
+## Unity 拡張の Manual Bake を検証する
+
+Unity 2022.3、VRChat SDK、NDMF 1.15.1 を導入した検証用プロジェクトで、[右クリック拡張](../README.md#unityの右クリックメニューから変換する)と同じ `Assets/Editor/` に [ResoPonManualBakeSmoke.cs](UnityEditor/ResoPonManualBakeSmoke.cs) を配置する。Hierarchy で Bake 可能なアバターのルートを選択し、**Tools → ResoPon → Tests → Manual Bake** を実行する。
+
+Bake の完了時にだけ追加した子が取得結果に含まれることと、成功時・意図的に失敗させたときの両方で元の階層、シーンの変更状態、生成フォルダの後片付けを確認する。成功時は Unity Console に `ResoPon Manual Bake smoke passed.` と表示する。テスト用スクリプトは NDMF に直接依存するため、NDMF 未導入の確認時は取り外す。
+
 ## 実アバターで確認する
 
 変換結果を実データで確かめる場合は、[登録ケースの実行手順](../docs/local-avatar-tests.md) で同じ入力・選択アバターを変換し、保存パッケージを再読込する。装着感や機器入力、複数クライアントの同期は Resonite クライアントで確認する。

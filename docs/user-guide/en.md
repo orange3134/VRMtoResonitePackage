@@ -31,7 +31,7 @@ Drag the avatar file you want to upload onto the ResoPon window. Unitypackage, P
 
 - VRM 0.x and 1.0 are supported.
 - If a `.unitypackage` contains multiple avatars, select the one you want to convert.
-- The standalone app can convert `.unitypackage` and `.prefab` files without Unity Editor installed. Select a `.prefab` inside its original Unity project with the related assets and required packages available. ResoPon does not run Modular Avatar / NDMF builds.
+- The standalone app can convert `.unitypackage` and `.prefab` files without Unity Editor installed. Select a `.prefab` inside its original Unity project with the related assets and required packages available. The standalone app does not run Modular Avatar or NDMF builds.
 
 Conversion starts. The time required depends on your avatar and PC.
 The resulting `.resonitepackage` is saved next to the input file by default. To change this, open the gear icon and set the "Output folder."
@@ -50,6 +50,8 @@ To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange
 - `tools/unity/Editor/ResoPonLogo.png`
 
 In the Hierarchy, right-click the GameObject with the Avatar Descriptor and choose **ResonitePackageへ変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. Keep the referenced bones inside the selected hierarchy and save meshes and materials as project assets. You can also right-click a saved Prefab in the Project window to save the package beside it.
+
+If NDMF is installed, both menus automatically run Manual Bake on a copy of the avatar and convert the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
 
 Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
 

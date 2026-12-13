@@ -105,6 +105,13 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 SHA-256 は `30a0bc21f298c2e75427245468405849b6c7ea67eb9ced14ecbc5dc1ef3eabb3`。
 生成アバターへのライセンスコメント追加は行わず、出典と許諾文はソース・配布物側に保持する。
 
+Unity 拡張の Manual Bake 連携では [NDMF](https://github.com/bdunderscore/ndmf) 1.15.1 の
+`Menus.cs`、`AvatarProcessor.cs`、`BuildContext.cs`、`AssetSaver.cs`、エラー報告の型を参照し、
+プロジェクトに導入済みの API を呼び出す。NDMF の `COPYING.md` は MIT、Copyright (c) 2023-2024 bd_ (and other contributors)。
+検証には [Modular Avatar](https://github.com/bdunderscore/modular-avatar) 1.19.5 の Bone Proxy も使用した
+（コードは MIT、Copyright (c) 2022 bd_、`Editor/images` は別条件）。
+連携とテストは独立実装で、これらのソース・ライブラリ・画像を取り込まず、配布物の通知対象は増えない。
+
 PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプセルの球配置は
 modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
 `Editor/SerializeAvatar/Dynamics.cs` と `Puppeteer/conversion/Dynamics.cs` を参照した。

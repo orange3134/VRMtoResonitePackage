@@ -30,9 +30,13 @@ DescriptorのfileIDで区別できる。CLIでは `--vrchat-dump` の候補一�
 #### Unity 拡張の受け渡し形式 `avatar.json`
 
 [ResoPonAvatarExporter](../tools/unity/Editor/ResoPonAvatarExporter.cs) が Unity の情報を読み、[共通の AvatarInput](../src/ResoPon.Contracts/AvatarInput.cs) を返す。
-Project では `ExportPrefab` が保存済み Prefab をプレビューシーンに配置し、出力名に使うルート名をファイル名に合わせる。
-Hierarchy では編集中の GameObject をそのまま使う。両方とも `ExportScene` が非アクティブな子も含めて階層を走査する。
-プレビューシーンは取得直後に閉じる。シーンや一時 Prefab の保存は行わない。
+`Export` は Project の Prefab をプレビューシーンに配置し、出力名に使うルート名をファイル名に合わせる。Hierarchy では編集中の GameObject を使う。
+NDMF がある場合は、どちらの操作でもプレビューシーン内の複製に `AvatarProcessor.ManualProcessAvatar` を実行する。旧 API は `ProcessAvatarUI` を使う。NDMF がない場合はこの工程を省く。
+`ExportScene` は Bake 後の階層または直接取得した階層を非アクティブな子も含めて走査する。取得後にプレビューシーンを閉じる。シーンや一時 Prefab の保存は行わない。
+
+NDMF の Manual Bake は新しい複製を作り、前方に移動し、同名の生成フォルダを置き換える。既存の生成物と衝突しないよう、処理ごとに `ResoPon_<GUID>` を複製の名前に使う。取得前にルートの名前とローカル位置を戻す。
+Unity 2022.3 ではプレビューシーンをアクティブにできないため、同期処理中だけ `EditorSceneManager` の非公開 API で新規オブジェクトの生成先を切り替え、例外時も復元する。NDMF のエラー報告にアクセスできる版では、この複製の `Error` と `InternalError` も失敗として扱う。Bake 失敗時に元の階層を使って変換を続けることはない。
+生成アセットは外部プロセスの読込に必要なので、通常はプロセス終了後に `Dispose` が `Assets/ZZZ_GeneratedAssets/` 内の今回の生成フォルダだけを削除する。エディターが強制終了すると残ることがある。
 
 [ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は変換ごとに `Library/ResoPon/<識別子>/avatar.json` に JSON を書き、パスを ResoPon.exe に渡す。
 ResoPon.Core の `UnityPackage.OpenEditorInput` が同じ `AvatarInput` 型に読み戻す。
@@ -104,7 +108,7 @@ FBXの初期ブレンドシェイプ値は、同名Rendererをまとめず、配
 ブレンドシェイプ順序の補修とマテリアル適用にも同じパス情報を渡す。
 
 これは保存済みデータと対応機能の合成器であり、Unityの実行結果全体を再現するものではない。
-任意スクリプト、NDMFのビルド処理、Animator全機能は実行しない。FBX内部のfileID/path対応には
+ResoPon 単独の変換では任意スクリプト、NDMFのビルド処理、Animator全機能は実行しない。FBX内部のfileID/path対応には
 引き続きモデル解決器の対応範囲がある。これらを追加するときも共通の参照・合成処理を利用する。
 
 GUIとCLIはいずれも `.unitypackage` を入力として受理する。複数アバターを含む場合はGUIで選択するか、

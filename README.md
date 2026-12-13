@@ -83,9 +83,9 @@ ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Ed
 3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。**ResoPon 変換** ウィンドウに現在の工程と経過時間が表示されます。
 4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。
 
-Project では保存済み Prefab をプレビューシーンに配置し、Hierarchy では編集中の GameObject を使います。どちらも一時 Prefab を作らずに、対象の GameObject とその子のコンポーネントを直接読み取ります。
+**NDMF が入っている場合**は、どちらのメニューでも変換用の複製に Manual Bake を自動実行し、Modular Avatar などの処理後の状態を ResoPon に渡します。事前の手動 Bake は不要です。Bake に失敗した場合は変換を中止します。NDMF のエラーレポートと Unity Console を確認してください。
 
-ボーンなどのシーン内参照は対象の階層内で解決します。メッシュやマテリアルはプロジェクトに保存したアセットを使います。どちらの操作でも NDMF のビルド処理は実行しません。
+NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。参照するボーンは対象の階層内に置き、元のメッシュやマテリアルはプロジェクトに保存してください。
 
 開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
 でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。
@@ -96,7 +96,7 @@ Project では保存済み Prefab をプレビューシーンに配置し、Hier
 NDMFのManual Bakeなどで保存された生成Meshと、`.asset` 内の材質・テクスチャ・Animatorの
 サブアセットも読み込みます。生成アセットを含むプロジェクトまたはunitypackageを指定してください。
 対応形式と制限は[生成Unityアセット](docs/vrchat-conversion.md#unityで生成したネイティブアセット)を参照してください。
-Modular Avatar / NDMFのビルド処理は実行しません。
+ResoPon 単独での変換では Modular Avatar / NDMF のビルド処理は実行しません。
 アバター変換時は頭部ボーンのウェイトを使って一人称表示を生成し、
 装着者の視界から頭部を隠します（`--no-avatar` 指定時を除く）。
 
