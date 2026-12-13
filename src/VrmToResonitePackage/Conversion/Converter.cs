@@ -91,10 +91,13 @@ public static partial class Converter
                 Console.WriteLine($"=== 変換中: {Path.GetFileName(inputFile)} ===");
                 try
                 {
-                    bool isUnityPackage = Path.GetExtension(inputFile).ToLowerInvariant() is ".prefab" or ".unitypackage" or ".json";
-                    string output = isUnityPackage
-                        ? await ConvertVrchat(world, inputFile, options, packages).ConfigureAwait(false)
-                        : await ConvertVrm(world, inputFile, options, packages).ConfigureAwait(false);
+                    var conversion = Path.GetExtension(inputFile).ToLowerInvariant() switch
+                    {
+                        ".json" => ConvertEditorAvatar(world, inputFile, options, packages),
+                        ".prefab" or ".unitypackage" => ConvertVrchat(world, inputFile, options, packages),
+                        _ => ConvertVrm(world, inputFile, options, packages),
+                    };
+                    string output = await conversion.ConfigureAwait(false);
                     outputs.Add(output);
                     packageSaved?.Invoke(output);
                     Console.WriteLine($"=== 完了: {output} ===");

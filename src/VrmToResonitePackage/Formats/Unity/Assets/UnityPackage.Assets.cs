@@ -57,7 +57,6 @@ public sealed partial class UnityPackage
 
     private UnityScene ReadYamlScene(UnityAsset asset)
     {
-        if (asset.EditorScene != null) return asset.EditorScene;
         if (!_yamlByPath.TryGetValue(asset.DiskPath, out var scene))
             _yamlByPath.Add(asset.DiskPath, scene = UnityScene.Parse(ReadText(asset)));
         return scene;

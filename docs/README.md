@@ -41,10 +41,10 @@
 
 [Program.cs](../src/VrmToResonitePackage/Application/Program.cs) は起動引数に応じて CLI と GUI を切り替える。引数の解析は [CliOptions.cs](../src/VrmToResonitePackage/Application/Cli/CliOptions.cs)、画面の操作と設定は [Desktop](../src/VrmToResonitePackage/Application/Desktop) の各ウィンドウにある。
 
-[Converter.cs](../src/VrmToResonitePackage/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrm.cs) または [VRChat の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) を呼ぶ。
-両経路は [Avatar](../src/VrmToResonitePackage/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/VrmToResonitePackage/Conversion/PackageInspector.cs) が保存結果を再読込する。
+[Converter.cs](../src/VrmToResonitePackage/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrm.cs)、[VRChat の単独変換](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs)、[Unity 拡張からの変換](../src/VrmToResonitePackage/Conversion/Converter.Editor.cs) のいずれかを呼ぶ。
+各経路は [Avatar](../src/VrmToResonitePackage/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/VrmToResonitePackage/Conversion/PackageInspector.cs) が保存結果を再読込する。
 
-VRChat 経路は [Unity](../src/VrmToResonitePackage/Formats/Unity) で Prefab の参照を解決してから、[VrchatModelAdapter](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) で骨・瞬き・揺れものの設定を [VrmModel](../src/VrmToResonitePackage/Formats/Vrm/VrmModel.cs) に移す。ここから両形式が共通のアバター構築処理を使う。
+Unity 拡張が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson) を書き出す。ResoPon.exe の `ConvertEditorAvatar` がこれらを読み、ノード番号に対応するスロットを作る。単独起動の VRChat 変換では [Unity](../src/VrmToResonitePackage/Formats/Unity) で Prefab の参照を解決してから、[VrchatModelAdapter](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) で骨・瞬き・揺れものの設定を [VrmModel](../src/VrmToResonitePackage/Formats/Vrm/VrmModel.cs) に移す。ここから両形式が共通のアバター構築処理を使う。
 
 | 依頼・症状 | 最初に読む実装 | 確認する結果・手順 |
 |---|---|---|

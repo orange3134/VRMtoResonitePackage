@@ -1,8 +1,5 @@
 using System.Formats.Tar;
 using System.IO.Compression;
-using System.Text.Json;
-using System.Text.Json.Serialization;
-using ResoPon.Contracts;
 
 namespace VrmToResonitePackage.Unity;
 
@@ -51,43 +48,8 @@ public sealed partial class UnityPackage : IDisposable
     public static UnityPackage Open(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".prefab" => OpenProjectPrefab(path),
-        ".json" => OpenEditorInput(path),
         _ => Extract(path),
     };
-
-    private static readonly JsonSerializerOptions EditorJson = new()
-    {
-        IncludeFields = true,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    };
-
-    private static UnityPackage OpenEditorInput(string path)
-    {
-        using var stream = File.OpenRead(path);
-        var input = JsonSerializer.Deserialize<AvatarInput>(stream, EditorJson);
-        if (input is not { Assets: not null, SceneObjects: not null })
-            throw new InvalidDataException("Unityから受け取った変換データの形式を確認してください。");
-
-        var assets = new Dictionary<string, UnityAsset>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in input.Assets)
-        {
-            if (entry == null || !Guid.TryParseExact(entry.Guid, "N", out _) || string.IsNullOrWhiteSpace(entry.LogicalPath)
-                || string.IsNullOrEmpty(entry.DiskPath) || !Path.IsPathFullyQualified(entry.DiskPath) || !File.Exists(entry.DiskPath))
-                throw new InvalidDataException($"Unityの参照アセットを読み込めません: {entry?.LogicalPath}");
-            assets.Add(entry.Guid, new UnityAsset { Guid = entry.Guid, LogicalPath = entry.LogicalPath,
-                DiskPath = entry.DiskPath, MetaPath = entry.DiskPath + ".meta" });
-        }
-        var scene = ReadEditorScene(input.SceneObjects);
-        var root = scene.RootGameObjects().Single();
-        string name = scene.GameObjectName(root.FileId) ?? "Avatar";
-        var source = new UnityAsset
-        {
-            Guid = Guid.NewGuid().ToString("N"), LogicalPath = name.Replace('/', '_').Replace('\\', '_') + ".unity",
-            DiskPath = Path.GetFullPath(path), EditorScene = scene,
-        };
-        assets.Add(source.Guid, source);
-        return new UnityPackage(null, assets) { InputPrefab = source };
-    }
 
     private static UnityPackage OpenProjectPrefab(string path)
     {

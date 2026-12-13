@@ -4,7 +4,6 @@ namespace VrmToResonitePackage.Unity;
 public sealed class UnityAsset
 {
     internal ResoPon.Contracts.AvatarTexture Texture { get; init; }
-    internal UnityScene EditorScene { get; init; }
     internal long? SubAssetId { get; init; }
     internal bool IsReferenceOnly { get; init; }
     public string Guid { get; init; }

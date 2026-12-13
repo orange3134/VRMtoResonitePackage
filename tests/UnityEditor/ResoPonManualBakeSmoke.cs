@@ -1,5 +1,6 @@
 #if UNITY_EDITOR_WIN
 using System;
+using System.IO;
 using System.Linq;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.platform;
@@ -44,20 +45,21 @@ public static class ResoPonManualBakeSmoke
                 throw new Exception("Bake left temporary objects, assets or scene changes.");
         }
 
+        var directory = Directory.CreateDirectory(Path.Combine("Library", "ResoPon", Guid.NewGuid().ToString("N")));
         AvatarProcessor.OnManualProcessAvatar += OnBake;
         try
         {
-            using (var exporter = new ResoPonAvatarExporter())
+            using (var exporter = new ResoPonAvatarExporter(directory.FullName))
             {
                 var input = exporter.Export(source.name, source);
                 if (calls != 1 || !AssetDatabase.IsValidFolder(folder) ||
-                    !input.SceneObjects.Any(o => o.Data.Contains(marker)))
+                    !input.Nodes.Any(o => o.Name == marker))
                     throw new Exception("Expected exactly one bake and its generated data.");
             }
             CheckCleanup();
             try
             {
-                using var exporter = new ResoPonAvatarExporter();
+                using var exporter = new ResoPonAvatarExporter(directory.FullName);
                 exporter.Export(source.name, source);
                 throw new Exception("Failed bake was accepted.");
             }
@@ -68,6 +70,7 @@ public static class ResoPonManualBakeSmoke
         finally
         {
             AvatarProcessor.OnManualProcessAvatar -= OnBake;
+            directory.Delete(true);
         }
     }
 }

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using ResoPon.Contracts;
 using UnityEditor;
@@ -16,6 +17,12 @@ internal sealed class ResoPonAvatarExporter : IDisposable
     private static readonly Type Processor = Type.GetType("nadena.dev.ndmf.AvatarProcessor, nadena.dev.ndmf");
     internal static bool HasNdmf => Processor != null;
     private string bakeName;
+    private readonly string directory;
+
+    internal ResoPonAvatarExporter(string directory)
+    {
+        this.directory = directory;
+    }
 
     internal AvatarInput Export(string path, GameObject sceneRoot)
     {
@@ -126,7 +133,6 @@ internal sealed class ResoPonAvatarExporter : IDisposable
 
     public void Dispose()
     {
-        // Generated assets are still referenced by avatar.json until ResoPon exits.
         if (bakeName == null) return;
         foreach (string suffix in new[] { "(Clone)", "" })
         {
@@ -136,83 +142,126 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         }
     }
 
-    private static AvatarInput ExportScene(GameObject root)
+    private AvatarInput ExportScene(GameObject root)
     {
-        var input = new AvatarInput
+        var input = new AvatarInput();
+        var transforms = new List<Transform>();
+        var ids = new Dictionary<Transform, int>();
+        int Node(Transform t) => t && ids.TryGetValue(t, out int id) ? id : -1;
+        foreach (var t in root.GetComponentsInChildren<Transform>(true))
         {
-            Assets = new List<AvatarAsset>(),
-            SceneObjects = new List<SceneObject>(),
-        };
-        var assets = new HashSet<string>();
-        foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
-        {
-            var go = transform.gameObject;
-            input.SceneObjects.Add(new SceneObject { Id = go.GetInstanceID(), Data = EditorJsonUtility.ToJson(go) });
-            foreach (var component in go.GetComponents<Component>())
+            int parent = Node(t.parent);
+            if (t != root.transform && (parent < 0 || t.CompareTag("EditorOnly"))) continue;
+            ids.Add(t, transforms.Count);
+            transforms.Add(t);
+            Quaternion q = t.localRotation;
+            input.Nodes.Add(new AvatarNode
             {
-                if (component is not (Transform or Animator or MeshFilter or MeshRenderer or SkinnedMeshRenderer or MonoBehaviour))
-                    continue;
-                var item = new SceneObject
-                {
-                    Id = component.GetInstanceID(), Owner = go.GetInstanceID(), Data = EditorJsonUtility.ToJson(component),
-                };
-                if (component is Transform)
-                {
-                    if (go != root) item.Parent = transform.parent.GetInstanceID();
-                }
-                else
-                {
-                    if (component is MonoBehaviour behaviour)
-                        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(MonoScript.FromMonoBehaviour(behaviour),
-                            out item.ScriptGuid, out item.ScriptId);
-                    CollectReferences(component, root.transform, item, assets);
-                }
-                input.SceneObjects.Add(item);
+                Name = t.name, Parent = parent, Active = t.gameObject.activeSelf,
+                Position = Vector(t.localPosition), Rotation = new[] { q.x, q.y, q.z, q.w }, Scale = Vector(t.localScale),
+            });
+        }
+
+        input.Descriptor = ReadDescriptor(root, Node);
+        var animator = root.GetComponent<Animator>();
+        if (animator && animator.avatar && animator.avatar.isHuman)
+        {
+            for (var bone = HumanBodyBones.Hips; bone < HumanBodyBones.LastBone; bone++)
+            {
+                int id = Node(animator.GetBoneTransform(bone));
+                if (id >= 0) input.HumanBones.Add(new ResoPon.Contracts.HumanBone { Name = bone.ToString(), Node = id });
             }
         }
-        var paths = new List<string>(assets);
-        foreach (string logical in AssetDatabase.GetDependencies(paths.ToArray(), true))
-            AddAsset(input, logical);
+        input.Physics = ResoPonPhysicsExporter.Export(root, Node);
+        using var meshes = new ResoPonMeshExporter(directory);
+        var materials = new ResoPonMaterialExporter(directory);
+        foreach (var t in transforms)
+        {
+            foreach (var renderer in t.GetComponents<Renderer>())
+            {
+                if (renderer is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                var item = meshes.Add(renderer, Node(t), Node);
+                if (item == null) continue;
+                item.Materials = materials.Add(renderer);
+                input.Renderers.Add(item);
+            }
+        }
+        input.Materials = materials.Materials;
         return input;
     }
 
-    // EditorJsonUtility omits links to scene objects, including bones and the viseme renderer.
-    private static void CollectReferences(Component component, Transform root, SceneObject item, HashSet<string> assets)
-    {
-        using var serialized = new SerializedObject(component);
-        var field = serialized.GetIterator();
-        bool descend = true;
-        while (field.Next(descend))
-        {
-            descend = field.propertyType == SerializedPropertyType.Generic;
-            if (field.propertyType != SerializedPropertyType.ObjectReference ||
-                field.propertyPath is "m_GameObject" or "m_CorrespondingSourceObject" or "m_PrefabInstance" or "m_PrefabAsset")
-                continue;
-            var target = field.objectReferenceValue;
-            if (!target) continue;
-            if (EditorUtility.IsPersistent(target))
-            {
-                assets.Add(AssetDatabase.GetAssetPath(target));
-                continue;
-            }
-            var transform = target is GameObject go ? go.transform : (target as Component)?.transform;
-            if (transform && transform.IsChildOf(root))
-                item.References.Add(new SceneReference { Path = field.propertyPath, Target = target.GetInstanceID() });
-            else if (target is Mesh or Material)
-                throw new InvalidOperationException($"「{target.name}」をプロジェクトに保存してから変換してください。");
-        }
-    }
+    private static float[] Vector(Vector3 value) => new[] { value.x, value.y, value.z };
 
-    private static void AddAsset(AvatarInput input, string logical)
+    private AvatarDescriptor ReadDescriptor(GameObject root, Func<Transform, int> node)
     {
-        if (!logical.StartsWith("Assets/", StringComparison.Ordinal)
-            && !logical.StartsWith("Packages/", StringComparison.Ordinal)) return;
-        if (AssetDatabase.IsValidFolder(logical)) return;
-        input.Assets.Add(new AvatarAsset
+        var component = root.GetComponents<MonoBehaviour>().FirstOrDefault(c =>
+            c && c.GetType().FullName == "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor");
+        if (!component) throw new InvalidOperationException("VRCAvatarDescriptor のあるアバターのルートを選択してください。");
+
+        using var data = new SerializedObject(component);
+        int Target(string field) => node((data.FindProperty(field)?.objectReferenceValue as Component)?.transform);
+        var descriptor = new AvatarDescriptor
         {
-            Guid = AssetDatabase.AssetPathToGUID(logical), LogicalPath = logical,
-            DiskPath = Path.GetFullPath(FileUtil.GetPhysicalPath(logical)),
-        });
+            ViewPosition = Vector(data.FindProperty("ViewPosition").vector3Value),
+            LipSync = data.FindProperty("lipSync").intValue,
+            VisemeNode = Target("VisemeSkinnedMesh"),
+        };
+        var shapes = data.FindProperty("VisemeBlendShapes");
+        descriptor.Visemes = Enumerable.Range(0, shapes?.arraySize ?? 0)
+            .Select(i => shapes.GetArrayElementAtIndex(i).stringValue).ToArray();
+        if (data.FindProperty("enableEyeLook")?.boolValue == true)
+        {
+            const string eye = "customEyeLookSettings.";
+            descriptor.LeftEye = Target(eye + "leftEye");
+            descriptor.RightEye = Target(eye + "rightEye");
+            if (data.FindProperty(eye + "eyelidType")?.intValue == 2)
+            {
+                descriptor.EyelidNode = Target(eye + "eyelidsSkinnedMesh");
+                var indices = data.FindProperty(eye + "eyelidsBlendshapes");
+                if (indices?.arraySize > 0) descriptor.BlinkIndex = indices.GetArrayElementAtIndex(0).intValue;
+            }
+        }
+        if (data.FindProperty("customizeAnimationLayers")?.boolValue == false) return descriptor;
+        if (data.FindProperty("customExpressions")?.boolValue == true &&
+            data.FindProperty("expressionParameters")?.objectReferenceValue is Object parameters)
+        {
+            using var serialized = new SerializedObject(parameters);
+            var items = serialized.FindProperty("parameters");
+            for (int i = 0; i < items?.arraySize; i++)
+            {
+                var parameter = items.GetArrayElementAtIndex(i);
+                descriptor.Parameters.Add(new ExpressionParameter
+                {
+                    Name = parameter.FindPropertyRelative("name").stringValue,
+                    Type = parameter.FindPropertyRelative("valueType").intValue,
+                    Value = parameter.FindPropertyRelative("defaultValue").floatValue,
+                });
+            }
+        }
+
+        var paths = new HashSet<string>();
+        var layers = data.FindProperty("baseAnimationLayers");
+        for (int i = 0; i < layers?.arraySize; i++)
+        {
+            var layer = layers.GetArrayElementAtIndex(i);
+            if (layer.FindPropertyRelative("type").intValue != 5 || layer.FindPropertyRelative("isDefault").boolValue) continue;
+            var controller = layer.FindPropertyRelative("animatorController").objectReferenceValue;
+            if (!controller) continue;
+            if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(controller, out string guid, out long fileId))
+                throw new InvalidOperationException("FX Controller をプロジェクトに保存してください。");
+            descriptor.Fx.Add(new ControllerReference { Guid = guid, FileId = fileId });
+            paths.Add(AssetDatabase.GetAssetPath(controller));
+        }
+        if (paths.Count == 0) return descriptor;
+        foreach (var path in AssetDatabase.GetDependencies(paths.ToArray(), true))
+        {
+            if (Path.GetExtension(path).ToLowerInvariant() is not (".controller" or ".anim" or ".asset")) continue;
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            string file = guid + Path.GetExtension(path);
+            File.Copy(Path.GetFullPath(FileUtil.GetPhysicalPath(path)), Path.Combine(directory, file));
+            descriptor.Animations.Add(new AnimationAsset { Guid = guid, Path = path });
+        }
+        return descriptor;
     }
 }
 #endif

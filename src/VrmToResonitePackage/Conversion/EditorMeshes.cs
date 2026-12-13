@@ -23,9 +23,7 @@ internal static class EditorMeshes
             var mesh = ReadMesh(reader);
             foreach (var source in groups[i])
             {
-                if ((uint)source.Node >= nodes.Length || source.Bones == null || source.Weights == null ||
-                    source.Bones.Any(b => b < -1 || b >= nodes.Length) ||
-                    (source.Skinned && source.Weights.Length != mesh.BlendShapeCount))
+                if (source.Skinned && source.Weights.Length != mesh.BlendShapeCount)
                     throw new InvalidDataException($"Invalid renderer references for {name}.");
             }
             var uri = await MeshAssetWriter.SaveAsync(database, mesh).ConfigureAwait(false);

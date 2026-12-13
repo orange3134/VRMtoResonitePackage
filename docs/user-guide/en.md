@@ -42,14 +42,17 @@ Once conversion finishes, launch Resonite, enter a world, and drag the icon on s
 
 ![image.png](assets/import-to-resonite.png)
 
-To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) and extract **Source code (zip)** for your version of `ResoPon.exe`. If you built it yourself, use the same source checkout. Copy these four files into `Assets/Editor/`. When upgrading, update all four files and `ResoPon.exe` together.
+To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) and extract **Source code (zip)** for your version of `ResoPon.exe`. If you built it yourself, use the same source checkout. Copy the following files into `Assets/Editor/`. When upgrading, update all extension files and `ResoPon.exe` together.
 
 - `tools/unity/Editor/ResoPonPrefabConverter.cs`
 - `tools/unity/Editor/ResoPonAvatarExporter.cs`
-- `src/ResoPon.Contracts/AvatarInput.cs` or its compiled equivalent `ResoPon.Contracts.dll`. Install only one of them.
+- `tools/unity/Editor/ResoPonMeshExporter.cs`
+- `tools/unity/Editor/ResoPonMaterialExporter.cs`
+- `tools/unity/Editor/ResoPonPhysicsExporter.cs`
+- In `src/ResoPon.Contracts/`, copy `AvatarInput.cs`, `AvatarMesh.cs`, `AvatarMaterial.cs`, and `AvatarPhysics.cs`. If you have the compiled `ResoPon.Contracts.dll`, copy it instead of these four files.
 - `tools/unity/Editor/ResoPonLogo.png`
 
-In the Hierarchy, right-click the GameObject with the Avatar Descriptor and choose **ResonitePackageへ変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. Keep the referenced bones inside the selected hierarchy and save meshes and materials as project assets. You can also right-click a saved Prefab in the Project window to save the package beside it.
+In the Hierarchy, right-click the GameObject with the Avatar Descriptor and choose **ResonitePackageへ変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. Install the VRChat SDK to include PhysBones. You can also right-click a saved Prefab in the Project window to save the package beside it.
 
 If NDMF is installed, both menus automatically run Manual Bake on a copy of the avatar and convert the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
 

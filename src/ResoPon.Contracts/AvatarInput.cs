@@ -7,34 +7,66 @@ namespace ResoPon.Contracts
     [Serializable]
     public sealed class AvatarInput
     {
-        public List<AvatarAsset> Assets;
-        public List<SceneObject> SceneObjects;
+        public List<AvatarNode> Nodes = new List<AvatarNode>();
+        public List<AvatarRenderer> Renderers = new List<AvatarRenderer>();
+        public List<AvatarMaterial> Materials = new List<AvatarMaterial>();
+        public List<HumanBone> HumanBones = new List<HumanBone>();
+        public AvatarDescriptor Descriptor;
+        public AvatarPhysics Physics;
     }
 
     [Serializable]
-    public sealed class AvatarAsset
+    public sealed class AvatarNode
+    {
+        public string Name;
+        public int Parent;
+        public bool Active;
+        public float[] Position;
+        public float[] Rotation;
+        public float[] Scale;
+    }
+
+    [Serializable]
+    public struct HumanBone
+    {
+        public string Name;
+        public int Node;
+    }
+
+    [Serializable]
+    public sealed class AvatarDescriptor
+    {
+        public float[] ViewPosition;
+        public int LeftEye = -1, RightEye = -1;
+        public int LipSync;
+        public int VisemeNode = -1;
+        public string[] Visemes;
+        public int EyelidNode = -1;
+        public int BlinkIndex = -1;
+        public List<AnimationAsset> Animations = new List<AnimationAsset>();
+        public List<ControllerReference> Fx = new List<ControllerReference>();
+        public List<ExpressionParameter> Parameters = new List<ExpressionParameter>();
+    }
+
+    [Serializable]
+    public struct ControllerReference
     {
         public string Guid;
-        public string LogicalPath;
-        public string DiskPath;
+        public long FileId;
     }
 
     [Serializable]
-    public sealed class SceneObject
+    public struct AnimationAsset
     {
-        public int Id;
-        public int Owner;
-        public int Parent;
-        public string Data;
-        public string ScriptGuid;
-        public long ScriptId;
-        public List<SceneReference> References = new List<SceneReference>();
-    }
-
-    [Serializable]
-    public sealed class SceneReference
-    {
+        public string Guid;
         public string Path;
-        public int Target;
+    }
+
+    [Serializable]
+    public struct ExpressionParameter
+    {
+        public string Name;
+        public int Type;
+        public float Value;
     }
 }

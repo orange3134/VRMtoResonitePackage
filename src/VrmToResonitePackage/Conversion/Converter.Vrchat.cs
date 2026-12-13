@@ -6,6 +6,29 @@ namespace VrmToResonitePackage;
 
 public static partial class Converter
 {
+    private static AvatarSetupOptions VrchatSetupOptions(ConversionOptions options)
+    {
+        var setup = new AvatarSetupOptions
+        {
+            FaceTracking = options.FaceTracking,
+            Protect = !options.NoProtection,
+            DefaultUserScale = options.DefaultUserScale,
+            ViewForward = options.ViewForward,
+            ViewUp = options.ViewUp,
+        };
+        if (options.NearClip.HasValue) setup.NearClip = options.NearClip.Value;
+        return setup;
+    }
+
+    private static async Task BuildVrchatExpressions(Slot root, Vrchat.VrchatAvatar avatar,
+        BlendshapeResolver resolver, ConversionOptions options)
+    {
+        Vrchat.VrchatExpressionDetection.FilterFaceCurves(avatar.Expressions,
+            resolver.ExpressionFaceValues(avatar.Expressions.Clips.SelectMany(c => c.Curves).Select(c => c.Binding)));
+        await Expressions.ExpressionSystemSetup.BuildAsync(root, avatar.Expressions, resolver.ResolveExpression,
+            !options.NoExpressionMenu, resolver.InitialWeight);
+    }
+
     /// <summary>
     /// Converts a VRChat avatar packaged as a .unitypackage: extracts it, parses the primary
     /// avatar (VRCAvatarDescriptor + PhysBones + liltoon material assignments), imports the FBX
@@ -208,18 +231,7 @@ public static partial class Converter
                 else
                 {
                     Console.WriteLine("アバターをセットアップ中...");
-                    var setupOptions = new AvatarSetupOptions
-                    {
-                        FaceTracking = options.FaceTracking,
-                        Protect = !options.NoProtection,
-                        DefaultUserScale = options.DefaultUserScale,
-                        ViewForward = options.ViewForward,
-                        ViewUp = options.ViewUp,
-                    };
-                    if (options.NearClip.HasValue)
-                    {
-                        setupOptions.NearClip = options.NearClip.Value;
-                    }
+                    var setupOptions = VrchatSetupOptions(options);
                     setupOptions.ViewPosition = viewPosition;
                     setupOptions.RigViewpoint = avatar.RigViewpoint;
                     AvatarSetup.Build(root, assetsSlot, model, setupOptions, faceResolver, physicsNodes);
@@ -238,10 +250,7 @@ public static partial class Converter
 
                 if (!options.NoAvatar)
                 {
-                    Vrchat.VrchatExpressionDetection.FilterFaceCurves(avatar.Expressions,
-                        faceResolver.ExpressionFaceValues(avatar.Expressions.Clips.SelectMany(c => c.Curves).Select(c => c.Binding)));
-                    await Expressions.ExpressionSystemSetup.BuildAsync(root, avatar.Expressions, faceResolver.ResolveExpression,
-                        !options.NoExpressionMenu, faceResolver.InitialWeight);
+                    await BuildVrchatExpressions(root, avatar, faceResolver, options);
                 }
                 profile?.Mark("expressions");
 

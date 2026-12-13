@@ -76,39 +76,9 @@ public static class VrchatModelAdapter
         if (avatar.ExpressionFaceTarget != null || avatar.ExpressionFacePath != null)
             model.ExpressionFaceMeshIndex = MeshFor(avatar.ExpressionFaceTarget?.Name,
                 avatar.ExpressionFacePath, avatar.ExpressionFaceTarget);
-        model.ExpressionVisemeNames.UnionWith(avatar.ExpressionVisemeNames);
-
-        // Visemes (resolved by blendshape name on the viseme mesh).
-        foreach (VrchatViseme viseme in avatar.Visemes)
-        {
-            int meshIndex = MeshFor(viseme.MeshGameObjectName, viseme.MeshGameObjectPath, viseme.MeshTarget);
-            var expression = new VrmExpression { Preset = viseme.ResonitePreset, Name = viseme.ResonitePreset };
-            expression.Binds.Add(new VrmExpressionBind { MeshIndex = meshIndex, Target = new MorphTarget.Named(viseme.BlendShapeName), Weight = 1f,
-                RequiredRendererName = viseme.RequireNamedRenderer ? viseme.MeshGameObjectName : null });
-            model.Expressions.Add(expression);
-        }
-
-        // Blink (resolved by blendshape index on the eyelid mesh; VRChat stores an index, not a name).
-        foreach (var sourceBlink in new[] { avatar.Blink }.Concat(avatar.AdditionalBlinks).Where(b => b != null))
-        {
-            string shapeName = sourceBlink.BlendShapeName;
-            if (shapeName == null && sourceBlink.MeshGameObjectName != null &&
-                avatar.FbxBlendShapeNames.TryGetValue(sourceBlink.MeshGameObjectName, out var shapes) &&
-                sourceBlink.BlendShapeIndex >= 0 && sourceBlink.BlendShapeIndex < shapes.Count)
-                shapeName = shapes[sourceBlink.BlendShapeIndex];
-            var blink = model.Expressions.FirstOrDefault(e => e.Preset == sourceBlink.Preset);
-            if (blink == null)
-            {
-                blink = new VrmExpression { Preset = sourceBlink.Preset, Name = sourceBlink.Preset };
-                model.Expressions.Add(blink);
-            }
-            blink.Binds.Add(new VrmExpressionBind
-            {
-                MeshIndex = MeshFor(sourceBlink.MeshGameObjectName, sourceBlink.MeshGameObjectPath, sourceBlink.MeshTarget),
-                Target = shapeName != null ? new MorphTarget.Named(shapeName) : new MorphTarget.Indexed(sourceBlink.BlendShapeIndex),
-                Weight = 1f,
-            });
-        }
+        AddFace(avatar, model,
+            v => MeshFor(v.MeshGameObjectName, v.MeshGameObjectPath, v.MeshTarget),
+            b => MeshFor(b.MeshGameObjectName, b.MeshGameObjectPath, b.MeshTarget));
 
         var physics = new Physics(model);
         foreach (VrchatPhysBone pb in avatar.PhysBones)
@@ -136,6 +106,44 @@ public static class VrchatModelAdapter
         }
 
         return model;
+    }
+
+    internal static void AddFace(VrchatAvatar avatar, VrmModel model,
+        Func<VrchatViseme, int> visemeMesh, Func<VrchatBlink, int> blinkMesh)
+    {
+        model.ExpressionVisemeNames.UnionWith(avatar.ExpressionVisemeNames);
+
+        // Visemes (resolved by blendshape name on the viseme mesh).
+        foreach (VrchatViseme viseme in avatar.Visemes)
+        {
+            int meshIndex = visemeMesh(viseme);
+            var expression = new VrmExpression { Preset = viseme.ResonitePreset, Name = viseme.ResonitePreset };
+            expression.Binds.Add(new VrmExpressionBind { MeshIndex = meshIndex, Target = new MorphTarget.Named(viseme.BlendShapeName), Weight = 1f,
+                RequiredRendererName = viseme.RequireNamedRenderer ? viseme.MeshGameObjectName : null });
+            model.Expressions.Add(expression);
+        }
+
+        // Blink (resolved by blendshape index on the eyelid mesh; VRChat stores an index, not a name).
+        foreach (var sourceBlink in new[] { avatar.Blink }.Concat(avatar.AdditionalBlinks).Where(b => b != null))
+        {
+            string shapeName = sourceBlink.BlendShapeName;
+            if (shapeName == null && sourceBlink.MeshGameObjectName != null &&
+                avatar.FbxBlendShapeNames.TryGetValue(sourceBlink.MeshGameObjectName, out var shapes) &&
+                sourceBlink.BlendShapeIndex >= 0 && sourceBlink.BlendShapeIndex < shapes.Count)
+                shapeName = shapes[sourceBlink.BlendShapeIndex];
+            var blink = model.Expressions.FirstOrDefault(e => e.Preset == sourceBlink.Preset);
+            if (blink == null)
+            {
+                blink = new VrmExpression { Preset = sourceBlink.Preset, Name = sourceBlink.Preset };
+                model.Expressions.Add(blink);
+            }
+            blink.Binds.Add(new VrmExpressionBind
+            {
+                MeshIndex = blinkMesh(sourceBlink),
+                Target = shapeName != null ? new MorphTarget.Named(shapeName) : new MorphTarget.Indexed(sourceBlink.BlendShapeIndex),
+                Weight = 1f,
+            });
+        }
     }
 
     internal sealed class Physics(VrmModel model)

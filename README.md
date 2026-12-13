@@ -72,10 +72,13 @@ ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Ed
 
 [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
 
-1. Windows の Unity プロジェクトに `Assets/Editor/` を作成し、次の 4 ファイルをコピーします。以前の拡張を使っている場合も、4 ファイルと `ResoPon.exe` を同じ版にそろえてください。
+1. Windows の Unity プロジェクトに `Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
    - [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs)
    - [ResoPonAvatarExporter.cs](tools/unity/Editor/ResoPonAvatarExporter.cs)
-   - [AvatarInput.cs](src/ResoPon.Contracts/AvatarInput.cs)（ビルド済みの `ResoPon.Contracts.dll` がある場合は、どちらか一方だけを配置）
+   - [ResoPonMeshExporter.cs](tools/unity/Editor/ResoPonMeshExporter.cs)
+   - [ResoPonMaterialExporter.cs](tools/unity/Editor/ResoPonMaterialExporter.cs)
+   - [ResoPonPhysicsExporter.cs](tools/unity/Editor/ResoPonPhysicsExporter.cs)
+   - [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 4 本を置かずに DLL だけをコピーします。
    - [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)
 2. 変換するアバターを右クリックし、**ResonitePackageへ変換** を選びます。
    - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。出力先はプロジェクト直下の `ResoPon/` です。
@@ -85,7 +88,7 @@ ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Ed
 
 **NDMF が入っている場合**は、どちらのメニューでも変換用の複製に Manual Bake を自動実行し、Modular Avatar などの処理後の状態を ResoPon に渡します。事前の手動 Bake は不要です。Bake に失敗した場合は変換を中止します。NDMF のエラーレポートと Unity Console を確認してください。
 
-NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。参照するボーンは対象の階層内に置き、元のメッシュやマテリアルはプロジェクトに保存してください。
+NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。未保存のメッシュとマテリアルも取得できます。参照するボーンは対象の階層内に置いてください。独自の FX Controller を使う場合は、事前にプロジェクトに保存してください。PhysBone の取得には VRChat SDK が必要です。
 
 開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
 でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。

@@ -35,7 +35,8 @@ internal sealed class BlendshapeResolver
                 var field = skin.BlendShapeWeights.GetElement(i);
                 _initialWeights[field] = field.Value;
             }
-        foreach (int node in vrm.NodeTargets.Keys)
+        foreach (int node in vrm.Source == ModelSource.VrchatFbx && resolvedNodes != null
+                     ? vrm.NodeTargets.Keys.Union(resolvedNodes.Keys) : vrm.NodeTargets.Keys)
         {
             Slot slot = null;
             resolvedNodes?.TryGetValue(node, out slot);

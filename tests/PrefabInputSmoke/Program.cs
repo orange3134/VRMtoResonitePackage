@@ -2511,42 +2511,110 @@ static void CheckCapsuleEndpoints()
 
 static void CheckSceneInput(string path)
 {
-    File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
+    const long controllerId = 9223372036854775806;
+    var input = new ResoPon.Contracts.AvatarInput
     {
-        Assets = Array.Empty<object>(),
-        SceneObjects = new object[]
+        Nodes = [Node("Live", -1), Node("Face", 0), Node("Face", 0)],
+        HumanBones = [new() { Name = "LeftThumbProximal", Node = 1 }],
+        Renderers = [new() { Node = 2, Bones = [1, -1], Mesh = 0, Materials = [], Weights = [25], Skinned = true }],
+        Descriptor = new()
         {
-            new { Id = -1, Data = """{"GameObject":{"m_Name":"Live"}}""" },
-            new { Id = -2, Owner = -1, Data = """{"Transform":{}}""" },
-            new { Id = -3, Owner = -1, ScriptGuid = "67cc4cb7839cd3741b63733d5adf0442", ScriptId = 542108242,
-                Data = """{"MonoBehaviour":{"VisemeSkinnedMesh":{"instanceID":0}}}""",
-                References = new[] { new { Path = "VisemeSkinnedMesh", Target = -6 } } },
-            new { Id = -4, Data = """{"GameObject":{"m_Name":"Face","m_IsActive":false}}""" },
-            new { Id = -5, Owner = -4, Parent = -2, Data = """{"Transform":{}}""" },
-            new { Id = -6, Owner = -4,
-                Data = """{"SkinnedMeshRenderer":{"m_Bones":[{"instanceID":0}],"m_Mesh":{"fileID":9223372036854775806,"guid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}""",
-                References = new[] { new { Path = "m_Bones.Array.data[0]", Target = -2 } } },
+            ViewPosition = [0, 1.5f, 0], LipSync = 3, VisemeNode = 2, Visemes = ["sil"],
+            Fx = [new() { Guid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", FileId = controllerId }]
         },
-    }));
-    using var package = UnityPackage.Open(path);
-    var scene = package.ReadScene(package.InputPrefab);
-    var renderer = scene.Doc(scene.Doc(-3).Root["VisemeSkinnedMesh"].FileID.Value);
-    Check(VrchatAvatarParser.ListAvatars(package).Single().Name == "Live" &&
-        scene.RootGameObjects().Single().FileId == -1 && scene.Doc(-2).Root["m_Children"].Items.Single().FileID == -5 &&
-        scene.OwnerGameObject(renderer).Root["m_IsActive"].AsInt(1) == 0 &&
-        renderer.Root["m_Bones"].Items.Single().FileID == -2 && renderer.Root["m_Mesh"].FileID == 9223372036854775806,
-        "GameObject input preserves hierarchy, inactive nodes, local references and 64-bit mesh IDs without a prefab");
-
-    var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)).AsObject();
-    json.Remove("Assets");
+        Physics = new()
+    };
+    input.Nodes[2].Active = false;
+    var options = new System.Text.Json.JsonSerializerOptions { IncludeFields = true };
+    var json = System.Text.Json.JsonSerializer.SerializeToNode(input, options).AsObject();
     File.WriteAllText(path, json.ToJsonString());
-    ExpectInvalid(() => UnityPackage.Open(path).Dispose());
-    json["Assets"] = new System.Text.Json.Nodes.JsonArray();
+    var actual = EditorAvatar.Read(path);
+    var model = EditorAvatar.Model(actual);
+    Check(actual.Nodes[0].Name == "Live" && actual.Nodes[2].Parent == 0 && !actual.Nodes[2].Active &&
+        actual.Descriptor.VisemeNode == 2 && actual.Descriptor.Fx.Single().FileId == controllerId &&
+        actual.Renderers[0].Bones.SequenceEqual(new[] { 1, -1 }) && model.HumanBones["leftThumbMetacarpal"] == 1,
+        "Editor input preserves inactive siblings, bone identity and 64-bit controller IDs without a prefab");
+    var channels = new Dictionary<int, string[]> { [1] = ["Close"], [2] = ["sil"] };
+    ExpectInvalid(() => EditorAvatar.ReadFace(actual, Path.GetDirectoryName(path), model, channels));
+    actual.Descriptor.Fx.Clear();
+    var face = EditorAvatar.ReadFace(actual, Path.GetDirectoryName(path), model, channels);
+    Check(face.Visemes.Single().BlendShapeName == "sil" &&
+        model.MeshToNodes[model.Expressions.Single().Binds.Single().MeshIndex].Single() == 2,
+        "Descriptor binds the selected renderer among same-name siblings");
+
+    actual.Descriptor.EyelidNode = 1;
+    actual.Descriptor.BlinkIndex = 0;
+    model = EditorAvatar.Model(actual);
+    face = EditorAvatar.ReadFace(actual, Path.GetDirectoryName(path), model, channels);
+    var blink = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
+    Check(model.MeshToNodes[blink.MeshIndex].Single() == 1 &&
+        model.MeshToNodes[model.ExpressionFaceMeshIndex].Single() == 2 &&
+        face.DescriptorFaceChannels["Face"].Contains("sil") && face.DescriptorFaceChannels["Face"].Contains("Close"),
+        "Descriptor separates eyelids and visemes on same-name siblings");
+
+    const string guid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const string clipGuid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    var folder = Path.GetDirectoryName(path);
+    File.WriteAllText(Path.Combine(folder, guid + ".controller"), $$"""
+        --- !u!91 &91
+        AnimatorController:
+          m_AnimatorLayers:
+          - m_StateMachine: {fileID: 100}
+        --- !u!1107 &100
+        AnimatorStateMachine:
+          m_DefaultState: {fileID: 101}
+        --- !u!1102 &101
+        AnimatorState:
+          m_Motion: {fileID: 7400000, guid: {{clipGuid}}}
+        """);
+    File.WriteAllText(Path.Combine(folder, clipGuid + ".anim"), """
+        --- !u!74 &7400000
+        AnimationClip:
+          m_FloatCurves:
+          - curve:
+              m_Curve:
+              - time: 0
+                value: 50
+            attribute: blendShape.Smile
+            path: Face
+            classID: 137
+          - curve:
+              m_Curve:
+              - time: 0
+                value: 75
+            attribute: blendShape.vrc.v_sil
+            path: Face
+            classID: 137
+        """);
+    actual.Descriptor.Fx.Add(new() { Guid = guid, FileId = 91 });
+    actual.Descriptor.Animations.Add(new() { Guid = guid, Path = "Assets/Base.controller" });
+    actual.Descriptor.Animations.Add(new() { Guid = clipGuid, Path = "Assets/Base.anim" });
+    face = EditorAvatar.ReadFace(actual, folder, EditorAvatar.Model(actual), channels);
+    Check(face.Expressions.Clips.Single().Curves.Single().Binding.Shape == "Smile" &&
+        face.BaseExpressionInitialValues.Count == 1 && face.BaseExpressionInitialValues[new("Face", "Smile")] == .5f,
+        "Editor FX defaults exclude curves outside imported expressions");
+
+    json["Nodes"][2]["Parent"] = 2;
+    File.WriteAllText(path, json.ToJsonString());
+    ExpectInvalid(() => EditorAvatar.Read(path));
+    json["Nodes"][2]["Parent"] = 0;
+    json["Physics"]["Bones"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject());
+    File.WriteAllText(path, json.ToJsonString());
+    ExpectInvalid(() => EditorAvatar.Read(path));
+    json["Physics"]["Bones"] = new System.Text.Json.Nodes.JsonArray();
+    json.Remove("Descriptor");
+    File.WriteAllText(path, json.ToJsonString());
+    ExpectInvalid(() => EditorAvatar.Read(path));
     json["Version"] = 1;
     File.WriteAllText(path, json.ToJsonString());
-    try { UnityPackage.Open(path).Dispose(); }
+    try { EditorAvatar.Read(path); }
     catch (System.Text.Json.JsonException) { return; }
     throw new Exception("Expected rejection of a versioned Unity input");
+
+    static ResoPon.Contracts.AvatarNode Node(string name, int parent) => new()
+    {
+        Name = name, Parent = parent, Active = true, Position = [0, 0, 0], Rotation = [0, 0, 0, 1], Scale = [1, 1, 1]
+    };
 }
 
 static void CheckUnityChanMainTexture()

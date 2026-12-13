@@ -995,7 +995,12 @@ internal static class AvatarSetup
             renderer.Mesh.Asset.ReleaseReadLock(readLock);
         }
 
-        int remainingTriangles = EraseTrianglesByBoneWeight(source, eraseBones);
+        var (removed, remainingTriangles) = EraseTrianglesByBoneWeight(source, eraseBones);
+        if (!removed)
+        {
+            await default(ToWorld);
+            return false;
+        }
         if (remainingTriangles == 0)
         {
             await default(ToWorld);
@@ -1067,7 +1072,8 @@ internal static class AvatarSetup
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         // Explicit references never fall back to a same-named bone in another model.
-        bool useIdentity = model.Source == ModelSource.VrchatFbx ? model.NodeTargets.ContainsKey(index) : nodeSlots != null;
+        bool useIdentity = model.Source == ModelSource.VrchatFbx
+            ? model.NodeTargets.ContainsKey(index) || nodeSlots?.ContainsKey(index) == true : nodeSlots != null;
         Slot slot = useIdentity ? nodeSlots?.GetValueOrDefault(index) :
             model.GetNodeName(index) is string name ? slotsByName.GetValueOrDefault(name) : null;
         return slot is { IsDestroyed: false } ? slot : null;
@@ -1081,7 +1087,7 @@ internal static class AvatarSetup
             // Build owns the avatar-root rig. Imported clothing rigs are not authoritative.
             Slot rigHead = root.GetComponent<BipedRig>()?.TryGetBone(BodyNode.Head);
             if (rigHead is { IsDestroyed: false }) return rigHead;
-            return vrm.HumanBones.TryGetValue("head", out int node) && vrm.NodeTargets.ContainsKey(node)
+            return vrm.HumanBones.TryGetValue("head", out int node) && nodeSlots?.ContainsKey(node) == true
                 ? ResolveModelNode(vrm, node, slotsByName, nodeSlots) : null;
         }
         if (vrm.Source == ModelSource.Vrm0 && vrm.FirstPersonBoneIndex >= 0)
@@ -1103,9 +1109,10 @@ internal static class AvatarSetup
         return false;
     }
 
-    private static int EraseTrianglesByBoneWeight(MeshX mesh, int[] eraseBoneIndices)
+    private static (bool Removed, int Remaining) EraseTrianglesByBoneWeight(MeshX mesh, int[] eraseBoneIndices)
     {
         var eraseSet = new HashSet<int>(eraseBoneIndices);
+        bool removed = false;
         int remaining = 0;
         for (int submeshIndex = 0; submeshIndex < mesh.SubmeshCount; submeshIndex++)
         {
@@ -1122,11 +1129,12 @@ internal static class AvatarSetup
                     UsesAnyBone(mesh.RawBoneBindings[triangle.Vertex2IndexUnsafe], eraseSet))
                 {
                     triangles.Remove(i);
+                    removed = true;
                 }
             }
             remaining += triangles.Count;
         }
-        return remaining;
+        return (removed, remaining);
     }
 
     private static bool UsesAnyBone(BoneBinding binding, HashSet<int> eraseBoneIndices)

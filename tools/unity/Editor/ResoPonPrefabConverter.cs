@@ -125,7 +125,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             await Task.Yield();
             Directory.CreateDirectory(work);
-            using var exporter = new ResoPonAvatarExporter();
             if (ResoPonAvatarExporter.HasNdmf)
             {
                 if (window) window.stage = "NDMF Manual Bake を実行中…";
@@ -133,9 +132,12 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             }
             if (fromScene && !sceneRoot)
                 throw new InvalidOperationException("変換対象の GameObject が見つかりません。");
-            var avatar = exporter.Export(path, sceneRoot);
             string input = Path.Combine(work, "avatar.json");
-            File.WriteAllText(input, JsonUtility.ToJson(avatar, prettyPrint: true));
+            using (var exporter = new ResoPonAvatarExporter(work))
+            {
+                var avatar = exporter.Export(path, sceneRoot);
+                File.WriteAllText(input, JsonUtility.ToJson(avatar, prettyPrint: true));
+            }
             if (window) window.stage = "ResoPon を起動中…";
             string output = fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
             var start = new ProcessStartInfo(exe, $"\"{input}\" -o \"{output}\"")
@@ -196,8 +198,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 progress.Report("Resonite エンジンを起動中…");
             else if (line.StartsWith("=== 変換中:", StringComparison.Ordinal))
                 progress.Report(fromScene ? "GameObject を解析中…" : "Prefab を解析中…");
-            else if (line == "FBXをインポート中..." || line.StartsWith("追加FBXをインポート中...", StringComparison.Ordinal)
-                || line == "アセットの読み込みを待機中..." || line == "アバターをセットアップ中..."
+            else if (line == "Unity のメッシュを読み込み中..." || line == "Unity のマテリアルを変換中..."
+                || line == "アバターをセットアップ中..."
                 || line == "パッケージを書き出し中...") progress.Report(line);
         }
         process.WaitForExit();

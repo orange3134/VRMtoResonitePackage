@@ -42,9 +42,9 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 
 ![image.png](assets/import-to-resonite.png)
 
-Windows の Unity では、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開します。自分でビルドした場合は、そのときのソースを使います。[右クリックメニューの導入手順](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unityの右クリックメニューから変換する)にある 4 ファイルを `Assets/Editor/` にコピーし、更新時も EXE と版をそろえてください。
+Windows の Unity では、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開します。自分でビルドした場合は、そのときのソースを使います。[右クリックメニューの導入手順](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unityの右クリックメニューから変換する)にあるスクリプト 5 本、ロゴ、共通型（C# ファイル 4 本または DLL）を `Assets/Editor/` にコピーし、更新時も EXE と版をそろえてください。
 
-シーンで編集中のアバターは Hierarchy で Avatar Descriptor が付いた GameObject を右クリックし、**ResonitePackageへ変換** を選びます。Prefab を作成せずに変換でき、プロジェクト直下の `ResoPon/` に出力されます。参照するボーンは選択した階層内に置き、メッシュとマテリアルはプロジェクトに保存してください。
+シーンで編集中のアバターは Hierarchy で Avatar Descriptor が付いた GameObject を右クリックし、**ResonitePackageへ変換** を選びます。Prefab を作成せずに変換でき、プロジェクト直下の `ResoPon/` に出力されます。未保存のメッシュとマテリアルも反映されます。ボーンは選択した階層内に置いてください。独自の FX Controller は事前に保存してください。PhysBone の取得には VRChat SDK が必要です。
 
 Project で保存済みの Prefab を右クリックした場合は、Prefab と同じフォルダに出力されます。
 

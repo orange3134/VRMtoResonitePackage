@@ -25,7 +25,9 @@ internal static class EditorMaterials
         for (int i = 0; i < materials.Count; i++)
         {
             var source = materials[i];
-            var info = Parse(source);
+            var shaderName = string.IsNullOrEmpty(source.ShaderName)
+                ? LilToonShaders.NameForGuid(source.ShaderGuid) : source.ShaderName;
+            var info = VrchatMaterialBuilder.ParseMaterial(MaterialDocument(source), shaderName);
             converted[i] = await VrchatMaterialBuilder.BuildMaterial(assetsSlot, info, package, textures, metallicGloss);
             if (converted[i] is XiexeToonMaterial toon)
             {
@@ -69,8 +71,7 @@ internal static class EditorMaterials
         return assets;
     }
 
-    // Both paths use the same shader readers. Unity already resolved material variants and shader defaults.
-    internal static LilToonInfo Parse(AvatarMaterial material)
+    private static YamlDocument MaterialDocument(AvatarMaterial material)
     {
         static YamlNode Value(object value) => new() { ScalarValue = Convert.ToString(value, CultureInfo.InvariantCulture) };
         static YamlNode Map(params (string Key, YamlNode Node)[] entries) =>
@@ -83,7 +84,7 @@ internal static class EditorMaterials
         var textures = material.Textures.ToDictionary(p => p.Name, p => Map(
             ("m_Texture", string.IsNullOrEmpty(p.Image?.File) ? null : Map(("guid", Value(p.Image.File)))),
             ("m_Scale", Vector(p.ScaleX, p.ScaleY)), ("m_Offset", Vector(p.OffsetX, p.OffsetY))));
-        var document = new YamlDocument
+        return new YamlDocument
         {
             Root = Map(
                 ("m_Name", Value(material.Name)),
@@ -95,6 +96,5 @@ internal static class EditorMaterials
                     ("m_Colors", new YamlNode { Map = colors }),
                     ("m_TexEnvs", new YamlNode { Map = textures }))))
         };
-        return VrchatMaterialBuilder.ParseMaterial(document, material.ShaderName);
     }
 }

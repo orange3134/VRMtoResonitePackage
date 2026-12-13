@@ -25,19 +25,30 @@ internal sealed class ResoPonMaterialExporter
         if (!material) return -1;
         if (ids.TryGetValue(material, out int id)) return id;
         Shader shader = material.shader;
-        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(shader, out string shaderGuid, out long shaderFileId);
         string path = AssetDatabase.GetAssetPath(material);
         var result = new AvatarMaterial
         {
             Name = material.name,
-            Guid = AssetDatabase.AssetPathToGUID(path),
+            Guid = string.IsNullOrEmpty(path) ? null : AssetDatabase.AssetPathToGUID(path),
             Path = path,
-            ShaderName = shader.name,
-            ShaderGuid = shaderGuid,
-            ShaderFileId = shaderFileId,
             RenderQueue = material.renderQueue,
             Keywords = material.shaderKeywords
         };
+        if (!shader || shader.name == "Hidden/InternalErrorShader")
+            ReadSavedProperties(material, result);
+        else
+            ReadShaderProperties(material, shader, result);
+
+        id = Materials.Count;
+        Materials.Add(result);
+        ids.Add(material, id);
+        return id;
+    }
+
+    private void ReadShaderProperties(Material material, Shader shader, AvatarMaterial result)
+    {
+        result.ShaderName = shader.name;
+        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(shader, out result.ShaderGuid, out result.ShaderFileId);
         for (int i = 0; i < shader.GetPropertyCount(); i++)
         {
             string name = shader.GetPropertyName(i);
@@ -56,28 +67,71 @@ internal sealed class ResoPonMaterialExporter
                 case ShaderPropertyType.Color:
                 case ShaderPropertyType.Vector:
                     Vector4 value = type == ShaderPropertyType.Color ? (Vector4)material.GetColor(name) : material.GetVector(name);
-                    result.Vectors.Add(new AvatarMaterial.VectorProperty
-                    {
-                        Name = name, X = value.x, Y = value.y, Z = value.z, W = value.w
-                    });
+                    AddVector(result, name, value);
                     break;
                 case ShaderPropertyType.Texture:
-                    var texture = material.GetTexture(name);
-                    var scale = material.GetTextureScale(name);
-                    var offset = material.GetTextureOffset(name);
-                    if (!texture && scale == Vector2.one && offset == Vector2.zero) break;
-                    result.Textures.Add(new AvatarMaterial.TextureProperty
-                    {
-                        Name = name, Image = texture ? ExportTexture(texture) : null,
-                        ScaleX = scale.x, ScaleY = scale.y, OffsetX = offset.x, OffsetY = offset.y
-                    });
+                    AddTexture(result, name, material.GetTexture(name),
+                        material.GetTextureScale(name), material.GetTextureOffset(name));
                     break;
             }
         }
-        id = Materials.Count;
-        Materials.Add(result);
-        ids.Add(material, id);
-        return id;
+    }
+
+    // The error shader exposes none of the original properties. A variant saves only its overrides.
+    private void ReadSavedProperties(Material material, AvatarMaterial result)
+    {
+        var seen = new HashSet<string>();
+        result.RenderQueue = -1;
+        for (var current = material; current; current = current.parent)
+        {
+            using var serialized = new SerializedObject(current);
+            if (result.RenderQueue < 0)
+                result.RenderQueue = serialized.FindProperty("m_CustomRenderQueue").intValue;
+            int shaderId = serialized.FindProperty("m_Shader").objectReferenceInstanceIDValue;
+            if (shaderId != 0 && (!current.shader || current.shader.GetInstanceID() != shaderId))
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(shaderId, out result.ShaderGuid, out result.ShaderFileId);
+
+            var saved = serialized.FindProperty("m_SavedProperties");
+            foreach (var (name, property) in Entries("m_Floats"))
+                result.Numbers.Add(new AvatarMaterial.NumberProperty { Name = name, Value = property.floatValue });
+            foreach (var (name, property) in Entries("m_Ints"))
+                result.Numbers.Add(new AvatarMaterial.NumberProperty { Name = name, Value = property.intValue });
+            foreach (var (name, property) in Entries("m_Colors"))
+                AddVector(result, name, property.colorValue);
+            foreach (var (name, property) in Entries("m_TexEnvs"))
+                AddTexture(result, name, property.FindPropertyRelative("m_Texture").objectReferenceValue as Texture,
+                    property.FindPropertyRelative("m_Scale").vector2Value, property.FindPropertyRelative("m_Offset").vector2Value);
+
+            IEnumerable<(string, SerializedProperty)> Entries(string field)
+            {
+                var entries = saved.FindPropertyRelative(field);
+                if (entries == null) yield break;
+                for (int i = entries.arraySize - 1; i >= 0; i--)
+                {
+                    var entry = entries.GetArrayElementAtIndex(i);
+                    string name = entry.FindPropertyRelative("first").stringValue;
+                    if (seen.Add(name)) yield return (name, entry.FindPropertyRelative("second"));
+                }
+            }
+        }
+    }
+
+    private static void AddVector(AvatarMaterial result, string name, Vector4 value)
+    {
+        result.Vectors.Add(new AvatarMaterial.VectorProperty
+        {
+            Name = name, X = value.x, Y = value.y, Z = value.z, W = value.w
+        });
+    }
+
+    private void AddTexture(AvatarMaterial result, string name, Texture texture, Vector2 scale, Vector2 offset)
+    {
+        if (!texture && scale == Vector2.one && offset == Vector2.zero) return;
+        result.Textures.Add(new AvatarMaterial.TextureProperty
+        {
+            Name = name, Image = texture ? ExportTexture(texture) : null,
+            ScaleX = scale.x, ScaleY = scale.y, OffsetX = offset.x, OffsetY = offset.y
+        });
     }
 
     private AvatarTexture ExportTexture(Texture texture)
@@ -102,8 +156,8 @@ internal sealed class ResoPonMaterialExporter
         if (!(texture is Texture2D source)) return image;
 
         string path = AssetDatabase.GetAssetPath(source);
-        if (AssetImporter.GetAtPath(path) is TextureImporter importer && File.Exists(path) &&
-            AssetDatabase.IsMainAsset(source))
+        if (File.Exists(path) && AssetDatabase.IsMainAsset(source) &&
+            AssetImporter.GetAtPath(path) is TextureImporter importer)
         {
             image.File = name + Path.GetExtension(path);
             image.SRgb = importer.sRGBTexture;

@@ -36,23 +36,26 @@ NDMF がある場合は、どちらの操作でもプレビューシーン内の
 
 NDMF の Manual Bake は新しい複製を作り、前方に移動し、同名の生成フォルダを置き換える。既存の生成物と衝突しないよう、処理ごとに `ResoPon_<GUID>` を複製の名前に使う。取得前にルートの名前とローカル位置を戻す。
 Unity 2022.3 ではプレビューシーンをアクティブにできないため、同期処理中だけ `EditorSceneManager` の非公開 API で新規オブジェクトの生成先を切り替え、例外時も復元する。NDMF のエラー報告にアクセスできる版では、この複製の `Error` と `InternalError` も失敗として扱う。Bake 失敗時に元の階層を使って変換を続けることはない。
-生成アセットは外部プロセスの読込に必要なので、通常はプロセス終了後に `Dispose` が `Assets/ZZZ_GeneratedAssets/` 内の今回の生成フォルダだけを削除する。エディターが強制終了すると残ることがある。
+拡張は取得したデータを `Library/ResoPon/<識別子>/` に書き出す。`Dispose` が今回の Bake で生成した `Assets/ZZZ_GeneratedAssets/` 内のフォルダを削除する。
+[ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は `avatar.json` のパスを ResoPon.exe に渡し、変換終了時に作業フォルダを削除する。エディターが強制終了すると一時ファイルが残ることがある。
 
-[ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は変換ごとに `Library/ResoPon/<識別子>/avatar.json` に JSON を書き、パスを ResoPon.exe に渡す。
-ResoPon.Core の `UnityPackage.OpenEditorInput` が同じ `AvatarInput` 型に読み戻す。
-最上位の項目は `Assets` と `SceneObjects` の 2 つ。拡張と ResoPon.exe は同じリリースのものを使い、現行形式だけを読み込む。
-変換終了時に拡張が作業フォルダを削除する。
+拡張と EXE は共通型の現行形式だけを扱う。JSON にバージョン番号はなく、旧形式の `SceneObjects` は読み込めない。更新時は拡張、共通型、EXE を同じ版にそろえる。
 
-| 項目 | 内容 |
+| avatar.json の項目 | Unity が取得する内容 |
 |---|---|
-| `SceneObjects` | GameObject と対応するコンポーネントを 1 件ずつ格納する。`Id` はその取得時のインスタンス ID。`Owner` は所属 GameObject の ID、`Parent` は親 Transform の ID。該当しない値は 0。 |
-| `Data` | `EditorJsonUtility` が出力した JSON 文字列。名前、位置、表示状態、外部アセット参照などを含む。 |
-| `ScriptGuid`・`ScriptId` | MonoBehaviour のスクリプトを識別する GUID とファイル ID。 |
-| `References` | `SerializedObject` から取得した階層内参照。`Path` が `m_Bones.Array.data[0]` なら、`Target` は先頭のボーンの Transform の `Id`。 |
-| `Assets` | 外部アセットの `Guid`、Unity 上の `LogicalPath`、実ファイルの絶対パス `DiskPath` の対応表。FBX やテクスチャの本体は参照先から読み込む。 |
+| `Nodes` | 親を先に並べた階層。配列の添字がノード番号で、ルートの `Parent` は -1。名前、ローカル変換、アクティブ状態を含む。 |
+| `HumanBones` | Animator の Humanoid ボーンとノード番号の対応。 |
+| `Renderers` | ノードとメッシュの番号、ブレンドシェイプの初期ウェイト。`Bones` はノード番号、`Materials` はマテリアル番号を Unity の順に保持する。未設定の参照は -1。 |
+| `Materials` | シェーダーの識別情報、プロパティ、テクスチャの参照。元画像をコピーできる場合はそのファイルを使い、生成した Texture2D は PNG に書き出す。 |
+| `Descriptor` | 視点、目、口パク、瞬き、表情パラメーター、FX Controller の GUID と fileID、アニメーションの参照先。 |
+| `Physics` | VRChat SDK の `VRC_SDK_VRCSDK3` が有効な場合に取得する PhysBone とコライダーの設定。 |
 
-取得対象のコンポーネントは Transform（RectTransform を含む）、Animator、MeshFilter、MeshRenderer、SkinnedMeshRenderer、MonoBehaviour。
-`UnityPackage.OpenEditorInput` は `Assets` の参照先を確認し、`ReadEditorScene` で `SceneObjects` から `UnityScene` を復元する。
+[ResoPonMeshExporter](../tools/unity/Editor/ResoPonMeshExporter.cs) は同じ `sharedMesh` を一度だけ `meshes.bin` に書き出す。
+頂点、法線、接線、頂点色、UV0～7、サブメッシュごとの三角形、バインドポーズ、頂点ごとに最大 4 個のボーンウェイト、ブレンドシェイプの差分を扱う。
+[EditorMeshes](../src/VrmToResonitePackage/Conversion/EditorMeshes.cs) はこれを MeshX に変換する。各 Renderer は同じメッシュを参照でき、ボーンと表情の初期値は個別に設定できる。
+
+[EditorAvatar.Read](../src/VrmToResonitePackage/Conversion/EditorAvatar.cs) が JSON の参照を検査し、[Converter.Editor.cs](../src/VrmToResonitePackage/Conversion/Converter.Editor.cs) がノード番号に対応するスロットを作る。
+この経路では `UnityScene` を復元せず、元の FBX も読み直さない。FX は保存済みの Controller を指定する。拡張が依存する `.controller`、`.anim`、`.asset` を作業フォルダへコピーし、ResoPon が単独実行と共通の処理で表情を解析する。
 
 #### ResoPon 単独での変換
 

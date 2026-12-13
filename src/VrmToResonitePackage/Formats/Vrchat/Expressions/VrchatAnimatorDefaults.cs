@@ -23,13 +23,18 @@ internal static class VrchatAnimatorDefaults
             if (group.Count() != 1) continue;
             var parameter = group.First();
             float value = parameter["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN;
-            if (!float.IsFinite(value)) continue;
             int type = parameter["valueType"]?.AsInt(-1) ?? -1;
-            if (type == 0 && (double)value is >= int.MinValue and <= int.MaxValue) result.Add(group.Key, (3, (int)value));
-            if (type == 1) result.Add(group.Key, (1, value));
-            if (type == 2) result.Add(group.Key, (4, value != 0 ? 1 : 0));
+            AddParameter(result, group.Key, type, value);
         }
         return result;
+    }
+
+    internal static void AddParameter(Dictionary<string, (int Type, float Value)> result, string name, int type, float value)
+    {
+        if (string.IsNullOrEmpty(name) || !float.IsFinite(value)) return;
+        if (type == 0 && (double)value is >= int.MinValue and <= int.MaxValue) result.Add(name, (3, (int)value));
+        if (type == 1) result.Add(name, (1, value));
+        if (type == 2) result.Add(name, (4, value != 0 ? 1 : 0));
     }
 
     /// <summary>Solo applies to siblings in one transition list, before testing conditions.</summary>

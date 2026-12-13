@@ -16,7 +16,7 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 
 ## 使用範囲
 
-Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab のインスタンス化、GameObject の読み取りと依存アセットの列挙を行う独立実装。拡張の配布対象はメニューと情報取得の C# スクリプト、共通入力型（`AvatarInput.cs` または `ResoPon.Contracts.dll`）、`ResoPonLogo.png`。この PNG はデスクトップ版の `Application/Desktop/Images/logo.svg` を、Unity のテーマ色で描画できるよう白色・背景透過で書き出したもの。ResoPon のロゴ制作は YOUR さん（[利用者ガイド](user-guide/ja.md)）。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
+Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab のインスタンス化、GameObject の読み取りとメッシュ・マテリアル・アニメーションの取得を行う独立実装。拡張の配布対象はメニューと情報取得の C# スクリプト、共通入力型（`src/ResoPon.Contracts/Avatar*.cs` の 4 本または `ResoPon.Contracts.dll`）、`ResoPonLogo.png`。この PNG はデスクトップ版の `Application/Desktop/Images/logo.svg` を、Unity のテーマ色で描画できるよう白色・背景透過で書き出したもの。ResoPon のロゴ制作は YOUR さん（[利用者ガイド](user-guide/ja.md)）。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
 
 `ResoPon.Core` と `ResoPon.Contracts` は既存の変換処理と入力型を分割して単一 EXE に含める。AssetsTools.NET の参照先は Core に移した。共通入力型に外部依存はなく、分割による第三者コードの追加や通知対象の変更はない。
 
@@ -111,6 +111,12 @@ Unity 拡張の Manual Bake 連携では [NDMF](https://github.com/bdunderscore/
 検証には [Modular Avatar](https://github.com/bdunderscore/modular-avatar) 1.19.5 の Bone Proxy も使用した
 （コードは MIT、Copyright (c) 2022 bd_、`Editor/images` は別条件）。
 連携とテストは独立実装で、これらのソース・ライブラリ・画像を取り込まず、配布物の通知対象は増えない。
+
+Unity のメッシュ取得と外部プロセスへの受け渡しの設計では modular-avatar-resonite の
+`1ec58b5`（MIT、Copyright (c) 2025 bd_）の `Editor/SerializeAvatar/AvatarSerializer.cs`、
+`Editor/ResoniteBackendRunner.cs`、`Resonite~/ResoniteHook/Puppeteer/conversion/` の `RootConverter.cs`、`MeshTranslator.cs`、`MeshRenderer.cs` を参照した。
+メッシュのバイナリ形式と MeshX の構築処理は ResoPon 独自の実装。PhysBone はプロジェクトに入っている VRChat SDK の型を使う。
+検証環境は Unity 2022.3.22f1、VRChat SDK 3.10.7。参照先のコードや SDK は同梱せず、配布物の通知対象は増えない。
 
 PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプセルの球配置は
 modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
