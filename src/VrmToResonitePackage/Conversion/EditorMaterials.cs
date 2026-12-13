@@ -1,4 +1,4 @@
-using System.Globalization;
+using Vec4 = System.Numerics.Vector4;
 using System.Text.RegularExpressions;
 using FrooxEngine;
 using ResoPon.Contracts;
@@ -25,9 +25,7 @@ internal static class EditorMaterials
         for (int i = 0; i < materials.Count; i++)
         {
             var source = materials[i];
-            var shaderName = string.IsNullOrEmpty(source.ShaderName)
-                ? LilToonShaders.NameForGuid(source.ShaderGuid) : source.ShaderName;
-            var info = VrchatMaterialBuilder.ParseMaterial(MaterialDocument(source), shaderName);
+            var info = Parse(source);
             converted[i] = await VrchatMaterialBuilder.BuildMaterial(assetsSlot, info, package, textures, metallicGloss);
             if (converted[i] is XiexeToonMaterial toon)
             {
@@ -71,30 +69,18 @@ internal static class EditorMaterials
         return assets;
     }
 
-    private static YamlDocument MaterialDocument(AvatarMaterial material)
+    internal static LilToonInfo Parse(AvatarMaterial material)
     {
-        static YamlNode Value(object value) => new() { ScalarValue = Convert.ToString(value, CultureInfo.InvariantCulture) };
-        static YamlNode Map(params (string Key, YamlNode Node)[] entries) =>
-            new() { Map = entries.ToDictionary(e => e.Key, e => e.Node) };
-        static YamlNode Vector(float x, float y) => Map(("x", Value(x)), ("y", Value(y)));
-
-        var numbers = material.Numbers.ToDictionary(p => p.Name, p => Value(p.Value));
-        var colors = material.Vectors.ToDictionary(p => p.Name, p => Map(
-            ("r", Value(p.X)), ("g", Value(p.Y)), ("b", Value(p.Z)), ("a", Value(p.W))));
-        var textures = material.Textures.ToDictionary(p => p.Name, p => Map(
-            ("m_Texture", string.IsNullOrEmpty(p.Image?.File) ? null : Map(("guid", Value(p.Image.File)))),
-            ("m_Scale", Vector(p.ScaleX, p.ScaleY)), ("m_Offset", Vector(p.OffsetX, p.OffsetY))));
-        return new YamlDocument
-        {
-            Root = Map(
-                ("m_Name", Value(material.Name)),
-                ("m_Shader", Map(("guid", Value(material.ShaderGuid)), ("fileID", Value(material.ShaderFileId)))),
-                ("m_CustomRenderQueue", Value(material.RenderQueue)),
-                ("m_ValidKeywords", new YamlNode { Seq = material.Keywords.Select(Value).ToList() }),
-                ("m_SavedProperties", Map(
-                    ("m_Floats", new YamlNode { Map = numbers }),
-                    ("m_Colors", new YamlNode { Map = colors }),
-                    ("m_TexEnvs", new YamlNode { Map = textures }))))
-        };
+        ArgumentNullException.ThrowIfNull(material.Keywords);
+        var shaderName = string.IsNullOrEmpty(material.ShaderName)
+            ? LilToonShaders.NameForGuid(material.ShaderGuid) : material.ShaderName;
+        var numbers = material.Numbers.ToDictionary(p => p.Name, p => (float?)p.Value);
+        var colors = material.Vectors.ToDictionary(p => p.Name, p => (Vec4?)new Vec4(p.X, p.Y, p.Z, p.W));
+        var textures = material.Textures.ToDictionary(p => p.Name, p => new MaterialTexture(
+            string.IsNullOrEmpty(p.Image?.File) ? null : p.Image.File,
+            new(p.ScaleX, p.ScaleY), new(p.OffsetX, p.OffsetY)));
+        var properties = new MaterialProperties(material.Name ?? "", material.ShaderGuid ?? "", material.ShaderFileId,
+            material.RenderQueue, material.Keywords, numbers, numbers, colors, textures);
+        return VrchatMaterialBuilder.ParseMaterial(properties, shaderName);
     }
 }

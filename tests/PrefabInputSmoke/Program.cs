@@ -49,6 +49,7 @@ static void Run()
     VrmToResonitePackage.ResoniteLocator.InstallAssemblyResolver(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite");
     CheckCapsuleEndpoints();
+    EditorMaterialChecks.Run();
     MaterialEquivalenceChecks.Run();
     MaterialBakeResolutionChecks.Run();
     System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(

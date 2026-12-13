@@ -542,41 +542,40 @@ internal static partial class VrchatMaterialBuilder
             parent = ResolveMaterialInfo(parentGuid, package, resolving);
         }
 
-        var shader = matDoc.Root?["m_Shader"];
-        string shaderGuid = shader?.Guid;
-        var shaderAsset = package.ByGuid(shaderGuid);
+        var material = MaterialProperties.FromYaml(matDoc);
+        var shaderAsset = package.ByGuid(material.ShaderGuid);
         string shaderSource = package.ReadText(shaderAsset);
-        string shaderName = ShaderPropertyFallbackConverter.ReadShaderName(shaderSource) ?? LilToonShaders.NameForGuid(shaderGuid);
-        return ParseMaterial(matDoc, shaderName, parent, shaderSource, shaderAsset?.LogicalPath);
+        string shaderName = ShaderPropertyFallbackConverter.ReadShaderName(shaderSource)
+            ?? LilToonShaders.NameForGuid(material.ShaderGuid);
+        return ParseMaterial(material, shaderName, parent, shaderSource, shaderAsset?.LogicalPath);
     }
 
-    internal static LilToonInfo ParseMaterial(YamlDocument matDoc, string shaderName, LilToonInfo parent = null,
+    internal static LilToonInfo ParseMaterial(MaterialProperties material, string shaderName, LilToonInfo parent = null,
         string shaderSource = null, string shaderPath = null)
     {
-        var shader = matDoc.Root?["m_Shader"];
-        var reference = (Guid: shader?.Guid, FileId: shader?.FileID ?? 0);
+        var reference = (Guid: material.ShaderGuid, FileId: material.ShaderFileId ?? 0);
         bool inheritsShader = parent != null && (reference == default ||
             (reference.FileId == parent.ShaderReference.FileId &&
              string.Equals(reference.Guid, parent.ShaderReference.Guid, StringComparison.OrdinalIgnoreCase)));
         LilToonInfo info;
-        if (inheritsShader ? parent.IsLilToon : LilToonConverter.IsLilToon(matDoc, shaderName))
+        if (inheritsShader ? parent.IsLilToon : LilToonConverter.IsLilToon(material, shaderName))
         {
             bool outline = LilToonShaders.DefaultsForName(shaderName) == null &&
                 Path.GetFileNameWithoutExtension(shaderPath)?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
-            info = LilToonConverter.Parse(matDoc, parent, outline, false, shaderName);
+            info = LilToonConverter.Parse(material, parent, outline, false, shaderName);
         }
-        else if (inheritsShader ? parent.IsToonStandard : ToonStandardConverter.IsToonStandard(matDoc, shaderName))
+        else if (inheritsShader ? parent.IsToonStandard : ToonStandardConverter.IsToonStandard(material, shaderName))
         {
-            bool outline = inheritsShader ? parent.UseOutline : ToonStandardConverter.IsOutline(matDoc, shaderName);
-            info = ToonStandardConverter.Parse(matDoc, parent, outline);
+            bool outline = inheritsShader ? parent.UseOutline : ToonStandardConverter.IsOutline(material, shaderName);
+            info = ToonStandardConverter.Parse(material, parent, outline);
         }
-        else if (inheritsShader ? parent.IsMobileToonLit : MobileToonLitConverter.IsMobileToonLit(matDoc, shaderName))
+        else if (inheritsShader ? parent.IsMobileToonLit : MobileToonLitConverter.IsMobileToonLit(material, shaderName))
         {
-            info = MobileToonLitConverter.Parse(matDoc, parent);
+            info = MobileToonLitConverter.Parse(material, parent);
         }
         else
         {
-            info = ShaderPropertyFallbackConverter.Parse(matDoc, parent, shaderSource, shaderName);
+            info = ShaderPropertyFallbackConverter.Parse(material, parent, shaderSource, shaderName);
         }
         info.ShaderReference = inheritsShader ? parent.ShaderReference : reference;
         return info;

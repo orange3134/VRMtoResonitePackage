@@ -1,0 +1,50 @@
+using System.Numerics;
+using ResoPon.Contracts;
+using VrmToResonitePackage;
+
+internal static class EditorMaterialChecks
+{
+    public static void Run()
+    {
+        var source = new AvatarMaterial
+        {
+            Name = "Fabric",
+            ShaderGuid = "df12117ecd77c31469c224178886498e",
+            ShaderFileId = 4800000,
+            RenderQueue = 2450,
+            Keywords = ["USE_NORMAL_MAPS"],
+            Numbers = [new() { Name = "_BumpScale", Value = 0.75f }],
+            Vectors = [new() { Name = "_Color", X = 0.25f, Y = 0.5f, Z = 1, W = 0.75f }],
+            Textures = [new()
+            {
+                Name = "_MainTex", Image = new AvatarTexture { File = "texture-1.png" },
+                ScaleX = -2, ScaleY = 3, OffsetX = 0.25f, OffsetY = -0.5f
+            }]
+        };
+        var lil = EditorMaterials.Parse(source);
+        if (!lil.IsLilToon || lil.Name != source.Name || lil.RenderQueue != 2450 ||
+            lil.Color != new Vector4(0.25f, 0.5f, 1, 0.75f) || lil.NormalScale != 0.75f ||
+            lil.MainTexGuid != "texture-1.png" || lil.MainTexScale != new Vector2(-2, 3) ||
+            lil.MainTexOffset != new Vector2(0.25f, -0.5f))
+            throw new Exception("Editor material lost a lilToon property or texture transform.");
+
+        source.ShaderGuid = "";
+        source.ShaderName = "VRChat/Mobile/Toon Standard (Outline)";
+        var toon = EditorMaterials.Parse(source);
+        if (!toon.IsToonStandard || !toon.UseOutline || !toon.UseNormalMap || toon.Color != lil.Color)
+            throw new Exception("Editor Toon Standard lost the outline variant, keywords or color.");
+
+        source.ShaderName = "VRChat/Mobile/Toon Lit";
+        var mobile = EditorMaterials.Parse(source);
+        if (!mobile.IsMobileToonLit || mobile.Color != Vector4.One || mobile.MainTexGuid != lil.MainTexGuid)
+            throw new Exception("Editor Toon Lit must retain the texture and ignore stale tint.");
+
+        source.ShaderName = "Standard";
+        source.ShaderGuid = "0000000000000000f000000000000000";
+        source.ShaderFileId = 46;
+        var standard = EditorMaterials.Parse(source);
+        if (!standard.IsBuiltInStandard || standard.Color != lil.Color || standard.MainTexOffset != lil.MainTexOffset)
+            throw new Exception("Editor Standard lost the built-in shader reference, tint or offset.");
+        Console.WriteLine("PASS: Editor material properties for lilToon, Toon Standard, Toon Lit and Standard");
+    }
+}

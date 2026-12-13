@@ -170,10 +170,13 @@ public sealed class LilToonInfo
 /// </summary>
 public static class LilToonConverter
 {
-    public static bool IsLilToon(YamlDocument material) =>
-        IsLilToon(material, LilToonShaders.NameForGuid(material?.Root?["m_Shader"]?.Guid));
+    public static bool IsLilToon(YamlDocument material)
+    {
+        var properties = MaterialProperties.FromYaml(material);
+        return IsLilToon(properties, LilToonShaders.NameForGuid(properties.ShaderGuid));
+    }
 
-    internal static bool IsLilToon(YamlDocument material, string shaderName)
+    internal static bool IsLilToon(MaterialProperties material, string shaderName)
     {
         if (shaderName == "lilToon" || shaderName?.StartsWith("Hidden/lilToon", StringComparison.Ordinal) == true ||
             shaderName?.StartsWith("_lil/lilToon", StringComparison.Ordinal) == true ||
@@ -182,15 +185,15 @@ public static class LilToonConverter
         // Unity retains unused saved properties after switching shaders.
         if (MobileToonLitConverter.IsMobileToonLit(material, shaderName) ||
             ToonStandardConverter.IsToonStandard(material, shaderName) ||
-            material?.Root?["m_Shader"]?.Guid == "0000000000000000f000000000000000" ||
-            ShaderPropertyFallbackConverter.IsUnityChanShader(shaderName, material?.Root?["m_Shader"]?.Guid))
+            material.ShaderGuid == "0000000000000000f000000000000000" ||
+            ShaderPropertyFallbackConverter.IsUnityChanShader(shaderName, material.ShaderGuid))
             return false;
-        YamlNode floats = FlattenProps(material?.Root?["m_SavedProperties"]?["m_Floats"]);
+        var floats = material.Floats;
         // _lilToonVersion is serialized even by minimal special variants such as FakeShadow,
         // which omit the regular lighting properties. The other properties keep compatibility
         // with older lilToon materials that predate that version marker.
-        return floats != null && (floats["_lilToonVersion"] != null ||
-            floats["_ShadowBorder"] != null || floats["_LightMinLimit"] != null);
+        return floats.ContainsKey("_lilToonVersion") ||
+            floats.ContainsKey("_ShadowBorder") || floats.ContainsKey("_LightMinLimit");
     }
 
     public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent = null,
@@ -200,28 +203,30 @@ public static class LilToonConverter
 
     internal static LilToonInfo Parse(YamlDocument material, LilToonInfo parent,
         bool isOutlineShader, bool isFakeShadowShader, string shaderName)
-    {
-        YamlNode root = material.Root;
-        if (root?["m_Shader"]?.Guid == null) shaderName ??= parent?.LilToonShaderName;
-        var defaults = LilToonShaders.DefaultsForName(shaderName);
-        YamlNode props = root?["m_SavedProperties"];
-        YamlNode floats = FlattenProps(props?["m_Floats"]);
-        YamlNode colors = FlattenProps(props?["m_Colors"]);
-        YamlNode texEnvs = FlattenProps(props?["m_TexEnvs"]);
+        => Parse(MaterialProperties.FromYaml(material), parent, isOutlineShader, isFakeShadowShader, shaderName);
 
-        float F(string name, float fallback = 0f) => floats?[name]?.AsFloat(fallback) ?? fallback;
-        bool B(string name, bool fallback = false) => floats?[name] != null ? F(name) >= 0.5f : fallback;
-        Vec4 C(string name, Vec4 fallback) => colors?[name] != null ? ReadColor(colors[name], fallback) : fallback;
-        string Tex(string name) => texEnvs?[name]?["m_Texture"]?.Guid is string g && g != "0000000000000000f000000000000000" ? g : null;
-        bool HasTex(string name) => texEnvs?.Map?.ContainsKey(name) == true;
+    internal static LilToonInfo Parse(MaterialProperties material, LilToonInfo parent,
+        bool isOutlineShader, bool isFakeShadowShader, string shaderName)
+    {
+        if (material.ShaderGuid == null) shaderName ??= parent?.LilToonShaderName;
+        var defaults = LilToonShaders.DefaultsForName(shaderName);
+        var floats = material.Floats;
+        var colors = material.Colors;
+        var textures = material.Textures;
+
+        float F(string name, float fallback = 0f) => floats.GetValueOrDefault(name) ?? fallback;
+        bool B(string name, bool fallback = false) => floats.ContainsKey(name) ? F(name) >= 0.5f : fallback;
+        Vec4 C(string name, Vec4 fallback) => colors.GetValueOrDefault(name) ?? fallback;
+        string Tex(string name) => textures[name].Guid is string g && g != "0000000000000000f000000000000000" ? g : null;
+        bool HasTex(string name) => textures.ContainsKey(name);
         string TexOrParent(string name, string parentGuid) => HasTex(name) ? Tex(name) : parentGuid;
         string TexAnyOrParent(string parentGuid, params string[] names)
         {
             string name = names.FirstOrDefault(HasTex);
             return name == null ? parentGuid : Tex(name);
         }
-        Vec2 TexScale(string name, Vec2 fallback) => ReadVector2(texEnvs?[name]?["m_Scale"], fallback);
-        Vec2 TexOffset(string name, Vec2 fallback) => ReadVector2(texEnvs?[name]?["m_Offset"], fallback);
+        Vec2 TexScale(string name, Vec2 fallback) => textures.GetValueOrDefault(name).Scale.Resolve(fallback);
+        Vec2 TexOffset(string name, Vec2 fallback) => textures.GetValueOrDefault(name).Offset.Resolve(fallback);
 
         LilToonMainLayer Layer(string suffix, LilToonMainLayer inherited)
         {
@@ -235,7 +240,7 @@ public static class LilToonConverter
                 tex + "ShouldFlipCopy", tex + "IsMSDF", tex + "_Cull", "_AudioLink2Main" + suffix };
             var features = new HashSet<string>(inherited.UnsupportedFeatures);
             foreach (string property in unsupported)
-                if (floats?[property] != null)
+                if (floats.ContainsKey(property))
                 {
                     if (F(property) != 0) features.Add(property); else features.Remove(property);
                 }
@@ -243,7 +248,7 @@ public static class LilToonConverter
                 (prefix + "DissolveParams", C(prefix + "DissolveParams", Vec4.Zero).X != 0),
                 (prefix + "DistanceFade", C(prefix + "DistanceFade", Vec4.Zero).Z != 0),
                 (tex + "_ScrollRotate", C(tex + "_ScrollRotate", Vec4.Zero) != Vec4.Zero) })
-                if (colors?[property] != null)
+                if (colors.ContainsKey(property))
                 {
                     if (active) features.Add(property); else features.Remove(property);
                 }
@@ -265,20 +270,20 @@ public static class LilToonConverter
 
         // Regular shaders also declare outline properties. Use those as evidence only
         // when the actual shader defaults are unknown.
-        bool hasOutlineProperties = floats?["_OutlineWidth"] != null ||
-            floats?["_OutlineEnableLighting"] != null || floats?["_OutlineLitApplyTex"] != null ||
-            colors?["_OutlineColor"] != null || texEnvs?["_OutlineWidthMask"] != null;
+        bool hasOutlineProperties = floats.ContainsKey("_OutlineWidth") ||
+            floats.ContainsKey("_OutlineEnableLighting") || floats.ContainsKey("_OutlineLitApplyTex") ||
+            colors.ContainsKey("_OutlineColor") || textures.ContainsKey("_OutlineWidthMask");
         bool outlineShader = isOutlineShader || shaderName?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
         bool useOutline = outlineShader || B("_UseOutline",
             parent?.UseOutline == true || (defaults == null && hasOutlineProperties));
 
-        int customRenderQueue = root?["m_CustomRenderQueue"]?.AsInt(-1) ?? -1;
+        int customRenderQueue = material.RenderQueue;
         string replaceBlendMode = defaults?.ReplaceBlendMode;
         if (shaderName is "_lil/lilToonMulti" or "Hidden/lilToonMultiOutline")
         {
             // Both the Cutout and Transparent fragment variants discard pixels below the cutoff.
-            bool clipsAlpha = ShaderPropertyFallbackConverter.HasAnyKeyword(root, "UNITY_UI_ALPHACLIP", "UNITY_UI_CLIP_RECT")
-                ?? (floats?["_TransparentMode"] != null ? F("_TransparentMode") is 1 or 2 or 4 or 5
+            bool clipsAlpha = material.HasAnyKeyword("UNITY_UI_ALPHACLIP", "UNITY_UI_CLIP_RECT")
+                ?? (floats.ContainsKey("_TransparentMode") ? F("_TransparentMode") is 1 or 2 or 4 or 5
                     : parent?.ReplaceBlendMode == "cutout");
             replaceBlendMode = clipsAlpha ? "cutout" : "opaque";
         }
@@ -289,7 +294,7 @@ public static class LilToonConverter
             lite ? new Vec4(0.8f, 0.85f, 0.9f, 1) : new Vec4(0.6f, 0.56f, 0.73f, 1);
         var info = new LilToonInfo
         {
-            Name = root?["m_Name"]?.AsString(),
+            Name = material.Name,
             IsLilToonLite = lite,
             LilToonShaderName = shaderName,
             IsFakeShadow = isFakeShadowShader || shaderName == "_lil/[Optional] lilToonFakeShadow" || parent?.IsFakeShadow == true,
@@ -318,9 +323,9 @@ public static class LilToonConverter
             Cutoff = F("_Cutoff", parent?.Cutoff ?? 0.5f),
             ZWrite = B("_ZWrite", parent?.ZWrite ?? defaults?.ZWrite ?? true),
             RenderQueue = customRenderQueue >= 0 ? customRenderQueue : parent?.RenderQueue ?? defaults?.Queue ?? -1,
-            SrcBlend = floats?["_SrcBlend"] != null ? (int)F("_SrcBlend") : parent?.SrcBlend ?? defaults?.SrcBlend,
-            DstBlend = floats?["_DstBlend"] != null ? (int)F("_DstBlend") : parent?.DstBlend ?? defaults?.DstBlend,
-            AlphaToMask = floats?["_AlphaToMask"] != null ? B("_AlphaToMask") : parent?.AlphaToMask ?? defaults?.AlphaToMask,
+            SrcBlend = floats.ContainsKey("_SrcBlend") ? (int)F("_SrcBlend") : parent?.SrcBlend ?? defaults?.SrcBlend,
+            DstBlend = floats.ContainsKey("_DstBlend") ? (int)F("_DstBlend") : parent?.DstBlend ?? defaults?.DstBlend,
+            AlphaToMask = floats.ContainsKey("_AlphaToMask") ? B("_AlphaToMask") : parent?.AlphaToMask ?? defaults?.AlphaToMask,
             ReplaceBlendMode = replaceBlendMode,
             ColorMask = (int)F("_ColorMask", parent?.ColorMask ?? 15f),
 
@@ -430,48 +435,5 @@ public static class LilToonConverter
             return parentAlphaMode;
         }
         return "opaque";
-    }
-
-    /// <summary>
-    /// Flattens a sequence of single-key maps (Unity's m_Floats/m_Colors/m_TexEnvs serialization,
-    /// where each entry is "- _Prop: value") into one lookup map.
-    /// </summary>
-    internal static YamlNode FlattenProps(YamlNode seq)
-    {
-        if (seq?.Seq == null)
-        {
-            return seq;
-        }
-        var map = new Dictionary<string, YamlNode>();
-        foreach (YamlNode item in seq.Seq)
-        {
-            if (item?.Map != null)
-            {
-                foreach ((string key, YamlNode value) in item.Map)
-                {
-                    map[key] = value;
-                }
-            }
-        }
-        return new YamlNode { Map = map };
-    }
-
-    internal static Vec4 ReadColor(YamlNode node, Vec4 fallback)
-    {
-        if (node == null || !node.IsMap)
-        {
-            return fallback;
-        }
-        return new Vec4(node.Vec("r"), node.Vec("g"), node.Vec("b"), node["a"] != null ? node.Vec("a") : 1f);
-    }
-
-    internal static Vec2 ReadVector2(YamlNode node, Vec2 fallback)
-    {
-        if (node == null || !node.IsMap)
-        {
-            return fallback;
-        }
-        return new Vec2(node["x"]?.AsFloat(fallback.X) ?? fallback.X,
-            node["y"]?.AsFloat(fallback.Y) ?? fallback.Y);
     }
 }

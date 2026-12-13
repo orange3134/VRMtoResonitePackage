@@ -31,21 +31,21 @@ internal static class ShaderPropertyFallbackConverter
     public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent = null,
         string shaderSource = null, string shaderName = null)
     {
-        YamlNode root = material.Root;
-        YamlNode props = root?["m_SavedProperties"];
-        YamlNode floats = MergeProperties(
-            LilToonConverter.FlattenProps(props?["m_Floats"]),
-            LilToonConverter.FlattenProps(props?["m_Ints"]));
-        YamlNode colors = LilToonConverter.FlattenProps(props?["m_Colors"]);
-        YamlNode texEnvs = LilToonConverter.FlattenProps(props?["m_TexEnvs"]);
+        return Parse(MaterialProperties.FromYaml(material), parent, shaderSource, shaderName);
+    }
 
-        var shader = root?["m_Shader"];
+    internal static LilToonInfo Parse(MaterialProperties material, LilToonInfo parent,
+        string shaderSource, string shaderName)
+    {
+        var floats = material.FloatsAndInts;
+        var colors = material.Colors;
+        var texEnvs = material.Textures;
         bool hasSource = !string.IsNullOrEmpty(shaderSource);
         shaderName ??= ReadShaderName(shaderSource);
-        bool inheritsShader = !hasSource && (shader?.FileID ?? 0) == 0;
+        bool inheritsShader = !hasSource && (material.ShaderFileId ?? 0) == 0;
         bool isStandard = inheritsShader ? parent?.IsBuiltInStandard == true :
-            shader?.Guid == "0000000000000000f000000000000000" && shader.FileID is 45 or 46;
-        bool isStandardSpecular = isStandard && (inheritsShader ? parent.IsSpecularWorkflow : shader.FileID == 45);
+            material.ShaderGuid == "0000000000000000f000000000000000" && material.ShaderFileId is 45 or 46;
+        bool isStandardSpecular = isStandard && (inheritsShader ? parent.IsSpecularWorkflow : material.ShaderFileId == 45);
         if (isStandard)
         {
             // Unity keeps undeclared properties after a shader switch. Only expose this workflow's
@@ -59,7 +59,7 @@ internal static class ShaderPropertyFallbackConverter
         }
         bool utsTransparent = hasSource || shaderName != null ? shaderName == Uts2NoOutlineTransparentName :
             inheritsShader ? parent?.IsUts2NoOutlineTransparent == true :
-            string.Equals(shader.Guid, Uts2NoOutlineTransparentGuid, StringComparison.OrdinalIgnoreCase);
+            string.Equals(material.ShaderGuid, Uts2NoOutlineTransparentGuid, StringComparison.OrdinalIgnoreCase);
         bool isUnityChanToon2 = utsTransparent || (hasSource || shaderName != null
             ? IsUnityChanShader(shaderName, null)
             : TryFloat(floats, out float utsVersion, "_utsVersion")
@@ -84,26 +84,23 @@ internal static class ShaderPropertyFallbackConverter
         bool usesStandardKeywords = isStandard || hasBuiltInMode || usesUrpKeywords ||
             (!hasUrpSurface && parent?.UsesStandardKeywords == true);
 
-        string Tex(string name) => name == null ? null : TextureGuid(texEnvs?[name]);
+        string Tex(string name) => name == null ? null : texEnvs[name].AssetGuid;
         string TexOrParent(string name, string parentGuid) => name == null ? parentGuid : Tex(name);
         Vec2 TexScale(string name, Vec2 fallback) => name == null
             ? fallback
-            : LilToonConverter.ReadVector2(texEnvs?[name]?["m_Scale"], fallback);
+            : texEnvs[name].Scale.Resolve(fallback);
         Vec2 TexOffset(string name, Vec2 fallback) => name == null
             ? fallback
-            : LilToonConverter.ReadVector2(texEnvs?[name]?["m_Offset"], fallback);
+            : texEnvs[name].Offset.Resolve(fallback);
         bool Feature(bool gated, bool fallback, params string[] keywords) =>
-            gated ? HasAnyKeyword(root, keywords) ?? fallback : fallback;
+            gated ? material.HasAnyKeyword(keywords) ?? fallback : fallback;
 
         Vec4 color = ReadColor(colors, parent?.Color ?? Vec4.One, "_BaseColor", "_Color", "_TintColor", "_MainColor");
         Vec4 defaultSpecular = parent?.SpecularColor ?? (isStandard
             ? new Vec4(0.2f, 0.2f, 0.2f, 1f) : new Vec4(0.5f, 0.5f, 0.5f, 1f));
-        Vec4 specularColor = specularColorName == null
-            ? defaultSpecular : LilToonConverter.ReadColor(colors[specularColorName], defaultSpecular);
-        Vec4 emissionColor = emissionColorName == null
-            ? parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f)
-            : LilToonConverter.ReadColor(colors[emissionColorName],
-                parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f));
+        Vec4 specularColor = specularColorName == null ? defaultSpecular : colors[specularColorName] ?? defaultSpecular;
+        Vec4 emissionColor = (emissionColorName == null ? null : colors[emissionColorName])
+            ?? parent?.EmissionColor ?? new Vec4(0f, 0f, 0f, 1f);
         string mainTexGuid = TexOrParent(mainTexName, parent?.MainTexGuid);
         string normalMapGuid = TexOrParent(normalMapName, parent?.NormalMapGuid);
         string metallicMapGuid = TexOrParent(metallicMapName, parent?.MetallicGlossMapGuid);
@@ -135,18 +132,18 @@ internal static class ShaderPropertyFallbackConverter
         if (isStandard)
         {
             isSpecularWorkflow = isStandardSpecular;
-            useMetallicGlossMap = !isSpecularWorkflow && (HasKeyword(root, "_METALLICGLOSSMAP") ??
+            useMetallicGlossMap = !isSpecularWorkflow && (material.HasAnyKeyword("_METALLICGLOSSMAP") ??
                 parent?.UseMetallicGlossMap ?? metallicMapGuid != null);
-            useSpecGlossMap = isSpecularWorkflow && (HasKeyword(root, "_SPECGLOSSMAP") ??
+            useSpecGlossMap = isSpecularWorkflow && (material.HasAnyKeyword("_SPECGLOSSMAP") ??
                 parent?.UseSpecGlossMap ?? specGlossMapGuid != null);
-            smoothnessFromAlbedoAlpha = HasKeyword(root, "_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A") ??
+            smoothnessFromAlbedoAlpha = material.HasAnyKeyword("_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A") ??
                 parent?.SmoothnessFromAlbedoAlpha ?? smoothnessFromAlbedoAlpha;
         }
         else
         {
             if (TryFloat(floats, out float workflowMode, "_WorkflowMode")) isSpecularWorkflow = workflowMode < 0.5f;
-            else if (HasKeyword(root, "_SPECGLOSSMAP") == true) isSpecularWorkflow = true;
-            else if (HasKeyword(root, "_METALLICGLOSSMAP") == true || metallicMapName != null) isSpecularWorkflow = false;
+            else if (material.HasAnyKeyword("_SPECGLOSSMAP") == true) isSpecularWorkflow = true;
+            else if (material.HasAnyKeyword("_METALLICGLOSSMAP") == true || metallicMapName != null) isSpecularWorkflow = false;
             else isSpecularWorkflow = specGlossMapName != null || parent?.IsSpecularWorkflow == true;
             useMetallicGlossMap = !isSpecularWorkflow && Feature(usesStandardKeywords,
                 metallicMapName == null && parent != null ? parent.UseMetallicGlossMap : metallicMapGuid != null,
@@ -190,8 +187,8 @@ internal static class ShaderPropertyFallbackConverter
             : parent?.ApplyReflection ?? useReflection;
         if (isStandard)
         {
-            applySpecular = !HasKeyword(root, "_SPECULARHIGHLIGHTS_OFF") ?? applySpecular;
-            applyReflection = !HasKeyword(root, "_GLOSSYREFLECTIONS_OFF") ?? applyReflection;
+            applySpecular = !material.HasAnyKeyword("_SPECULARHIGHLIGHTS_OFF") ?? applySpecular;
+            applyReflection = !material.HasAnyKeyword("_GLOSSYREFLECTIONS_OFF") ?? applyReflection;
         }
         bool hasEmissionMap = emissionMapGuid != null;
         bool useNormalMap = Feature(usesStandardKeywords,
@@ -206,12 +203,12 @@ internal static class ShaderPropertyFallbackConverter
 
         // This external UTS2 shader's color pass fixes Blend and ZWrite. Saved Standard
         // material properties can remain in the YAML even though the pass never reads them.
-        ShaderDefaults shaderDefaults = ReadShaderDefaults(shader?.FileID, shaderSource);
+        ShaderDefaults shaderDefaults = ReadShaderDefaults(material.ShaderFileId, shaderSource);
         if (utsTransparent && !hasSource)
             shaderDefaults = inheritsShader
                 ? new ShaderDefaults(parent.RenderQueue, parent.AlphaMode, parent.ZWrite, null)
                 : new ShaderDefaults(3000, "transparent", false, null);
-        int customRenderQueue = root?["m_CustomRenderQueue"]?.AsInt(-1) ?? -1;
+        int customRenderQueue = material.RenderQueue;
         int inheritedRenderQueue = parent?.RenderQueue ?? -1;
         int renderQueue = customRenderQueue >= 0
             ? customRenderQueue
@@ -231,7 +228,7 @@ internal static class ShaderPropertyFallbackConverter
 
         return new LilToonInfo
         {
-            Name = root?["m_Name"]?.AsString() ?? parent?.Name,
+            Name = material.Name ?? parent?.Name,
             IsLilToon = false,
             IsUnityChanToon2 = isUnityChanToon2,
             IsUts2NoOutlineTransparent = utsTransparent,
@@ -314,17 +311,17 @@ internal static class ShaderPropertyFallbackConverter
         };
     }
 
-    private static YamlNode SelectProperties(YamlNode properties, params ReadOnlySpan<string> names)
+    private static IReadOnlyDictionary<string, T> SelectProperties<T>(
+        IReadOnlyDictionary<string, T> properties, params ReadOnlySpan<string> names)
     {
-        if (properties?.Map == null) return properties;
-        var selected = new Dictionary<string, YamlNode>(StringComparer.Ordinal);
+        var selected = new Dictionary<string, T>(StringComparer.Ordinal);
         foreach (string name in names)
-            if (properties.Map.TryGetValue(name, out var value))
+            if (properties.TryGetValue(name, out var value))
                 selected.Add(name, value);
-        return new YamlNode { Map = selected };
+        return selected;
     }
 
-    private static string DetermineAlphaMode(YamlNode floats, int renderQueue, string parentMode,
+    private static string DetermineAlphaMode(IReadOnlyDictionary<string, float?> floats, int renderQueue, string parentMode,
         string shaderMode, int? srcBlend, int? dstBlend)
     {
         bool hasAlphaClip = TryFloat(floats, out float alphaClip,
@@ -556,7 +553,7 @@ internal static class ShaderPropertyFallbackConverter
             : null;
     }
 
-    private static string DetermineTransparentBlendMode(YamlNode floats, int? srcBlend, int? dstBlend)
+    private static string DetermineTransparentBlendMode(IReadOnlyDictionary<string, float?> floats, int? srcBlend, int? dstBlend)
     {
         if (TryFloat(floats, out float blend, "_Blend"))
         {
@@ -592,41 +589,37 @@ internal static class ShaderPropertyFallbackConverter
         return null;
     }
 
-    internal static Vec4 ReadColor(YamlNode properties, Vec4 fallback, params string[] names)
+    internal static Vec4 ReadColor(IReadOnlyDictionary<string, Vec4?> properties, Vec4 fallback, params string[] names)
     {
         string name = FindName(properties, names);
-        return name == null ? fallback : LilToonConverter.ReadColor(properties[name], fallback);
+        return name == null ? fallback : properties[name] ?? fallback;
     }
 
-    internal static float Float(YamlNode properties, float fallback, params string[] names)
+    internal static float Float(IReadOnlyDictionary<string, float?> properties, float fallback, params string[] names)
         => TryFloat(properties, out float value, names) ? value : fallback;
 
-    internal static bool TryFloat(YamlNode properties, out float value, params string[] names)
+    internal static bool TryFloat(IReadOnlyDictionary<string, float?> properties, out float value, params string[] names)
     {
         string name = FindName(properties, names);
         if (name != null)
         {
-            value = properties[name].AsFloat();
+            value = properties[name] ?? 0f;
             return true;
         }
         value = default;
         return false;
     }
 
-    internal static string FindName(YamlNode properties, params string[] names)
+    private static string FindName<T>(IReadOnlyDictionary<string, T> properties, params string[] names)
     {
-        if (properties?.Map == null)
-        {
-            return null;
-        }
         foreach (string candidate in names)
         {
-            if (properties.Map.ContainsKey(candidate))
+            if (properties.ContainsKey(candidate))
             {
                 return candidate;
             }
             string normalized = Normalize(candidate);
-            string match = properties.Map.Keys.FirstOrDefault(key => Normalize(key) == normalized);
+            string match = properties.Keys.FirstOrDefault(key => Normalize(key) == normalized);
             if (match != null)
             {
                 return match;
@@ -635,52 +628,8 @@ internal static class ShaderPropertyFallbackConverter
         return null;
     }
 
-    internal static string TextureGuid(YamlNode textureEnv)
-    {
-        string guid = textureEnv?["m_Texture"]?.Guid;
-        return string.IsNullOrEmpty(guid) || guid == "0000000000000000f000000000000000" ? null : guid;
-    }
-
-    internal static bool? HasKeyword(YamlNode root, string keyword) => HasAnyKeyword(root, keyword);
-
-    internal static bool? HasAnyKeyword(YamlNode root, params string[] keywords)
-    {
-        YamlNode valid = root?["m_ValidKeywords"];
-        if (valid?.Seq != null)
-        {
-            return valid.Seq.Any(item => keywords.Contains(item.AsString(), StringComparer.Ordinal));
-        }
-        string serializedKeywords = root?["m_ShaderKeywords"]?.AsString();
-        if (serializedKeywords != null)
-        {
-            return serializedKeywords.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Any(keyword => keywords.Contains(keyword, StringComparer.Ordinal));
-        }
-        return null;
-    }
-
     private static string Normalize(string propertyName)
         => propertyName.Replace("_", "", StringComparison.Ordinal).ToLowerInvariant();
-
-    internal static YamlNode MergeProperties(YamlNode primary, YamlNode secondary)
-    {
-        var map = new Dictionary<string, YamlNode>();
-        if (secondary?.Map != null)
-        {
-            foreach ((string name, YamlNode value) in secondary.Map)
-            {
-                map[name] = value;
-            }
-        }
-        if (primary?.Map != null)
-        {
-            foreach ((string name, YamlNode value) in primary.Map)
-            {
-                map[name] = value;
-            }
-        }
-        return new YamlNode { Map = map };
-    }
 
     private static bool HasVisibleRgb(Vec4 color)
         => color.X != 0f || color.Y != 0f || color.Z != 0f;

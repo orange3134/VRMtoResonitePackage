@@ -1,6 +1,5 @@
 using Vec2 = System.Numerics.Vector2;
 using Vec4 = System.Numerics.Vector4;
-using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
@@ -11,42 +10,32 @@ internal static class ToonStandardConverter
     private const string ShaderGuid = "e765db0afa7ecfc44ade2e4e2491f65a";
     private const string OutlineShaderGuid = "051a0ed2f2aedd741aa8186ae92f97e0";
 
-    public static bool IsToonStandard(YamlDocument material, string shaderName)
+    public static bool IsToonStandard(MaterialProperties material, string shaderName)
     {
-        string guid = material?.Root?["m_Shader"]?.Guid;
+        string guid = material.ShaderGuid;
         return string.Equals(guid, ShaderGuid, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(guid, OutlineShaderGuid, StringComparison.OrdinalIgnoreCase) ||
             shaderName?.StartsWith(ShaderName, StringComparison.Ordinal) == true;
     }
 
-    public static bool IsOutline(YamlDocument material, string shaderName)
-        => string.Equals(material?.Root?["m_Shader"]?.Guid, OutlineShaderGuid,
+    public static bool IsOutline(MaterialProperties material, string shaderName)
+        => string.Equals(material.ShaderGuid, OutlineShaderGuid,
                StringComparison.OrdinalIgnoreCase) ||
            string.Equals(shaderName, $"{ShaderName} (Outline)", StringComparison.Ordinal);
 
-    public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent, bool isOutline)
+    public static LilToonInfo Parse(MaterialProperties material, LilToonInfo parent, bool isOutline)
     {
-        YamlNode root = material.Root;
-        YamlNode props = root?["m_SavedProperties"];
-        YamlNode floats = ShaderPropertyFallbackConverter.MergeProperties(
-            LilToonConverter.FlattenProps(props?["m_Floats"]),
-            LilToonConverter.FlattenProps(props?["m_Ints"]));
-        YamlNode colors = LilToonConverter.FlattenProps(props?["m_Colors"]);
-        YamlNode texEnvs = LilToonConverter.FlattenProps(props?["m_TexEnvs"]);
-
-        string Tex(string name) => ShaderPropertyFallbackConverter.TextureGuid(texEnvs?[name]);
+        var textures = material.Textures;
+        string Tex(string name) => textures.GetValueOrDefault(name).AssetGuid;
         string TexOrParent(string name, string parentGuid) =>
-            texEnvs?.Map?.ContainsKey(name) == true ? Tex(name) : parentGuid;
+            textures.TryGetValue(name, out var texture) ? texture.AssetGuid : parentGuid;
         float F(string name, float fallback) =>
-            ShaderPropertyFallbackConverter.Float(floats, fallback, name);
+            ShaderPropertyFallbackConverter.Float(material.FloatsAndInts, fallback, name);
         Vec4 C(string name, Vec4 fallback) =>
-            ShaderPropertyFallbackConverter.ReadColor(colors, fallback, name);
-        Vec2 TexScale(string name, Vec2 fallback) =>
-            LilToonConverter.ReadVector2(texEnvs?[name]?["m_Scale"], fallback);
-        Vec2 TexOffset(string name, Vec2 fallback) =>
-            LilToonConverter.ReadVector2(texEnvs?[name]?["m_Offset"], fallback);
-        bool Feature(string keyword, bool fallback) =>
-            ShaderPropertyFallbackConverter.HasKeyword(root, keyword) ?? fallback;
+            ShaderPropertyFallbackConverter.ReadColor(material.Colors, fallback, name);
+        Vec2 TexScale(string name, Vec2 fallback) => textures.GetValueOrDefault(name).Scale.Resolve(fallback);
+        Vec2 TexOffset(string name, Vec2 fallback) => textures.GetValueOrDefault(name).Offset.Resolve(fallback);
+        bool Feature(string keyword, bool fallback) => material.HasAnyKeyword(keyword) ?? fallback;
 
         string rampGuid = TexOrParent("_Ramp", parent?.ShadowRampGuid);
         bool useNormalMap = Feature("USE_NORMAL_MAPS",
@@ -71,11 +60,11 @@ internal static class ToonStandardConverter
         float emissionStrength = F("_EmissionStrength", parent?.EmissionStrength ?? 1f);
         string emissionMapGuid = TexOrParent("_EmissionMap", parent?.EmissionMapGuid);
         string occlusionMapGuid = TexOrParent("_OcclusionMap", parent?.OcclusionMapGuid);
-        int renderQueue = root?["m_CustomRenderQueue"]?.AsInt(-1) ?? -1;
+        int renderQueue = material.RenderQueue;
 
         return new LilToonInfo
         {
-            Name = root?["m_Name"]?.AsString() ?? parent?.Name,
+            Name = material.Name ?? parent?.Name,
             IsLilToon = false,
             IsToonStandard = true,
             Color = C("_Color", parent?.Color ?? Vec4.One),
