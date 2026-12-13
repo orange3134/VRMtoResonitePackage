@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -37,9 +38,9 @@ internal static class ConversionProcess
         options.WorkingDirectory = Path.GetDirectoryName(options.BatchCheckpoint);
         options.PreviousOutputsFile = Environment.GetEnvironmentVariable(BatchFileVariable);
         string logPath = WorkerOutput.NewLogPath(Path.Combine(AppContext.BaseDirectory, "Logs"), "convert");
-        Console.WriteLine(WorkerOutput.LogPrefix + logPath);
+        Console.WriteLine(ConversionMessage.LogPrefix + logPath);
         var result = await Converter.RunAsync(options, resonitePath, AppVersion.Display, logPath,
-            output => Console.WriteLine(WorkerOutput.OutputPrefix + output)).ConfigureAwait(false);
+            output => Console.WriteLine(ConversionMessage.OutputPrefix + output)).ConfigureAwait(false);
         SaveWorkerResult(options.BatchCheckpoint, result);
         return result.ExitCode;
     }
@@ -54,7 +55,7 @@ internal static class ConversionProcess
     // The controller owns the batch, not the engine. Normally one worker handles every input.
     // Wait for its process to exit before starting the suffix after a timeout.
     internal static async Task<int> RunBatch(CliOptions options, string resonitePath, TextWriter output, TextWriter error,
-        string previousOutputs = null)
+        string previousOutputs = null, IProgress<ConversionStage> progress = null)
     {
         string directory = Directory.CreateTempSubdirectory("ResoPon-batch-").FullName;
         string manifest = Path.Combine(directory, "outputs.txt");
@@ -73,7 +74,7 @@ internal static class ConversionProcess
                 var start = CreateWorkerStartInfo(request, next, checkpoint, resonitePath);
                 start.Environment[BatchFileVariable] = manifest;
                 using var worker = Process.Start(start);
-                await Task.WhenAll(Forward(worker.StandardOutput, output), Forward(worker.StandardError, error),
+                await Task.WhenAll(Forward(worker.StandardOutput, output, progress), Forward(worker.StandardError, error),
                     worker.WaitForExitAsync());
                 if (worker.ExitCode is not (0 or ConversionRunResult.RestartAfterTimeout))
                     return next == 0 ? worker.ExitCode : 1;
@@ -107,9 +108,13 @@ internal static class ConversionProcess
         }
     }
 
-    private static async Task Forward(StreamReader reader, TextWriter output)
+    private static async Task Forward(StreamReader reader, TextWriter output, IProgress<ConversionStage> progress = null)
     {
-        while (await reader.ReadLineAsync() is {} line) await output.WriteLineAsync(line);
+        while (await reader.ReadLineAsync() is {} line)
+        {
+            if (progress != null && ConversionMessage.TryReadStage(line, out var stage)) progress.Report(stage);
+            await output.WriteLineAsync(line);
+        }
     }
 
     internal static void WriteRequest(string path, CliOptions options)

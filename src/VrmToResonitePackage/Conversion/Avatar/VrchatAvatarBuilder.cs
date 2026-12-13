@@ -3,6 +3,7 @@ using FrooxEngine;
 using VrmToResonitePackage.Expressions;
 using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -37,6 +38,7 @@ internal sealed class VrchatAvatarBuilder
         var attach = SpringBoneSetup.Prepare(root, model, nodes, metersPerUnit, childOrder);
         if (!options.NoAvatar)
         {
+            Converter.Report(ConversionStage.BuildingRig);
             Console.WriteLine("アバターをセットアップ中...");
             var setup = AvatarSetupOptions.From(options);
             setup.ViewPosition = viewPosition;
@@ -44,6 +46,7 @@ internal sealed class VrchatAvatarBuilder
             AvatarSetup.Build(root, assets, model, setup, resolver, nodes);
             profile?.Mark("avatar-setup");
         }
+        Converter.Report(ConversionStage.ConvertingMaterials);
         await applyMaterials();
         profile?.Mark("materials");
         if (!options.NoAvatar)
@@ -52,12 +55,14 @@ internal sealed class VrchatAvatarBuilder
             profile?.Mark("first-person");
         }
         applySceneState();
+        Converter.Report(ConversionStage.BuildingPhysics);
         attach();
         resolver.ApplyInitialOverrides(initial);
         profile?.Mark("physics-and-scene-state");
 
         if (!options.NoAvatar)
         {
+            Converter.Report(ConversionStage.BuildingExpressions);
             var fx = model.FxExpressions;
             VrchatExpressionDetection.FilterFaceCurves(fx,
                 resolver.ExpressionFaceValues(fx.Clips.SelectMany(c => c.Curves).Select(c => c.Binding)));

@@ -1,12 +1,10 @@
 using System.ComponentModel;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
 internal static class WorkerOutput
 {
-    internal const string LogPrefix = "RESOPON_LOG:";
-    internal const string OutputPrefix = "RESOPON_OUTPUT:";
-
     internal static string NewLogPath(string directory, string prefix) =>
         Path.Combine(directory, $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.log");
 
@@ -37,8 +35,8 @@ internal static class WorkerOutput
             .Select(line => line[prefix.Length..])
             .Where(File.Exists);
 
-        string[] outputs = ReportedFiles(OutputPrefix).ToArray();
-        string logPath = ReportedFiles(LogPrefix).FirstOrDefault();
+        string[] outputs = ReportedFiles(ConversionMessage.OutputPrefix).ToArray();
+        string logPath = ReportedFiles(ConversionMessage.LogPrefix).FirstOrDefault();
         if (exitCode == 0 && outputs.Length != inputCount)
         {
             stderr += $"{Environment.NewLine}Expected {inputCount} output package(s), found {outputs.Length}.";

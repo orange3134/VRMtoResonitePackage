@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
+using ResoPon.Contracts;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -18,6 +19,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private string stage;
     private string outputFile;
     private string failure;
+    private string logFile;
     private double started;
     private double finished;
     private Vector2 scroll;
@@ -52,6 +54,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             EditorGUILayout.HelpBox("変換に失敗しました", MessageType.Error);
             GUILayout.Label(failure, EditorStyles.wordWrappedLabel);
+            if (File.Exists(logFile) && GUILayout.Button("ログを開く")) EditorUtility.OpenWithDefaultApp(logFile);
         }
         else if (!string.IsNullOrEmpty(outputFile))
         {
@@ -153,12 +156,24 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             using (var process = Process.Start(start))
             {
                 Debug.Log($"ResoPon で変換中: {path}");
-                IProgress<string> progress = new Progress<string>(line =>
+                var progress = new Progress<ConversionStage>(step =>
                 {
-                    if (window && window.finished == 0) window.stage = line;
+                    if (window && window.finished == 0) window.stage = step switch
+                    {
+                        ConversionStage.InitializingEngine => "Resonite を起動中…",
+                        ConversionStage.LoadingAvatar => "アバターを解析中…",
+                        ConversionStage.LoadingMeshes => "メッシュを読み込み中…",
+                        ConversionStage.BuildingRig => "リグを設定中…",
+                        ConversionStage.ConvertingMaterials => "マテリアルを変換中…",
+                        ConversionStage.BuildingPhysics => "揺れものを設定中…",
+                        ConversionStage.BuildingExpressions => "表情を設定中…",
+                        ConversionStage.ExportingPackage => "パッケージを書き出し中…",
+                        _ => window.stage
+                    };
                 });
                 var errors = process.StandardError.ReadToEndAsync();
-                string package = await Task.Run(() => ReadConversionOutput(process, progress, fromScene));
+                var (package, log) = await Task.Run(() => ReadConversionOutput(process, progress));
+                if (window) window.logFile = log;
                 string error = await errors;
                 if (process.ExitCode != 0)
                     throw new InvalidOperationException($"ResoPon 終了コード {process.ExitCode}\n{error}");
@@ -187,23 +202,20 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
     }
 
-    private static string ReadConversionOutput(Process process, IProgress<string> progress, bool fromScene)
+    private static (string package, string log) ReadConversionOutput(Process process, IProgress<ConversionStage> progress)
     {
         string package = null;
-        const string prefix = "RESOPON_OUTPUT:";
+        string log = null;
         while (process.StandardOutput.ReadLine() is string line)
         {
-            if (line.StartsWith(prefix, StringComparison.Ordinal)) package = line.Substring(prefix.Length).Trim();
-            else if (line.StartsWith("FrooxEngineをヘッドレスで起動", StringComparison.Ordinal))
-                progress.Report("Resonite エンジンを起動中…");
-            else if (line.StartsWith("=== 変換中:", StringComparison.Ordinal))
-                progress.Report(fromScene ? "GameObject を解析中…" : "Prefab を解析中…");
-            else if (line == "Unity のメッシュを読み込み中..." || line == "Unity のマテリアルを変換中..."
-                || line == "アバターをセットアップ中..."
-                || line == "パッケージを書き出し中...") progress.Report(line);
+            if (ConversionMessage.TryReadStage(line, out var step)) progress.Report(step);
+            else if (line.StartsWith(ConversionMessage.OutputPrefix, StringComparison.Ordinal))
+                package = line.Substring(ConversionMessage.OutputPrefix.Length);
+            else if (line.StartsWith(ConversionMessage.LogPrefix, StringComparison.Ordinal))
+                log = line.Substring(ConversionMessage.LogPrefix.Length);
         }
         process.WaitForExit();
-        return package;
+        return (package, log);
     }
 }
 #endif

@@ -1,6 +1,7 @@
 using Elements.Core;
 using FrooxEngine;
 using VrmToResonitePackage.Vrchat;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -14,6 +15,7 @@ public static partial class Converter
         var title = input.Nodes[0].Name;
         string output = PackagePath(options.OutputDirectory ?? directory, title);
         Console.WriteLine($"Unity アバター: {title}");
+        Report(ConversionStage.LoadingMeshes);
         Console.WriteLine("Unity のメッシュを読み込み中...");
         var meshes = await EditorMeshes.ReadAsync(directory, input.Renderers, world.Engine.LocalDB).ConfigureAwait(false);
         var channels = new Dictionary<int, string[]>();

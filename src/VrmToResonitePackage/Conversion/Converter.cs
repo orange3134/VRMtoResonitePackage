@@ -3,6 +3,7 @@ using FrooxEngine;
 using FrooxEngine.Store;
 using SkyFrost.Base;
 using System.Security.Cryptography;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -13,6 +14,8 @@ namespace VrmToResonitePackage;
 /// </summary>
 public static partial class Converter
 {
+    internal static void Report(ConversionStage stage) => Console.WriteLine(ConversionMessage.ProgressPrefix + stage);
+
     /// <summary>Run once in a worker process with the Resonite assembly resolver installed.</summary>
     public static async Task<ConversionRunResult> RunAsync(ConversionOptions options, string resonitePath,
         string applicationVersion, string logPath, Action<string> packageSaved = null)
@@ -40,6 +43,7 @@ public static partial class Converter
         logWriter.WriteLine($"Resoniteバージョン: {Engine.CurrentVersion}");
         logWriter.WriteLine(DescribeResoniteBinary(resonitePath));
         Console.WriteLine($"ログ: {logPath}");
+        Report(ConversionStage.InitializingEngine);
         Console.WriteLine("FrooxEngineをヘッドレスで起動しています（初回はしばらくかかります）...");
 
         var runner = new StandaloneFrooxEngineRunner();
@@ -91,6 +95,7 @@ public static partial class Converter
                 Console.WriteLine($"=== 変換中: {Path.GetFileName(inputFile)} ===");
                 try
                 {
+                    Report(ConversionStage.LoadingAvatar);
                     var conversion = Path.GetExtension(inputFile).ToLowerInvariant() switch
                     {
                         ".json" => ConvertEditorAvatar(world, inputFile, options, packages),
@@ -319,6 +324,7 @@ public static partial class Converter
     private static async Task<string> ExportPackage(World world, Slot root, Slot assetsSlot, string displayName,
         string outputPath, PackageOutput packages, Action finalizeHierarchy = null, ConversionProfile profile = null)
     {
+        Report(ConversionStage.ExportingPackage);
         await MeshLoadingSetup.Apply(root);
         profile?.Mark("cleanup-and-loading-setup");
         for (int i = 0; i < 30; i++) await default(NextUpdate);

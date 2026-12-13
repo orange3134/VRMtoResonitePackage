@@ -1,6 +1,7 @@
 using Elements.Core;
 using FrooxEngine;
 using VrmToResonitePackage.Vrm;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -91,6 +92,7 @@ public static partial class Converter
                     ?? Path.GetFileNameWithoutExtension(avatar.PrefabPath));
                 importedFbxRoots[avatar.FbxGuid] = primaryFbxRoot;
 
+                Report(ConversionStage.LoadingMeshes);
                 Console.WriteLine("FBXをインポート中...");
                 await ImportModel(fbxPath, primaryFbxRoot, assetsSlot, options.ImportTimeoutSeconds, unityFbx: true);
                 await default(ToWorld);

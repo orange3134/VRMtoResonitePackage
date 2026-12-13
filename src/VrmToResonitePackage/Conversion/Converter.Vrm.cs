@@ -2,6 +2,7 @@ using Elements.Core;
 using FrooxEngine;
 using FrooxEngine.Store;
 using VrmToResonitePackage.Vrm;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -45,6 +46,7 @@ public static partial class Converter
                 // textures, and materials are packaged under the imported object.
                 Slot assetsSlot = root.AddSlot("Assets");
 
+                Report(ConversionStage.LoadingMeshes);
                 Console.WriteLine("モデルをインポート中...");
                 await ImportModel(glbPath, root, assetsSlot, options.ImportTimeoutSeconds, unityFbx: false);
                 await default(ToWorld);
@@ -71,17 +73,21 @@ public static partial class Converter
                 BlendshapeResolver expressionResolver = null;
                 if (!options.NoAvatar)
                 {
+                    Report(ConversionStage.BuildingRig);
                     Console.WriteLine("アバターをセットアップ中...");
                     expressionResolver = new BlendshapeResolver(root, vrm, nodeSlots);
                     AvatarSetup.Build(root, assetsSlot, vrm, AvatarSetupOptions.From(options), expressionResolver, nodeSlots);
                 }
+                Report(ConversionStage.ConvertingMaterials);
                 await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath, options.TransparentCutoutMaterials);
                 if (!options.NoAvatar)
                 {
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm, nodeSlots);
+                    Report(ConversionStage.BuildingExpressions);
                     await Expressions.VrmExpressionAdapter.BuildAsync(root, vrm, expressionResolver, !options.NoExpressionMenu);
                 }
 
+                Report(ConversionStage.BuildingPhysics);
                 SpringBoneSetup.Apply(root, vrm, nodeSlots);
                 VrmMetadataSetup.Apply(root, vrm);
                 await SetupThumbnail(root, assetsSlot, vrm, vrmPath);

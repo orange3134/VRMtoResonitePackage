@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using VrmToResonitePackage.Vrchat;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -332,6 +333,7 @@ internal sealed class MainWindow : Window
         _detail.Visibility = Visibility.Visible;
         _settingsButton.IsEnabled = false;
         _spinnerTimer.Start();
+        _loadingCaption.Text = AppLocalization.Get("Converting");
         _message.Text = fileName;
         _detail.Text = AppLocalization.Get("ConversionLogLocation");
     }
@@ -566,12 +568,13 @@ internal sealed class MainWindow : Window
         return dialog.ShowDialog() == true ? dialog.CutoutMaterials : null;
     }
 
-    private static Task<ConversionRunResult> RunConversionProcessAsync(
+    private Task<ConversionRunResult> RunConversionProcessAsync(
         CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
+        var progress = new Progress<ConversionStage>(stage => _loadingCaption.Text = AppLocalization.Get("Stage" + stage));
         return WorkerOutput.CaptureAsync((output, error) =>
-            Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile)),
+            Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile, progress)),
             options.InputFiles.Count, logsDirectory);
     }
 

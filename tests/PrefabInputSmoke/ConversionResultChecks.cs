@@ -1,9 +1,11 @@
+using ResoPon.Contracts;
 using VrmToResonitePackage;
 
 internal static class ConversionResultChecks
 {
     internal static void Run(string directory)
     {
+        CheckProgress();
         CheckNumericOptions();
         CheckWorkerRequest(directory);
         string package = Path.Combine(directory, "変換済み.resonitepackage");
@@ -12,12 +14,12 @@ internal static class ConversionResultChecks
         File.WriteAllText(package, "existing package");
         File.WriteAllText(failedLog, "first job failed");
         File.WriteAllText(successLog, "another job succeeded");
-        string output = WorkerOutput.OutputPrefix + package;
-        var failed = WorkerOutput.FromChildProcess(1, WorkerOutput.LogPrefix + failedLog,
+        string output = ConversionMessage.OutputPrefix + package;
+        var failed = WorkerOutput.FromChildProcess(1, ConversionMessage.LogPrefix + failedLog,
             "", 2, directory);
-        var success = WorkerOutput.FromChildProcess(0, WorkerOutput.LogPrefix + successLog + "\r\n" + output,
+        var success = WorkerOutput.FromChildProcess(0, ConversionMessage.LogPrefix + successLog + "\r\n" + output,
             "", 1, directory);
-        var partial = WorkerOutput.FromChildProcess(1, WorkerOutput.LogPrefix + failedLog + "\n" + output,
+        var partial = WorkerOutput.FromChildProcess(1, ConversionMessage.LogPrefix + failedLog + "\n" + output,
             "", 3, directory);
         var batch = WorkerOutput.Combine([failed, success]);
         if (failed.OutputFiles.Count != 0 || failed.Failures != 2 || batch.LogPath != failedLog ||
@@ -45,6 +47,22 @@ internal static class ConversionResultChecks
             throw new Exception("A child that cannot launch must retain the other jobs' outputs");
 
         CheckPackageWrites(directory).GetAwaiter().GetResult();
+    }
+
+    private static void CheckProgress()
+    {
+        foreach (var stage in Enum.GetValues<ConversionStage>())
+        {
+            if (!ConversionMessage.TryReadStage("RESOPON_PROGRESS:" + stage, out var parsed) || parsed != stage)
+                throw new Exception($"Cannot read conversion stage {stage}");
+            if (AppLocalization.Get("Stage" + stage) == "Stage" + stage)
+                throw new Exception($"Missing conversion stage label for {stage}");
+        }
+        foreach (string line in new[] { "アバターをセットアップ中...", "RESOPON_PROGRESS:0",
+            "RESOPON_PROGRESS:FutureStage", "RESOPON_OUTPUT:LoadingMeshes", "log RESOPON_PROGRESS:BuildingRig" })
+            if (ConversionMessage.TryReadStage(line, out _))
+                throw new Exception($"Unexpected progress notification for {line}");
+        Console.WriteLine("PASS: Conversion progress uses named stages independent of log wording");
     }
 
     private static void CheckWorkerRequest(string directory)
