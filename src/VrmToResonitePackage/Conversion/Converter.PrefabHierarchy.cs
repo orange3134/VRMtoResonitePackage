@@ -39,7 +39,7 @@ public static partial class Converter
                 instanceRoot.LocalPosition = float3.Zero;
                 instanceRoot.LocalRotation = floatQ.Identity;
                 instanceRoot.LocalScale = float3.One;
-                pose.Place(instanceRoot, sourceNode.Name, sourceNode);
+                pose.ApplyTo(sourceNode);
                 if (unityRoot && model != avatar.PrimaryFbx)
                 {
                     Vrchat.VrchatSceneSetup.RemapImportedRoot(instanceRoot, sourceNode, importedFbxRoots,

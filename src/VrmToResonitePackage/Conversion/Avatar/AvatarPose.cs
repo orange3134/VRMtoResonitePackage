@@ -23,9 +23,14 @@ internal readonly record struct AvatarPose(float3 Position, floatQ Rotation, flo
     {
         var slot = existing ?? parent.AddSlot(name);
         if (existing != null && parent != null && slot.Parent != parent) slot.Parent = parent;
+        ApplyTo(slot);
+        return slot;
+    }
+
+    internal void ApplyTo(Slot slot)
+    {
         slot.LocalPosition = Position;
         slot.LocalRotation = Rotation;
         slot.LocalScale = Scale;
-        return slot;
     }
 }

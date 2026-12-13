@@ -143,7 +143,7 @@ Prefabではなく `.unity` に選択対象がある場合は、バッチmanifes
 
 アバターと同梱依存物の利用条件を確認し、VRChat SDK・シェーダー等を揃えた信頼できる
 プロジェクトを使う。導入済みの依存物を旧版で上書きしない。
-[tools/unity/Editor](../tools/unity/Editor/) 内の `.cs` をすべて `Assets/Editor/` にコピーする。
+[tools/unity/Editor](../tools/unity/Editor/) 内の `ResoPon*Reference*.cs` 4 本を `Assets/Editor/` にコピーする。
 
 同じプロジェクトを別のEditorで開いていない状態で実行する。
 
@@ -418,7 +418,7 @@ Resoniteのインストールが必要だが、UnityやFrooxEngineの起動は�
 
 1. 依存関係（VRChat SDK、必要なシェーダー・アセット等）を揃えた信頼できる
    Unityプロジェクトに、対象の `.unitypackage` をインポートする。
-   `tools/unity/Editor/` のすべての `.cs` を
+   `tools/unity/Editor/` の `ResoPon*Reference*.cs` 4 本を
    プロジェクト内の `Assets/Editor/` にコピーする。
 2. Unityを起動するシェルで、対象Prefab（`Assets/` からの相対パス）と出力先を指定する。
    次を実行するか、同じ環境変数を継承してEditorを起動し、Edit Modeで

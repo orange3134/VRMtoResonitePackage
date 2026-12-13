@@ -493,7 +493,7 @@ internal sealed class MainWindow : Window
                 string.Equals(extension, ".prefab", StringComparison.OrdinalIgnoreCase))
             {
                 ShowConverting(AppLocalization.Format("AnalyzingFile", Path.GetFileName(file)));
-                IReadOnlyList<VrchatAvatarChoice> avatars = await Task.Run(() => ConversionPreview.ListPackageAvatars(file));
+                IReadOnlyList<VrchatAvatarChoice> avatars = await Task.Run(() => ConversionPreview.ListPackageAvatarsOrEmpty(file));
                 VrchatAvatarChoice selected = avatars.Count == 1 ? avatars[0] : null;
                 if (avatars.Count > 1)
                 {

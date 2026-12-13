@@ -60,16 +60,17 @@ internal static class EditorAvatar
             nodes[i] = new VrchatBoneTarget(null, node.Name, path) { NodeIndex = i };
         }
 
+        var face = input.Descriptor;
         FaceRendererInput Renderer(int node, bool eyelids)
         {
             if (node < 0 || !channels.TryGetValue(node, out var shapes)) return null;
             var target = nodes[node];
-            return new(new(target, eyelids ? null : target.Name, target.Path), target.Path, shapes);
+            string animationPath = eyelids && !face.EnableEyeLook ? null : target.Path;
+            return new(new(target, eyelids ? null : target.Name, target.Path), animationPath, shapes);
         }
 
         var scene = new VrchatAvatar { Name = nodes[0].Name, IndexedNodes = nodes };
         var humanoid = input.HumanBones.Select(b => new HumanBoneInput(b.Name, nodes[b.Node])).ToArray();
-        var face = input.Descriptor;
         var descriptor = new DescriptorInput(new System.Numerics.Vector3(face.ViewPosition),
             new(face.LipSync, face.Visemes), Renderer(face.VisemeNode, false), Renderer(face.EyelidNode, true),
             face.LeftEye >= 0 ? nodes[face.LeftEye] : null, face.RightEye >= 0 ? nodes[face.RightEye] : null,

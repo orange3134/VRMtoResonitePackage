@@ -37,6 +37,7 @@ namespace ResoPon.Contracts
     public sealed class AvatarDescriptor
     {
         public float[] ViewPosition;
+        public bool EnableEyeLook;
         public int LeftEye = -1, RightEye = -1;
         public int LipSync;
         public int VisemeNode = -1;

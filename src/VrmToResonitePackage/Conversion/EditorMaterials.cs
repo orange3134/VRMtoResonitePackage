@@ -51,11 +51,14 @@ internal static class EditorMaterials
         ArgumentNullException.ThrowIfNull(material.Keywords);
         var shaderName = string.IsNullOrEmpty(material.ShaderName)
             ? LilToonShaders.NameForGuid(material.ShaderGuid) : material.ShaderName;
-        var numbers = material.Numbers.ToDictionary(p => p.Name, p => (float?)p.Value);
-        var colors = material.Vectors.ToDictionary(p => p.Name, p => (Vec4?)new Vec4(p.X, p.Y, p.Z, p.W));
-        var textures = material.Textures.ToDictionary(p => p.Name, p => new MaterialTexture(
-            string.IsNullOrEmpty(p.Image?.File) ? null : p.Image.File,
-            new(p.ScaleX, p.ScaleY), new(p.OffsetX, p.OffsetY)));
+        var numbers = new Dictionary<string, float?>(StringComparer.Ordinal);
+        foreach (var p in material.Numbers) numbers[p.Name] = p.Value;
+        var colors = new Dictionary<string, Vec4?>(StringComparer.Ordinal);
+        foreach (var p in material.Vectors) colors[p.Name] = new Vec4(p.X, p.Y, p.Z, p.W);
+        var textures = new Dictionary<string, MaterialTexture>(StringComparer.Ordinal);
+        foreach (var p in material.Textures)
+            textures[p.Name] = new MaterialTexture(string.IsNullOrEmpty(p.Image?.File) ? null : p.Image.File,
+                new(p.ScaleX, p.ScaleY), new(p.OffsetX, p.OffsetY));
         var properties = new MaterialProperties(material.Name ?? "", material.ShaderGuid ?? "", material.ShaderFileId,
             material.RenderQueue, material.Keywords, numbers, numbers, colors, textures);
         return VrchatMaterialBuilder.ParseMaterial(properties, shaderName);

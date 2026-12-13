@@ -13,7 +13,6 @@ using Object = UnityEngine.Object;
 
 internal sealed class ResoPonAvatarExporter : IDisposable
 {
-    // Keep NDMF optional for projects that only have the VRChat SDK.
     private static readonly Type Processor = Type.GetType("nadena.dev.ndmf.AvatarProcessor, nadena.dev.ndmf");
     internal static bool HasNdmf => Processor != null;
     private string bakeName;
@@ -37,7 +36,6 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             {
                 root = Object.Instantiate(sceneRoot);
                 root.name = sceneRoot.name;
-                // Preserve local coordinates when the selected avatar has a parent outside the export.
                 root.transform.SetLocalPositionAndRotation(sceneRoot.transform.localPosition, sceneRoot.transform.localRotation);
                 root.transform.localScale = sceneRoot.transform.localScale;
             }
@@ -218,14 +216,16 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         var shapes = data.FindProperty("VisemeBlendShapes");
         descriptor.Visemes = Enumerable.Range(0, shapes?.arraySize ?? 0)
             .Select(i => shapes.GetArrayElementAtIndex(i).stringValue).ToArray();
-        if (data.FindProperty("enableEyeLook")?.boolValue == true)
+        const string eye = "customEyeLookSettings.";
+        if (data.FindProperty(eye + "eyelidType")?.intValue == 2)
+            descriptor.EyelidNode = Target(eye + "eyelidsSkinnedMesh");
+        descriptor.EnableEyeLook = data.FindProperty("enableEyeLook")?.boolValue == true;
+        if (descriptor.EnableEyeLook)
         {
-            const string eye = "customEyeLookSettings.";
             descriptor.LeftEye = Target(eye + "leftEye");
             descriptor.RightEye = Target(eye + "rightEye");
-            if (data.FindProperty(eye + "eyelidType")?.intValue == 2)
+            if (descriptor.EyelidNode >= 0)
             {
-                descriptor.EyelidNode = Target(eye + "eyelidsSkinnedMesh");
                 var indices = data.FindProperty(eye + "eyelidsBlendshapes");
                 if (indices?.arraySize > 0) descriptor.BlinkIndex = indices.GetArrayElementAtIndex(0).intValue;
             }
@@ -258,8 +258,14 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             if (!controller) continue;
             if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(controller, out string guid, out long fileId))
                 throw new InvalidOperationException("FX Controller をプロジェクトに保存してください。");
+            string path = AssetDatabase.GetAssetPath(controller);
+            if (controller is AnimatorOverrideController || Path.GetExtension(path).ToLowerInvariant() is not (".controller" or ".asset"))
+            {
+                Debug.LogWarning($"ResoPon はこの FX Controller に対応していないため、表情の取得をスキップします: {path}", controller);
+                continue;
+            }
             descriptor.Fx.Add(new ControllerReference { Guid = guid, FileId = fileId });
-            paths.Add(AssetDatabase.GetAssetPath(controller));
+            paths.Add(path);
         }
         if (paths.Count == 0) return descriptor;
         foreach (var path in AssetDatabase.GetDependencies(paths.ToArray(), true))

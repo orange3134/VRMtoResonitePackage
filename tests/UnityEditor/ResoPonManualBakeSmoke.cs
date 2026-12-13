@@ -9,7 +9,6 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-// Install in the same Editor assembly as the extension, in a test project with NDMF 1.15.
 public static class ResoPonManualBakeSmoke
 {
     [MenuItem("Tools/ResoPon/Tests/Manual Bake")]

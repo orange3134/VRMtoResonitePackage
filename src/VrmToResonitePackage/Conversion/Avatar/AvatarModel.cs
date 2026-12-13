@@ -27,7 +27,6 @@ public sealed class AvatarModel
     /// </summary>
     public bool OrientationMirroredX { get; set; }
 
-    /// <summary>Maps a source bone-local offset into the local axes of the imported bone.</summary>
     internal System.Numerics.Vector3 ToImportedBoneOffset(System.Numerics.Vector3 offset)
     {
         // ModelImporter flips glTF X. VRM0 stores Unity offsets (ReverseZ on export);

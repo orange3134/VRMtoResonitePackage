@@ -5,7 +5,7 @@ namespace VrmToResonitePackage;
 
 public static class ConversionPreview
 {
-    public static IReadOnlyList<VrchatAvatarChoice> ListPackageAvatars(string path)
+    public static IReadOnlyList<VrchatAvatarChoice> ListPackageAvatarsOrEmpty(string path)
     {
         using var profile = ConversionProfile.Start("avatar-list");
         try
@@ -16,7 +16,6 @@ public static class ConversionPreview
         }
         catch
         {
-            // If listing fails, fall through to a normal (auto-select) conversion.
             return Array.Empty<VrchatAvatarChoice>();
         }
     }

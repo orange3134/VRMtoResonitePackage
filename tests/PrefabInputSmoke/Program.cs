@@ -2563,6 +2563,12 @@ static void CheckSceneInput(string path)
         "Descriptor binds the selected renderer among same-name siblings");
 
     actual.Descriptor.EyelidNode = 1;
+    actual.Descriptor.LipSync = 0;
+    var withoutTracking = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
+    Check(withoutTracking.ExpressionFaceTarget?.NodeIndex == 1 && withoutTracking.EyelidRendererPath == null &&
+        withoutTracking.Blink == null, "Eyelid expression mesh survives disabled eye tracking without enabling blinks");
+    actual.Descriptor.LipSync = 3;
+    actual.Descriptor.EnableEyeLook = true;
     actual.Descriptor.BlinkIndex = 0;
     actual.Descriptor.LeftEye = 2;
     actual.HumanBones.Add(new() { Name = "LeftEye", Node = 1 });

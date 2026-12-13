@@ -796,13 +796,7 @@ internal static class VrchatSceneSetup
         {
             if (step.Warning != null) UniLog.Warning(step.Warning);
             var mappings = step.Mappings.ToDictionary(pair => slots[pair.Key], pair => slots[pair.Value]);
-            // Capture each bind correction before moving or consuming bones. Physics roles
-            // follow the same replacements, including destinations of previous merges.
-            int rewritten = mappings.Count == 0 ? 0 : skins.Retarget(root, mappings);
-            if (physicsNodes != null)
-                foreach (var (id, bone) in physicsNodes.ToArray())
-                    if (bone != null && mappings.TryGetValue(bone, out Slot replacement))
-                        physicsNodes[id] = replacement;
+            int rewritten = RetargetSkinAndPhysics(mappings);
             foreach (var edit in step.Edits)
             {
                 if (edit is VrchatModularAvatarPlan.Reparent move)
@@ -831,6 +825,17 @@ internal static class VrchatSceneSetup
 
         if (merged > 0 || plan.Proxies.Count > 0)
             UniLog.Log($"Modular Avatar applied: {merged} Merge Armature bone mapping(s), {plan.Proxies.Count} Bone Proxy move(s).");
+
+        int RetargetSkinAndPhysics(Dictionary<Slot, Slot> mappings)
+        {
+            if (mappings.Count == 0) return 0;
+            int count = skins.Retarget(root, mappings);
+            if (physicsNodes != null)
+                foreach (var (id, bone) in physicsNodes.ToArray())
+                    if (bone != null && mappings.TryGetValue(bone, out Slot replacement))
+                        physicsNodes[id] = replacement;
+            return count;
+        }
     }
 
     private static bool IsDescendantOf(Slot slot, Slot ancestor)

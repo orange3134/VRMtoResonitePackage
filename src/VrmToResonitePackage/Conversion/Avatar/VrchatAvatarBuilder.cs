@@ -17,14 +17,14 @@ internal sealed class VrchatAvatarBuilder
     private readonly float3? viewPosition;
 
     internal VrchatAvatarBuilder(Slot root, Slot assets, AvatarModel model, IReadOnlyDictionary<int, Slot> nodes,
-        float3? viewPosition)
+        float3? viewPosition, BlendshapeResolver resolver)
     {
         this.root = root;
         this.assets = assets;
         this.model = model;
         this.nodes = nodes;
         this.viewPosition = viewPosition;
-        resolver = new BlendshapeResolver(root, model, nodes);
+        this.resolver = resolver;
         initial = resolver.ApplyBaseExpressionDefaults(model.BaseExpressionInitialValues);
         foreach (var entry in model.BlinkInitialValues) initial[entry.Key] = entry.Value;
         resolver.ApplyInitialOverrides(model.BlinkInitialValues, updateBaseline: true);

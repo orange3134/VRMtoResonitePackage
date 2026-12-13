@@ -71,8 +71,8 @@ public static partial class Converter
                 var bindings = await scene.Build(root, assets);
                 var view = prefab == null ? VrchatSceneSetup.ResolveViewPosition(avatar, root) : prefab.ViewPosition;
 
-                // Capture animation paths before Merge Armature or eye pivots move renderers.
-                var builder = new VrchatAvatarBuilder(root, assets, model, bindings.Nodes, view);
+                var resolver = new BlendshapeResolver(root, model, bindings.Nodes);
+                var builder = new VrchatAvatarBuilder(root, assets, model, bindings.Nodes, view, resolver);
                 if (prefab != null)
                     await prefab.ApplyModularAvatar(bindings.Nodes, model.SpringChains.Count > 0);
                 profile?.Mark("scene-and-modular-avatar");

@@ -21,6 +21,9 @@ internal static class EditorMaterialChecks
                 ScaleX = -2, ScaleY = 3, OffsetX = 0.25f, OffsetY = -0.5f
             }]
         };
+        source.Numbers.Insert(0, new() { Name = "_BumpScale", Value = 1 });
+        source.Vectors.Insert(0, new() { Name = "_Color", W = 1 });
+        source.Textures.Insert(0, new() { Name = "_MainTex" });
         var lil = EditorMaterials.Parse(source);
         if (!lil.IsLilToon || lil.Name != source.Name || lil.RenderQueue != 2450 ||
             lil.Color != new Vector4(0.25f, 0.5f, 1, 0.75f) || lil.NormalScale != 0.75f ||

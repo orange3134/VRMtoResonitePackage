@@ -84,7 +84,7 @@ The quaternion sign pair `q` / `-q` compares equal without changing numeric tole
 Replay tests also prevent unsupported cases, changed baselines and field differences
 from being reported as matches. Existing replay output is never reused.
 
-For the Unity integration smoke test, copy `tools/unity/Editor/*.cs` and
+For the Unity integration smoke test, copy `tools/unity/Editor/ResoPon*Reference*.cs` and
 `tools/unity/Tests/ResoPonResolvedReferenceSmoke.cs` into a trusted project's
 `Assets/Editor/` (Unity 2022.3 with VRChat SDK3 PhysBones). Set
 `RESOPON_REFERENCE_SMOKE_OUT` to a new local output directory, then run Unity in

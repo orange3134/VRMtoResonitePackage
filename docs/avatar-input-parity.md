@@ -4,6 +4,8 @@
 
 ## 準備
 
+Unity はコピーしたプロジェクトでも Editor スクリプトや NDMF プラグインを実行する。アバターと依存パッケージを含め、信頼できるプロジェクトだけを使う。
+
 - [登録手順](local-avatar-tests.md)に従い、`.local/avatar-tests.json` に入力と選択引数を登録する。VRChat では採取済みの `unityResolvedCollection` の `resultPath` と `coveragePath` を使って、対象の Prefab またはシーン、GUID、ハッシュ、シーン内のルートを特定する。対応する選択は自動選択と `--avatar 名前`。Prefab 内の子アバター指定は未対応。
 - 対象のアセットと依存パッケージをインポートした Unity プロジェクトを閉じ、`Assets`（meta を含む）、`Packages`、`ProjectSettings` を `.tmp_verify` 以下の専用ディレクトリにコピーする。既存の ResoPon 拡張や Contracts DLL はコピーから除く。採取スクリプトは各コピーの `Assets/Editor/ResoPonInputTest` に現在のコードを書き込む。プロジェクト外を指すジャンクションは使わない。
 - VRChat 用のコピーを複数指定すると、登録時とパス・SHA-256 が一致した最初のコピーを使う。Unity で GUID も検査する。NDMF があれば通常の変換と同じ Manual Bake が走る。依存アセットやパッケージの版は結果に影響するため、再現時には同じコピーを使う。

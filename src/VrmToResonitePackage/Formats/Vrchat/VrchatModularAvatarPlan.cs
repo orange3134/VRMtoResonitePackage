@@ -17,10 +17,9 @@ internal sealed record VrchatModularAvatarPlan(
     {
         var hierarchy = new Hierarchy(nodes, identities, descriptorRoot);
         var steps = merges.Select(hierarchy.MergeArmature).ToArray();
-        // Freeze all paths before a proxy moves a parent needed to resolve a later proxy.
-        var targets = proxies.Select(hierarchy.ResolveProxy).ToArray();
+        var resolvedProxies = proxies.Select(hierarchy.ResolveProxy).ToArray();
         var moves = new List<Proxy>();
-        foreach (var (proxy, source, target) in targets)
+        foreach (var (proxy, source, target) in resolvedProxies)
             if (hierarchy.Attach(proxy, source, target) is Proxy move)
                 moves.Add(move);
         return new(steps, moves);
@@ -60,8 +59,7 @@ internal sealed record VrchatModularAvatarPlan(
                 : Traverse(ExportRoot).Where(i => MatchesName(i, merge.SourceName) || MatchesName(i, merge.TargetName));
             foreach (int candidate in candidates)
             {
-                // Clothing can already be nested under the body. Never consume an ancestor of the target.
-                if (candidate < 0 || Contains(candidate, target)) continue;
+                if (candidate < 0 || IsAncestorOrSelf(candidate, target)) continue;
                 var matches = new Dictionary<int, int>();
                 CollectMappings(candidate, target, candidate, merge, matches);
                 if (merge.SourceBoneTarget != null || matches.Count > mappings.Count)
@@ -135,7 +133,7 @@ internal sealed record VrchatModularAvatarPlan(
 
         public Proxy? Attach(VrchatModularBoneProxy proxy, int source, int target)
         {
-            if (source <= ExportRoot || target < 0 || Contains(source, target)) return null;
+            if (source <= ExportRoot || target < 0 || IsAncestorOrSelf(source, target)) return null;
             Move(source, target);
             return new Proxy(source, target, proxy.AttachmentMode is 2 or 4, proxy.AttachmentMode is 2 or 3,
                 proxy.MatchScale ? _nodes[source].MetersPerUnit / _nodes[target].MetersPerUnit : null);
@@ -177,7 +175,7 @@ internal sealed record VrchatModularAvatarPlan(
                     yield return node;
         }
 
-        private bool Contains(int ancestor, int node)
+        private bool IsAncestorOrSelf(int ancestor, int node)
         {
             for (; node >= 0; node = _nodes[node].Parent)
                 if (node == ancestor) return true;

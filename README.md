@@ -71,6 +71,8 @@ ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Ed
 
 #### Unityの右クリックメニューから変換する
 
+Unity プロジェクトに VRChat SDK を導入し、Prefab とシーンのどちらでも、変換するルートに VRChat Avatar Descriptor を設定してください。
+
 [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
 
 1. Windows の Unity プロジェクトに `Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
@@ -93,7 +95,7 @@ CLI でも `ResoPon.exe --use-settings avatar.prefab` のように指定する�
 
 **NDMF が入っている場合**は、どちらのメニューでも変換用の複製に Manual Bake を自動実行し、Modular Avatar などの処理後の状態を ResoPon に渡します。事前の手動 Bake は不要です。Bake に失敗した場合は変換を中止します。NDMF のエラーレポートと Unity Console を確認してください。
 
-NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。未保存のメッシュとマテリアルも取得できます。参照するボーンは対象の階層内に置いてください。独自の FX Controller を使う場合は、事前にプロジェクトに保存してください。PhysBone の取得には VRChat SDK が必要です。
+NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。未保存のメッシュとマテリアルも取得できます。参照するボーンは対象の階層内に置いてください。独自の FX Controller を使う場合は、事前にプロジェクトに保存してください。Animator Override Controller は未対応のため、警告を出してその Controller の表情をスキップします。
 
 開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
 でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。

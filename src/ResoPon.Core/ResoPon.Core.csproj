@@ -11,7 +11,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The texture codecs use WPF imaging without loading the desktop UI. -->
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <ProjectReference Include="../ResoPon.Contracts/ResoPon.Contracts.csproj" />
     <Compile Include="../VrmToResonitePackage/Conversion/**/*.cs" LinkBase="Conversion" />

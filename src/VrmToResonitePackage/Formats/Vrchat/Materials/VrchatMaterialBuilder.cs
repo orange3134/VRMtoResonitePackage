@@ -38,7 +38,6 @@ internal static partial class VrchatMaterialBuilder
         if (!IsAlphaMaterial(info) || selected == null ||
             !(selected.Contains(info.Name) || selected.Contains(path) || selected.Contains(guid))) return;
 
-        // Override only the output render mode; keep source texture/alpha baking intact.
         toon.BlendMode.Value = BlendMode.Cutout;
         toon.AlphaClip.Value = 0.5f;
         toon.ZWrite.Value = ZWrite.On;
