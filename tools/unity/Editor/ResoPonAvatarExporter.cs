@@ -142,7 +142,7 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         }
     }
 
-    private AvatarInput ExportScene(GameObject root)
+    internal AvatarInput ExportScene(GameObject root, bool includeDescriptor = true)
     {
         var input = new AvatarInput();
         var transforms = new List<Transform>();
@@ -162,7 +162,7 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             });
         }
 
-        input.Descriptor = ReadDescriptor(root, Node);
+        if (includeDescriptor) input.Descriptor = ReadDescriptor(root, Node);
         var animator = root.GetComponent<Animator>();
         if (animator && animator.avatar && animator.avatar.isHuman)
         {
