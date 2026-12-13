@@ -1,5 +1,11 @@
 # Third-party notices
 
+## ResoPon logo
+
+YOUR created the ResoPon logo. The Unity extension includes a white version
+with a transparent background in `tools/unity/Editor/ResoPonLogo.png`.
+ResoPon has permission to adapt and redistribute the logo with this credit.
+
 ## pstack (development tools)
 
 The repository includes the Codex port of Lauren Tan's pstack from

@@ -50,7 +50,7 @@ To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange
 - `tools/unity/Editor/ResoPonMaterialExporter.cs`
 - `tools/unity/Editor/ResoPonPhysicsExporter.cs`
 - In `src/ResoPon.Contracts/`, copy `AvatarInput.cs`, `AvatarMesh.cs`, `AvatarMaterial.cs`, `AvatarPhysics.cs`, and `ConversionMessage.cs`. If you have the compiled `ResoPon.Contracts.dll`, copy it instead of these five files.
-- `tools/unity/Editor/ResoPonLogo.png`
+- `tools/unity/Editor/ResoPonLogo.png` (logo by YOUR)
 
 Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
 

@@ -44,7 +44,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         if (logo)
         {
             Rect header = GUILayoutUtility.GetRect(0, 44, GUILayout.ExpandWidth(true));
-            GUI.DrawTexture(header, logo, ScaleMode.ScaleToFit, true);
+            GUI.DrawTexture(header, logo, ScaleMode.ScaleToFit, true, 0, EditorStyles.label.normal.textColor, 0, 0);
         }
         EditorGUILayout.LabelField(targetName, EditorStyles.boldLabel);
         var elapsed = TimeSpan.FromSeconds((finished == 0 ? EditorApplication.timeSinceStartup : finished) - started);
