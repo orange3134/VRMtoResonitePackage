@@ -46,6 +46,12 @@ internal static class EditorAvatar
 
     internal static VrchatAvatar Parse(AvatarInput input, string directory, IReadOnlyDictionary<int, string[]> channels)
     {
+        using var source = Extract(input, directory, channels);
+        return VrchatAvatarParser.Parse(source);
+    }
+
+    internal static VrchatAvatarInput Extract(AvatarInput input, string directory, IReadOnlyDictionary<int, string[]> channels)
+    {
         var nodes = new VrchatBoneTarget[input.Nodes.Count];
         for (int i = 0; i < nodes.Length; i++)
         {
@@ -54,58 +60,22 @@ internal static class EditorAvatar
             nodes[i] = new VrchatBoneTarget(null, node.Name, path) { NodeIndex = i };
         }
 
-        var face = input.Descriptor;
-        var avatar = new VrchatAvatar
+        FaceRendererInput Renderer(int node, bool eyelids)
         {
-            Name = nodes[0].Name,
-            IndexedNodes = nodes,
-            ViewPosition = new System.Numerics.Vector3(face.ViewPosition),
-        };
-        foreach (var bone in input.HumanBones)
-        {
-            var name = VrchatConstants.NormalizeHumanName(bone.Name);
-            avatar.HumanBones[name] = nodes[bone.Node].Name;
-            avatar.HumanBoneTargets[name] = nodes[bone.Node];
-        }
-        AuthoredFaceRenderer Renderer(int node, bool eyelids)
-        {
-            if (node < 0 || !channels.TryGetValue(node, out string[] shapes)) return null;
+            if (node < 0 || !channels.TryGetValue(node, out var shapes)) return null;
             var target = nodes[node];
-            if (!avatar.DescriptorFaceChannels.TryAdd(target.Path, shapes))
-                avatar.DescriptorFaceChannels[target.Path] = avatar.DescriptorFaceChannels[target.Path].Union(shapes).ToArray();
-            return new(target, eyelids ? null : target.Name, target.Path);
+            return new(new(target, eyelids ? null : target.Name, target.Path), target.Path, shapes);
         }
-        var mouth = Renderer(face.VisemeNode, eyelids: false);
-        var eyelids = Renderer(face.EyelidNode, eyelids: true);
-        avatar.VisemeRendererPath = mouth?.BindingPath;
-        avatar.EyelidRendererPath = eyelids?.BindingPath;
-        int blinkIndex = eyelids != null && (uint)face.BlinkIndex < channels[face.EyelidNode].Length ? face.BlinkIndex : -1;
-        var lipSync = new VrchatLipSync(face.LipSync, face.Visemes);
-        var descriptor = new VrchatFaceDescriptor(lipSync, mouth, eyelids,
+
+        var scene = new VrchatAvatar { Name = nodes[0].Name, IndexedNodes = nodes };
+        var humanoid = input.HumanBones.Select(b => new HumanBoneInput(b.Name, nodes[b.Node])).ToArray();
+        var face = input.Descriptor;
+        var descriptor = new DescriptorInput(new System.Numerics.Vector3(face.ViewPosition),
+            new(face.LipSync, face.Visemes), Renderer(face.VisemeNode, false), Renderer(face.EyelidNode, true),
             face.LeftEye >= 0 ? nodes[face.LeftEye] : null, face.RightEye >= 0 ? nodes[face.RightEye] : null,
-            blinkIndex, blinkIndex >= 0 ? channels[face.EyelidNode][blinkIndex] : null);
-        descriptor.Apply(avatar);
-        if (descriptor.IsExpressionVisemeRenderer(face.VisemeNode == face.EyelidNode))
-            avatar.ExpressionVisemeNames.UnionWith(face.Visemes);
-        EditorPhysics.Read(input.Physics, avatar);
-
-        using var package = OpenAnimations(face, directory);
-        var fx = face.Fx.Select(c => new FxController(c.Guid, c.FileId)).ToArray();
-        var defaults = new Dictionary<string, (int Type, float Value)>(StringComparer.Ordinal);
-        foreach (var p in face.Parameters.GroupBy(p => p.Name).Where(g => g.Count() == 1).Select(g => g.Single()))
-            VrchatAnimatorDefaults.AddParameter(defaults, p.Name, p.Type, p.Value);
-        VrchatAnimatorFaceParser.ApplyFx(package, avatar, fx, lipSync, defaults);
-        avatar.Expressions = VrchatExpressionParser.ParseFx(package, fx);
-        VrchatExpressionDefaults.KeepImportedBindings(avatar);
-
-        foreach (var viseme in avatar.Visemes)
-            viseme.MeshTarget ??= Target(viseme.MeshGameObjectPath, mouth?.Target, eyelids?.Target);
-        foreach (var blink in avatar.AdditionalBlinks.Prepend(avatar.Blink))
-            if (blink != null) blink.MeshTarget ??= Target(blink.MeshGameObjectPath, eyelids?.Target, mouth?.Target);
-        return avatar;
-
-        static VrchatBoneTarget Target(string path, VrchatBoneTarget primary, VrchatBoneTarget fallback) =>
-            path != null && path == primary?.Path ? primary : path == fallback?.Path ? fallback : null;
+            face.BlinkIndex);
+        var fx = new FxInput(face.Fx.Select(c => new FxController(c.Guid, c.FileId)).ToArray(), face.Parameters);
+        return new(scene, humanoid, descriptor, fx, EditorPhysics.Read(input.Physics, nodes), OpenAnimations(face, directory));
     }
 
     private static UnityPackage OpenAnimations(AvatarDescriptor descriptor, string directory)

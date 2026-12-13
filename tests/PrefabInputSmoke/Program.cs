@@ -103,6 +103,7 @@ MonoBehaviour:
     PrefabGraphChecks.Run(Asset);
     ConversionPerformanceChecks.Run(Asset);
     HumanoidSkeletonMappingChecks.CheckParser(Asset);
+    AvatarInputChecks.Run(Asset);
     ExpressionAnimationRootChecks.Run(Asset);
     Asset("Assets/Other.prefab", otherGuid, Avatar("Other"));
     Asset("Library/PackageCache/com.example.materials@123/Surface.mat", materialGuid,

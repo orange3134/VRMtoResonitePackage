@@ -1,30 +1,35 @@
+using ResoPon.Contracts;
 using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
 internal static class VrchatAnimatorDefaults
 {
-    public static Dictionary<string, (int Type, float Value)> ReadExpressionParameters(UnityPackage package,
-        YamlNode descriptor)
+    internal static ExpressionParameter[] ExtractParameters(UnityPackage package, YamlNode descriptor)
     {
-        var result = new Dictionary<string, (int, float)>(StringComparer.Ordinal);
         var reference = descriptor?["expressionParameters"];
         if (descriptor?["customExpressions"]?.AsBool() != true || reference?.Guid == null ||
-            (reference.FileID ?? 0) == 0) return result;
+            (reference.FileID ?? 0) == 0) return [];
         var document = package.ReadAssetDocument(reference.Guid, reference.FileID.Value);
         var script = document?.Root?["m_Script"];
         if (document?.ClassId != 114 || script?.Guid != VrchatConstants.AvatarDescriptorScriptGuid ||
-            script.FileID != -1506855854) return result;
+            script.FileID != -1506855854) return [];
+        return (document.Root["parameters"]?.Seq ?? new()).Select(p => new ExpressionParameter
+        {
+            Name = p["name"]?.AsString(),
+            Type = p["valueType"]?.AsInt(-1) ?? -1,
+            Value = p["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN,
+        }).ToArray();
+    }
 
-        foreach (var group in (document.Root["parameters"]?.Seq ?? new())
-            .Where(parameter => !string.IsNullOrEmpty(parameter["name"]?.AsString()))
-            .GroupBy(parameter => parameter["name"].AsString(), StringComparer.Ordinal))
+    internal static Dictionary<string, (int Type, float Value)> Defaults(IEnumerable<ExpressionParameter> parameters)
+    {
+        var result = new Dictionary<string, (int, float)>(StringComparer.Ordinal);
+        foreach (var group in parameters.GroupBy(p => p.Name, StringComparer.Ordinal))
         {
             if (group.Count() != 1) continue;
-            var parameter = group.First();
-            float value = parameter["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN;
-            int type = parameter["valueType"]?.AsInt(-1) ?? -1;
-            AddParameter(result, group.Key, type, value);
+            var p = group.First();
+            AddParameter(result, p.Name, p.Type, p.Value);
         }
         return result;
     }

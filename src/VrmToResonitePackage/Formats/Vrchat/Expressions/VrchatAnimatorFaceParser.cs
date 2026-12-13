@@ -54,7 +54,7 @@ public static class VrchatAnimatorFaceParser
     {
         if (descriptor?["customizeAnimationLayers"]?.AsBool() == false) return;
         ApplyFx(package, avatar, FxController.FromDescriptor(descriptor), ReadLipSync(descriptor),
-            avatar.Blink == null ? VrchatAnimatorDefaults.ReadExpressionParameters(package, descriptor) : new());
+            avatar.Blink == null ? VrchatAnimatorDefaults.Defaults(VrchatAnimatorDefaults.ExtractParameters(package, descriptor)) : new());
     }
 
     internal static void ApplyFx(UnityPackage package, VrchatAvatar avatar, IEnumerable<FxController> layers,

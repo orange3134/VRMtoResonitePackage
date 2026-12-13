@@ -6,48 +6,32 @@ namespace VrmToResonitePackage;
 
 internal static class EditorPhysics
 {
-    internal static void Read(AvatarPhysics physics, VrchatAvatar avatar)
+    internal static PhysBoneInput[] Read(AvatarPhysics physics, VrchatBoneTarget[] nodes)
     {
-        var nodes = avatar.IndexedNodes;
-        foreach (var source in physics.Bones)
+        VrchatBoneTarget Root(int id) => id < 0 ? null : nodes[id];
+        var colliders = physics.Colliders.Select(c => new ColliderInput(nodes[c.Owner], Root(c.Root),
+            c.Enabled, c.InsideBounds, c.ShapeType, c.Radius, c.Height, new Vector3(c.Position),
+            new Quaternion(new Vector3(c.Rotation), c.Rotation[3]))).ToArray();
+        return physics.Bones.Select(source =>
         {
-            int root = source.Root == -1 ? source.Owner : source.Root;
-            var bone = new VrchatPhysBone
+            var bone = new PhysBoneInput
             {
-                RootBoneName = nodes[root].Name,
-                RootBoneTarget = nodes[root],
-                ComponentOwner = source.Owner == root ? null : nodes[source.Owner],
+                Owner = nodes[source.Owner],
+                Root = Root(source.Root),
                 Enabled = source.Enabled,
                 Radius = source.Radius,
                 Gravity = source.Gravity,
-                IgnoreMultiChild = source.MultiChildType == 0
+                MultiChildType = source.MultiChildType,
+                RadiusCurve = source.RadiusCurve,
+                Endpoint = new Vector3(source.EndpointPosition),
+                LimitType = source.LimitType,
+                LimitRotation = new Vector3(source.LimitRotation),
+                MaxAngleX = source.MaxAngleX,
+                HasOtherCurves = source.KeyedCurves.Length != 0
             };
-            VrchatAvatarParser.ConfigurePhysBone(bone, source.RadiusCurve, new Vector3(source.EndpointPosition),
-                source.LimitType, new Vector3(source.LimitRotation), source.MaxAngleX, source.KeyedCurves.Length != 0);
-            avatar.PhysBones.Add(bone);
-            foreach (int ignored in source.IgnoreTransforms)
-            {
-                bone.IgnoreBoneNames.Add(nodes[ignored].Name);
-                bone.IgnoreBoneTargets.Add(nodes[ignored]);
-            }
-
-            foreach (int index in source.Colliders)
-            {
-                var shape = physics.Colliders[index];
-                if (!shape.Enabled || shape.InsideBounds || shape.ShapeType is not (0 or 1)) continue;
-                var target = nodes[shape.Root == -1 ? shape.Owner : shape.Root];
-                var collider = new VrchatPhysBoneCollider
-                {
-                    AttachBoneName = target.Name, AttachBoneTarget = target,
-                    Radius = shape.Radius, Offset = new Vector3(shape.Position)
-                };
-                if (shape.ShapeType == 1)
-                {
-                    var rotation = new Quaternion(new Vector3(shape.Rotation), shape.Rotation[3]);
-                    collider.SetCapsule(collider.Offset, Vector3.Transform(Vector3.UnitY, rotation), shape.Height);
-                }
-                bone.Colliders.Add(collider);
-            }
-        }
+            bone.Ignored.AddRange(source.IgnoreTransforms.Select(id => nodes[id]));
+            bone.Colliders.AddRange(source.Colliders.Select(id => colliders[id]));
+            return bone;
+        }).ToArray();
     }
 }
