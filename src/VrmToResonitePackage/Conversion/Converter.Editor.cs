@@ -12,8 +12,7 @@ public static partial class Converter
         string directory = Path.GetDirectoryName(Path.GetFullPath(path));
         var input = EditorAvatar.Read(path);
         var title = input.Nodes[0].Name;
-        string output = Path.Combine(options.OutputDirectory ?? directory, SanitizeFileName(title) + ".resonitepackage");
-        Directory.CreateDirectory(Path.GetDirectoryName(output));
+        string output = PackagePath(options.OutputDirectory ?? directory, title);
         Console.WriteLine($"Unity アバター: {title}");
         Console.WriteLine("Unity のメッシュを読み込み中...");
         var meshes = await EditorMeshes.ReadAsync(directory, input.Renderers, world.Engine.LocalDB).ConfigureAwait(false);
@@ -52,11 +51,7 @@ public static partial class Converter
                 for (int i = 1; i < nodes.Length; i++) nodes[i].ActiveSelf = input.Nodes[i].Active;
             }
 
-            await MeshLoadingSetup.Apply(root);
-            for (int i = 0; i < 30; i++) await default(NextUpdate);
-            root.Name = title;
-            Console.WriteLine("パッケージを書き出し中...");
-            output = await ExportPackage(world, root, assets, output, packages);
+            output = await ExportPackage(world, root, assets, title, output, packages);
         }).ConfigureAwait(false);
         return output;
 

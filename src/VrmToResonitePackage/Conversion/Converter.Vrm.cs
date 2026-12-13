@@ -18,10 +18,8 @@ public static partial class Converter
         Console.WriteLine($"ヒューマノイドボーン: {vrm.HumanBones.Count}, 表情: {vrm.Expressions.Count}, " +
                           $"揺れもの: {vrm.SpringChains.Count}チェーン");
 
-        string outputDirectory = options.OutputDirectory ?? Path.GetDirectoryName(vrmPath);
-        Directory.CreateDirectory(outputDirectory);
-        string outputPath = Path.Combine(outputDirectory,
-            SanitizeFileName(Path.GetFileNameWithoutExtension(vrmPath)) + ".resonitepackage");
+        string outputPath = PackagePath(options.OutputDirectory ?? Path.GetDirectoryName(vrmPath),
+            Path.GetFileNameWithoutExtension(vrmPath));
 
         // Resonite's importer keys its behavior off the file extension; a VRM is a GLB container.
         // The preprocessor also fixes morph target naming quirks of older exporters.
@@ -88,24 +86,10 @@ public static partial class Converter
                 VrmMetadataSetup.Apply(root, vrm);
                 await SetupThumbnail(root, assetsSlot, vrm, vrmPath);
 
-                await MeshLoadingSetup.Apply(root);
-
-                // Let deferred import tasks (alpha detection, normal map detection, ...) settle.
-                for (int i = 0; i < 30; i++)
-                {
-                    await default(NextUpdate);
-                }
-
-                root.Name = displayName;
-                Console.WriteLine("パッケージを書き出し中...");
-                outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
+                outputPath = await ExportPackage(world, root, assetsSlot, displayName, outputPath, packages);
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);
 
-        if (!File.Exists(outputPath))
-        {
-            throw new IOException($"パッケージが出力されませんでした: {outputPath}");
-        }
         return outputPath;
     }
 

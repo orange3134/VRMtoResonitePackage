@@ -98,6 +98,7 @@ public static partial class Converter
                         _ => ConvertVrm(world, inputFile, options, packages),
                     };
                     string output = await conversion.ConfigureAwait(false);
+                    if (!File.Exists(output)) throw new IOException($"パッケージが出力されませんでした: {output}");
                     outputs.Add(output);
                     packageSaved?.Invoke(output);
                     Console.WriteLine($"=== 完了: {output} ===");
@@ -309,8 +310,23 @@ public static partial class Converter
         }
     }
 
-    private static async Task<string> ExportPackage(World world, Slot root, Slot assetsSlot, string outputPath, PackageOutput packages)
+    private static string PackagePath(string directory, string name)
     {
+        Directory.CreateDirectory(directory);
+        return Path.Combine(directory, SanitizeFileName(name) + ".resonitepackage");
+    }
+
+    private static async Task<string> ExportPackage(World world, Slot root, Slot assetsSlot, string displayName,
+        string outputPath, PackageOutput packages, Action finalizeHierarchy = null, ConversionProfile profile = null)
+    {
+        await MeshLoadingSetup.Apply(root);
+        profile?.Mark("cleanup-and-loading-setup");
+        for (int i = 0; i < 30; i++) await default(NextUpdate);
+        root.Name = displayName;
+        Console.WriteLine("パッケージを書き出し中...");
+        finalizeHierarchy?.Invoke();
+        profile?.Mark("settle-updates");
+
         OrganizeAssets(root, assetsSlot);
         var avatarRootVariable = root.GetComponents<DynamicReferenceVariable<Slot>>()
             .FirstOrDefault(v => v.VariableName.Value == "modular_avatar/AvatarRoot");

@@ -40,15 +40,9 @@ public static partial class Converter
         Console.WriteLine($"ヒューマノイドボーン: {avatar.HumanBones.Count}, ビセーム: {avatar.Visemes.Count}, " +
                           $"瞬き: {(avatar.Blink != null ? "あり" : "なし")}, PhysBone: {avatar.PhysBones.Count}");
 
-        string outputDirectory = options.OutputDirectory ?? Path.GetDirectoryName(packagePath);
-        Directory.CreateDirectory(outputDirectory);
         string prefabName = Path.GetFileNameWithoutExtension(avatar.PrefabPath);
-        if (string.IsNullOrWhiteSpace(prefabName))
-        {
-            prefabName = displayName;
-        }
-        string outputPath = Path.Combine(outputDirectory,
-            SanitizeFileName(prefabName) + ".resonitepackage");
+        string outputPath = PackagePath(options.OutputDirectory ?? Path.GetDirectoryName(packagePath),
+            string.IsNullOrWhiteSpace(prefabName) ? displayName : prefabName);
 
         // The extracted FBX content file is named "asset"; Resonite's importer keys off the
         // extension, so copy it to a real .fbx path.
@@ -59,10 +53,6 @@ public static partial class Converter
             throw;
         }
 
-        if (!File.Exists(outputPath))
-        {
-            throw new IOException($"パッケージが出力されませんでした: {outputPath}");
-        }
         return outputPath;
 
         async Task ConvertModels(string workDirectory)
@@ -213,22 +203,16 @@ public static partial class Converter
                     importedMeshSources, importedNodePaths,
                     retainedAuthoredSlots);
 
-                await MeshLoadingSetup.Apply(root);
-                profile?.Mark("cleanup-and-loading-setup");
-
-                for (int i = 0; i < 30; i++)
-                {
-                    await default(NextUpdate);
-                }
-
-                root.Name = displayName;
-                Console.WriteLine("パッケージを書き出し中...");
-                Vrchat.VrchatSceneSetup.ApplyHierarchyOrder(avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
-                Vrchat.VrchatHierarchyCleanup.CollapseUnpackedWrappers(root, avatar, descriptorRoot,
-                    importedFbxRoots.GetValueOrDefault(avatar.FbxGuid), importedMeshSources, importedNodePaths);
-                profile?.Mark("settle-updates");
-                outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
+                outputPath = await ExportPackage(world, root, assetsSlot, displayName, outputPath, packages,
+                    FinalizeHierarchy, profile);
                 profile?.Mark("export-package");
+
+                void FinalizeHierarchy()
+                {
+                    Vrchat.VrchatSceneSetup.ApplyHierarchyOrder(avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
+                    Vrchat.VrchatHierarchyCleanup.CollapseUnpackedWrappers(root, avatar, descriptorRoot,
+                        importedFbxRoots.GetValueOrDefault(avatar.FbxGuid), importedMeshSources, importedNodePaths);
+                }
             }).ConfigureAwait(false);
         }
     }
