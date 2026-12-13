@@ -110,10 +110,7 @@ public static class VrchatModelAdapter
             });
         }
 
-        // Spring bones from PhysBones. Identical colliders shared by several PhysBones are
-        // de-duplicated so chains reference one collider instance instead of a private copy each.
-        var colliderIndices = new Dictionary<(int Node, System.Numerics.Vector3 Center,
-            System.Numerics.Vector3 Direction, float Height, float Radius), int>();
+        var physics = new Physics(model);
         foreach (VrchatPhysBone pb in avatar.PhysBones)
         {
             int rootNode = NodeFor(pb.RootBoneName, pb.RootBoneTarget);
@@ -121,15 +118,7 @@ public static class VrchatModelAdapter
             {
                 continue;
             }
-            var chain = new VrmSpringChain { Name = pb.RootBoneName, Enabled = pb.Enabled, HitRadius = MathX.Max(0f, pb.Radius),
-                BuildRadiusCurve = pb.BuildRadiusCurve, IgnoreMultiChild = pb.IgnoreMultiChild,
-                AngleSegment = pb.AngleSegment };
-            if (pb.ComponentOwner is { } owner)
-            {
-                chain.ComponentOwnerNode = NodeFor(owner.Name, owner);
-                chain.ComponentOwnerTemplate = pb.ComponentOwnerTemplate;
-            }
-            chain.RootNodes.Add(rootNode);
+            var chain = physics.AddChain(pb, rootNode, pb.ComponentOwner is { } owner ? NodeFor(owner.Name, owner) : null);
             foreach (var (ignoredBoneName, ignoredIndex) in pb.IgnoreBoneNames.Select((name, index) => (name, index)))
             {
                 int ignoredNode = NodeFor(ignoredBoneName, pb.IgnoreBoneTargets.ElementAtOrDefault(ignoredIndex));
@@ -142,33 +131,55 @@ public static class VrchatModelAdapter
             foreach (VrchatPhysBoneCollider collider in pb.EnabledColliders)
             {
                 int node = NodeFor(collider.AttachBoneName, collider.AttachBoneTarget);
-                if (node < 0)
-                {
-                    continue;
-                }
-                var (center, direction, height) = collider.Geometry();
-                var signature = (node, center, direction, height, collider.Radius);
-                if (!colliderIndices.TryGetValue(signature, out int colliderIndex))
-                {
-                    colliderIndex = model.SpringColliders.Count;
-                    model.SpringColliders.Add(new VrmSpringCollider
-                    {
-                        NodeIndex = node,
-                        Offset = center,
-                        CapsuleDirection = direction,
-                        CapsuleHeight = height,
-                        Radius = collider.Radius,
-                    });
-                    colliderIndices[signature] = colliderIndex;
-                }
-                if (!chain.ColliderIndices.Contains(colliderIndex))
-                {
-                    chain.ColliderIndices.Add(colliderIndex);
-                }
+                if (node >= 0) physics.AddCollider(chain, node, collider);
             }
-            model.SpringChains.Add(chain);
         }
 
         return model;
+    }
+
+    internal sealed class Physics(VrmModel model)
+    {
+        private readonly Dictionary<(int Node, System.Numerics.Vector3 Center,
+            System.Numerics.Vector3 Direction, float Height, float Radius), int> colliderIndices = new();
+
+        internal VrmSpringChain AddChain(VrchatPhysBone pb, int rootNode, int? owner)
+        {
+            var chain = new VrmSpringChain
+            {
+                Name = pb.RootBoneName,
+                Enabled = pb.Enabled,
+                HitRadius = MathX.Max(0f, pb.Radius),
+                BuildRadiusCurve = pb.BuildRadiusCurve,
+                IgnoreMultiChild = pb.IgnoreMultiChild,
+                AngleSegment = pb.AngleSegment,
+                ComponentOwnerNode = owner,
+                ComponentOwnerTemplate = pb.ComponentOwnerTemplate
+            };
+            chain.RootNodes.Add(rootNode);
+            model.SpringChains.Add(chain);
+            return chain;
+        }
+
+        internal void AddCollider(VrmSpringChain chain, int node, VrchatPhysBoneCollider collider)
+        {
+            var (center, direction, height) = collider.Geometry();
+            var signature = (node, center, direction, height, collider.Radius);
+            if (!colliderIndices.TryGetValue(signature, out int colliderIndex))
+            {
+                colliderIndex = model.SpringColliders.Count;
+                model.SpringColliders.Add(new VrmSpringCollider
+                {
+                    NodeIndex = node,
+                    Offset = center,
+                    CapsuleDirection = direction,
+                    CapsuleHeight = height,
+                    Radius = collider.Radius,
+                });
+                colliderIndices[signature] = colliderIndex;
+            }
+            if (!chain.ColliderIndices.Contains(colliderIndex))
+                chain.ColliderIndices.Add(colliderIndex);
+        }
     }
 }

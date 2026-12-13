@@ -39,6 +39,8 @@ public sealed partial class UnityPackage : IDisposable
 
     public IReadOnlyDictionary<string, UnityAsset> Assets => _byGuid;
 
+    internal static UnityPackage FromAssets(Dictionary<string, UnityAsset> assets) => new(null, assets);
+
     /// <summary>When reading a project, only this prefab is an avatar input.</summary>
     public UnityAsset InputPrefab { get; private set; }
 

@@ -2,6 +2,7 @@ using System.Numerics;
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
+using ResoPon.Contracts;
 using VrmToResonitePackage.Unity;
 using ColorProfile = Renderite.Shared.ColorProfile;
 using TextureFormat = Renderite.Shared.TextureFormat;
@@ -213,24 +214,36 @@ internal static partial class VrchatMaterialBuilder
         return (bitmap, sampler ?? ReadSampler(importer));
     }
 
-    private static YamlNode ReadTextureImporter(UnityAsset asset) => File.Exists(asset?.MetaPath)
-        ? UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"] : null;
-
-    private static ColorProfile ReadTextureProfile(YamlNode importer) =>
-        importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) == 0 ? ColorProfile.Linear : ColorProfile.sRGB;
-
-    private static BakeSampler ReadSampler(YamlNode importer)
+    private static AvatarTexture ReadTextureImporter(UnityAsset asset)
     {
+        if (asset?.Texture != null) return asset.Texture;
+        if (!File.Exists(asset?.MetaPath)) return null;
+        var importer = UnityYaml.ParseFlatDocument(File.ReadAllText(asset.MetaPath))?["TextureImporter"];
         var settings = importer?["textureSettings"];
         int wrap = settings?["wrapMode"]?.AsInt() ?? 0;
-        var filter = settings?["filterMode"]?.AsInt(1) switch
+        return new AvatarTexture
+        {
+            SRgb = importer?["mipmaps"]?["sRGBTexture"]?.AsInt(1) != 0,
+            AlphaUsage = importer?["alphaUsage"]?.AsInt(1) ?? 1,
+            WrapU = settings?["wrapU"]?.AsInt() ?? wrap,
+            WrapV = settings?["wrapV"]?.AsInt() ?? wrap,
+            FilterMode = settings?["filterMode"]?.AsInt(1) ?? 1
+        };
+    }
+
+    private static ColorProfile ReadTextureProfile(AvatarTexture importer) =>
+        importer?.SRgb == false ? ColorProfile.Linear : ColorProfile.sRGB;
+
+    private static BakeSampler ReadSampler(AvatarTexture importer)
+    {
+        var filter = importer?.FilterMode switch
         {
             0 => Renderite.Shared.TextureFilterMode.Point,
             2 => Renderite.Shared.TextureFilterMode.Trilinear,
             _ => Renderite.Shared.TextureFilterMode.Bilinear
         };
-        return new BakeSampler(Math.Clamp(settings?["wrapU"]?.AsInt() ?? wrap, 0, 3),
-            Math.Clamp(settings?["wrapV"]?.AsInt() ?? wrap, 0, 3), filter);
+        return new BakeSampler(Math.Clamp(importer?.WrapU ?? 0, 0, 3),
+            Math.Clamp(importer?.WrapV ?? 0, 0, 3), filter);
     }
 
     private static Vector4 LinearColor(Vector4 c) => new(ToLinear(c.X), ToLinear(c.Y), ToLinear(c.Z), c.W);

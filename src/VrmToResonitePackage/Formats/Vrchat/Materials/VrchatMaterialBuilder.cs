@@ -1,6 +1,7 @@
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
+using ResoPon.Contracts;
 using FrooxEngine.Store;
 using VrmToResonitePackage.Unity;
 using ColorProfile = Renderite.Shared.ColorProfile;
@@ -38,6 +39,19 @@ internal static partial class VrchatMaterialBuilder
     private static bool IsAlphaMaterial(LilToonInfo info) =>
         info is { IsFakeShadow: false, AlphaMode: "transparent" };
 
+    internal static void ApplyCutout(XiexeToonMaterial toon, LilToonInfo info, string guid, string path,
+        IReadOnlySet<string> selected)
+    {
+        if (!IsAlphaMaterial(info) || selected == null ||
+            !(selected.Contains(info.Name) || selected.Contains(path) || selected.Contains(guid))) return;
+
+        // Override only the output render mode; keep source texture/alpha baking intact.
+        toon.BlendMode.Value = BlendMode.Cutout;
+        toon.AlphaClip.Value = 0.5f;
+        toon.ZWrite.Value = ZWrite.On;
+        toon.RenderQueue.Value = 2450;
+    }
+
     public static async Task Apply(Slot root, Slot assetsSlot, VrchatAvatar avatar, UnityPackage package,
         IReadOnlyDictionary<Slot, string> sources, IReadOnlyDictionary<string, Slot> authoredObjects = null,
         IReadOnlyDictionary<Slot, string> importedPaths = null,
@@ -62,17 +76,7 @@ internal static partial class VrchatMaterialBuilder
                 materialCache[guid] = material;
                 if (material is XiexeToonMaterial toon)
                 {
-                    if (IsAlphaMaterial(info) && transparentCutoutMaterials != null &&
-                        (transparentCutoutMaterials.Contains(info.Name) ||
-                         transparentCutoutMaterials.Contains(package.ByGuid(guid).LogicalPath) ||
-                         transparentCutoutMaterials.Contains(guid)))
-                    {
-                        // Override only the output render mode; keep source texture/alpha baking intact.
-                        toon.BlendMode.Value = BlendMode.Cutout;
-                        toon.AlphaClip.Value = 0.5f;
-                        toon.ZWrite.Value = ZWrite.On;
-                        toon.RenderQueue.Value = 2450;
-                    }
+                    ApplyCutout(toon, info, guid, package.ByGuid(guid).LogicalPath, transparentCutoutMaterials);
                     if (info?.IsLilToon == true && info.UseOutline)
                         outlineSettings[toon] = info;
                 }
@@ -543,7 +547,14 @@ internal static partial class VrchatMaterialBuilder
         var shaderAsset = package.ByGuid(shaderGuid);
         string shaderSource = package.ReadText(shaderAsset);
         string shaderName = ShaderPropertyFallbackConverter.ReadShaderName(shaderSource) ?? LilToonShaders.NameForGuid(shaderGuid);
-        var reference = (Guid: shaderGuid, FileId: shader?.FileID ?? 0);
+        return ParseMaterial(matDoc, shaderName, parent, shaderSource, shaderAsset?.LogicalPath);
+    }
+
+    internal static LilToonInfo ParseMaterial(YamlDocument matDoc, string shaderName, LilToonInfo parent = null,
+        string shaderSource = null, string shaderPath = null)
+    {
+        var shader = matDoc.Root?["m_Shader"];
+        var reference = (Guid: shader?.Guid, FileId: shader?.FileID ?? 0);
         bool inheritsShader = parent != null && (reference == default ||
             (reference.FileId == parent.ShaderReference.FileId &&
              string.Equals(reference.Guid, parent.ShaderReference.Guid, StringComparison.OrdinalIgnoreCase)));
@@ -551,7 +562,7 @@ internal static partial class VrchatMaterialBuilder
         if (inheritsShader ? parent.IsLilToon : LilToonConverter.IsLilToon(matDoc, shaderName))
         {
             bool outline = LilToonShaders.DefaultsForName(shaderName) == null &&
-                Path.GetFileNameWithoutExtension(shaderAsset?.LogicalPath)?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
+                Path.GetFileNameWithoutExtension(shaderPath)?.Contains("Outline", StringComparison.OrdinalIgnoreCase) == true;
             info = LilToonConverter.Parse(matDoc, parent, outline, false, shaderName);
         }
         else if (inheritsShader ? parent.IsToonStandard : ToonStandardConverter.IsToonStandard(matDoc, shaderName))
@@ -565,7 +576,7 @@ internal static partial class VrchatMaterialBuilder
         }
         else
         {
-            info = ShaderPropertyFallbackConverter.Parse(matDoc, parent, shaderSource);
+            info = ShaderPropertyFallbackConverter.Parse(matDoc, parent, shaderSource, shaderName);
         }
         info.ShaderReference = inheritsShader ? parent.ShaderReference : reference;
         return info;
@@ -660,7 +671,7 @@ internal static partial class VrchatMaterialBuilder
 
     private static async Task<StaticTexture2D> GetTexture(Slot assetsSlot, UnityPackage package, string guid,
         Dictionary<string, StaticTexture2D> cache, string label, TextureWrapMode? wrapMode = null,
-        bool isNormalMap = false, BakeSampler? sampler = null, YamlNode importer = null, bool forceOpaqueAlpha = false)
+        bool isNormalMap = false, BakeSampler? sampler = null, AvatarTexture importer = null, bool forceOpaqueAlpha = false)
     {
         if (string.IsNullOrEmpty(guid))
         {
@@ -799,12 +810,12 @@ internal static partial class VrchatMaterialBuilder
 
     private static Bitmap2D DecodeBitmap(UnityAsset asset) => DecodeBitmap(asset, ReadTextureImporter(asset));
 
-    private static int AlphaUsage(YamlNode importer) => importer?["alphaUsage"]?.AsInt(1) ?? 1;
+    private static int AlphaUsage(AvatarTexture importer) => importer?.AlphaUsage ?? 1;
 
-    private static Bitmap2D DecodeBitmap(UnityAsset asset, YamlNode importer) =>
+    private static Bitmap2D DecodeBitmap(UnityAsset asset, AvatarTexture importer) =>
         DecodeBitmap(asset, importer, false, out _);
 
-    private static Bitmap2D DecodeBitmap(UnityAsset asset, YamlNode importer, bool forceOpaqueAlpha, out bool alphaChanged)
+    private static Bitmap2D DecodeBitmap(UnityAsset asset, AvatarTexture importer, bool forceOpaqueAlpha, out bool alphaChanged)
     {
         alphaChanged = false;
         if (asset?.HasContent != true || asset.IsRenderTexture)

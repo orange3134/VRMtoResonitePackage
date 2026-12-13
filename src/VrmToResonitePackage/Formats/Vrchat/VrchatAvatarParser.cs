@@ -1,4 +1,5 @@
 using Elements.Core;
+using ResoPon.Contracts;
 using Vec3 = System.Numerics.Vector3;
 using Quat = System.Numerics.Quaternion;
 using VrmToResonitePackage.Unity;
@@ -3232,33 +3233,27 @@ public static partial class VrchatAvatarParser
                 GravityFalloff = r?["gravityFalloff"]?.AsFloat(0f) ?? 0f,
                 Immobile = r?["immobile"]?.AsFloat(0f) ?? 0f,
                 Radius = r?["radius"]?.AsFloat(0f) ?? 0f,
-                BuildRadiusCurve = ReadRadiusCurve(r?["radiusCurve"], ReadVec3(r?["endpointPosition"]).LengthSquared() > 0f),
                 IgnoreMultiChild = (r?["multiChildType"]?.AsInt() ?? 0) == 0,
             };
-            if (r?["limitType"]?.AsInt() == 1)
+            var keys = r?["radiusCurve"]?["m_Curve"]?.Seq?.Select(key => new PhysBoneCurveKey
             {
-                Vec3 endpoint = ReadVec3(r?["endpointPosition"]);
-                Vec3 limitRotation = ReadVec3(r?["limitRotation"]);
-                float limit = r?["maxAngleX"]?.AsFloat(float.NaN) ?? float.NaN;
-                bool hasAngleCurve = HasCurveKeys(r?["maxAngleXCurve"]);
-                bool hasRotationCurve = HasCurveKeys(r?["limitRotationXCurve"]) ||
-                    HasCurveKeys(r?["limitRotationYCurve"]) || HasCurveKeys(r?["limitRotationZCurve"]);
-                bool hasSegmentCurve = HasCurveKeys(r?["pullCurve"]) || HasCurveKeys(r?["springCurve"]) ||
-                    HasCurveKeys(r?["stiffnessCurve"]) || HasCurveKeys(r?["gravityCurve"]) ||
-                    HasCurveKeys(r?["gravityFalloffCurve"]) || HasCurveKeys(r?["immobileCurve"]) ||
-                    HasCurveKeys(r?["maxStretchCurve"]) || HasCurveKeys(r?["maxSquishCurve"]) ||
-                    HasCurveKeys(r?["stretchMotionCurve"]);
-                bool invalidRadiusCurve = HasCurveKeys(r?["radiusCurve"]) &&
-                    bone.BuildRadiusCurve?.Invoke(1) == null;
-                if (float.IsFinite(endpoint.X) && float.IsFinite(endpoint.Y) && float.IsFinite(endpoint.Z) &&
-                    float.IsFinite(endpoint.LengthSquared()) && endpoint.LengthSquared() > 0f &&
-                    limitRotation == Vec3.Zero && !hasAngleCurve && !hasRotationCurve &&
-                    !hasSegmentCurve && !invalidRadiusCurve && float.IsFinite(bone.Radius) && bone.Radius >= 0f &&
-                    float.IsFinite(bone.Gravity) && limit is >= 0f and <= 90f)
-                    bone.AngleSegment = new VrmSpringAngleSegment(endpoint, limit, bone.Gravity);
-                else if (endpoint.LengthSquared() > 0f)
-                    UniLog.Warning($"PhysBone の Angle 制限は単純な静止姿勢中心の単一セグメントとして扱えません: {rootBone}");
-            }
+                Time = key["time"]?.AsFloat() ?? 0,
+                Value = key["value"]?.AsFloat() ?? 0,
+                InSlope = key["inSlope"]?.AsFloat() ?? 0,
+                OutSlope = key["outSlope"]?.AsFloat() ?? 0,
+                WeightedMode = key["weightedMode"]?.AsInt() ?? 0,
+                InWeight = key["inWeight"]?.AsFloat(float.NaN) ?? float.NaN,
+                OutWeight = key["outWeight"]?.AsFloat(float.NaN) ?? float.NaN
+            }).ToArray();
+            bool hasOtherCurves = HasCurveKeys(r?["maxAngleXCurve"]) || HasCurveKeys(r?["limitRotationXCurve"]) ||
+                HasCurveKeys(r?["limitRotationYCurve"]) || HasCurveKeys(r?["limitRotationZCurve"]) ||
+                HasCurveKeys(r?["pullCurve"]) || HasCurveKeys(r?["springCurve"]) ||
+                HasCurveKeys(r?["stiffnessCurve"]) || HasCurveKeys(r?["gravityCurve"]) ||
+                HasCurveKeys(r?["gravityFalloffCurve"]) || HasCurveKeys(r?["immobileCurve"]) ||
+                HasCurveKeys(r?["maxStretchCurve"]) || HasCurveKeys(r?["maxSquishCurve"]) ||
+                HasCurveKeys(r?["stretchMotionCurve"]);
+            ConfigurePhysBone(bone, keys, ReadVec3(r?["endpointPosition"]), r?["limitType"]?.AsInt() ?? 0,
+                ReadVec3(r?["limitRotation"]), r?["maxAngleX"]?.AsFloat(float.NaN) ?? float.NaN, hasOtherCurves);
             YamlNode ignore = r?["ignoreTransforms"];
             if (ignore?.Seq != null)
             {
@@ -3296,27 +3291,40 @@ public static partial class VrchatAvatarParser
 
     private static bool HasCurveKeys(YamlNode node) => node?["m_Curve"]?.Seq is { Count: > 0 };
 
-    private static Func<int, Expressions.ExpressionCurve> ReadRadiusCurve(YamlNode node, bool hasEndpoint)
+    internal static void ConfigurePhysBone(VrchatPhysBone bone, PhysBoneCurveKey[] keys, Vec3 endpoint,
+        int limitType, Vec3 limitRotation, float limit, bool hasOtherCurves)
     {
-        if (node?["m_Curve"]?.Seq is not { Count: > 0 } keys) return null;
-        return levels => BakeRadiusCurve(keys, hasEndpoint ? levels : 0);
+        bool hasEndpoint = endpoint.LengthSquared() > 0f;
+        if (keys is { Length: > 0 })
+            bone.BuildRadiusCurve = levels => BakeRadiusCurve(keys, hasEndpoint ? levels : 0);
+        if (limitType != 1 || !hasEndpoint) return;
+        if (float.IsFinite(endpoint.LengthSquared()) && limitRotation == Vec3.Zero && !hasOtherCurves &&
+            (bone.BuildRadiusCurve == null || bone.BuildRadiusCurve(1) != null) &&
+            float.IsFinite(bone.Radius) && bone.Radius >= 0f && float.IsFinite(bone.Gravity) && limit is >= 0f and <= 90f)
+            bone.AngleSegment = new VrmSpringAngleSegment(endpoint, limit, bone.Gravity);
+        else
+            UniLog.Warning($"PhysBone の Angle 制限は単純な静止姿勢中心の単一セグメントとして扱えません: {bone.RootBoneName}");
     }
 
-    private static Expressions.ExpressionCurve BakeRadiusCurve(IReadOnlyList<YamlNode> keys, int endpointLevels)
+    private static Expressions.ExpressionCurve BakeRadiusCurve(PhysBoneCurveKey[] keys, int endpointLevels)
     {
         var curve = new Expressions.ExpressionCurve();
+        var weights = new List<(double In, double Out)>(keys.Length);
         foreach (var key in keys)
         {
-            float time = key["time"]?.AsFloat() ?? 0;
+            float time = key.Time;
             if (endpointLevels > 0) time = time * endpointLevels / (endpointLevels + 1f);
-            var point = new Expressions.ExpressionKey(time, key["value"]?.AsFloat() ?? 0,
-                key["inSlope"]?.AsFloat() ?? 0, key["outSlope"]?.AsFloat() ?? 0);
+            var point = new Expressions.ExpressionKey(time, key.Value,
+                key.InStep ? float.PositiveInfinity : key.InSlope, key.OutStep ? float.PositiveInfinity : key.OutSlope);
             if (!float.IsFinite(point.Time) || !float.IsFinite(point.Value) ||
                 float.IsNaN(point.InSlope) || float.IsNaN(point.OutSlope) ||
                 (curve.Keys.Count > 0 && point.Time <= curve.Keys[^1].Time)) return null;
+            if (!UnityWeightedExpressionCurve.TryReadWeights(key.WeightedMode, key.InWeight, key.OutWeight, out var weight))
+                return null;
+            weights.Add(weight);
             curve.Keys.Add(point);
         }
-        return UnityWeightedExpressionCurve.TryBake(curve, keys) ? curve : null;
+        return UnityWeightedExpressionCurve.TryBake(curve, weights) ? curve : null;
     }
 
     private static VrchatPhysBoneCollider ParseCollider(UnityPackage package, UnityObjectId identity,

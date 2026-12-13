@@ -29,7 +29,7 @@ internal static class ShaderPropertyFallbackConverter
     }
 
     public static LilToonInfo Parse(YamlDocument material, LilToonInfo parent = null,
-        string shaderSource = null)
+        string shaderSource = null, string shaderName = null)
     {
         YamlNode root = material.Root;
         YamlNode props = root?["m_SavedProperties"];
@@ -41,7 +41,7 @@ internal static class ShaderPropertyFallbackConverter
 
         var shader = root?["m_Shader"];
         bool hasSource = !string.IsNullOrEmpty(shaderSource);
-        string shaderName = ReadShaderName(shaderSource);
+        shaderName ??= ReadShaderName(shaderSource);
         bool inheritsShader = !hasSource && (shader?.FileID ?? 0) == 0;
         bool isStandard = inheritsShader ? parent?.IsBuiltInStandard == true :
             shader?.Guid == "0000000000000000f000000000000000" && shader.FileID is 45 or 46;
@@ -57,10 +57,10 @@ internal static class ShaderPropertyFallbackConverter
             texEnvs = SelectProperties(texEnvs, "_MainTex", "_BumpMap", "_OcclusionMap", "_EmissionMap",
                 isStandardSpecular ? "_SpecGlossMap" : "_MetallicGlossMap");
         }
-        bool utsTransparent = hasSource ? shaderName == Uts2NoOutlineTransparentName :
+        bool utsTransparent = hasSource || shaderName != null ? shaderName == Uts2NoOutlineTransparentName :
             inheritsShader ? parent?.IsUts2NoOutlineTransparent == true :
             string.Equals(shader.Guid, Uts2NoOutlineTransparentGuid, StringComparison.OrdinalIgnoreCase);
-        bool isUnityChanToon2 = utsTransparent || (hasSource
+        bool isUnityChanToon2 = utsTransparent || (hasSource || shaderName != null
             ? IsUnityChanShader(shaderName, null)
             : TryFloat(floats, out float utsVersion, "_utsVersion")
                 ? utsVersion is >= 2f and < 3f
