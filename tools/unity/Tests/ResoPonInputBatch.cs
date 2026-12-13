@@ -19,6 +19,8 @@ public static class ResoPonInputBatch
     [Serializable] private class Result
     {
         public string id, path, guid, sha256, after, unity, status, error, root, mode;
+        public string avatarAsset, avatarGuid;
+        public bool autoMapping;
         public int nodes, renderers;
     }
 
@@ -51,8 +53,19 @@ public static class ResoPonInputBatch
                     if (string.IsNullOrEmpty(result.guid) || result.guid != job.guid)
                         throw new InvalidDataException("Unity GUID mismatch: " + job.path);
                     result.mode = ResoPonAvatarExporter.HasNdmf ? "NDMF" : "Direct";
+                    void BeforeBake(GameObject root)
+                    {
+                        var hierarchy = ResoPonAvatarExporter.ReadHierarchy(root, out _, out _);
+                        File.WriteAllText(Path.Combine(job.output, "before-bake.json"), JsonUtility.ToJson(hierarchy, true));
+                        var animator = root.GetComponent<Animator>();
+                        if (!animator || !animator.avatar) return;
+                        result.avatarAsset = AssetDatabase.GetAssetPath(animator.avatar);
+                        result.avatarGuid = AssetDatabase.AssetPathToGUID(result.avatarAsset);
+                        if (AssetImporter.GetAtPath(result.avatarAsset) is ModelImporter model)
+                            result.autoMapping = model.autoGenerateAvatarMappingIfUnspecified;
+                    }
                     if (string.IsNullOrEmpty(job.sceneRoot))
-                        data = exporter.Export(job.path, null);
+                        data = exporter.Export(job.path, null, BeforeBake);
                     else
                     {
                         var scene = EditorSceneManager.OpenScene(job.path, OpenSceneMode.Additive);
@@ -62,7 +75,7 @@ public static class ResoPonInputBatch
                             var root = scene.GetRootGameObjects().Single(o => o.name == parts[0]).transform;
                             foreach (var part in parts.Skip(1))
                                 root = root.Cast<Transform>().Single(t => t.name == part);
-                            data = exporter.Export(job.sceneRoot, root.gameObject);
+                            data = exporter.Export(job.sceneRoot, root.gameObject, BeforeBake);
                         }
                         finally { EditorSceneManager.CloseScene(scene, true); }
                     }

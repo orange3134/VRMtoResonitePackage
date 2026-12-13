@@ -37,13 +37,22 @@ internal static class AvatarInputSnapshot
         return result;
     }
 
-    internal static Dictionary<string, object> Editor(string directory, bool vrm)
+    private static AvatarInput ReadInput(string file) =>
+        JsonSerializer.Deserialize<AvatarInput>(File.ReadAllText(file), new JsonSerializerOptions { IncludeFields = true });
+
+    internal static Dictionary<string, object> BeforeBake(string file)
     {
-        string file = Path.Combine(directory, "avatar.json");
-        var input = vrm ? JsonSerializer.Deserialize<AvatarInput>(File.ReadAllText(file),
-            new JsonSerializerOptions { IncludeFields = true }) : EditorAvatar.Read(file);
-        var meshes = ReadMeshes(directory, input);
-        var addresses = new string[input.Nodes.Count];
+        var input = ReadInput(file);
+        return new()
+        {
+            ["transforms"] = Transforms(input, out _),
+            ["humanoid"] = input.HumanBones.ToDictionary(b => VrchatConstants.NormalizeHumanName(b.Name), b => input.Nodes[b.Node].Name)
+        };
+    }
+
+    private static SortedDictionary<string, Pose> Transforms(AvatarInput input, out string[] addresses)
+    {
+        addresses = new string[input.Nodes.Count];
         var childCounts = new int[input.Nodes.Count];
         var transforms = new SortedDictionary<string, Pose>(StringComparer.Ordinal);
         for (int i = 0; i < input.Nodes.Count; i++)
@@ -53,6 +62,15 @@ internal static class AvatarInputSnapshot
             addresses[i] = id;
             transforms.Add(id, new(n.Name, n.Active, n.Position, n.Rotation, n.Scale));
         }
+        return transforms;
+    }
+
+    internal static Dictionary<string, object> Editor(string directory, bool vrm)
+    {
+        string file = Path.Combine(directory, "avatar.json");
+        var input = vrm ? ReadInput(file) : EditorAvatar.Read(file);
+        var meshes = ReadMeshes(directory, input);
+        var transforms = Transforms(input, out var addresses);
         if (vrm)
         {
             var bones = input.HumanBones.ToDictionary(b => VrchatConstants.NormalizeHumanName(b.Name), b => addresses[b.Node]);

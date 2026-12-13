@@ -73,7 +73,12 @@ internal static class ResoPonPhysicsExporter
                 LimitType = (int)bone.limitType,
                 LimitRotation = Vector(bone.limitRotation),
                 MaxAngleX = bone.maxAngleX,
+                Pull = bone.pull,
+                Spring = bone.spring,
+                Stiffness = bone.stiffness,
                 Gravity = bone.gravity,
+                GravityFalloff = bone.gravityFalloff,
+                Immobile = bone.immobile,
                 KeyedCurves = curves.ToArray()
             });
         }

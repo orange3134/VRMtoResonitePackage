@@ -13,7 +13,8 @@ internal static class AvatarInputParity
         string Mode, string Root, string Error);
     private sealed record Difference(string Path, JsonNode Unity, JsonNode Standalone);
     private sealed record Result(string Id, string Mode, string Status, string[] Compared, string[] Different,
-        int Differences, string Error);
+        int Differences, string Error, string HierarchyOrigin = null);
+    private sealed record BakeChange(string Origin, JsonNode Before, JsonNode After, JsonNode Standalone);
 
     internal static string Hash(string path)
     {
@@ -88,8 +89,46 @@ internal static class AvatarInputParity
             if (changes.Count > 0) differences[key] = changes;
         }
         Write(output, "diff.json", differences);
+        string beforeFile = Path.Combine(job.Output, "before-bake.json");
+        string origin = capture.Mode == "NDMF" && File.Exists(beforeFile)
+            ? CompareBake(output, BeforeBake(beforeFile), editor, standalone) : null;
         string status = error != null ? "partial" : differences.Count == 0 ? "matched" : "different";
-        return new(job.Id, supplement == null ? capture.Mode : capture.Mode + "+dependencies", status, compared, differences.Keys.ToArray(), differences.Values.Sum(x => x.Count), error);
+        return new(job.Id, supplement == null ? capture.Mode : capture.Mode + "+dependencies", status, compared, differences.Keys.ToArray(), differences.Values.Sum(x => x.Count), error, origin);
+    }
+
+    private static string CompareBake(string output, Dictionary<string, object> before,
+        Dictionary<string, object> after, Dictionary<string, object> standalone)
+    {
+        var report = new Dictionary<string, SortedDictionary<string, BakeChange>>();
+        foreach (var (section, value) in before)
+        {
+            var original = JsonSerializer.SerializeToNode(value, Json).AsObject();
+            var baked = JsonSerializer.SerializeToNode(after[section], Json).AsObject();
+            var saved = standalone.TryGetValue(section, out var data) ? JsonSerializer.SerializeToNode(data, Json).AsObject() : null;
+            var changes = report[section] = new(StringComparer.Ordinal);
+            foreach (var key in original.Select(p => p.Key).Union(baked.Select(p => p.Key)).Union(saved?.Select(p => p.Key) ?? []))
+            {
+                var a = original[key];
+                var b = baked[key];
+                var s = saved?[key];
+                bool changed = !Same(a, b);
+                if (!changed && (saved == null || Same(b, s))) continue;
+                string origin = saved == null ? "unverified" :
+                    Same(b, s) ? "resolved" : !changed ? "preExisting" : Same(a, s) ? "bakeOnly" : "mixed";
+                changes.Add(key, new(origin, a, b, s));
+            }
+        }
+        Write(output, "bake.json", report);
+        if (!standalone.ContainsKey("transforms")) return "unverified";
+        var origins = report["transforms"].Values.Select(c => c.Origin).Where(o => o != "resolved").Distinct().ToArray();
+        return origins.Length switch { 0 => "matched", 1 => origins[0], _ => "mixed" };
+
+        static bool Same(JsonNode a, JsonNode b)
+        {
+            var changes = new List<Difference>();
+            Diff("", a, b, changes);
+            return changes.Count == 0;
+        }
     }
 
     private static void Write(string directory, string file, object value)

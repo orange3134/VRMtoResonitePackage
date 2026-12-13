@@ -24,7 +24,7 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         this.directory = directory;
     }
 
-    internal AvatarInput Export(string path, GameObject sceneRoot)
+    internal AvatarInput Export(string path, GameObject sceneRoot, Action<GameObject> beforeBake = null)
     {
         if (sceneRoot && !HasNdmf) return ExportScene(sceneRoot);
         var scene = EditorSceneManager.NewPreviewScene();
@@ -47,7 +47,9 @@ internal sealed class ResoPonAvatarExporter : IDisposable
                 root = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
                 root.name = Path.GetFileNameWithoutExtension(path);
             }
-            return HasNdmf ? BakeAndExport(root) : ExportScene(root);
+            if (!HasNdmf) return ExportScene(root);
+            beforeBake?.Invoke(root);
+            return BakeAndExport(root);
         }
         finally
         {
@@ -142,12 +144,13 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         }
     }
 
-    internal AvatarInput ExportScene(GameObject root, bool includeDescriptor = true)
+    internal static AvatarInput ReadHierarchy(GameObject root, out List<Transform> transforms, out Func<Transform, int> node)
     {
         var input = new AvatarInput();
-        var transforms = new List<Transform>();
+        transforms = new List<Transform>();
         var ids = new Dictionary<Transform, int>();
         int Node(Transform t) => t && ids.TryGetValue(t, out int id) ? id : -1;
+        node = Node;
         foreach (var t in root.GetComponentsInChildren<Transform>(true))
         {
             int parent = Node(t.parent);
@@ -162,7 +165,6 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             });
         }
 
-        if (includeDescriptor) input.Descriptor = ReadDescriptor(root, Node);
         var animator = root.GetComponent<Animator>();
         if (animator && animator.avatar && animator.avatar.isHuman)
         {
@@ -172,7 +174,14 @@ internal sealed class ResoPonAvatarExporter : IDisposable
                 if (id >= 0) input.HumanBones.Add(new ResoPon.Contracts.HumanBone { Name = bone.ToString(), Node = id });
             }
         }
-        input.Physics = ResoPonPhysicsExporter.Export(root, Node);
+        return input;
+    }
+
+    internal AvatarInput ExportScene(GameObject root, bool includeDescriptor = true)
+    {
+        var input = ReadHierarchy(root, out var transforms, out var node);
+        if (includeDescriptor) input.Descriptor = ReadDescriptor(root, node);
+        input.Physics = ResoPonPhysicsExporter.Export(root, node);
         using var meshes = new ResoPonMeshExporter(directory);
         var materials = new ResoPonMaterialExporter(directory);
         foreach (var t in transforms)
@@ -180,7 +189,7 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             foreach (var renderer in t.GetComponents<Renderer>())
             {
                 if (renderer is not (MeshRenderer or SkinnedMeshRenderer)) continue;
-                var item = meshes.Add(renderer, Node(t), Node);
+                var item = meshes.Add(renderer, node(t), node);
                 if (item == null) continue;
                 item.Materials = materials.Add(renderer);
                 input.Renderers.Add(item);

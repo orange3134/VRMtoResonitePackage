@@ -79,6 +79,14 @@ foreach ($group in ($results | Group-Object mode)) {
     $lines += ''
 }
 foreach ($item in $results) { if ($item.mode -and $item.error) { $lines += "- $($item.id) $($item.error)" } }
+$bakes = @($results | Where-Object { $_.hierarchyOrigin })
+if ($bakes.Count) {
+    $lines += '', '## NDMF hierarchy', '', 'Each link compares transforms and humanoid assignments before and after baking with the standalone input.', ''
+    $lines += '| Case | Hierarchy difference |', '|---|---|'
+    foreach ($item in $bakes) {
+        $lines += "| [$($item.id)]($($item.id)/bake.json) | $($item.hierarchyOrigin) |"
+    }
+}
 if ($extra.Count) { $lines += '', 'Additional diagnostic only: [with registered external prefabs](supplemented/summary.json)' }
 [IO.File]::WriteAllLines((Join-Path $Output 'report.md'), [string[]]$lines)
 Write-Host "Compared $($results.Count) cases. Report: $Output/report.md"

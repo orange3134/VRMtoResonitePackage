@@ -25,7 +25,12 @@ namespace ResoPon.Contracts
         public int LimitType;
         public float[] LimitRotation;
         public float MaxAngleX;
+        public float Pull = 0.2f;
+        public float Spring = 0.2f;
+        public float Stiffness = 0.2f;
         public float Gravity;
+        public float GravityFalloff;
+        public float Immobile;
         public string[] KeyedCurves;
     }
 

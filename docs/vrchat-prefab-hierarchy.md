@@ -304,6 +304,10 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   `AGS_01Avatar`（fileID `9000000`）を参照する。Unity 2022.3.22f1の生成済みデータでは
   このAvatarの `m_HumanDescription.m_Human` に55本の対応がある。ただしUnity側は
   `Jaw` が `J_F_D_Hair_2` に割り当てられており、本変換器の `J_Jaw` とは異なる。
+  [入力比較](avatar-input-parity.md)の `aizara-111` でも、元のパッケージと同じ FBX・meta を使った
+  `Animator.GetBoneTransform(Jaw)` は Manual Bake の前後とも髪の枝の `J_F_D_Hair_2` を返した。
+  Bake 前の `Head` 直下には `J_Jaw` があり、スタンドアロンでは `J_` を除いた名前と親子関係から
+  この骨を推定する。Bake 後の採取階層に `J_Jaw` は残らないが、割り当ての差は Bake 前からある。
   同じ本数でもUnityと同一の結果とは扱わない。
   現在の変換器はAnimatorのAvatar参照をモデル選択に使うが、生成済みAvatarの対応表は読まない。
   調査ではUnityの `Library/Artifacts` にある生成済みFBXを付属の `binary2text` で読み、

@@ -76,7 +76,9 @@ Unity 2022.3 ではプレビューシーンをアクティブにできないた�
 | `Renderers` | ノードとメッシュの番号、ブレンドシェイプの初期ウェイト。`Bones` はノード番号、`Materials` はマテリアル番号を Unity の順に保持する。未設定の参照は -1。 |
 | `Materials` | シェーダーの識別情報、プロパティ、テクスチャの参照。元画像をコピーできる場合はそのファイルを使い、生成した Texture2D は PNG に書き出す。 |
 | `Descriptor` | 視点、目、口パク、瞬き、表情パラメーター、FX Controller の GUID と fileID、アニメーションの参照先。 |
-| `Physics` | VRChat SDK の `VRC_SDK_VRCSDK3` が有効な場合に取得する PhysBone とコライダーの設定。 |
+| `Physics` | VRChat SDK の `VRC_SDK_VRCSDK3` が有効な場合に取得する PhysBone とコライダーの設定。`Pull`、`Spring`、`Stiffness`、`Gravity`、`GravityFalloff`、`Immobile` は SDK の基準値を共通解析に渡す。 |
+
+PhysBone の取得値と変換用モデルの揺れ物設定は、[入力比較](avatar-input-parity.md)の `physBones` と `springChains` で別々に確認する。基準値の受け渡しだけでは、各パラメーターのカーブや Resonite 上の動作の一致までは確認できない。
 
 [ResoPonMeshExporter](../tools/unity/Editor/ResoPonMeshExporter.cs) は同じ `sharedMesh` を一度だけ `meshes.bin` に書き出す。
 頂点、法線、接線、頂点色、UV0～7、サブメッシュごとの三角形、バインドポーズ、頂点ごとに最大 4 個のボーンウェイト、ブレンドシェイプの差分を扱う。

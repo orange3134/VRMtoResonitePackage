@@ -49,6 +49,12 @@ internal static class AvatarInputChecks
               m_GameObject: {fileID: 1}
               m_Script: {fileID: 1661641543, guid: 2a2c05204084d904aa4945ccff20d8e5}
               rootTransform: {fileID: 11}
+              pull: 0.12
+              spring: 0.34
+              stiffness: 0.56
+              gravity: -0.7
+              gravityFalloff: 0.89
+              immobile: 0.91
               colliders:
               - {fileID: 14}
               - {fileID: 14}
@@ -69,6 +75,7 @@ internal static class AvatarInputChecks
                 Bones = [new()
                 {
                     Enabled = true, Owner = 0, Root = 1, Colliders = [0, 0], IgnoreTransforms = [],
+                    Pull = .12f, Spring = .34f, Stiffness = .56f, Gravity = -.7f, GravityFalloff = .89f, Immobile = .91f,
                     RadiusCurve = [], EndpointPosition = [0, 0, 0], LimitRotation = [0, 0, 0], KeyedCurves = []
                 }],
                 Colliders = [new()
@@ -91,6 +98,9 @@ internal static class AvatarInputChecks
                 throw new Exception("Extraction applied components early or lost a shared collider reference.");
             var avatar = VrchatAvatarParser.Parse(source);
             var bone = avatar.PhysBones.Single();
+            if (bone.Pull != .12f || bone.Spring != .34f || bone.Stiffness != .56f ||
+                bone.Gravity != -.7f || bone.GravityFalloff != .89f || bone.Immobile != .91f)
+                throw new Exception("PhysBone parameters changed during input extraction.");
             if (avatar.HumanBones["leftThumbMetacarpal"] != "Thumb" || avatar.ViewPosition != new Vector3(0, 1.5f, 0) ||
                 avatar.Visemes.Single().BlendShapeName != "sil" || bone.ComponentOwner != raw.Owner ||
                 bone.RootBoneTarget != raw.Root || bone.Colliders[0].AttachBoneTarget != raw.Colliders[0].Owner ||

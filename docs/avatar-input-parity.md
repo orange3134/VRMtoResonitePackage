@@ -40,6 +40,26 @@ $LASTEXITCODE
 
 集計が完了した場合、終了コードは全件一致が 0、不一致ありが 1、部分比較または未検証ありが 2。表の `?` は未比較を表す。外部 Prefab 不足で階層を取得できない場合は、登録済みの Prefab と meta をハッシュ照合して階層の再解析を試みる。追加結果は `supplemented/summary.json` に分け、元の集計と終了コードを維持する。
 
+## NDMF の影響を切り分ける
+
+NDMF のあるプロジェクトでは、テストがプレビュー用の複製から Manual Bake の直前に階層と Humanoid を `before-bake.json` に記録する。通常の右クリック変換では追加ファイルを作らない。比較には同じ実行の Bake 後の `avatar.json` と、スタンドアロンの解析結果を使う。以前の採取に Bake 前の記録がなければ、再採取するまで原因の判定は行わない。
+
+`report.md` の「NDMF hierarchy」から `<ID>/bake.json` を開く。`transforms` は階層アドレスごとの名前・有効状態・ローカル姿勢、`humanoid` は部位ごとの骨名を比較する。各項目に `before`（Bake 前）、`after`（Bake 後）、`standalone` と次の判定を記録する。
+
+| origin | 読み方 |
+|---|---|
+| bakeOnly | Bake 前はスタンドアロンと一致し、Bake 後に差が生じた |
+| preExisting | Bake 前から差があり、Bake で変化しなかった |
+| mixed | Bake 前から差があり、Bake でさらに変わった |
+| resolved | Bake 前の差が Bake 後に解消した |
+| unverified | スタンドアロンの該当データが取れず、Bake 前後の変化だけを確認できた |
+
+`summary.json` の `hierarchyOrigin` は Bake 後に残る **Transform の差** を集計する。差がなければ `matched`、複数の判定が混在すれば `mixed`。スタンドアロンの階層が未取得なら `unverified` になる。Humanoid は独立して確認する。例えば `aizara-111` の [Jaw の割り当て](vrchat-prefab-hierarchy.md#主モデルと骨格の統合)は階層の変化と異なる原因でずれる。
+
+Bake 前後とも Unity 拡張の `ReadHierarchy` を通すため、`EditorOnly` の子とその配下は最初から除外される。例えば `marycia` の `PB_Breast` は Prefab にこのタグがあり、スタンドアロンの `ResolvedSnapshot` にだけ現れる。この差は `preExisting` で、最終パッケージに余分な骨があるかは別途確認が必要になる。
+
+兄弟の挿入や並べ替えで同じアドレスの対象が変わる。差が生じた工程を調べる際は親の階層から確認する。この比較だけでは個々のプラグインや処理パスまで特定できない。
+
 ## 比較できる範囲
 
 - VRChat では `EditorAvatar.Extract` と `VrchatAvatarParser.Extract` の結果を共通の解析・モデル変換に通す。Humanoid の骨名、視点、左右の目、口パク方式と Viseme、まばたきと初期値、表情の初期値、FX のクリップ・カーブ、PhysBone と変換用モデルの SpringChain の主要設定を比べる。
