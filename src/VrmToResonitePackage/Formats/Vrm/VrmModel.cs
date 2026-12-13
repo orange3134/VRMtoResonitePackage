@@ -97,6 +97,10 @@ public sealed class VrmModel
     public List<VrmFirstPersonMeshAnnotation> FirstPersonMeshAnnotations { get; } = new();
 
     public List<VrmExpression> Expressions { get; } = new();
+    internal Vrchat.VrchatViewpoint RigViewpoint { get; init; }
+    internal Expressions.ExpressionModel FxExpressions { get; init; }
+    internal IReadOnlyDictionary<Expressions.ExpressionBinding, float> BaseExpressionInitialValues { get; init; }
+    internal IReadOnlyDictionary<Expressions.ExpressionBinding, float> BlinkInitialValues { get; init; }
 
     internal VrmExpression FindPreset(string preset) => Expressions.FirstOrDefault(
         expression => !expression.IsCustom && string.Equals(expression.Preset, preset, StringComparison.OrdinalIgnoreCase));

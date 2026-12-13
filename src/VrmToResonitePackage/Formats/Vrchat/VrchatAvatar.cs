@@ -11,6 +11,7 @@ namespace VrmToResonitePackage.Vrchat;
 /// </summary>
 public sealed class VrchatAvatar
 {
+    internal IReadOnlyList<VrchatBoneTarget> IndexedNodes { get; init; } = [];
     internal VrchatFbxAsset PrimaryFbx { get; } = new();
     public Expressions.ExpressionModel Expressions { get; set; } = new();
     public VrchatBoneTarget ExpressionFaceTarget { get; set; }
@@ -305,7 +306,10 @@ public sealed record VrchatMeshCopy(string FbxGuid, string SourceName, string Na
 
 /// <summary>A serialized bone reference, scoped to its model and complete transform path.</summary>
 public sealed record VrchatBoneTarget(string FbxGuid, string Name, string Path = null,
-    string PrefabGuid = null, long TransformFileId = 0);
+    string PrefabGuid = null, long TransformFileId = 0)
+{
+    internal int? NodeIndex { get; init; }
+}
 
 public sealed class VrchatModularMergeArmature
 {

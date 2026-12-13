@@ -2,23 +2,24 @@ using System.Runtime.InteropServices;
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
+using FrooxEngine.Store;
 using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
 internal static class EditorMeshes
 {
-    public static async Task<MeshRenderer[]> Build(string directory, List<AvatarRenderer> renderers, Slot[] nodes, Slot assetsSlot)
+    internal sealed record MeshAsset(string Name, Uri Url, string[] BlendShapes);
+
+    internal static async Task<MeshAsset[]> ReadAsync(string directory, List<AvatarRenderer> renderers, LocalDB database)
     {
         if (renderers.Count == 0) return [];
         var groups = renderers.ToLookup(r => r.Mesh);
-        var providers = new StaticMesh[groups.Count];
-        var database = assetsSlot.Engine.LocalDB;
+        var assets = new MeshAsset[groups.Count];
         using var reader = new BinaryReader(File.OpenRead(Path.Combine(directory, "meshes.bin")));
-        for (int i = 0; i < providers.Length; i++)
+        for (int i = 0; i < assets.Length; i++)
         {
             if (!groups.Contains(i)) throw new InvalidDataException($"Missing renderer for mesh {i}.");
-            await default(ToBackground);
             string name = reader.ReadString();
             var mesh = ReadMesh(reader);
             foreach (var source in groups[i])
@@ -26,14 +27,24 @@ internal static class EditorMeshes
                 if (source.Skinned && source.Weights.Length != mesh.BlendShapeCount)
                     throw new InvalidDataException($"Invalid renderer references for {name}.");
             }
+            var shapes = mesh.BlendShapes.Select(shape => shape.Name).ToArray();
             var uri = await MeshAssetWriter.SaveAsync(database, mesh).ConfigureAwait(false);
-            await default(ToWorld);
-            var provider = assetsSlot.AddSlot(name).AttachComponent<StaticMesh>();
-            provider.URL.Value = uri ?? throw new IOException($"Could not save mesh {name}.");
-            providers[i] = provider;
+            assets[i] = new MeshAsset(name, uri ?? throw new IOException($"Could not save mesh {name}."), shapes);
         }
         if (reader.BaseStream.Position != reader.BaseStream.Length)
             throw new InvalidDataException("Unused data in meshes.bin.");
+        return assets;
+    }
+
+    internal static async Task<MeshRenderer[]> Build(MeshAsset[] meshes, List<AvatarRenderer> renderers, Slot[] nodes, Slot assetsSlot)
+    {
+        var providers = new StaticMesh[meshes.Length];
+        for (int i = 0; i < providers.Length; i++)
+        {
+            var provider = assetsSlot.AddSlot(meshes[i].Name).AttachComponent<StaticMesh>();
+            provider.URL.Value = meshes[i].Url;
+            providers[i] = provider;
+        }
 
         var result = new MeshRenderer[renderers.Count];
         for (int i = 0; i < result.Length; i++)

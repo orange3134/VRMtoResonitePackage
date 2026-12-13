@@ -6,15 +6,6 @@ namespace VrmToResonitePackage;
 
 public static partial class Converter
 {
-    private static async Task BuildVrchatExpressions(Slot root, Vrchat.VrchatAvatar avatar,
-        BlendshapeResolver resolver, ConversionOptions options)
-    {
-        Vrchat.VrchatExpressionDetection.FilterFaceCurves(avatar.Expressions,
-            resolver.ExpressionFaceValues(avatar.Expressions.Clips.SelectMany(c => c.Curves).Select(c => c.Binding)));
-        await Expressions.ExpressionSystemSetup.BuildAsync(root, avatar.Expressions, resolver.ResolveExpression,
-            !options.NoExpressionMenu, resolver.InitialWeight);
-    }
-
     /// <summary>
     /// Converts a VRChat avatar packaged as a .unitypackage: extracts it, parses the primary
     /// avatar (VRCAvatarDescriptor + PhysBones + liltoon material assignments), imports the FBX
@@ -194,10 +185,7 @@ public static partial class Converter
                     model.MeshBindingRootPath = string.Join("/", parts);
                 }
                 // Retain authored paths before Merge Armature or eye pivots move renderers.
-                var faceResolver = new BlendshapeResolver(root, model, physicsNodes);
-                var faceInitialValues = faceResolver.ApplyBaseExpressionDefaults(avatar.BaseExpressionInitialValues);
-                foreach (var entry in avatar.BlinkInitialValues) faceInitialValues[entry.Key] = entry.Value;
-                faceResolver.ApplyInitialOverrides(avatar.BlinkInitialValues, updateBaseline: true);
+                var builder = new VrchatAvatarBuilder(root, assetsSlot, model, physicsNodes, viewPosition);
                 var metersPerUnit = model.SpringChains.Count > 0 || avatar.ModularBoneProxies.Any(p => p.MatchScale)
                     ? Vrchat.VrchatSceneSetup.CaptureTransformUnits(root, avatar, importedMeshSources, authoredObjects) : null;
                 await Vrchat.VrchatSceneSetup.ApplyModularAvatar(root, avatar, physicsNodes,
@@ -206,36 +194,12 @@ public static partial class Converter
                 profile?.Mark("scene-and-modular-avatar");
                 var physicsOrder = model.SpringChains.Count == 0 ? null : Vrchat.VrchatSceneSetup.ResolveHierarchyOrder(
                     avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
-                var attachSpringBones = SpringBoneSetup.Prepare(root, model, physicsNodes, metersPerUnit, physicsOrder);
-
-                if (!options.NoAvatar)
-                {
-                    Console.WriteLine("アバターをセットアップ中...");
-                    var setupOptions = AvatarSetupOptions.From(options);
-                    setupOptions.ViewPosition = viewPosition;
-                    setupOptions.RigViewpoint = avatar.RigViewpoint;
-                    AvatarSetup.Build(root, assetsSlot, model, setupOptions, faceResolver, physicsNodes);
-                    profile?.Mark("avatar-setup");
-                }
-                await Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources, authoredObjects, importedNodePaths,
-                    options.TransparentCutoutMaterials);
-                profile?.Mark("materials");
-                if (!options.NoAvatar)
-                {
-                    await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, model, physicsNodes);
-                    profile?.Mark("first-person");
-                }
-                // Reflect prefab-authored scene state (inactive GameObjects, initial blendshape weights).
-                Vrchat.VrchatSceneSetup.Apply(root, avatar, importedMeshSources, authoredObjects, importedNodePaths, prefabSlots, importedFbxRoots);
-                attachSpringBones();
-                faceResolver.ApplyInitialOverrides(faceInitialValues);
-                profile?.Mark("physics-and-scene-state");
-
-                if (!options.NoAvatar)
-                {
-                    await BuildVrchatExpressions(root, avatar, faceResolver, options);
-                }
-                profile?.Mark("expressions");
+                await builder.BuildAsync(options,
+                    () => Vrchat.VrchatMaterialBuilder.Apply(root, assetsSlot, avatar, package, importedMeshSources,
+                        authoredObjects, importedNodePaths, options.TransparentCutoutMaterials),
+                    () => Vrchat.VrchatSceneSetup.Apply(root, avatar, importedMeshSources, authoredObjects,
+                        importedNodePaths, prefabSlots, importedFbxRoots),
+                    metersPerUnit, physicsOrder, profile);
 
                 var retainedAuthoredSlots = prefabSlots.Values.Concat(authoredObjects.Values).Concat(physicsNodes.Values).Append(descriptorRoot)
                         .Concat(avatar.AuthoredImportedBones.Select(target => Vrchat.VrchatSceneSetup.ResolveImportedTarget(

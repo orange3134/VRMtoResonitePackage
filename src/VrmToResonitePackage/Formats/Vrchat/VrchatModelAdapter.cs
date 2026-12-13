@@ -12,12 +12,29 @@ public static class VrchatModelAdapter
 {
     public static VrmModel ToVrmModel(VrchatAvatar avatar)
     {
-        var model = new VrmModel { Source = ModelSource.VrchatFbx, Title = avatar.Name };
+        var model = new VrmModel
+        {
+            Source = ModelSource.VrchatFbx,
+            Title = avatar.Name,
+            RigViewpoint = avatar.RigViewpoint,
+            FxExpressions = avatar.Expressions,
+            BaseExpressionInitialValues = avatar.BaseExpressionInitialValues,
+            BlinkInitialValues = avatar.BlinkInitialValues,
+        };
+
+        foreach (var target in avatar.IndexedNodes)
+        {
+            model.NodeTargets.Add(model.NodeNames.Count, target);
+            model.NodeNames.Add(target.Name);
+            model.NodeMeshIndices.Add(-1);
+        }
+        if (avatar.IndexedNodes.Count > 0) model.MeshBindingRootPath = "";
 
         // Intern bone/mesh names into a synthetic node table (index -> name).
         var nodeIndexByName = new Dictionary<string, int>(StringComparer.Ordinal);
         int NodeFor(string name, VrchatBoneTarget target = null)
         {
+            if (target?.NodeIndex is int node) return node;
             if (string.IsNullOrEmpty(name))
             {
                 return -1;
@@ -48,14 +65,14 @@ public static class VrchatModelAdapter
             }
         }
         // The descriptor may reference eye bones absent from, or different to, the humanoid map.
-        if (!string.IsNullOrEmpty(avatar.LeftEyeBoneName))
+        if (avatar.LeftEyeBoneTarget?.NodeIndex != null || !string.IsNullOrEmpty(avatar.LeftEyeBoneName))
             model.HumanBones["leftEye"] = NodeFor(avatar.LeftEyeBoneName, avatar.LeftEyeBoneTarget);
-        if (!string.IsNullOrEmpty(avatar.RightEyeBoneName))
+        if (avatar.RightEyeBoneTarget?.NodeIndex != null || !string.IsNullOrEmpty(avatar.RightEyeBoneName))
             model.HumanBones["rightEye"] = NodeFor(avatar.RightEyeBoneName, avatar.RightEyeBoneTarget);
 
         // One synthetic mesh per face/eyelid GameObject that owns blendshapes.
         var meshIndexByGameObject = new Dictionary<(string Name, string Path, VrchatBoneTarget Target), int>();
-        int MeshFor(string gameObjectName, string bindingPath = null, VrchatBoneTarget target = null)
+        int MeshFor(string gameObjectName, string bindingPath, VrchatBoneTarget target)
         {
             gameObjectName ??= target?.Name;
             // A null/empty name (variant-of-FBX stripped mesh) maps to a mesh with no node hint, so
@@ -65,9 +82,8 @@ public static class VrchatModelAdapter
             {
                 meshIndex = meshIndexByGameObject.Count;
                 if (bindingPath != null) model.MeshBindingPaths[meshIndex] = bindingPath;
-                model.MeshToNodes[meshIndex] = string.IsNullOrEmpty(gameObjectName)
-                    ? new List<int>()
-                    : new List<int> { NodeFor(gameObjectName, target) };
+                int node = avatar.IndexedNodes.Count > 0 ? target?.NodeIndex ?? -1 : NodeFor(gameObjectName, target);
+                model.MeshToNodes[meshIndex] = node < 0 ? [] : [node];
                 meshIndexByGameObject[key] = meshIndex;
             }
             return meshIndex;
@@ -76,9 +92,7 @@ public static class VrchatModelAdapter
         if (avatar.ExpressionFaceTarget != null || avatar.ExpressionFacePath != null)
             model.ExpressionFaceMeshIndex = MeshFor(avatar.ExpressionFaceTarget?.Name,
                 avatar.ExpressionFacePath, avatar.ExpressionFaceTarget);
-        AddFace(avatar, model,
-            v => MeshFor(v.MeshGameObjectName, v.MeshGameObjectPath, v.MeshTarget),
-            b => MeshFor(b.MeshGameObjectName, b.MeshGameObjectPath, b.MeshTarget));
+        AddFace(avatar, model, MeshFor);
 
         var physics = new Physics(model);
         foreach (VrchatPhysBone pb in avatar.PhysBones)
@@ -108,15 +122,14 @@ public static class VrchatModelAdapter
         return model;
     }
 
-    internal static void AddFace(VrchatAvatar avatar, VrmModel model,
-        Func<VrchatViseme, int> visemeMesh, Func<VrchatBlink, int> blinkMesh)
+    private static void AddFace(VrchatAvatar avatar, VrmModel model, Func<string, string, VrchatBoneTarget, int> meshFor)
     {
         model.ExpressionVisemeNames.UnionWith(avatar.ExpressionVisemeNames);
 
         // Visemes (resolved by blendshape name on the viseme mesh).
         foreach (VrchatViseme viseme in avatar.Visemes)
         {
-            int meshIndex = visemeMesh(viseme);
+            int meshIndex = meshFor(viseme.MeshGameObjectName, viseme.MeshGameObjectPath, viseme.MeshTarget);
             var expression = new VrmExpression { Preset = viseme.ResonitePreset, Name = viseme.ResonitePreset };
             expression.Binds.Add(new VrmExpressionBind { MeshIndex = meshIndex, Target = new MorphTarget.Named(viseme.BlendShapeName), Weight = 1f,
                 RequiredRendererName = viseme.RequireNamedRenderer ? viseme.MeshGameObjectName : null });
@@ -139,14 +152,14 @@ public static class VrchatModelAdapter
             }
             blink.Binds.Add(new VrmExpressionBind
             {
-                MeshIndex = blinkMesh(sourceBlink),
+                MeshIndex = meshFor(sourceBlink.MeshGameObjectName, sourceBlink.MeshGameObjectPath, sourceBlink.MeshTarget),
                 Target = shapeName != null ? new MorphTarget.Named(shapeName) : new MorphTarget.Indexed(sourceBlink.BlendShapeIndex),
                 Weight = 1f,
             });
         }
     }
 
-    internal sealed class Physics(VrmModel model)
+    private sealed class Physics(VrmModel model)
     {
         private readonly Dictionary<(int Node, System.Numerics.Vector3 Center,
             System.Numerics.Vector3 Direction, float Height, float Radius), int> colliderIndices = new();

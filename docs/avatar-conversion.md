@@ -1,7 +1,8 @@
 # アバター変換の共通実装
 
-VRM・VRChatの両経路で使う `AvatarSetup.cs`、`SpringBoneSetup.cs`、`MeshLoadingSetup.cs`、
-`LoadingStandInSetup.cs` と、`Converter.Vrm.cs`・`Converter.Vrchat.cs` からの呼び出し順を扱う。
+リグや揺れものを構築する順序は、VRM では `Converter.Vrm.cs`、VRChat では
+[VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) で確認できる。
+単独起動の `Converter.Vrchat.cs` と Unity 拡張の `Converter.Editor.cs` は同じビルダーを使う。
 入力形式ごとの解析・前処理・マテリアル変換は
 [VRM変換](vrm-conversion.md)と[VRChat変換](vrchat-conversion.md)を参照する。
 
@@ -16,8 +17,8 @@ VRMは `VrmParser`、VRChatはパーサーと `VrchatModelAdapter` が共通の 
 - マテリアルは各経路で適用し、その後に `AvatarSetup.ApplyFirstPersonAutoAsync` を実行して
   一人称用rendererにも最終マテリアルを参照させる。
 - `SpringBoneSetup` が共通モデルの揺れものを構築する。
-- `AvatarSetup` は感情表情のメニューや駆動を生成せず、`Converter` が共通の表情システムを
-  一度だけ構築する。入力形式ごとの表情取り込みと初期値の反映を終えてから接続する。
+- 表情を取り込んで初期値を反映した後、VRM では `VrmExpressionAdapter.BuildAsync`、
+  VRChat では `VrchatAvatarBuilder.BuildAsync` が共通の `ExpressionSystemSetup.BuildAsync` を呼ぶ。
 - 最終的なrenderer構成に対して `MeshLoadingSetup.Apply` を実行する。
 
 VRM・VRChat とも、モデル取り込み時に作った `Assets` スロットを一人称設定でも共有する。

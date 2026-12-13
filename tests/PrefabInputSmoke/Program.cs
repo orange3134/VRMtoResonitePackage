@@ -2523,29 +2523,50 @@ static void CheckSceneInput(string path)
             Fx = [new() { Guid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", FileId = controllerId }]
         },
         Physics = new()
+        {
+            Bones = [new()
+            {
+                Owner = 0, Root = 2, Enabled = true, Radius = .04f, IgnoreTransforms = [1, 1], Colliders = [0, 0],
+                RadiusCurve = [], EndpointPosition = [0, 0, 0], LimitRotation = [0, 0, 0], KeyedCurves = []
+            }],
+            Colliders = [new()
+            {
+                Owner = 1, Enabled = true, Radius = .1f, Position = [0, .1f, 0], Rotation = [0, 0, 0, 1]
+            }]
+        }
     };
     input.Nodes[2].Active = false;
     var options = new System.Text.Json.JsonSerializerOptions { IncludeFields = true };
     var json = System.Text.Json.JsonSerializer.SerializeToNode(input, options).AsObject();
     File.WriteAllText(path, json.ToJsonString());
     var actual = EditorAvatar.Read(path);
-    var model = EditorAvatar.Model(actual);
+
     Check(actual.Nodes[0].Name == "Live" && actual.Nodes[2].Parent == 0 && !actual.Nodes[2].Active &&
         actual.Descriptor.VisemeNode == 2 && actual.Descriptor.Fx.Single().FileId == controllerId &&
-        actual.Renderers[0].Bones.SequenceEqual(new[] { 1, -1 }) && model.HumanBones["leftThumbMetacarpal"] == 1,
+        actual.Renderers[0].Bones.SequenceEqual(new[] { 1, -1 }),
         "Editor input preserves inactive siblings, bone identity and 64-bit controller IDs without a prefab");
     var channels = new Dictionary<int, string[]> { [1] = ["Close"], [2] = ["sil"] };
-    ExpectInvalid(() => EditorAvatar.ReadFace(actual, Path.GetDirectoryName(path), model, channels));
+    ExpectInvalid(() => EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels));
     actual.Descriptor.Fx.Clear();
-    var face = EditorAvatar.ReadFace(actual, Path.GetDirectoryName(path), model, channels);
-    Check(face.Visemes.Single().BlendShapeName == "sil" &&
+    var face = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
+    var model = VrchatModelAdapter.ToVrmModel(face);
+    var spring = model.SpringChains.Single();
+    Check(spring.RootNodes.Single() == 2 && spring.ComponentOwnerNode == 0 &&
+        spring.ExcludedRootNodes.Single() == 1 && spring.HitRadius == .04f &&
+        spring.ColliderIndices.Single() == 0 && model.SpringColliders.Single().NodeIndex == 1,
+        "Editor PhysBone owner, root, exclusions and shared colliders retain their node identities");
+    Check(model.HumanBones["leftThumbMetacarpal"] == 1 && face.Visemes.Single().BlendShapeName == "sil" &&
         model.MeshToNodes[model.Expressions.Single().Binds.Single().MeshIndex].Single() == 2,
         "Descriptor binds the selected renderer among same-name siblings");
 
     actual.Descriptor.EyelidNode = 1;
     actual.Descriptor.BlinkIndex = 0;
-    model = EditorAvatar.Model(actual);
-    face = EditorAvatar.ReadFace(actual, Path.GetDirectoryName(path), model, channels);
+    actual.Descriptor.LeftEye = 2;
+    actual.HumanBones.Add(new() { Name = "LeftEye", Node = 1 });
+    face = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
+    model = VrchatModelAdapter.ToVrmModel(face);
+    Check(model.HumanBones["leftEye"] == 2 && face.ViewPosition == new System.Numerics.Vector3(0, 1.5f, 0),
+        "Descriptor eye overrides the humanoid mapping and preserves the view offset");
     var blink = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
     Check(model.MeshToNodes[blink.MeshIndex].Single() == 1 &&
         model.MeshToNodes[model.ExpressionFaceMeshIndex].Single() == 2 &&
@@ -2589,9 +2610,10 @@ static void CheckSceneInput(string path)
     actual.Descriptor.Fx.Add(new() { Guid = guid, FileId = 91 });
     actual.Descriptor.Animations.Add(new() { Guid = guid, Path = "Assets/Base.controller" });
     actual.Descriptor.Animations.Add(new() { Guid = clipGuid, Path = "Assets/Base.anim" });
-    face = EditorAvatar.ReadFace(actual, folder, EditorAvatar.Model(actual), channels);
-    Check(face.Expressions.Clips.Single().Curves.Single().Binding.Shape == "Smile" &&
-        face.BaseExpressionInitialValues.Count == 1 && face.BaseExpressionInitialValues[new("Face", "Smile")] == .5f,
+    face = EditorAvatar.Parse(actual, folder, channels);
+    model = VrchatModelAdapter.ToVrmModel(face);
+    Check(model.FxExpressions.Clips.Single().Curves.Single().Binding.Shape == "Smile" &&
+        model.BaseExpressionInitialValues.Count == 1 && model.BaseExpressionInitialValues[new("Face", "Smile")] == .5f,
         "Editor FX defaults exclude curves outside imported expressions");
 
     json["Nodes"][2]["Parent"] = 2;

@@ -1,6 +1,6 @@
 # VRChatアバターの変換
 
-この資料は `Formats/Unity/`、`Formats/Vrchat/`、および `Converter.ConvertVrchat` を変更するときに読む。
+この資料は `Formats/Unity/`、`Formats/Vrchat/`、`Converter.ConvertVrchat`、`Converter.ConvertEditorAvatar` を変更するときに読む。
 
 リグ・追跡設定、装着者判定、FirstPersonの描画制御、読み込み中の表示、揺れものの共通出力は
 [アバター変換の共通実装](avatar-conversion.md)を参照する。
@@ -15,9 +15,17 @@
 
 ## 全体設計
 
-VRChatパーサはUnityアセットを解析し、共通の `VrmModel` とVRChat固有情報を生成する。
-リグ、視点、表情、揺れものは両経路共通の `AvatarSetup` / `SpringBoneSetup` と表情システムを使い、
-prefab合成、初期状態、マテリアルはVRChat専用処理で補う。
+単独起動と Unity 拡張は、Resonite のスロットを作る前に同じ変換モデルを生成する。
+
+| 入力 | `VrchatAvatar` を生成する処理 | ノードの識別方法 |
+|---|---|---|
+| `.unitypackage`、`.prefab` | `VrchatAvatarParser.Parse` | Prefab の配置と fileID、または FBX とモデル内のパス |
+| Unity 拡張の `avatar.json` | `EditorAvatar.Parse` | Unity が書き出したノード番号。同名の兄弟も区別する |
+
+[VrchatModelAdapter.ToVrmModel](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) は両経路で骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `VrmModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `VrmModel` を作る。
+
+VRChat の両経路では、メッシュとスロットを用意した後に [VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) が表情の参照先と初期値を確定する。単独変換では Merge Armature による移動の前にこの処理を行う。
+`BuildAsync` は揺れものの準備、リグ、マテリアル、一人称表示、シーンの状態、揺れものの接続、表情の順で処理する。マテリアルとシーン状態の適用方法は各入力側が渡す。
 
 ### Prefab解決と変換の責務
 
@@ -54,7 +62,7 @@ Unity 2022.3 ではプレビューシーンをアクティブにできないた�
 頂点、法線、接線、頂点色、UV0～7、サブメッシュごとの三角形、バインドポーズ、頂点ごとに最大 4 個のボーンウェイト、ブレンドシェイプの差分を扱う。
 [EditorMeshes](../src/VrmToResonitePackage/Conversion/EditorMeshes.cs) はこれを MeshX に変換する。各 Renderer は同じメッシュを参照でき、ボーンと表情の初期値は個別に設定できる。
 
-[EditorAvatar.Read](../src/VrmToResonitePackage/Conversion/EditorAvatar.cs) が JSON の参照を検査し、[Converter.Editor.cs](../src/VrmToResonitePackage/Conversion/Converter.Editor.cs) がノード番号に対応するスロットを作る。
+[EditorAvatar.Read](../src/VrmToResonitePackage/Conversion/EditorAvatar.cs) が JSON の参照を検査する。`EditorMeshes.ReadAsync` はメッシュを一つずつ読み、MeshX の保存先と表情名を保持する。`EditorAvatar.Parse` が表情名を使ってまぶたの番号などを解決する。変換モデルを生成した後、[Converter.Editor.cs](../src/VrmToResonitePackage/Conversion/Converter.Editor.cs) がノード番号に対応するスロットを作り、保存済みの MeshX を割り当てる。
 この経路では `UnityScene` を復元せず、元の FBX も読み直さない。FX は保存済みの Controller を指定する。拡張が依存する `.controller`、`.anim`、`.asset` を作業フォルダへコピーし、ResoPon が単独実行と共通の処理で表情を解析する。
 
 #### ResoPon 単独での変換

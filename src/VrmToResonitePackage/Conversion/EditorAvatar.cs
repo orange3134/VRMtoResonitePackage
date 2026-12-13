@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 using ResoPon.Contracts;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
-using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage;
 
@@ -45,44 +44,55 @@ internal static class EditorAvatar
         return input;
     }
 
-    internal static VrmModel Model(AvatarInput input)
+    internal static VrchatAvatar Parse(AvatarInput input, string directory, IReadOnlyDictionary<int, string[]> channels)
     {
-        var model = new VrmModel { Source = ModelSource.VrchatFbx, Title = input.Nodes[0].Name, MeshBindingRootPath = "" };
-        foreach (var node in input.Nodes)
-        {
-            model.NodeNames.Add(node.Name);
-            model.NodeMeshIndices.Add(-1);
-        }
-        foreach (var bone in input.HumanBones)
-            model.HumanBones[VrchatConstants.NormalizeHumanName(bone.Name)] = bone.Node;
-        if (input.Descriptor.LeftEye >= 0) model.HumanBones["leftEye"] = input.Descriptor.LeftEye;
-        if (input.Descriptor.RightEye >= 0) model.HumanBones["rightEye"] = input.Descriptor.RightEye;
-        return model;
-    }
-
-    internal static VrchatAvatar ReadFace(AvatarInput input, string directory, VrmModel model,
-        IReadOnlyDictionary<int, string[]> channels)
-    {
-        var face = input.Descriptor;
-        var paths = new string[input.Nodes.Count];
-        paths[0] = "";
-        for (int i = 1; i < paths.Length; i++)
+        var nodes = new VrchatBoneTarget[input.Nodes.Count];
+        for (int i = 0; i < nodes.Length; i++)
         {
             var node = input.Nodes[i];
-            paths[i] = node.Parent == 0 ? node.Name : paths[node.Parent] + "/" + node.Name;
+            string path = i == 0 ? "" : node.Parent == 0 ? node.Name : nodes[node.Parent].Path + "/" + node.Name;
+            nodes[i] = new VrchatBoneTarget(null, node.Name, path) { NodeIndex = i };
         }
-        var avatar = new VrchatAvatar { Name = model.Title };
+
+        var face = input.Descriptor;
+        var avatar = new VrchatAvatar
+        {
+            Name = nodes[0].Name,
+            IndexedNodes = nodes,
+            ViewPosition = new System.Numerics.Vector3(face.ViewPosition),
+        };
+        foreach (var bone in input.HumanBones)
+        {
+            var name = VrchatConstants.NormalizeHumanName(bone.Name);
+            avatar.HumanBones[name] = nodes[bone.Node].Name;
+            avatar.HumanBoneTargets[name] = nodes[bone.Node];
+        }
+        if (face.LeftEye >= 0)
+        {
+            avatar.LeftEyeBoneTarget = nodes[face.LeftEye];
+            avatar.LeftEyeBoneName = avatar.LeftEyeBoneTarget.Name;
+        }
+        if (face.RightEye >= 0)
+        {
+            avatar.RightEyeBoneTarget = nodes[face.RightEye];
+            avatar.RightEyeBoneName = avatar.RightEyeBoneTarget.Name;
+        }
+        EditorPhysics.Read(input.Physics, avatar);
+
         string FacePath(int node)
         {
             if (node < 0 || !channels.TryGetValue(node, out string[] shapes)) return null;
-            if (!avatar.DescriptorFaceChannels.TryAdd(paths[node], shapes))
-                avatar.DescriptorFaceChannels[paths[node]] = avatar.DescriptorFaceChannels[paths[node]].Union(shapes).ToArray();
-            return paths[node];
+            string path = nodes[node].Path;
+            if (!avatar.DescriptorFaceChannels.TryAdd(path, shapes))
+                avatar.DescriptorFaceChannels[path] = avatar.DescriptorFaceChannels[path].Union(shapes).ToArray();
+            return path;
         }
         avatar.VisemeRendererPath = FacePath(face.VisemeNode);
         avatar.EyelidRendererPath = FacePath(face.EyelidNode);
         bool useMouth = face.LipSync == 3 && avatar.VisemeRendererPath != null;
-        avatar.ExpressionFacePath = useMouth ? avatar.VisemeRendererPath : avatar.EyelidRendererPath ?? "Body";
+        avatar.ExpressionFaceTarget = useMouth ? nodes[face.VisemeNode] :
+            avatar.EyelidRendererPath != null ? nodes[face.EyelidNode] : null;
+        avatar.ExpressionFacePath = avatar.ExpressionFaceTarget?.Path ?? "Body";
         if (avatar.VisemeRendererPath != null)
         {
             avatar.VisemeRendererName = input.Nodes[face.VisemeNode].Name;
@@ -112,27 +122,16 @@ internal static class EditorAvatar
         avatar.Expressions = VrchatExpressionParser.ParseFx(package, fx);
         VrchatExpressionDefaults.KeepImportedBindings(avatar);
 
-        int MeshFor(string path, int node)
-        {
-            int index = model.MeshToNodes.Count;
-            if (path != null) model.MeshBindingPaths[index] = path;
-            model.MeshToNodes[index] = node < 0 ? [] : [node];
-            return index;
-        }
-        model.ExpressionFaceMeshIndex = MeshFor(avatar.ExpressionFacePath,
-            useMouth ? face.VisemeNode : avatar.EyelidRendererPath != null ? face.EyelidNode : -1);
-        VrchatModelAdapter.AddFace(avatar, model,
-            v => MeshFor(v.MeshGameObjectPath, NodeFor(v.MeshGameObjectPath, mouthFirst: true)),
-            b => MeshFor(b.MeshGameObjectPath, NodeFor(b.MeshGameObjectPath, mouthFirst: false)));
+        var mouth = avatar.VisemeRendererPath == null ? null : nodes[face.VisemeNode];
+        var eyelids = avatar.EyelidRendererPath == null ? null : nodes[face.EyelidNode];
+        foreach (var viseme in avatar.Visemes)
+            viseme.MeshTarget = Target(viseme.MeshGameObjectPath, mouth, eyelids);
+        foreach (var blink in avatar.AdditionalBlinks.Prepend(avatar.Blink))
+            if (blink != null) blink.MeshTarget = Target(blink.MeshGameObjectPath, eyelids, mouth);
         return avatar;
 
-        int NodeFor(string path, bool mouthFirst)
-        {
-            if (path == null) return -1;
-            if (mouthFirst && path == avatar.VisemeRendererPath) return face.VisemeNode;
-            if (path == avatar.EyelidRendererPath) return face.EyelidNode;
-            return path == avatar.VisemeRendererPath ? face.VisemeNode : -1;
-        }
+        static VrchatBoneTarget Target(string path, VrchatBoneTarget primary, VrchatBoneTarget fallback) =>
+            path != null && path == primary?.Path ? primary : path == fallback?.Path ? fallback : null;
     }
 
     private static UnityPackage OpenAnimations(AvatarDescriptor descriptor, string directory)

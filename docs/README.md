@@ -44,7 +44,7 @@
 [Converter.cs](../src/VrmToResonitePackage/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrm.cs)、[VRChat の単独変換](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs)、[Unity 拡張からの変換](../src/VrmToResonitePackage/Conversion/Converter.Editor.cs) のいずれかを呼ぶ。
 各経路は [Avatar](../src/VrmToResonitePackage/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/VrmToResonitePackage/Conversion/PackageInspector.cs) が保存結果を再読込する。
 
-Unity 拡張が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson) を書き出す。ResoPon.exe の `ConvertEditorAvatar` がこれらを読み、ノード番号に対応するスロットを作る。単独起動の VRChat 変換では [Unity](../src/VrmToResonitePackage/Formats/Unity) で Prefab の参照を解決してから、[VrchatModelAdapter](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) で骨・瞬き・揺れものの設定を [VrmModel](../src/VrmToResonitePackage/Formats/Vrm/VrmModel.cs) に移す。ここから両形式が共通のアバター構築処理を使う。
+VRChat アバターの単独変換では、ResoPon の [Formats/Unity](../src/VrmToResonitePackage/Formats/Unity) が Prefab の参照を解決する。Unity 拡張を使う場合は、ResoPon.exe が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson) を読む。両経路とも `VrchatAvatar` を生成し、[VrchatModelAdapter](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) で [VrmModel](../src/VrmToResonitePackage/Formats/Vrm/VrmModel.cs) に変換する。[VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) がそのモデルを使ってリグ、揺れもの、表情を設定する。
 
 | 依頼・症状 | 最初に読む実装 | 確認する結果・手順 |
 |---|---|---|
