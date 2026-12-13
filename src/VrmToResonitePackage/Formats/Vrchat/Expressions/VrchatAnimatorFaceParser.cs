@@ -46,16 +46,19 @@ public static class VrchatAnimatorFaceParser
         public bool Complete { get; set; } = true;
     }
 
+    internal static VrchatLipSync ReadLipSync(YamlNode descriptor) =>
+        new(descriptor?["lipSync"]?.AsInt(-1) ?? -1,
+            descriptor?["VisemeBlendShapes"]?.Seq?.Select(v => v?.AsString()).ToArray() ?? []);
+
     public static void Apply(UnityPackage package, YamlNode descriptor, VrchatAvatar avatar)
     {
         if (descriptor?["customizeAnimationLayers"]?.AsBool() == false) return;
-        ApplyFx(package, avatar, FxController.FromDescriptor(descriptor), descriptor?["lipSync"]?.AsInt() == 4,
-            descriptor?["VisemeBlendShapes"]?.Seq?.Select(v => v.AsString()).ToArray(),
+        ApplyFx(package, avatar, FxController.FromDescriptor(descriptor), ReadLipSync(descriptor),
             avatar.Blink == null ? VrchatAnimatorDefaults.ReadExpressionParameters(package, descriptor) : new());
     }
 
     internal static void ApplyFx(UnityPackage package, VrchatAvatar avatar, IEnumerable<FxController> layers,
-        bool parameterDriven, string[] visemeShapes, Dictionary<string, (int Type, float Value)> expressionParameters)
+        VrchatLipSync lipSync, Dictionary<string, (int Type, float Value)> expressionParameters)
     {
         var clips = new Dictionary<string, YamlNode>(StringComparer.OrdinalIgnoreCase);
         var visemes = new Dictionary<int, HashSet<Shape>>();
@@ -128,9 +131,9 @@ public static class VrchatAnimatorFaceParser
                 // its startup default is enabled. Reject such layers conservatively.
                 bool gated = reachable.Any(id => (controller.Doc(id)?.Root?["m_Conditions"]?.Seq ?? new())
                     .Any(condition => condition["m_ConditionEvent"]?.AsString() != "Viseme"));
-                var voiceChannels = parameterDriven
+                var voiceChannels = lipSync.ParameterDriven
                     ? VrchatVoiceVisemes.Read(controller, animatorLayer, Clip, avatar.VisemeRendererName,
-                        visemeShapes, reachable) : null;
+                        lipSync.Shapes, reachable) : null;
                 if (voiceChannels != null && !Enumerable.Range(layerIndex, animatorLayers.Count - layerIndex)
                     .Any(i => OverridesVoice(i, voiceChannels)))
                 {
@@ -138,7 +141,7 @@ public static class VrchatAnimatorFaceParser
                         if (voiceChannels[i] != default)
                             RecordViseme(i, new() { new Shape(voiceChannels[i].Path, voiceChannels[i].Name, 100) });
                 }
-                else if (parameterDriven && !gated)
+                else if (lipSync.ParameterDriven && !gated)
                 {
                     foreach (long id in reachable)
                     {

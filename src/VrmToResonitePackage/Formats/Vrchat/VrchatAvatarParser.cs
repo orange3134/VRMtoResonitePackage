@@ -245,7 +245,7 @@ public static partial class VrchatAvatarParser
         profile?.Mark("models-and-shape-names");
         ParseHumanoid(package, avatar);
         profile?.Mark("humanoid");
-        ParseDescriptor(package, descriptorScene, effectiveDescriptor, avatar, descriptorGuid);
+        var faceIdentity = ParseDescriptor(package, descriptorScene, effectiveDescriptor, avatar, descriptorGuid);
         ParseRenderers(package, selected.Source.Guid, avatar);
         avatar.RendererMaterials.RemoveAll(renderer => avatar.EditorOnlyFbxGuids.Contains(renderer.FbxGuid ?? ""));
         foreach (string excluded in avatar.EditorOnlyFbxGuids)
@@ -265,8 +265,6 @@ public static partial class VrchatAvatarParser
         VrchatExpressionDefaults.KeepImportedBindings(avatar);
         if (avatar.BaseExpressionInitialValues.Count > 0)
             UniLog.Log($"Animator base expression defaults: {avatar.BaseExpressionInitialValues.Count} constant binding(s).");
-        var faceReference = ExpressionFaceReference(effectiveDescriptor.Root);
-        var faceIdentity = ResolveObjectIdentity(package, faceReference?.Guid ?? descriptorGuid, faceReference?.FileID ?? 0);
         if (descriptorRoot.Guid == faceIdentity.Guid && package.ByGuid(descriptorRoot.Guid)?.Extension == ".fbx")
         {
             var resolver = package.ModelFileIds(descriptorRoot.Guid);
@@ -1738,7 +1736,7 @@ public static partial class VrchatAvatarParser
 
     // ---------------------------------------------------------------- descriptor (viseme/blink/view)
 
-    private static void ParseDescriptor(UnityPackage package, UnityScene scene, YamlDocument descriptor,
+    private static (string Guid, long Id) ParseDescriptor(UnityPackage package, UnityScene scene, YamlDocument descriptor,
         VrchatAvatar avatar, string descriptorGuid)
     {
         YamlNode d = descriptor.Root;
@@ -1749,14 +1747,12 @@ public static partial class VrchatAvatarParser
             avatar.ViewPosition = new Vec3(view.Vec("x"), view.Vec("y"), view.Vec("z"));
         }
 
-        // Preserve explicit connections even when the parameter-driven FX pose is neutral.
-        int lipSync = d?["lipSync"]?.AsInt(-1) ?? -1;
-        YamlNode visemeShapes = d?["VisemeBlendShapes"];
-        // Variant descriptors often reference a local stripped renderer; follow it to the source
-        // FBX GUID/fileID so the imported renderer name is preserved.
-        string visemeMesh = ResolveReferenceGameObjectName(package, scene, d?["VisemeSkinnedMesh"]);
-        avatar.VisemeRendererName = visemeMesh;
+        var lipSync = VrchatAnimatorFaceParser.ReadLipSync(d);
         var visemeRef = d?["VisemeSkinnedMesh"];
+        var eye = d?["customEyeLookSettings"];
+        bool eyeLook = eye != null && d?["enableEyeLook"]?.AsBool() == true;
+        bool blendShapeLids = eye?["eyelidType"]?.AsInt() == 2;
+        var eyelidRef = blendShapeLids ? eye["eyelidsSkinnedMesh"] : null;
         var descriptorOwner = d?["m_GameObject"];
         var graph = package.PrefabGraph;
         string ReadFaceRenderer(YamlNode renderer)
@@ -1768,90 +1764,52 @@ public static partial class VrchatAvatarParser
                 avatar.DescriptorFaceChannels[path] = names;
             return path;
         }
+        (string Guid, long Id) Identity(YamlNode reference) =>
+            ResolveObjectIdentity(package, reference?.Guid ?? descriptorGuid, reference?.FileID ?? 0);
+        VrchatBoneTarget EyeBone(YamlNode reference) => eyeLook
+            ? ResolvePhysicsTarget(package, reference?.Guid ?? descriptorGuid, reference?.FileID ?? 0, avatar.FbxGuid)
+            : null;
+
         avatar.VisemeRendererPath = ReadFaceRenderer(visemeRef);
-        var visemeTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, d?["VisemeSkinnedMesh"], avatar.FbxGuid);
-        // FaceEmo selects one face mesh: visemes, eyelids, then the direct Body child.
-        var faceReference = ExpressionFaceReference(d);
-        avatar.ExpressionFaceTarget = faceReference == null ? null :
-            ResolveDescriptorMeshTarget(package, descriptorGuid, faceReference, avatar.FbxGuid);
-        avatar.ExpressionFacePath = faceReference == null ? "Body" : null;
-        if (faceReference != null && ResolveObjectIdentity(package, faceReference.Guid ?? descriptorGuid, faceReference.FileID ?? 0) ==
-            ResolveObjectIdentity(package, d["VisemeSkinnedMesh"]?.Guid ?? descriptorGuid, d["VisemeSkinnedMesh"]?.FileID ?? 0))
-            foreach (var shape in visemeShapes?.Seq ?? new())
-                if (!string.IsNullOrEmpty(shape.AsString())) avatar.ExpressionVisemeNames.Add(shape.AsString());
-        // Explicit null is authored intent, not a failed lookup eligible for global fallback.
-        bool namedFallback = lipSync == 4 && (visemeTarget != null || !string.IsNullOrEmpty(visemeMesh));
-        if ((lipSync == 3 || namedFallback) && visemeShapes?.Seq != null && (d?["VisemeSkinnedMesh"]?.FileID ?? 0) != 0)
+        var mouthId = Identity(visemeRef);
+        var mouth = (visemeRef?.FileID ?? 0) == 0 ? null : new AuthoredFaceRenderer(
+            ResolveDescriptorMeshTarget(package, mouthId), ResolveReferenceGameObjectName(package, scene, visemeRef));
+
+        int blinkIndex = -1;
+        string blinkShape = null;
+        string eyelidName = null;
+        if (eyeLook && blendShapeLids)
         {
-            foreach ((string preset, int idx) in VrchatConstants.VisemeToVrcSlot())
+            avatar.EyelidRendererPath = ReadFaceRenderer(eyelidRef);
+            // Only the first slot is blink. The other two drive looking up and down.
+            blinkIndex = VrchatConstants.DecodeIntArray(eye["eyelidsBlendshapes"]).FirstOrDefault(-1);
+            if (blinkIndex >= 0)
             {
-                if (idx < 0 || idx >= visemeShapes.Seq.Count)
+                eyelidName = ResolveReferenceGameObjectName(package, scene, eyelidRef);
+                if (eyelidName == null)
                 {
-                    continue;
+                    avatar.UnresolvedBlinkRenderer = new UnityObjectId(eyelidRef?.Guid ?? descriptorGuid, eyelidRef?.FileID ?? 0);
+                    blinkIndex = -1;
                 }
-                string shape = visemeShapes.Seq[idx]?.AsString();
-                if (string.IsNullOrEmpty(shape) || shape == "-none-")
-                {
-                    continue;
-                }
-                avatar.Visemes.Add(new VrchatViseme
-                {
-                    ResonitePreset = preset,
-                    BlendShapeName = shape,
-                    MeshGameObjectName = visemeMesh,
-                    MeshTarget = visemeTarget,
-                    RequireNamedRenderer = namedFallback && visemeTarget == null,
-                });
+                else blinkShape = ResolveReferencedBlendShape(package, scene, eyelidRef, blinkIndex, new());
             }
         }
 
-        // Blink: customEyeLookSettings with blendshape eyelids (eyelidType == 2).
-        YamlNode eye = d?["customEyeLookSettings"];
-        bool eyeLook = (d?["enableEyeLook"]?.AsBool() ?? false);
-        if (eyeLook && eye != null)
-        {
-            avatar.LeftEyeBoneTarget = ResolvePhysicsTarget(package, eye["leftEye"]?.Guid ?? descriptorGuid,
-                eye["leftEye"]?.FileID ?? 0, avatar.FbxGuid);
-            avatar.RightEyeBoneTarget = ResolvePhysicsTarget(package, eye["rightEye"]?.Guid ?? descriptorGuid,
-                eye["rightEye"]?.FileID ?? 0, avatar.FbxGuid);
-            avatar.LeftEyeBoneName = avatar.LeftEyeBoneTarget?.Name;
-            avatar.RightEyeBoneName = avatar.RightEyeBoneTarget?.Name;
-
-            int eyelidType = eye["eyelidType"]?.AsInt(0) ?? 0;
-            if (eyelidType == 2)
-            {
-                var renderer = eye["eyelidsSkinnedMesh"];
-                avatar.EyelidRendererPath = ReadFaceRenderer(renderer);
-                // eyelidsBlendshapes = [Blink, LookingUp, LookingDown]. Resonite drives blink via the
-                // EyeLinearDriver only, so take element [0] (Blink) and deliberately ignore the
-                // LookingUp/LookingDown shapes (they would otherwise be mis-wired as blink).
-                int[] eyelids = VrchatConstants.DecodeIntArray(eye["eyelidsBlendshapes"]);
-                int blinkIndex = eyelids.Length > 0 ? eyelids[0] : -1;
-                if (blinkIndex < 0) return;
-                string eyelidMesh = ResolveReferenceGameObjectName(package, scene, renderer);
-                if (eyelidMesh == null)
-                {
-                    avatar.UnresolvedBlinkRenderer = new UnityObjectId(renderer?.Guid ?? descriptorGuid, renderer?.FileID ?? 0);
-                    return;
-                }
-                avatar.Blink = new VrchatBlink { MeshGameObjectName = eyelidMesh, BlendShapeIndex = blinkIndex,
-                    MeshTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, renderer, avatar.FbxGuid),
-                    BlendShapeName = ResolveReferencedBlendShape(package, scene, renderer, blinkIndex, new()) };
-            }
-        }
+        // An eyelid mesh can still be the expression target when eye tracking is disabled.
+        var eyelidId = Identity(eyelidRef);
+        var eyelids = (eyelidRef?.FileID ?? 0) == 0 ? null : new AuthoredFaceRenderer(
+            ResolveDescriptorMeshTarget(package, eyelidId), eyelidName);
+        var face = new VrchatFaceDescriptor(lipSync, mouth, eyelids, EyeBone(eye?["leftEye"]),
+            EyeBone(eye?["rightEye"]), blinkIndex, blinkShape);
+        face.Apply(avatar);
+        if (face.IsExpressionVisemeRenderer(eyelids != null && eyelidId == mouthId))
+            foreach (var shape in lipSync.Shapes)
+                if (!string.IsNullOrEmpty(shape)) avatar.ExpressionVisemeNames.Add(shape);
+        return face.UseMouthForExpressions ? mouthId : eyelids != null ? eyelidId : Identity(null);
     }
 
-    private static YamlNode ExpressionFaceReference(YamlNode descriptor)
-        => descriptor?["lipSync"]?.AsInt() == 3 && (descriptor["VisemeSkinnedMesh"]?.FileID ?? 0) != 0
-            ? descriptor["VisemeSkinnedMesh"]
-            : descriptor?["customEyeLookSettings"]?["eyelidType"]?.AsInt() == 2 &&
-              (descriptor["customEyeLookSettings"]["eyelidsSkinnedMesh"]?.FileID ?? 0) != 0
-                ? descriptor["customEyeLookSettings"]["eyelidsSkinnedMesh"] : null;
-
-    private static VrchatBoneTarget ResolveDescriptorMeshTarget(UnityPackage package, string descriptorGuid,
-        YamlNode reference, string primaryFbxGuid)
+    private static VrchatBoneTarget ResolveDescriptorMeshTarget(UnityPackage package, (string Guid, long Id) identity)
     {
-        var identity = ResolveObjectIdentity(package, reference?.Guid ?? descriptorGuid, reference?.FileID ?? 0);
         if (identity.Guid == null) return null;
         var asset = package.ByGuid(identity.Guid);
         if (asset?.Extension is ".prefab" or ".unity")
