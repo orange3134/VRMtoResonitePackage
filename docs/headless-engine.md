@@ -57,6 +57,8 @@ Resonite本体とResoPon、または複数のResoPonプロセスでDataディレ
 例外が `ThrowAsync` 経由で別スレッドに届き、Windowsの0xe0434352ダイアログと異常終了になる。
 Shutdown呼び出し元のtry/catchでは捕捉できない。
 
+変換ワーカーは工程ごとに `RESOPON_PROGRESS:` に続けて [ConversionStage](../src/ResoPon.Contracts/ConversionMessage.cs) の名前を標準出力へ書く。
+GUI と Unity 拡張はこの名前から進捗の表示文を選ぶ。未知の工程名は無視する。Unity のデータ取得と NDMF の進捗は拡張が直接表示する。
 変換ワーカーはログを開く前に `RESOPON_LOG:` に続けてログの予定パスを標準出力へ書く。
 パッケージの書き出しが完了すると `RESOPON_OUTPUT:` に続けて出力先の絶対パスを書く。GUI は各子プロセスの出力からその実行のファイルを特定する。
 複数ジョブの一部が失敗した場合は、最初の失敗のログと書き出し済みのパッケージを表示する。

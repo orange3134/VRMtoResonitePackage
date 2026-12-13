@@ -22,6 +22,8 @@
 | `.unitypackage`、`.prefab` | `VrchatAvatarParser.Parse` | Prefab の配置と fileID、または FBX とモデル内のパス |
 | Unity 拡張の `avatar.json` | `EditorAvatar.Parse` | Unity が書き出したノード番号。同名の兄弟も区別する |
 
+両方のパーサーは、レンダラーとボーンの参照を解決して [VrchatFaceDescriptor](../src/VrmToResonitePackage/Formats/Vrchat/VrchatFaceDescriptor.cs) に渡す。`Apply` が視線、口パク、瞬き、表情に使うメッシュを決める。FX の解析も同じ `VrchatLipSync` 型を使う。
+
 [VrchatModelAdapter.ToVrmModel](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) は両経路で骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `VrmModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `VrmModel` を作る。
 
 VRChat の両経路では、メッシュとスロットを用意した後に [VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) が表情の参照先と初期値を確定する。単独変換では Merge Armature による移動の前にこの処理を行う。
@@ -45,7 +47,7 @@ NDMF がある場合は、どちらの操作でもプレビューシーン内の
 NDMF の Manual Bake は新しい複製を作り、前方に移動し、同名の生成フォルダを置き換える。既存の生成物と衝突しないよう、処理ごとに `ResoPon_<GUID>` を複製の名前に使う。取得前にルートの名前とローカル位置を戻す。
 Unity 2022.3 ではプレビューシーンをアクティブにできないため、同期処理中だけ `EditorSceneManager` の非公開 API で新規オブジェクトの生成先を切り替え、例外時も復元する。NDMF のエラー報告にアクセスできる版では、この複製の `Error` と `InternalError` も失敗として扱う。Bake 失敗時に元の階層を使って変換を続けることはない。
 拡張は取得したデータを `Library/ResoPon/<識別子>/` に書き出す。`Dispose` が今回の Bake で生成した `Assets/ZZZ_GeneratedAssets/` 内のフォルダを削除する。
-[ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は `avatar.json` のパスを ResoPon.exe に渡し、変換終了時に作業フォルダを削除する。エディターが強制終了すると一時ファイルが残ることがある。
+[ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は `--use-settings`、`avatar.json` のパス、`-o` に続けて出力先を ResoPon.exe に渡し、変換終了時に作業フォルダを削除する。エディターが強制終了すると一時ファイルが残ることがある。
 
 拡張と EXE は共通型の現行形式だけを扱う。JSON にバージョン番号はなく、旧形式の `SceneObjects` は読み込めない。更新時は拡張、共通型、EXE を同じ版にそろえる。
 

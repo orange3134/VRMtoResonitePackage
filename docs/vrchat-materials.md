@@ -1,6 +1,9 @@
 # VRChatのマテリアル変換
 
-材質の選択と継承は[VRChat変換の全体設計](vrchat-conversion.md)で解決したPrefabの参照を使う。
+単独変換では[Prefab の参照](vrchat-conversion.md)から材質と Material Variant の継承元を解決し、`MaterialProperties.FromYaml` で保存済みの値を取り込む。
+Unity 拡張では [EditorMaterials.Parse](../src/VrmToResonitePackage/Conversion/EditorMaterials.cs) が `avatar.json` の値から直接 [MaterialProperties](../src/VrmToResonitePackage/Formats/Vrchat/Materials/MaterialProperties.cs) を作る。
+両経路とも `VrchatMaterialBuilder.ParseMaterial` がシェーダーを判定し、色、キーワード、数値、テクスチャと UV 変換を解釈する。
+lilToon は `m_Floats` を読む。Toon Standard と汎用変換では `m_Ints` も読み、名前が同じなら `m_Floats` を優先する。
 
 ## 変換先と材質の選択
 

@@ -17,7 +17,7 @@ Install [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japane
 Please download ResoPon from [Booth](https://orange3134.booth.pm/items/8515694) or the [GitHub releases](https://github.com/orange3134/VRMtoResonitePackage/releases).
 
 If Resonite isn't detected automatically, open the gear icon in ResoPon and set the "Resonite folder."
-For the Unity context menu, write the Resonite installation path on one line in a file named `resonite-path.txt` next to `ResoPon.exe` if automatic detection fails.
+The Unity context menu also uses the saved Resonite folder.
 
 ## 🔰Getting Started
 
@@ -49,14 +49,18 @@ To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange
 - `tools/unity/Editor/ResoPonMeshExporter.cs`
 - `tools/unity/Editor/ResoPonMaterialExporter.cs`
 - `tools/unity/Editor/ResoPonPhysicsExporter.cs`
-- In `src/ResoPon.Contracts/`, copy `AvatarInput.cs`, `AvatarMesh.cs`, `AvatarMaterial.cs`, and `AvatarPhysics.cs`. If you have the compiled `ResoPon.Contracts.dll`, copy it instead of these four files.
+- In `src/ResoPon.Contracts/`, copy `AvatarInput.cs`, `AvatarMesh.cs`, `AvatarMaterial.cs`, `AvatarPhysics.cs`, and `ConversionMessage.cs`. If you have the compiled `ResoPon.Contracts.dll`, copy it instead of these five files.
 - `tools/unity/Editor/ResoPonLogo.png`
 
 In the Hierarchy, right-click the GameObject with the Avatar Descriptor and choose **ResonitePackageへ変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. Install the VRChat SDK to include PhysBones. You can also right-click a saved Prefab in the Project window to save the package beside it.
 
+The extension uses the Resonite location, face tracking, expression menu, original scale, viewpoint offsets, and NearClip you saved in ResoPon. The selected item determines the output folder. The extension always runs avatar setup with protection enabled. Unity removes temporary files after conversion.
+
+To use the saved conversion settings on the command line, run `ResoPon.exe --use-settings avatar.prefab`. Explicit command-line values take priority. Without this flag, the CLI ignores the saved settings.
+
 If NDMF is installed, both menus automatically run Manual Bake on a copy of the avatar and convert the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
 
-Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
+Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. If conversion fails and a log exists, click **ログを開く** to open it. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
 
 Your avatar shows up!
 
@@ -164,7 +168,7 @@ The avatar needs shape keys that meet Resonite's face-tracking requirements.
 
 ### There's no Expressions button in the context menu
 
-Check that "Do not generate an expression menu" and "Skip avatar setup" are off in the gear settings, then convert and import the avatar again.
+Check that "Do not generate an expression menu" is off in the gear settings, then convert and import the avatar again.
 The menu is also omitted if there are no importable facial expressions.
 
 "Do not generate an expression menu" only omits the menu. Hand gestures and keyboard expression controls remain available.

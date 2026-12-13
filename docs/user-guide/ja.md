@@ -17,7 +17,7 @@ VRChat向けアバターのUnitypackageとPrefab、またはVRMに対応！（VR
 [Booth](https://orange3134.booth.pm/items/8515694)または[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases)からResoPonをダウンロードしてください。
 
 Resoniteが自動検出されない場合は、ResoPonの歯車アイコンから「Resoniteフォルダ」を指定してください。
-Unity の右クリックメニューを使う場合は、`ResoPon.exe` と同じフォルダに `resonite-path.txt` を置き、Resonite のインストール先を1行で記入してください。
+Unity の右クリックメニューも保存した「Resoniteフォルダ」を使います。
 
 ## 🔰使ってみる
 
@@ -42,7 +42,7 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 
 ![image.png](assets/import-to-resonite.png)
 
-Windows の Unity では、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開します。自分でビルドした場合は、そのときのソースを使います。[右クリックメニューの導入手順](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unityの右クリックメニューから変換する)にあるスクリプト 5 本、ロゴ、共通型（C# ファイル 4 本または DLL）を `Assets/Editor/` にコピーし、更新時も EXE と版をそろえてください。
+Windows の Unity では、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開します。自分でビルドした場合は、そのときのソースを使います。[右クリックメニューの導入手順](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unityの右クリックメニューから変換する)にあるスクリプト 5 本、ロゴ、共通型（`ConversionMessage.cs` を含む C# ファイル 5 本または `ResoPon.Contracts.dll`）を `Assets/Editor/` にコピーし、更新時も EXE と版をそろえてください。
 
 シーンで編集中のアバターは Hierarchy で Avatar Descriptor が付いた GameObject を右クリックし、**ResonitePackageへ変換** を選びます。Prefab を作成せずに変換でき、プロジェクト直下の `ResoPon/` に出力されます。未保存のメッシュとマテリアルも反映されます。ボーンは選択した階層内に置いてください。独自の FX Controller は事前に保存してください。PhysBone の取得には VRChat SDK が必要です。
 
@@ -50,7 +50,9 @@ Project で保存済みの Prefab を右クリックした場合は、Prefab と
 
 NDMF を導入したプロジェクトでは、どちらの右クリック操作でもアバターの複製に Manual Bake を自動実行し、Modular Avatar などの処理結果を変換します。Bake に失敗した場合は、NDMF のエラーレポートと Unity Console を確認してください。NDMF がない場合はそのまま変換します。
 
-**ResoPon 変換** ウィンドウで工程と経過時間を確認できます。完了したら **エクスプローラーで表示** を押し、生成された `.resonitepackage` を Resonite にドラッグします。
+Unity 拡張は ResoPon で保存したフェイストラッキング、表情メニュー、原寸維持、視点オフセット、NearClip の設定を使います。出力先は右クリックした対象で決まります。アバター設定の省略や保護の無効化は引き継ぎません。変換後に一時ファイルを削除します。
+
+**ResoPon 変換** ウィンドウで工程と経過時間を確認できます。失敗時に変換ログがある場合は **ログを開く** で確認できます。完了したら **エクスプローラーで表示** を押し、生成された `.resonitepackage` を Resonite にドラッグします。
 
 アバターが出てきました！
 
@@ -158,7 +160,7 @@ Cutoutを選べば、光らなくなります。（代わりに透明度は透�
 
 ### コンテキストメニューにExpressionsボタンがありません
 
-歯車アイコンの「表情メニューを生成しない」と「アバターセットアップを行わない」がオフになっているか確認し、再変換・再インポートしてください。
+歯車アイコンの「表情メニューを生成しない」がオフになっているか確認し、再変換・再インポートしてください。
 取り込める顔の表情がない場合もメニューは生成されません。
 
 「表情メニューを生成しない」はメニューだけを省略します。ハンドサイン・キーボードでの表情操作は引き続き利用できます。

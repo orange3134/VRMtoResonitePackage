@@ -19,7 +19,8 @@ VRMは `VrmParser`、VRChatはパーサーと `VrchatModelAdapter` が共通の 
 - `SpringBoneSetup` が共通モデルの揺れものを構築する。
 - 表情を取り込んで初期値を反映した後、VRM では `VrmExpressionAdapter.BuildAsync`、
   VRChat では `VrchatAvatarBuilder.BuildAsync` が共通の `ExpressionSystemSetup.BuildAsync` を呼ぶ。
-- 最終的なrenderer構成に対して `MeshLoadingSetup.Apply` を実行する。
+- [Converter.ExportPackage](../src/VrmToResonitePackage/Conversion/Converter.cs) は `MeshLoadingSetup.Apply` の後に 30 回の更新を待ち、ルート名を確定する。
+  単独の VRChat 変換だけがこの時点で Prefab の並び順と FBX 階層を整理する。続いて全経路でアセットを整理し、パッケージを保存する。
 
 VRM・VRChat とも、モデル取り込み時に作った `Assets` スロットを一人称設定でも共有する。
 リグ設定がこのスロットを `CenteredRoot` 配下へ移すため、保存前にアバタールート直下へ戻す。
@@ -39,7 +40,9 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 
 ## 入力形式別のオプション対応
 
-`CliOptions`、`SettingsWindow` と `Converter` の両変換経路を基準にする。
+GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/VrmToResonitePackage/Application/Desktop/GuiSettings.cs) で保存設定を適用する。Unity 拡張はこの引数を付ける。
+共有するのは Resonite の場所、フェイストラッキング、表情メニュー、原寸維持、視点オフセット、NearClip、インポートのタイムアウト。タイムアウトはファイルのインポート時に使い、Unity 拡張のメッシュ読み込みには適用しない。
+明示した引数を優先する。出力先、アバター設定の省略、保護の無効化、作業ファイルの保持、半透明材質の選択画面は各起動方法で決める。
 ○は対応、—は対象外。対応は設定を適用する処理があることを示し、任意のモデルでの完全再現を保証しない。
 UnityPackageとUnityプロジェクト内のPrefabは同じVRChat変換経路を使う。
 Prefabには所属プロジェクトと関連アセットが必要で、単独ファイルでは変換できない。

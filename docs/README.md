@@ -6,7 +6,7 @@
 
 ビルド時の参照は `ResoPon.exe → ResoPon.Core → ResoPon.Contracts` の一方向。配布用の単一 EXE には両ライブラリが含まれる。
 
-- [ResoPon.Contracts](../src/ResoPon.Contracts) は Unity と変換処理が共有する入力型を定義する。リポジトリ直下で `dotnet build src/ResoPon.Contracts -c Release` を実行すると、`src/ResoPon.Contracts/bin/Release/netstandard2.1/ResoPon.Contracts.dll` ができる。Unity への配置は[導入手順](../README.md#unityの右クリックメニューから変換する)を参照。
+- [ResoPon.Contracts](../src/ResoPon.Contracts) は Unity と変換処理が共有する入力型と[進捗・出力通知](../src/ResoPon.Contracts/ConversionMessage.cs)を定義する。リポジトリ直下で `dotnet build src/ResoPon.Contracts -c Release` を実行すると、`src/ResoPon.Contracts/bin/Release/netstandard2.1/ResoPon.Contracts.dll` ができる。Unity への配置は[導入手順](../README.md#unityの右クリックメニューから変換する)を参照。
 - [ResoPon.Core](../src/ResoPon.Core) は `ConversionOptions` を受け取る `Converter.RunAsync`、候補の取得、診断処理を提供する。下表の `Formats/` と `Conversion/` もこのライブラリにコンパイルする。画像処理には WPF を使う。
 - [ResoPon.exe](../src/VrmToResonitePackage) は GUI・CLI とワーカープロセスを管理する。ワーカーが Resonite の DLL 解決を設定してから変換処理を呼ぶ。Unity 拡張は同じ EXE を別プロセスで起動する。
 

@@ -156,7 +156,7 @@ internal sealed class CliOptions : ConversionOptions
         Console.WriteLine();
         Console.WriteLine("オプション:");
         Console.WriteLine("  -o, --output <dir>       出力先フォルダ");
-        Console.WriteLine("  --use-settings           GUI の変換設定を使用（出力先・保護の無効化・作業ファイル保持は除く。引数を優先）");
+        Console.WriteLine("  --use-settings           GUI の変換設定を使用（出力先・セットアップ省略・保護の無効化・作業ファイル保持は除く。引数を優先）");
         Console.WriteLine("  --resonite-path <dir>    Resoniteのインストールフォルダ");
         Console.WriteLine("  --avatar <name>          パッケージ内のアバターを名前で選択");
         Console.WriteLine("  --avatar-id <guid:fileID>  --vrchat-dump に表示された候補IDで選択");

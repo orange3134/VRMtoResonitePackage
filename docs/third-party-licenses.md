@@ -16,7 +16,7 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 
 ## 使用範囲
 
-Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab のインスタンス化、GameObject の読み取りとメッシュ・マテリアル・アニメーションの取得を行う独立実装。拡張の配布対象はメニューと情報取得の C# スクリプト、共通入力型（`src/ResoPon.Contracts/Avatar*.cs` の 4 本または `ResoPon.Contracts.dll`）、`ResoPonLogo.png`。この PNG はデスクトップ版の `Application/Desktop/Images/logo.svg` を、Unity のテーマ色で描画できるよう白色・背景透過で書き出したもの。ResoPon のロゴ制作は YOUR さん（[利用者ガイド](user-guide/ja.md)）。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
+Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab のインスタンス化、GameObject の読み取りとメッシュ・マテリアル・アニメーションの取得を行う独立実装。拡張の配布対象はメニューと情報取得の C# スクリプト、共通型（`src/ResoPon.Contracts/` の `Avatar*.cs` と `ConversionMessage.cs` の計 5 本または `ResoPon.Contracts.dll`）、`ResoPonLogo.png`。この PNG はデスクトップ版の `Application/Desktop/Images/logo.svg` を、Unity のテーマ色で描画できるよう白色・背景透過で書き出したもの。ResoPon のロゴ制作は YOUR さん（[利用者ガイド](user-guide/ja.md)）。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
 
 `ResoPon.Core` と `ResoPon.Contracts` は既存の変換処理と入力型を分割して単一 EXE に含める。AssetsTools.NET の参照先は Core に移した。共通入力型に外部依存はなく、分割による第三者コードの追加や通知対象の変更はない。
 

@@ -46,9 +46,10 @@ VRMアバターを **.resonitepackage** に変換するWindows用ツールです
 
 自動検出できない場合は、次のいずれかで指定できます。
 
-1. `--resonite-path "D:\Games\Resonite"`
-2. 環境変数 `RESONITE_PATH`
-3. exeと同じフォルダに `resonite-path.txt` を置いてパスを1行書く
+1. ResoPon の設定画面で「Resoniteフォルダ」を指定。Unity 拡張と `--use-settings` でも使います。
+2. CLI で `--resonite-path "D:\Games\Resonite"` を指定。保存したパスより優先します。
+3. 環境変数 `RESONITE_PATH`
+4. exeと同じフォルダに `resonite-path.txt` を置いてパスを1行書く
 
 ### Unityプロジェクト内のPrefabを変換する
 
@@ -78,13 +79,17 @@ ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Ed
    - [ResoPonMeshExporter.cs](tools/unity/Editor/ResoPonMeshExporter.cs)
    - [ResoPonMaterialExporter.cs](tools/unity/Editor/ResoPonMaterialExporter.cs)
    - [ResoPonPhysicsExporter.cs](tools/unity/Editor/ResoPonPhysicsExporter.cs)
-   - [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 4 本を置かずに DLL だけをコピーします。
+   - [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`、`ConversionMessage.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 5 本を置かずに DLL だけをコピーします。
    - [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)
 2. 変換するアバターを右クリックし、**ResonitePackageへ変換** を選びます。
    - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。出力先はプロジェクト直下の `ResoPon/` です。
    - **Project** では、`Assets` 内の `.prefab` を選びます。出力先は Prefab と同じフォルダです。
 3. 初回はこの拡張に対応する `ResoPon.exe` を選びます。**ResoPon 変換** ウィンドウに現在の工程と経過時間が表示されます。
-4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。
+4. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。変換ログがある場合は **ログを開く** で確認できます。
+
+Unity 拡張は ResoPon で保存したフェイストラッキング、表情メニュー、原寸維持、視点オフセット、NearClip の設定を使います。出力先は右クリックした対象で決まります。アバター設定の省略や保護の無効化は引き継ぎません。変換後に一時ファイルを削除します。
+
+CLI でも `ResoPon.exe --use-settings avatar.prefab` のように指定すると同じ変換設定を使えます。コマンドで指定した値を優先します。`--use-settings` を省略した場合は従来どおり GUI の設定を読み込みません。
 
 **NDMF が入っている場合**は、どちらのメニューでも変換用の複製に Manual Bake を自動実行し、Modular Avatar などの処理後の状態を ResoPon に渡します。事前の手動 Bake は不要です。Bake に失敗した場合は変換を中止します。NDMF のエラーレポートと Unity Console を確認してください。
 

@@ -91,7 +91,6 @@ internal sealed class GuiSettings
     internal void ApplyConversionDefaults(CliOptions options)
     {
         options.ResonitePath ??= ResonitePath;
-        options.NoAvatar |= NoAvatar;
         options.FaceTracking |= FaceTracking;
         options.NoExpressionMenu |= NoExpressionMenu;
         options.DefaultUserScale |= DefaultUserScale;
@@ -107,6 +106,7 @@ internal sealed class GuiSettings
         var options = new CliOptions
         {
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? null : Path.GetFullPath(OutputDirectory),
+            NoAvatar = NoAvatar,
             NoProtection = NoProtection,
             KeepWorkingFiles = KeepWorkingFiles
         };
