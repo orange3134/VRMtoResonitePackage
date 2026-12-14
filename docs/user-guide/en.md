@@ -133,7 +133,7 @@ Resonite policies
 
 ### Is the uploaded avatar private to me? (Can other people save it?)
 
-By default, the avatar is private to you and other people cannot save it.
+By default, avatar setup adds protection that prevents others from saving your avatar. If you skip setup or the rig lacks required humanoid bones, the package is saved without protection. The Unity extension warns you about missing bones when conversion finishes.
 
 You can also make it usable by anyone by choosing "Do not add avatar protection" from the gear icon in the app.
 

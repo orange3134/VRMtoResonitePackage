@@ -132,6 +132,10 @@ public static class ResoPonConversionWindowSmoke
                 start == null || !start.enabledInHierarchy)
                 throw new Exception("Expected selection, collapsed options and enabled start button for " + menu);
             options.value = true;
+            var executable = options.Q<TextField>("converter-exe");
+            if (executable == null || executable.value != EditorPrefs.GetString("ResoPon.ConverterExecutable") ||
+                executable.parent.Q<Button>() == null)
+                throw new Exception("The current executable must be visible and replaceable");
             var output = options.Q<TextField>("output-directory");
             CheckPlaceholder(output, selected.scene.isLoaded ? "プロジェクト直下の ResoPon" : "入力ファイルと同じフォルダ");
             field.value = null;

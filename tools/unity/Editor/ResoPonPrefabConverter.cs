@@ -30,6 +30,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private string logFile;
     private string workingDirectory;
     private string settingsWarning;
+    private bool setupSkipped;
     private double started;
     private double finished;
     private Vector2 scroll;
@@ -77,6 +78,10 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         var options = new ResoPonConversionOptions(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ResoPon", "settings.json"));
         options.SetSceneTarget(IsSceneObject(target));
+        string savedExe = EditorPrefs.GetString(ExePreference);
+        var executable = new TextField("ResoPon.exe") { name = "converter-exe", value = savedExe, isReadOnly = true };
+        options.AddPathPicker(executable, path => EditorUtility.OpenFilePanel("ResoPon.exe を選択",
+            File.Exists(path) ? Path.GetDirectoryName(path) : "", "exe"));
         options.style.marginTop = 6;
         scrollView.Add(options);
 
@@ -109,9 +114,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         start.clicked += () =>
         {
             if (stage != null || !Validate(out var arguments)) return;
-            string exe = EditorPrefs.GetString(ExePreference);
-            bool chooseExecutable = !File.Exists(exe);
-            if (chooseExecutable)
+            string exe = executable.value;
+            if (!File.Exists(exe))
             {
                 exe = EditorUtility.OpenFilePanel("ResoPon.exe を選択", "", "exe");
                 if (string.IsNullOrEmpty(exe)) return;
@@ -119,7 +123,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             if (!options.TrySave(out settingsWarning)) Debug.LogWarning(settingsWarning);
             form.RemoveFromHierarchy();
             progress.style.display = DisplayStyle.Flex;
-            StartConversion(exe, chooseExecutable, arguments, options.OutputDirectory, options.KeepWorkingFiles);
+            StartConversion(exe, exe != savedExe, arguments, options.OutputDirectory, options.KeepWorkingFiles);
         };
         Validate(out _);
     }
@@ -140,7 +144,10 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
         else if (!string.IsNullOrEmpty(outputFile))
         {
-            EditorGUILayout.HelpBox("変換が完了しました", MessageType.Info);
+            if (setupSkipped)
+                EditorGUILayout.HelpBox("必須のヒューマノイドボーンが不足しています。アバターのセットアップと保護を省略してパッケージを保存しました。", MessageType.Warning);
+            else
+                EditorGUILayout.HelpBox("変換が完了しました", MessageType.Info);
             GUILayout.Label(outputFile, EditorStyles.wordWrappedLabel);
             if (GUILayout.Button("クリップボードにコピー")) GUIUtility.systemCopyBuffer = outputFile;
             if (GUILayout.Button("エクスプローラーで表示")) EditorUtility.RevealInFinder(outputFile);
@@ -262,7 +269,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                     };
                 });
                 var errors = process.StandardError.ReadToEndAsync();
-                var (package, log) = await Task.Run(() => ReadConversionOutput(process, progress));
+                var (package, log, skipped) = await Task.Run(() => ReadConversionOutput(process, progress));
+                if (window) window.setupSkipped = skipped;
                 if (window) window.logFile = log;
                 string error = await errors;
                 if (prompt && process.ExitCode == 4)
@@ -306,20 +314,22 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
     }
 
-    private static (string package, string log) ReadConversionOutput(Process process, IProgress<ConversionStage> progress)
+    private static (string package, string log, bool skipped) ReadConversionOutput(Process process, IProgress<ConversionStage> progress)
     {
         string package = null;
         string log = null;
+        bool skipped = false;
         while (process.StandardOutput.ReadLine() is string line)
         {
             if (ConversionMessage.TryReadStage(line, out var step)) progress.Report(step);
+            else if (line == ConversionMessage.SetupSkipped) skipped = true;
             else if (line.StartsWith(ConversionMessage.OutputPrefix, StringComparison.Ordinal))
                 package = line.Substring(ConversionMessage.OutputPrefix.Length);
             else if (line.StartsWith(ConversionMessage.LogPrefix, StringComparison.Ordinal))
                 log = line.Substring(ConversionMessage.LogPrefix.Length);
         }
         process.WaitForExit();
-        return (package, log);
+        return (package, log, skipped);
     }
 }
 
@@ -440,7 +450,10 @@ internal sealed class ResoPonConversionOptions : Foldout
         return hint;
     }
 
-    private void AddFolder(TextField field)
+    private void AddFolder(TextField field) =>
+        AddPathPicker(field, path => EditorUtility.OpenFolderPanel(field.label, path, ""));
+
+    internal void AddPathPicker(TextField field, Func<string, string> choose)
     {
         var row = new VisualElement { style = { flexDirection = FlexDirection.Row } };
         field.labelElement.style.minWidth = 116;
@@ -449,8 +462,8 @@ internal sealed class ResoPonConversionOptions : Foldout
         row.Add(field);
         row.Add(new Button(() =>
         {
-            string folder = EditorUtility.OpenFolderPanel(field.label, field.value, "");
-            if (!string.IsNullOrEmpty(folder)) field.value = folder;
+            string path = choose(field.value);
+            if (!string.IsNullOrEmpty(path)) field.value = path;
         }) { text = "参照…" });
         Add(row);
     }

@@ -19,6 +19,7 @@ namespace ResoPon.Contracts
         public const string OutputPrefix = "RESOPON_OUTPUT:";
         public const string LogPrefix = "RESOPON_LOG:";
         public const string ProgressPrefix = "RESOPON_PROGRESS:";
+        public const string SetupSkipped = "RESOPON_SETUP_SKIPPED";
 
         public static bool TryReadStage(string line, out ConversionStage stage)
         {

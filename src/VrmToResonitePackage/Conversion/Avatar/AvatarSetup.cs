@@ -4,6 +4,7 @@ using FrooxEngine;
 using FrooxEngine.CommonAvatar;
 using FrooxEngine.FinalIK;
 using Renderite.Shared;
+using ResoPon.Contracts;
 using VrmToResonitePackage.Expressions;
 using VrmToResonitePackage.Vrm;
 
@@ -88,6 +89,7 @@ internal static class AvatarSetup
         if (rig == null || !rig.IsBiped)
         {
             UniLog.Warning("ヒューマノイドの必須ボーンが揃っていないため、アバターセットアップをスキップします。");
+            Console.WriteLine(ConversionMessage.SetupSkipped);
             return;
         }
 
