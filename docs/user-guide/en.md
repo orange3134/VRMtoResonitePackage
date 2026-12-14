@@ -58,9 +58,11 @@ In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. R
 
 Check the **GameObject** field or drag in a different scene object or Prefab. Expand **変換オプション** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
 
-To omit avatar protection, select **アバター保護を無効化**. Each new window starts with protection enabled. Collapsing the options keeps your edits for this conversion only.
+To omit avatar protection for this conversion only, select **アバター保護を無効化**. Each new window starts with protection enabled.
 
-Click **変換開始** to start. Select `ResoPon.exe` when prompted. The extension uses the Resonite location saved in ResoPon. The target you select determines the output folder. The extension always runs avatar setup. Unity removes temporary files after conversion.
+Click **変換開始** to start. Select `ResoPon.exe` when prompted. When conversion starts, Unity saves the six settings above for the next time you open the conversion window or the standalone app. Closing the window before starting discards your edits.
+
+The extension uses the Resonite location saved in ResoPon. The target you select determines the output folder. The extension always runs avatar setup. Unity removes temporary files after conversion.
 
 To use the saved conversion settings on the command line, run `ResoPon.exe --use-settings avatar.prefab`. Explicit command-line values take priority. Without this flag, the CLI ignores the saved settings.
 

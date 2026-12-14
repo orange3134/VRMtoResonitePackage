@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Threading.Tasks;
+using System.Xml;
 using ResoPon.Contracts;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -27,6 +28,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private string outputFile;
     private string failure;
     private string logFile;
+    private string settingsWarning;
     private double started;
     private double finished;
     private Vector2 scroll;
@@ -110,6 +112,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 exe = EditorUtility.OpenFilePanel("ResoPon.exe を選択", "", "exe");
                 if (string.IsNullOrEmpty(exe)) return;
             }
+            if (!options.TrySave(out settingsWarning)) Debug.LogWarning(settingsWarning);
             form.RemoveFromHierarchy();
             progress.style.display = DisplayStyle.Flex;
             StartConversion(exe, chooseExecutable, arguments);
@@ -123,6 +126,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         var elapsed = TimeSpan.FromSeconds((finished == 0 ? EditorApplication.timeSinceStartup : finished) - started);
         EditorGUILayout.LabelField("経過時間", $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
         scroll = EditorGUILayout.BeginScrollView(scroll);
+        if (!string.IsNullOrEmpty(settingsWarning))
+            EditorGUILayout.HelpBox(settingsWarning, MessageType.Warning);
         if (!string.IsNullOrEmpty(failure))
         {
             EditorGUILayout.HelpBox("変換に失敗しました", MessageType.Error);
@@ -319,11 +324,13 @@ internal sealed class ResoPonConversionOptions : Foldout
     private readonly TextField up = new TextField("視点の上下 (m)");
     private readonly TextField near = new TextField("Near Clip (m)") { tooltip = "0 で無効" };
     private readonly SavedSettings settings;
+    private readonly string settingsPath;
 
     internal ResoPonConversionOptions(string path)
     {
         text = "変換オプション";
         value = false;
+        settingsPath = path;
         settings = Load(path);
         face.value = settings.FaceTracking;
         menu.value = !settings.NoExpressionMenu;
@@ -339,6 +346,9 @@ internal sealed class ResoPonConversionOptions : Foldout
         Add(forward);
         Add(up);
         Add(near);
+        var note = new Label("変換開始時に設定を保存します。保護の無効化は今回限りです。");
+        note.style.whiteSpace = WhiteSpace.Normal;
+        Add(note);
     }
 
     private static SavedSettings Load(string path)
@@ -357,9 +367,101 @@ internal sealed class ResoPonConversionOptions : Foldout
         }
     }
 
+    internal bool TrySave(out string error)
+    {
+        if (!TryReadForm(out error)) return false;
+        try
+        {
+            bool exists = File.Exists(settingsPath);
+            var json = new XmlDocument { PreserveWhitespace = true };
+            if (exists)
+            {
+                using var stream = File.OpenRead(settingsPath);
+                using var reader = JsonReaderWriterFactory.CreateJsonReader(stream, XmlDictionaryReaderQuotas.Max);
+                json.Load(reader);
+                if (json.DocumentElement?.GetAttribute("type") != "object")
+                    throw new SerializationException("設定の形式が不正です。");
+            }
+            else
+            {
+                var root = json.CreateElement("root");
+                root.SetAttribute("type", "object");
+                json.AppendChild(root);
+            }
+            var data = json.DocumentElement;
+            void Set(string key, object value)
+            {
+                var element = json.CreateElement(key);
+                element.SetAttribute("type", value == null ? "null" : value is bool ? "boolean" : "number");
+                if (value is bool flag) element.InnerText = XmlConvert.ToString(flag);
+                if (value is float number) element.InnerText = XmlConvert.ToString(number);
+                if (data[key] is XmlElement previous) data.ReplaceChild(element, previous);
+                else data.AppendChild(element);
+            }
+            Set(nameof(settings.FaceTracking), settings.FaceTracking);
+            Set(nameof(settings.NoExpressionMenu), settings.NoExpressionMenu);
+            Set(nameof(settings.DefaultUserScale), settings.DefaultUserScale);
+            Set(nameof(settings.ViewForward), settings.ViewForward);
+            Set(nameof(settings.ViewUp), settings.ViewUp);
+            Set(nameof(settings.NearClip), settings.NearClip);
+            if (data["NoProtection"] is XmlElement protection) data.RemoveChild(protection);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
+            string temporary = settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                using (var writer = JsonReaderWriterFactory.CreateJsonWriter(stream, System.Text.Encoding.UTF8, false, true))
+                    data.WriteTo(writer);
+                if (exists) File.Replace(temporary, settingsPath, null);
+                else File.Move(temporary, settingsPath);
+            }
+            finally
+            {
+                File.Delete(temporary);
+            }
+            return true;
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is SerializationException || e is XmlException)
+        {
+            error = $"変換設定を保存できませんでした。今回の変換には入力した値を使います。\n{e.Message}";
+            return false;
+        }
+    }
+
+    private bool TryReadForm(out string error)
+    {
+        if (!TryReadNumber(forward, out var viewForward, out error) ||
+            !TryReadNumber(up, out var viewUp, out error) ||
+            !TryReadNumber(near, out var nearClip, out error)) return false;
+        settings.FaceTracking = face.value;
+        settings.NoExpressionMenu = !menu.value;
+        settings.DefaultUserScale = scale.value;
+        settings.ViewForward = viewForward;
+        settings.ViewUp = viewUp;
+        settings.NearClip = nearClip;
+        return true;
+    }
+
+    private static bool TryReadNumber(TextField input, out float? number, out string error)
+    {
+        number = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(input.value)) return true;
+        if (!float.TryParse(input.value, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
+            || float.IsNaN(value) || float.IsInfinity(value))
+        {
+            error = input.label + " に数値を入力してください。小数点には . を使います。";
+            return false;
+        }
+        number = value;
+        return true;
+    }
+
     internal bool TryGetArguments(out List<string> args, out string error)
     {
         args = new List<string>();
+        if (!TryReadForm(out error)) return false;
         if (!string.IsNullOrWhiteSpace(settings.ResonitePath))
         {
             args.Add("--resonite-path");
@@ -370,23 +472,17 @@ internal sealed class ResoPonConversionOptions : Foldout
             args.Add("--import-timeout");
             args.Add(settings.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
         }
-        if (face.value) args.Add("--face-tracking");
-        if (!menu.value) args.Add("--no-expression-menu");
-        if (scale.value) args.Add("--default-user-scale");
+        if (settings.FaceTracking) args.Add("--face-tracking");
+        if (settings.NoExpressionMenu) args.Add("--no-expression-menu");
+        if (settings.DefaultUserScale) args.Add("--default-user-scale");
         if (noProtection.value) args.Add("--no-protection");
-        foreach (var (input, flag) in new[] { (forward, "--view-forward"), (up, "--view-up"), (near, "--near-clip") })
+        foreach (var (number, flag) in new[] { (settings.ViewForward, "--view-forward"),
+            (settings.ViewUp, "--view-up"), (settings.NearClip, "--near-clip") })
         {
-            if (string.IsNullOrWhiteSpace(input.value)) continue;
-            if (!float.TryParse(input.value, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
-                || float.IsNaN(value) || float.IsInfinity(value))
-            {
-                error = input.label + " に数値を入力してください。小数点には . を使います。";
-                return false;
-            }
+            if (!number.HasValue) continue;
             args.Add(flag);
-            args.Add(value.ToString("R", CultureInfo.InvariantCulture));
+            args.Add(number.Value.ToString("R", CultureInfo.InvariantCulture));
         }
-        error = null;
         return true;
     }
 }

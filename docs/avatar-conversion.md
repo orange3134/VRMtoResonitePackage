@@ -40,7 +40,9 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 ## 入力形式別のオプション対応
 
 GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/VrmToResonitePackage/Application/Desktop/GuiSettings.cs) で保存設定を適用する。CLI で保存値を上書きするには `--no-face-tracking`、`--expression-menu`、`--no-default-user-scale` も使える。
-Unity 拡張は変換ウィンドウを開くときに `%APPDATA%\ResoPon\settings.json` を読み、各項目の初期値にする。変換開始時には画面の値から引数を組み立てる。視点のオフセットと Near Clip は空欄なら引数を省略し、0 を入力した場合は 0 を渡す。**アバター保護を無効化** は毎回オフで、オンにした場合だけ `--no-protection` を渡す。Unity での編集は設定ファイルに書き戻さない。
+Unity 拡張は変換ウィンドウを開くときに `%APPDATA%\ResoPon\settings.json` を読み、各項目の初期値にする。変換開始時には画面の値から引数を組み立てる。視点のオフセットと Near Clip は空欄なら引数を省略し、0 を入力した場合は 0 を渡す。**アバター保護を無効化** は毎回オフで、オンにした場合だけ `--no-protection` を渡す。
+
+入力と EXE の確認後、アバターの取得前に `FaceTracking`、`NoExpressionMenu`、`DefaultUserScale`、`ViewForward`、`ViewUp`、`NearClip` を保存する。保存直前のファイルから他の設定を引き継ぎ、`NoProtection` は保存しない。ファイルがなければ新規作成する。読み込みや保存に失敗した場合は警告を表示し、画面の値で変換を続ける。変換に失敗しても保存済みの設定は残る。
 共有するのは Resonite の場所、フェイストラッキング、表情メニュー、原寸維持、視点オフセット、NearClip、インポートのタイムアウト。タイムアウトはファイルのインポート時に使い、Unity 拡張のメッシュ読み込みには適用しない。
 明示した引数を優先する。出力先、アバター設定の省略、保護の無効化、作業ファイルの保持、半透明材質の選択画面は各起動方法で決める。
 ○は対応、—は対象外。対応は設定を適用する処理があることを示し、任意のモデルでの完全再現を保証しない。
