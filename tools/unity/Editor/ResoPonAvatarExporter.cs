@@ -17,6 +17,7 @@ internal sealed class ResoPonAvatarExporter : IDisposable
     internal static bool HasNdmf => Processor != null;
     private string bakeName;
     private readonly string directory;
+    private readonly Dictionary<Object, Object> temporaryCopies = new();
 
     internal ResoPonAvatarExporter(string directory)
     {
@@ -46,6 +47,7 @@ internal sealed class ResoPonAvatarExporter : IDisposable
                 root.name = Path.GetFileNameWithoutExtension(path);
             }
             if (!HasNdmf) return ExportScene(root);
+            IsolateTemporaryAssets(root);
             beforeBake?.Invoke(root);
             return BakeAndExport(root);
         }
@@ -54,6 +56,44 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             try { restore?.Invoke(); }
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
+    }
+
+    // Instantiate shares meshes and materials. NDMF saves nonpersistent dependencies
+    // in its generated folder, which we delete after the converter has finished.
+    private void IsolateTemporaryAssets(GameObject root)
+    {
+        bool Temporary(Object asset) => asset && asset is not (GameObject or Component or MonoScript) &&
+            !EditorUtility.IsPersistent(asset);
+
+        void Remap(Object owner)
+        {
+            using var serialized = new SerializedObject(owner);
+            using var property = serialized.GetIterator();
+            bool children = true;
+            while (property.Next(children))
+            {
+                children = property.propertyType == SerializedPropertyType.Generic;
+                if (property.propertyType != SerializedPropertyType.ObjectReference) continue;
+                var asset = property.objectReferenceValue;
+                if (!Temporary(asset) || asset is not (Mesh or Material or Texture2D)) continue;
+                if (!temporaryCopies.TryGetValue(asset, out var copy))
+                {
+                    copy = Object.Instantiate(asset);
+                    copy.name = asset.name;
+                    temporaryCopies.Add(asset, copy);
+                    if (copy is Material) Remap(copy);
+                }
+                property.objectReferenceValue = copy;
+            }
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        foreach (var component in root.GetComponentsInChildren<Component>(true))
+            if (component && component is not Transform) Remap(component);
+        var copies = new HashSet<Object>(temporaryCopies.Values);
+        foreach (var asset in EditorUtility.CollectDependencies(new Object[] { root }))
+            if (Temporary(asset) && !copies.Contains(asset))
+                throw new InvalidOperationException($"NDMF の実行前に未保存の {asset.GetType().Name}「{asset.name}」をアセットとして保存してください。");
     }
 
     // ManualProcessAvatar instantiates a second copy. A preview scene cannot be the
@@ -133,6 +173,9 @@ internal sealed class ResoPonAvatarExporter : IDisposable
 
     public void Dispose()
     {
+        foreach (var copy in temporaryCopies.Values)
+            if (copy && !EditorUtility.IsPersistent(copy)) Object.DestroyImmediate(copy);
+        temporaryCopies.Clear();
         if (bakeName == null) return;
         foreach (string suffix in new[] { "(Clone)", "" })
         {

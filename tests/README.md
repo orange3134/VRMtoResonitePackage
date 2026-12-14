@@ -58,6 +58,8 @@ Unity 2022.3、VRChat SDK、NDMF 1.15.1 を導入した検証用プロジェク�
 
 Bake の完了時にだけ追加した子が取得結果に含まれることと、成功時・意図的に失敗させたときの両方で元の階層、シーンの変更状態、生成フォルダの後片付けを確認する。成功時は Unity Console に `ResoPon Manual Bake smoke passed.` と表示する。テスト用スクリプトは NDMF に直接依存するため、NDMF 未導入の確認時は取り外す。
 
+未保存アセットの検査には編集済みのテスト用シーンでルートを選び、`ResoPonManualBakeSmoke.RunWithTemporaryAssets()` を呼ぶ。検査用の複製に未保存の Mesh、Material、Texture2D を割り当て、両方の Bake が終わっても各参照が同じ未保存オブジェクトを指すことを確認する。
+
 ## 実アバターで確認する
 
 変換結果を実データで確かめる場合は、[登録ケースの実行手順](../docs/local-avatar-tests.md) で同じ入力・選択アバターを変換し、保存パッケージを再読込する。装着感や機器入力、複数クライアントの同期は Resonite クライアントで確認する。

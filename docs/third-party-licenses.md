@@ -110,6 +110,7 @@ SHA-256 は `30a0bc21f298c2e75427245468405849b6c7ea67eb9ced14ecbc5dc1ef3eabb3`�
 Unity 拡張の Manual Bake 連携では [NDMF](https://github.com/bdunderscore/ndmf) 1.15.1 の
 `Menus.cs`、`AvatarProcessor.cs`、`BuildContext.cs`、`AssetSaver.cs`、エラー報告の型を参照し、
 プロジェクトに導入済みの API を呼び出す。NDMF の `COPYING.md` は MIT、Copyright (c) 2023-2024 bd_ (and other contributors)。
+未保存アセットの扱いは NDMF 1.15.3 の `VisitAssets.cs` も参照し、Unity の API で複製と参照の検査を実装した。
 検証には [Modular Avatar](https://github.com/bdunderscore/modular-avatar) 1.19.5 の Bone Proxy も使用した
 （コードは MIT、Copyright (c) 2022 bd_、`Editor/images` は別条件）。
 連携とテストは独立実装で、これらのソース・ライブラリ・画像を取り込まず、配布物の通知対象は増えない。

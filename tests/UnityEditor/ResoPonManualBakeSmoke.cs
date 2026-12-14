@@ -11,6 +11,36 @@ using UnityEngine.SceneManagement;
 
 public static class ResoPonManualBakeSmoke
 {
+    public static void RunWithTemporaryAssets()
+    {
+        var original = Selection.activeGameObject;
+        var source = UnityEngine.Object.Instantiate(original);
+        var skin = source.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .First(s => s.sharedMesh && s.sharedMaterial);
+        var mesh = UnityEngine.Object.Instantiate(skin.sharedMesh);
+        var material = new Material(Shader.Find("Standard"));
+        var texture = new Texture2D(2, 2);
+        material.mainTexture = texture;
+        skin.sharedMesh = mesh;
+        skin.sharedMaterial = material;
+        try
+        {
+            Selection.activeGameObject = source;
+            Run();
+            if (!mesh || !material || !texture || skin.sharedMesh != mesh || skin.sharedMaterial != material ||
+                material.mainTexture != texture || EditorUtility.IsPersistent(mesh) ||
+                EditorUtility.IsPersistent(material) || EditorUtility.IsPersistent(texture))
+                throw new Exception("Bake took ownership of temporary scene assets.");
+        }
+        finally
+        {
+            Selection.activeGameObject = original;
+            UnityEngine.Object.DestroyImmediate(source);
+            foreach (var asset in new UnityEngine.Object[] { mesh, material, texture })
+                if (asset && !EditorUtility.IsPersistent(asset)) UnityEngine.Object.DestroyImmediate(asset);
+        }
+    }
+
     [MenuItem("Tools/ResoPon/Tests/Manual Bake")]
     public static void Run()
     {
