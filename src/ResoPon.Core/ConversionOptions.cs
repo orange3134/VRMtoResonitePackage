@@ -19,6 +19,7 @@ public class ConversionOptions
     public float? NearClip { get; set; }
     public double ImportTimeoutSeconds { get; set; } = DefaultImportTimeoutSeconds;
     public HashSet<string> TransparentCutoutMaterials { get; } = new(StringComparer.Ordinal);
+    public HashSet<int> EditorCutoutMaterialIndices { get; } = new();
     public string AvatarName { get; set; }
     public Vrchat.AvatarCandidateId AvatarId { get; set; }
 }

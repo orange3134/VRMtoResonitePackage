@@ -142,6 +142,20 @@ internal static class Program
             }
             return result;
         }
+        if (options.PromptEditorMaterials)
+        {
+            var choices = ConversionPreview.ListEditorTransparentMaterials(options.InputFiles.Single());
+            if (choices.Count > 0)
+            {
+                AppLocalization.Initialize(GuiSettings.Load().Language);
+                var dialog = new TransparentModeWindow(choices.Keys.ToArray())
+                {
+                    WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen
+                };
+                if (dialog.ShowDialog() != true) return 4;
+                options.EditorCutoutMaterialIndices.UnionWith(dialog.CutoutMaterials.Select(label => choices[label]));
+            }
+        }
         return (options.BatchCheckpoint == null
             ? ConversionProcess.RunBatch(options, resonitePath, Console.Out, Console.Error)
             : ConversionProcess.RunWorker(options, resonitePath)).GetAwaiter().GetResult();

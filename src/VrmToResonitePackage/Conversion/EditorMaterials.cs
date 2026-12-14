@@ -9,6 +9,19 @@ namespace VrmToResonitePackage;
 
 internal static class EditorMaterials
 {
+    internal static IReadOnlyDictionary<string, int> TransparentChoices(IReadOnlyList<AvatarMaterial> materials)
+    {
+        var choices = new Dictionary<string, int>();
+        for (int i = 0; i < materials.Count; i++)
+        {
+            var material = materials[i];
+            if (!VrchatMaterialBuilder.IsAlphaMaterial(Parse(material))) continue;
+            string path = string.IsNullOrEmpty(material.Path) ? "" : $" ({material.Path})";
+            choices.Add($"{i + 1}. {material.Name}{path}", i);
+        }
+        return choices;
+    }
+
     internal static MaterialInput Project(string directory, List<AvatarMaterial> materials,
         IReadOnlyList<int[]> bindings, MeshRenderer[] renderers)
     {

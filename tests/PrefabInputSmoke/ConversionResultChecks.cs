@@ -101,6 +101,16 @@ internal static class ConversionResultChecks
 
     private static void CheckWorkerRequest(string directory)
     {
+        string editorInput = Path.Combine(directory, "editor-input.json");
+        File.WriteAllText(editorInput, "{}");
+        if (!CliOptions.Parse([editorInput, "--prompt-editor-materials"]).PromptEditorMaterials)
+            throw new Exception("Missing Unity material selection request");
+        try
+        {
+            CliOptions.Parse([editorInput, editorInput, "--prompt-editor-materials"]);
+            throw new Exception("Material indices must only apply to one Unity input");
+        }
+        catch (ArgumentException) { }
         string request = Path.Combine(directory, "batch-request.json");
         string checkpoint = Path.Combine(directory, "continuation.json");
         var options = new CliOptions
@@ -110,6 +120,7 @@ internal static class ConversionResultChecks
             DefaultUserScale = true, KeepWorkingFiles = true, NearClip = 0, ViewUp = -.01f, ImportTimeoutSeconds = .25
         };
         options.TransparentCutoutMaterials.UnionWith(["素材 A", "material", "Material", "line\nbreak"]);
+        options.EditorCutoutMaterialIndices.UnionWith([0, 3]);
         options.InputFiles.AddRange(Enumerable.Range(0, 1500).Select(i => Path.Combine(directory, $"Avatar {i}.vrm")));
         options.InputFiles.Add(options.InputFiles[0]);
         ConversionProcess.WriteRequest(request, options);
@@ -123,7 +134,8 @@ internal static class ConversionResultChecks
             worker.AvatarId != options.AvatarId || !worker.FaceTracking || !worker.NoAvatar || !worker.NoExpressionMenu ||
             !worker.NoProtection || !worker.DefaultUserScale || !worker.KeepWorkingFiles ||
             worker.NearClip != 0 || worker.ViewForward != null || worker.ViewUp != -.01f || worker.ImportTimeoutSeconds != .25 ||
-            !worker.TransparentCutoutMaterials.SetEquals(options.TransparentCutoutMaterials))
+            !worker.TransparentCutoutMaterials.SetEquals(options.TransparentCutoutMaterials) ||
+            !worker.EditorCutoutMaterialIndices.SetEquals(options.EditorCutoutMaterialIndices))
             throw new Exception("Worker launch must preserve the input suffix, duplicates, and all conversion options");
         Console.WriteLine("PASS: A batch larger than the Windows command line fits in one worker request and resumes in order");
         start.ArgumentList.Add("--test-controller-pipe");

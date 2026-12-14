@@ -84,16 +84,16 @@ Unity プロジェクトに VRChat SDK を導入し、Prefab とシーンのど�
    - [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`、`ConversionMessage.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 5 本を置かずに DLL だけをコピーします。
    - [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)（ロゴ制作 YOUR さん）
 2. 変換するアバターを右クリックし、**ResoPonで変換** を選びます。
-   - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。出力先はプロジェクト直下の `ResoPon/` です。
-   - **Project** では、`Assets` 内の `.prefab` を選びます。出力先は Prefab と同じフォルダです。
-3. **ResoPon 変換** ウィンドウの **GameObject** 欄で対象を確認します。別の GameObject や Prefab をドラッグして変更できます。出力先は開始時の対象で決まります。
-4. 必要に応じて **変換オプション** を展開します。フェイストラッキング、表情メニュー、原寸維持、視点の前後・上下、Near Clip の初期値には、ウィンドウを開いたときの保存設定を使います。保存設定がなくても変換できます。
-5. **変換開始** を押します。初回は対応する `ResoPon.exe` を選びます。変換開始時に上の6項目を保存し、次に開く変換ウィンドウとスタンドアロン版で使います。ウィンドウに現在の工程と経過時間が表示されます。
+   - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。
+   - **Project** では、`Assets` 内の `.prefab` を選びます。
+3. **ResoPon 変換** ウィンドウの **GameObject** 欄で対象を確認します。別の GameObject や Prefab をドラッグして変更できます。
+4. 必要に応じて **変換オプション** を展開します。スタンドアロン版で保存した出力先も初期値になります。出力先を空欄にすると、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じフォルダに出力します。
+5. **変換開始** を押します。初回は対応する `ResoPon.exe` を選びます。Unity は[共通の設定](docs/avatar-conversion.md#入力形式別のオプション対応)を保存し、工程と経過時間を表示します。半透明マテリアルの手動選択を有効にすると、対象がある場合に ResoPon の選択画面が開きます。
 6. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。変換ログがある場合は **ログを開く** で確認できます。
 
-アバター保護は毎回有効です。今回だけ保護を付けずに出力するには、**変換オプション** で **アバター保護を無効化** にチェックを入れます。Unity 拡張は常にアバターセットアップを行い、変換後に一時ファイルを削除します。
+**アバター保護を無効化** と **アバターセットアップを省略** は今回限りです。セットアップを省略すると、アバター保護や表情も付きません。**作業ファイルを残す** を有効にすると、終了後に **Unity 作業フォルダを開く** で `avatar.json` などを確認できます。
 
-CLI でも `ResoPon.exe --use-settings avatar.prefab` のように指定すると同じ変換設定を使えます。コマンドで指定した値を優先します。`--use-settings` を省略した場合は従来どおり GUI の設定を読み込みません。
+CLI では `ResoPon.exe --use-settings avatar.prefab` で保存済みのアバター設定、Resonite フォルダ、タイムアウトを読み込めます。出力先や作業ファイルの保持は個別に指定します。
 
 **NDMF が入っている場合**は、どちらのメニューでも変換用の複製に Manual Bake を自動実行し、Modular Avatar などの処理後の状態を ResoPon に渡します。事前の手動 Bake は不要です。Bake に失敗した場合は変換を中止します。NDMF のエラーレポートと Unity Console を確認してください。
 

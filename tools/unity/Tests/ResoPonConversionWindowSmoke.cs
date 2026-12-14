@@ -36,57 +36,73 @@ public static class ResoPonConversionWindowSmoke
         try
         {
             var defaults = new ResoPonConversionOptions(path);
-            if (!defaults.TryGetArguments(out var args, out _) || !args.SequenceEqual(new[] { "--near-clip", "0.075" }))
+            var defaultArgs = new[] { "--import-timeout", "300", "--near-clip", "0.075" };
+            if (!defaults.TryGetArguments(out var args, out _) || !args.SequenceEqual(defaultArgs) || defaults.OutputDirectory != null)
                 throw new Exception("Missing settings must use automatic offsets and enable protection");
             if (File.Exists(path)) throw new Exception("Opening and validating the window must not write settings");
             if (!defaults.TrySave(out var error) || !File.Exists(path)) throw new Exception("Create settings: " + error);
             File.WriteAllText(path, "{\"FaceTracking\":true,\"NoExpressionMenu\":true,\"DefaultUserScale\":true," +
                 "\"ViewForward\":-0.012,\"ViewUp\":null,\"NearClip\":0,\"NoProtection\":true," +
-                "\"ResonitePath\":\"D:/My Games/Resonite\",\"ImportTimeoutSeconds\":120}");
+                "\"ResonitePath\":\"D:/My Games/Resonite\",\"ImportTimeoutSeconds\":120,\"OutputDirectory\":\"D:/Out\"}");
             var options = new ResoPonConversionOptions(path);
+            string installation = Path.GetFullPath("D:/My Games/Resonite");
             var protection = options.Q<Toggle>("no-protection");
             if (protection.value || options.Q<PopupField<string>>() != null ||
-                !options.Query<TextField>().ToList().Select(t => t.value).SequenceEqual(new[] { "-0.012", "", "0" }))
+                options.Q<TextField>("view-forward").value != "-0.012" || options.Q<TextField>("view-up").value != "" ||
+                options.Q<TextField>("near-clip").value != "0" || options.Q<TextField>("output-directory").value != "D:/Out")
                 throw new Exception("Expected explicit values, automatic vertical offset and protection enabled");
             File.WriteAllText(path, "{}");
             protection.value = true;
             if (!options.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] {
-                "--resonite-path", "D:/My Games/Resonite", "--import-timeout", "120", "--face-tracking", "--no-expression-menu",
+                "--resonite-path", installation, "--import-timeout", "120", "--face-tracking", "--no-expression-menu",
                 "--default-user-scale", "--no-protection", "--view-forward", "-0.012", "--near-clip", "0" }))
                 throw new Exception("Use the values shown when the window opened and honor the protection checkbox");
             File.WriteAllText(path, "{\"Language\":\"ja\",\"OutputDirectory\":\"出力先\",\"ResonitePath\":null," +
                 "\"NoAvatar\":true,\"FaceTracking\":false,\"NoExpressionMenu\":false,\"DefaultUserScale\":false," +
                 "\"KeepWorkingFiles\":true,\"CheckForUpdates\":false,\"NoProtection\":true," +
                 "\"ImportTimeoutSeconds\":130,\"FutureOption\":{\"nested\":[42]}}");
-            options.Query<TextField>().ToList()[1].value = "0.005";
+            options.Q<TextField>("view-up").value = "0.005";
+            options.Q<TextField>("output-directory").value = "D:/変換 出力先";
+            options.Q<TextField>("import-timeout").value = "240";
+            options.Q<Toggle>("keep-working-files").value = true;
+            options.Q<Toggle>("prompt-materials").value = true;
+            options.Q<Toggle>("no-avatar").value = true;
+            if (!options.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] {
+                "--resonite-path", installation, "--import-timeout", "240", "--keep-working-files",
+                "--prompt-editor-materials", "--no-avatar" }))
+                throw new Exception("Skipping setup must keep material and file options only");
             if (!options.TrySave(out error)) throw new Exception("Save options: " + error);
             string saved = File.ReadAllText(path);
             var restored = new ResoPonConversionOptions(path);
             if (saved.Contains("NoProtection") || !saved.Contains("出力先") || !saved.Contains("nested") ||
                 !saved.Contains("NoAvatar") || !saved.Contains("ResonitePath") || !saved.Contains("KeepWorkingFiles") ||
                 !saved.Contains("CheckForUpdates") || !saved.Contains("Language") ||
-                !restored.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] {
-                    "--import-timeout", "130", "--face-tracking", "--no-expression-menu",
+                !restored.TryGetArguments(out args, out _) || restored.OutputDirectory != Path.GetFullPath("D:/変換 出力先") ||
+                !restored.KeepWorkingFiles || !args.SequenceEqual(new[] {
+                    "--resonite-path", installation, "--import-timeout", "240", "--keep-working-files",
+                    "--prompt-editor-materials", "--face-tracking", "--no-expression-menu",
                     "--default-user-scale", "--view-forward", "-0.012", "--view-up", "0.005", "--near-clip", "0" }))
-                throw new Exception("Save the six visible options without overwriting other current settings or disabling protection");
-            options.Query<TextField>().ToList()[1].value = "";
-            foreach (var toggle in options.Query<Toggle>().ToList().Where(t => !string.IsNullOrEmpty(t.label)))
+                throw new Exception("Save the shared options without overwriting unrelated settings or skipping protection");
+            options.Q<TextField>("view-up").value = "";
+            foreach (var toggle in options.Query<Toggle>().ToList().Where(t => !string.IsNullOrEmpty(t.name) && !string.IsNullOrEmpty(t.label)))
                 toggle.value = !toggle.value;
-            options.Q<TextField>().value = "";
+            options.Q<TextField>("view-forward").value = "";
+            options.Q<TextField>("output-directory").value = "";
+            options.Q<TextField>("resonite-path").value = "";
             if (!options.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] {
-                "--resonite-path", "D:/My Games/Resonite", "--import-timeout", "120", "--near-clip", "0" }))
+                "--import-timeout", "240", "--near-clip", "0" }) || options.OutputDirectory != null)
                 throw new Exception("User edits must override saved switches and allow automatic offsets");
             if (!options.TrySave(out error) || !new ResoPonConversionOptions(path).TryGetArguments(out args, out _) ||
-                !args.SequenceEqual(new[] { "--import-timeout", "130", "--near-clip", "0" }))
+                !args.SequenceEqual(new[] { "--import-timeout", "240", "--near-clip", "0" }))
                 throw new Exception("Switches and automatic offsets must be reset on disk");
             File.WriteAllText(path, "{}");
             var reopened = new ResoPonConversionOptions(path);
             if (reopened.Q<Toggle>("no-protection").value || !reopened.TryGetArguments(out args, out _) ||
-                !args.SequenceEqual(new[] { "--near-clip", "0.075" }))
+                !args.SequenceEqual(defaultArgs))
                 throw new Exception("Reopening must reload the settings and restore protection");
             File.WriteAllText(path, "{");
             var broken = new ResoPonConversionOptions(path);
-            if (!broken.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] { "--near-clip", "0.075" }))
+            if (!broken.TryGetArguments(out args, out _) || !args.SequenceEqual(defaultArgs))
                 throw new Exception("Unreadable settings must fall back to protected defaults");
             if (broken.TrySave(out error) || string.IsNullOrEmpty(error) || File.ReadAllText(path) != "{")
                 throw new Exception("An unreadable settings file must remain intact");
@@ -120,9 +136,22 @@ public static class ResoPonConversionWindowSmoke
             field.value = replacement;
             if (!start.enabledInHierarchy) throw new Exception("Cannot change conversion target");
             options.value = true;
-            var offset = options.Q<TextField>();
+            var timeout = options.Q<TextField>("import-timeout");
+            foreach (string invalid in new[] { "", "0", "-1", "0.5", "4294968" })
+            {
+                timeout.value = invalid;
+                if (start.enabledInHierarchy) throw new Exception("Invalid mesh timeout accepted: " + invalid);
+            }
+            timeout.value = "4294967";
+            if (!start.enabledInHierarchy) throw new Exception("Valid timeout rejected");
+            var offset = options.Q<TextField>("view-forward");
             offset.value = "NaN";
             if (start.enabledInHierarchy) throw new Exception("Non-finite offsets cannot be passed to ResoPon");
+            var skip = options.Q<Toggle>("no-avatar");
+            skip.value = true;
+            if (!start.enabledInHierarchy || offset.enabledInHierarchy) throw new Exception("Ignored offsets cannot block model conversion");
+            skip.value = false;
+            if (start.enabledInHierarchy || !offset.enabledInHierarchy) throw new Exception("Resuming setup must validate offsets");
             offset.value = "-0.02";
             options.value = false;
             if (!start.enabledInHierarchy || offset.value != "-0.02")

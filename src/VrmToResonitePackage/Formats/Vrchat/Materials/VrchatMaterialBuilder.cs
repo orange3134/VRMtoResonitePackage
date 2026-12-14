@@ -29,15 +29,11 @@ internal static partial class VrchatMaterialBuilder
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-    private static bool IsAlphaMaterial(LilToonInfo info) =>
+    internal static bool IsAlphaMaterial(LilToonInfo info) =>
         info is { IsFakeShadow: false, AlphaMode: "transparent" };
 
-    internal static void ApplyCutout(XiexeToonMaterial toon, LilToonInfo info, string guid, string path,
-        IReadOnlySet<string> selected)
+    private static void ApplyCutout(XiexeToonMaterial toon)
     {
-        if (!IsAlphaMaterial(info) || selected == null ||
-            !(selected.Contains(info.Name) || selected.Contains(path) || selected.Contains(guid))) return;
-
         toon.BlendMode.Value = BlendMode.Cutout;
         toon.AlphaClip.Value = 0.5f;
         toon.ZWrite.Value = ZWrite.On;
@@ -99,7 +95,7 @@ internal static partial class VrchatMaterialBuilder
     }
 
     internal static async Task Apply(Slot root, Slot assetsSlot, MaterialInput input,
-        IReadOnlySet<string> transparentCutoutMaterials = null)
+        IReadOnlySet<string> transparentCutoutMaterials = null, IReadOnlySet<int> editorCutoutMaterialIndices = null)
     {
         using var profile = ConversionProfile.Start("materials");
         var textureCache = new Dictionary<string, StaticTexture2D>(input.TextureComparer);
@@ -114,7 +110,11 @@ internal static partial class VrchatMaterialBuilder
                 UniLog.Warning($"Could not convert referenced Unity material: {path ?? guid} (guid {guid}).");
             if (converted[i] is XiexeToonMaterial toon)
             {
-                ApplyCutout(toon, info, guid, path, transparentCutoutMaterials);
+                if (IsAlphaMaterial(info) && (editorCutoutMaterialIndices?.Contains(i) == true ||
+                    transparentCutoutMaterials?.Contains(info.Name) == true ||
+                    transparentCutoutMaterials?.Contains(path) == true ||
+                    transparentCutoutMaterials?.Contains(guid) == true))
+                    ApplyCutout(toon);
                 if (info.IsLilToon && info.UseOutline) outlineSettings.Add(toon, info);
             }
         }

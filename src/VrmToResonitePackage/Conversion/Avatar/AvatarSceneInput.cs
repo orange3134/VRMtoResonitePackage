@@ -60,7 +60,8 @@ internal sealed class AvatarSceneInput
         return scene;
     }
 
-    internal async Task<Bindings> Build(Slot root, Slot assets)
+    internal async Task<Bindings> Build(Slot root, Slot assets,
+        double importTimeoutSeconds = ConversionOptions.DefaultImportTimeoutSeconds)
     {
         var slots = new Slot[nodes.Count];
         Slot Resolve(int id) => id < 0 ? null : slots[id];
@@ -79,7 +80,7 @@ internal sealed class AvatarSceneInput
             var binding = new RendererInput(source.Skinned, source.Enabled, mesh, source.Bones.Select(Resolve).ToArray(), source.Weights);
             renderers[i] = binding.Bind(slots[source.Node], source.Imported);
         }
-        var deadline = DateTime.UtcNow.AddMinutes(2);
+        var deadline = DateTime.UtcNow.AddSeconds(importTimeoutSeconds);
         while (providers.Any(p => !p.IsAssetAvailable || p.Asset?.Data == null))
         {
             if (DateTime.UtcNow >= deadline) throw new TimeoutException("Unity meshes did not finish loading.");

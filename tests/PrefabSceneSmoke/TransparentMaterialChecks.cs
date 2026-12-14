@@ -376,6 +376,20 @@ internal static class TransparentMaterialChecks
               first.Materials[2] is XiexeToonMaterial b && b.RenderQueue.Value == 2001 &&
               second.Materials.Count == 1 && second.Materials[0] == b,
             "Editor indices distinguish namesakes, clear empty slots and share repeated materials across renderers");
+        var materials = new[] { Source(2001), Source(3000), Source(3000) };
+        foreach (var material in materials.Skip(1))
+        {
+            material.ShaderName = "Hidden/lilToonTransparent";
+            material.Guid = material.Path = "";
+        }
+        var choices = EditorMaterials.TransparentChoices(materials);
+        Check(choices.Values.SequenceEqual([1, 2]), "Only Alpha materials are offered, including baked namesakes");
+        using var alpha = EditorMaterials.Project(temp, materials.ToList(), [[1, 2]], [first]);
+        await VrchatMaterialBuilder.Apply(root, root.AddSlot("Alpha"), alpha,
+            editorCutoutMaterialIndices: new HashSet<int> { choices.Values.Last() });
+        Check(first.Materials[0] is XiexeToonMaterial left && left.BlendMode.Value == BlendMode.Alpha &&
+              first.Materials[1] is XiexeToonMaterial right && right.BlendMode.Value == BlendMode.Cutout,
+            "Unity cutout selection applies to only the selected material index");
         root.Destroy();
     }
 

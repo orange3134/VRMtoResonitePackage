@@ -42,9 +42,22 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/VrmToResonitePackage/Application/Desktop/GuiSettings.cs) で保存設定を適用する。CLI で保存値を上書きするには `--no-face-tracking`、`--expression-menu`、`--no-default-user-scale` も使える。
 Unity 拡張は変換ウィンドウを開くときに `%APPDATA%\ResoPon\settings.json` を読み、各項目の初期値にする。変換開始時には画面の値から引数を組み立てる。視点のオフセットと Near Clip は空欄なら引数を省略し、0 を入力した場合は 0 を渡す。**アバター保護を無効化** は毎回オフで、オンにした場合だけ `--no-protection` を渡す。
 
-入力と EXE の確認後、アバターの取得前に `FaceTracking`、`NoExpressionMenu`、`DefaultUserScale`、`ViewForward`、`ViewUp`、`NearClip` を保存する。保存直前のファイルから他の設定を引き継ぎ、`NoProtection` は保存しない。ファイルがなければ新規作成する。読み込みや保存に失敗した場合は警告を表示し、画面の値で変換を続ける。変換に失敗しても保存済みの設定は残る。
-共有するのは Resonite の場所、フェイストラッキング、表情メニュー、原寸維持、視点オフセット、NearClip、インポートのタイムアウト。タイムアウトはファイルのインポート時に使い、Unity 拡張のメッシュ読み込みには適用しない。
-明示した引数を優先する。出力先、アバター設定の省略、保護の無効化、作業ファイルの保持、半透明材質の選択画面は各起動方法で決める。
+入力と EXE の確認後、Unity はアバターの取得前に次の表の共通設定を保存する。ファイルがなければ新規作成する。保存直前のファイルから他の設定を引き継ぎ、`NoProtection` は削除する。保存に失敗しても警告を表示して画面の値で変換を続ける。変換が失敗した場合や材質選択でキャンセルした場合も、保存済みの設定は残る。
+
+| 設定 | スタンドアロン版 | Unity 拡張 | Unity が保存するキー |
+|---|---|---|---|
+| フェイストラッキング、表情メニュー、原寸維持 | GUI と CLI | 対応 | `FaceTracking`、`NoExpressionMenu`、`DefaultUserScale` |
+| 視点の前後・上下、Near Clip | GUI と CLI | 対応 | `ViewForward`、`ViewUp`、`NearClip` |
+| 出力先、Resonite フォルダ | GUI と CLI | 直接入力または参照 | `OutputDirectory`、`ResonitePath` |
+| 半透明材質の変換先 | GUI で選択、CLI で対象を指定 | Unity で取得後に同じ選択画面を開く | `PromptMtoonTransparentBlendMode`。材質ごとの選択は今回限り |
+| 作業ファイルの保持 | GUI と CLI | Unity の取得データも保持 | `KeepWorkingFiles` |
+| 読み込みタイムアウト | GUI は保存値を使用。CLI で変更可 | Resonite でメッシュが利用可能になるまでの待機に適用。1～4294967 秒の整数、既定 300 秒 | `ImportTimeoutSeconds` |
+| アバター保護の無効化 | GUI と CLI | 今回限り | 保存しない |
+| セットアップの省略 | CLI | 今回限り。保護や表情も付かない | `NoAvatar` は読み込まず既存値を保持 |
+| 変換対象 | ファイルとアバター候補を選択 | GameObject または Prefab を 1 件指定 | 保存しない |
+| 表示言語、更新確認 | GUI | 設定欄なし | `Language`、`CheckForUpdates` は既存値を保持 |
+
+CLI の `--use-settings` は先頭 2 行と Resonite フォルダ、タイムアウトを読み込む。明示した引数を優先する。次の表はスタンドアロン版での入力別の対応を示す。
 ○は対応、—は対象外。対応は設定を適用する処理があることを示し、任意のモデルでの完全再現を保証しない。
 UnityPackageとUnityプロジェクト内のPrefabは同じVRChat変換経路を使う。
 Prefabには所属プロジェクトと関連アセットが必要で、単独ファイルでは変換できない。

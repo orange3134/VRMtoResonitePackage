@@ -14,6 +14,7 @@ internal sealed class CliOptions : ConversionOptions
     public bool VrchatDump { get; set; }
 
     internal string BatchCheckpoint { get; set; }
+    internal bool PromptEditorMaterials { get; set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -106,6 +107,9 @@ internal sealed class CliOptions : ConversionOptions
                         throw new ArgumentException($"{arg} の値が不正です: {seconds}（0.001～4294967.294 秒）");
                     explicitTimeout = timeout;
                     break;
+                case "--prompt-editor-materials":
+                    options.PromptEditorMaterials = true;
+                    break;
                 case "--transparent-cutout":
                 case "--mtoon-transparent-cutout":
                     options.TransparentCutoutMaterials.Add(RequireValue(args, ref i, arg));
@@ -123,6 +127,9 @@ internal sealed class CliOptions : ConversionOptions
                     break;
             }
         }
+        if (options.PromptEditorMaterials && (options.InputFiles.Count != 1 ||
+            !Path.GetExtension(options.InputFiles[0]).Equals(".json", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("--prompt-editor-materials には Unity の avatar.json を 1 件指定してください。");
         if (useSettings) GuiSettings.Load().ApplyConversionDefaults(options);
         options.FaceTracking = faceTracking ?? options.FaceTracking;
         options.NoExpressionMenu = noExpressionMenu ?? options.NoExpressionMenu;

@@ -68,7 +68,7 @@ public static partial class Converter
                 var prefab = files == null ? null : new PrefabImport(root, avatar, package);
                 var scene = prefab == null ? AvatarSceneInput.FromEditor(editor, meshes)
                     : await prefab.Load(files, assets, model, options, profile);
-                var bindings = await scene.Build(root, assets);
+                var bindings = await scene.Build(root, assets, options.ImportTimeoutSeconds);
                 var view = prefab == null ? VrchatSceneSetup.ResolveViewPosition(avatar, root) : prefab.ViewPosition;
 
                 var resolver = new BlendshapeResolver(root, model, bindings.Nodes);

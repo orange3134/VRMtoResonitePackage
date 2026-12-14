@@ -28,6 +28,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private string outputFile;
     private string failure;
     private string logFile;
+    private string workingDirectory;
     private string settingsWarning;
     private double started;
     private double finished;
@@ -102,6 +103,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             Validate(out _);
         });
         options.RegisterCallback<ChangeEvent<string>>(e => Validate(out _));
+        options.RegisterCallback<ChangeEvent<bool>>(e => Validate(out _));
         start.clicked += () =>
         {
             if (stage != null || !Validate(out var arguments)) return;
@@ -115,7 +117,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             if (!options.TrySave(out settingsWarning)) Debug.LogWarning(settingsWarning);
             form.RemoveFromHierarchy();
             progress.style.display = DisplayStyle.Flex;
-            StartConversion(exe, chooseExecutable, arguments);
+            StartConversion(exe, chooseExecutable, arguments, options.OutputDirectory, options.KeepWorkingFiles);
         };
         Validate(out _);
     }
@@ -145,6 +147,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             EditorGUILayout.HelpBox(stage ?? "変換を準備中…", MessageType.Info);
         }
+        if (finished != 0 && Directory.Exists(workingDirectory) && GUILayout.Button("Unity 作業フォルダを開く"))
+            EditorUtility.OpenWithDefaultApp(workingDirectory);
         EditorGUILayout.EndScrollView();
     }
 
@@ -191,7 +195,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
     }
 
-    private async void StartConversion(string exe, bool chooseExecutable, List<string> arguments)
+    private async void StartConversion(string exe, bool chooseExecutable, List<string> arguments,
+        string output, bool keepWorkingFiles)
     {
         bool fromScene = IsSceneObject(target);
         GameObject sceneRoot = fromScene ? target : null;
@@ -219,8 +224,9 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 var avatar = exporter.Export(path, sceneRoot);
                 File.WriteAllText(input, JsonUtility.ToJson(avatar, prettyPrint: true));
             }
-            if (window) window.stage = "ResoPon を起動中…";
-            string output = fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
+            bool prompt = arguments.Contains("--prompt-editor-materials");
+            if (window) window.stage = prompt ? "ResoPon で半透明マテリアルを確認中…" : "ResoPon を起動中…";
+            output ??= fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
             var start = new ProcessStartInfo(exe)
             {
                 UseShellExecute = false,
@@ -257,12 +263,18 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 var (package, log) = await Task.Run(() => ReadConversionOutput(process, progress));
                 if (window) window.logFile = log;
                 string error = await errors;
+                if (prompt && process.ExitCode == 4)
+                {
+                    if (window) window.stage = "変換をキャンセルしました";
+                    return;
+                }
                 if (process.ExitCode != 0)
                     throw new InvalidOperationException($"ResoPon 終了コード {process.ExitCode}\n{error}");
                 if (!File.Exists(package))
                     throw new IOException(("ResoPon の出力ファイルを確認できません。\n" + error).TrimEnd());
                 if (chooseExecutable) EditorPrefs.SetString(ExePreference, exe);
-                if (!fromScene) AssetDatabase.Refresh();
+                if (Path.GetFullPath(package).StartsWith(Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase)) AssetDatabase.Refresh();
                 if (window) window.outputFile = Path.GetFullPath(package);
                 Debug.Log($"ResoPon 変換完了: {package}");
             }
@@ -280,7 +292,15 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 window.Repaint();
             }
             EditorApplication.UnlockReloadAssemblies();
-            if (Directory.Exists(work)) Directory.Delete(work, true);
+            if (Directory.Exists(work))
+            {
+                if (keepWorkingFiles)
+                {
+                    if (window) window.workingDirectory = work;
+                    Debug.Log($"ResoPon Unity 作業フォルダ: {work}");
+                }
+                else Directory.Delete(work, true);
+            }
         }
     }
 
@@ -306,7 +326,10 @@ internal sealed class ResoPonConversionOptions : Foldout
     [DataContract]
     private sealed class SavedSettings
     {
+        [DataMember] public string OutputDirectory { get; set; }
         [DataMember] public string ResonitePath { get; set; }
+        [DataMember] public bool KeepWorkingFiles { get; set; }
+        [DataMember] public bool PromptMtoonTransparentBlendMode { get; set; }
         [DataMember] public bool FaceTracking { get; set; }
         [DataMember] public bool NoExpressionMenu { get; set; }
         [DataMember] public bool DefaultUserScale { get; set; }
@@ -316,13 +339,22 @@ internal sealed class ResoPonConversionOptions : Foldout
         [DataMember] public int ImportTimeoutSeconds { get; set; }
     }
 
-    private readonly Toggle face = new Toggle("フェイストラッキング");
-    private readonly Toggle menu = new Toggle("表情メニュー");
-    private readonly Toggle scale = new Toggle("原寸維持");
+    internal string OutputDirectory => settings.OutputDirectory;
+    internal bool KeepWorkingFiles => settings.KeepWorkingFiles;
+
+    private readonly TextField output = new TextField("出力先") { name = "output-directory" };
+    private readonly TextField resonite = new TextField("Resonite フォルダ") { name = "resonite-path" };
+    private readonly Toggle prompt = new Toggle("半透明マテリアルの変換先を手動で選ぶ") { name = "prompt-materials" };
+    private readonly Toggle keep = new Toggle("作業ファイルを残す") { name = "keep-working-files" };
+    private readonly Toggle noAvatar = new Toggle("アバターセットアップを省略") { name = "no-avatar" };
+    private readonly TextField timeout = new TextField("読み込みタイムアウト (秒)") { name = "import-timeout" };
+    private readonly Toggle face = new Toggle("フェイストラッキング") { name = "face-tracking" };
+    private readonly Toggle menu = new Toggle("表情メニュー") { name = "expression-menu" };
+    private readonly Toggle scale = new Toggle("原寸維持") { name = "default-user-scale" };
     private readonly Toggle noProtection = new Toggle("アバター保護を無効化") { name = "no-protection" };
-    private readonly TextField forward = new TextField("視点の前後 (m)");
-    private readonly TextField up = new TextField("視点の上下 (m)");
-    private readonly TextField near = new TextField("Near Clip (m)") { tooltip = "0 で無効" };
+    private readonly TextField forward = new TextField("視点の前後 (m)") { name = "view-forward" };
+    private readonly TextField up = new TextField("視点の上下 (m)") { name = "view-up" };
+    private readonly TextField near = new TextField("Near Clip (m)") { name = "near-clip", tooltip = "0 で無効" };
     private readonly SavedSettings settings;
     private readonly string settingsPath;
 
@@ -332,23 +364,60 @@ internal sealed class ResoPonConversionOptions : Foldout
         value = false;
         settingsPath = path;
         settings = Load(path);
+        output.value = settings.OutputDirectory ?? "";
+        resonite.value = settings.ResonitePath ?? "";
+        prompt.value = settings.PromptMtoonTransparentBlendMode;
+        keep.value = settings.KeepWorkingFiles;
+        timeout.value = settings.ImportTimeoutSeconds is > 0 and <= 4294967
+            ? settings.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture) : "300";
         face.value = settings.FaceTracking;
         menu.value = !settings.NoExpressionMenu;
         scale.value = settings.DefaultUserScale;
         forward.value = settings.ViewForward?.ToString("R", CultureInfo.InvariantCulture) ?? "";
         up.value = settings.ViewUp?.ToString("R", CultureInfo.InvariantCulture) ?? "";
         near.value = (settings.NearClip ?? 0.075f).ToString("R", CultureInfo.InvariantCulture);
-        Add(face);
-        Add(menu);
-        Add(scale);
-        Add(noProtection);
-        Add(new Label("視点は空欄で自動調整します。"));
-        Add(forward);
-        Add(up);
-        Add(near);
-        var note = new Label("変換開始時に設定を保存します。保護の無効化は今回限りです。");
-        note.style.whiteSpace = WhiteSpace.Normal;
-        Add(note);
+        AddFolder(output);
+        AddFolder(resonite);
+        Add(new Label("空欄時は Prefab と同じ場所、シーンの場合はプロジェクト直下の ResoPon に出力します。Resonite は自動検出します。")
+            { style = { whiteSpace = WhiteSpace.Normal } });
+        Add(prompt);
+        Add(keep);
+        Add(timeout);
+        Add(noAvatar);
+        var warning = new HelpBox("セットアップを省略するとアバター保護や表情も付きません。", HelpBoxMessageType.Warning);
+        warning.style.display = DisplayStyle.None;
+        Add(warning);
+        var avatar = new VisualElement();
+        Add(avatar);
+        avatar.Add(face);
+        avatar.Add(menu);
+        avatar.Add(scale);
+        avatar.Add(noProtection);
+        avatar.Add(new Label("視点は空欄で自動調整します。"));
+        avatar.Add(forward);
+        avatar.Add(up);
+        avatar.Add(near);
+        noAvatar.RegisterValueChangedCallback(e =>
+        {
+            avatar.SetEnabled(!e.newValue);
+            warning.style.display = e.newValue ? DisplayStyle.Flex : DisplayStyle.None;
+        });
+        Add(new Label("変換開始時に設定を保存します。保護の無効化とセットアップの省略は今回限りです。")
+            { style = { whiteSpace = WhiteSpace.Normal } });
+    }
+
+    private void AddFolder(TextField field)
+    {
+        var row = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+        field.style.flexGrow = 1;
+        field.style.flexBasis = 0;
+        row.Add(field);
+        row.Add(new Button(() =>
+        {
+            string folder = EditorUtility.OpenFolderPanel(field.label, field.value, "");
+            if (!string.IsNullOrEmpty(folder)) field.value = folder;
+        }) { text = "参照…" });
+        Add(row);
     }
 
     private static SavedSettings Load(string path)
@@ -392,12 +461,22 @@ internal sealed class ResoPonConversionOptions : Foldout
             void Set(string key, object value)
             {
                 var element = json.CreateElement(key);
-                element.SetAttribute("type", value == null ? "null" : value is bool ? "boolean" : "number");
-                if (value is bool flag) element.InnerText = XmlConvert.ToString(flag);
-                if (value is float number) element.InnerText = XmlConvert.ToString(number);
+                element.SetAttribute("type", value switch
+                {
+                    null => "null", bool => "boolean", string => "string", _ => "number"
+                });
+                if (value != null)
+                    element.InnerText = value is bool flag ? XmlConvert.ToString(flag)
+                        : value is float number ? XmlConvert.ToString(number)
+                        : Convert.ToString(value, CultureInfo.InvariantCulture);
                 if (data[key] is XmlElement previous) data.ReplaceChild(element, previous);
                 else data.AppendChild(element);
             }
+            Set(nameof(settings.OutputDirectory), settings.OutputDirectory);
+            Set(nameof(settings.ResonitePath), settings.ResonitePath);
+            Set(nameof(settings.PromptMtoonTransparentBlendMode), settings.PromptMtoonTransparentBlendMode);
+            Set(nameof(settings.KeepWorkingFiles), settings.KeepWorkingFiles);
+            Set(nameof(settings.ImportTimeoutSeconds), settings.ImportTimeoutSeconds);
             Set(nameof(settings.FaceTracking), settings.FaceTracking);
             Set(nameof(settings.NoExpressionMenu), settings.NoExpressionMenu);
             Set(nameof(settings.DefaultUserScale), settings.DefaultUserScale);
@@ -431,15 +510,38 @@ internal sealed class ResoPonConversionOptions : Foldout
 
     private bool TryReadForm(out string error)
     {
-        if (!TryReadNumber(forward, out var viewForward, out error) ||
-            !TryReadNumber(up, out var viewUp, out error) ||
-            !TryReadNumber(near, out var nearClip, out error)) return false;
+        if (TryReadNumber(forward, out var viewForward, out error) &&
+            TryReadNumber(up, out var viewUp, out error) &&
+            TryReadNumber(near, out var nearClip, out error))
+        {
+            settings.ViewForward = viewForward;
+            settings.ViewUp = viewUp;
+            settings.NearClip = nearClip;
+        }
+        else if (!noAvatar.value) return false;
+        error = null;
+        if (!int.TryParse(timeout.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int seconds)
+            || seconds < 1 || seconds > 4294967)
+        {
+            error = "読み込みタイムアウトは 1 ～ 4294967 秒の整数で指定してください。";
+            return false;
+        }
+        try
+        {
+            settings.OutputDirectory = string.IsNullOrWhiteSpace(output.value) ? null : Path.GetFullPath(output.value.Trim());
+            settings.ResonitePath = string.IsNullOrWhiteSpace(resonite.value) ? null : Path.GetFullPath(resonite.value.Trim());
+        }
+        catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is IOException)
+        {
+            error = "フォルダのパスを確認してください。";
+            return false;
+        }
+        settings.ImportTimeoutSeconds = seconds;
+        settings.PromptMtoonTransparentBlendMode = prompt.value;
+        settings.KeepWorkingFiles = keep.value;
         settings.FaceTracking = face.value;
         settings.NoExpressionMenu = !menu.value;
         settings.DefaultUserScale = scale.value;
-        settings.ViewForward = viewForward;
-        settings.ViewUp = viewUp;
-        settings.NearClip = nearClip;
         return true;
     }
 
@@ -467,10 +569,14 @@ internal sealed class ResoPonConversionOptions : Foldout
             args.Add("--resonite-path");
             args.Add(settings.ResonitePath);
         }
-        if (settings.ImportTimeoutSeconds > 0 && settings.ImportTimeoutSeconds <= uint.MaxValue / 1000)
+        args.Add("--import-timeout");
+        args.Add(settings.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
+        if (settings.KeepWorkingFiles) args.Add("--keep-working-files");
+        if (settings.PromptMtoonTransparentBlendMode) args.Add("--prompt-editor-materials");
+        if (noAvatar.value)
         {
-            args.Add("--import-timeout");
-            args.Add(settings.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
+            args.Add("--no-avatar");
+            return true;
         }
         if (settings.FaceTracking) args.Add("--face-tracking");
         if (settings.NoExpressionMenu) args.Add("--no-expression-menu");

@@ -47,7 +47,8 @@ internal sealed class VrchatAvatarBuilder
         }
         Converter.Report(ConversionStage.ConvertingMaterials);
         using (var materials = projectMaterials())
-            await VrchatMaterialBuilder.Apply(root, assets, materials, options.TransparentCutoutMaterials);
+            await VrchatMaterialBuilder.Apply(root, assets, materials, options.TransparentCutoutMaterials,
+                options.EditorCutoutMaterialIndices);
         profile?.Mark("materials");
         if (!options.NoAvatar)
         {

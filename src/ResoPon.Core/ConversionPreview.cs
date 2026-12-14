@@ -37,4 +37,7 @@ public static class ConversionPreview
         Vrchat.VrchatAvatar avatar = Vrchat.VrchatAvatarParser.Parse(package, null, id);
         return Vrchat.VrchatMaterialBuilder.ListTransparentMaterials(avatar, package);
     }
+
+    public static IReadOnlyDictionary<string, int> ListEditorTransparentMaterials(string path) =>
+        EditorMaterials.TransparentChoices(EditorAvatar.Read(path).Materials);
 }

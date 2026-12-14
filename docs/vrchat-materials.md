@@ -101,7 +101,9 @@ GUIの「半透明マテリアルの変換先を手動で選ぶ」はUnityPackag
 通常変換で `XiexeToonMaterial.BlendMode=Alpha` になる材質を選べる。lilToon以外も同じ判定を使う。
 FakeShadow、Opaque、既存のCutout、premultiply（ResoniteのTransparent）、Additive、Multiplyは対象外。
 
-同名材質を区別するため、GUIでは `Assets/.../Name.mat` などの論理アセットパスを表示する。
+同名材質を区別するため、スタンドアロン版の GUI は `Assets/.../Name.mat` などの論理アセットパスを表示する。
+Unity 拡張では `avatar.json` の材質を同じ基準で判定し、番号と材質名に、存在すればパスを添える。
+番号は材質配列のインデックスに 1 を足した値で、Bake 後にパスのない材質も個別に選べる。
 初期選択はすべてAlpha。設定のON / OFFは保存するが、材質の選択は変換ごとに行う。
 既存の設定JSONの `PromptMtoonTransparentBlendMode` 名は互換性のため維持する。
 

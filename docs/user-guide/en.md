@@ -54,17 +54,19 @@ To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange
 
 Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
 
-In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. ResoPon skips expressions from Animator Override Controllers. You can also right-click a saved Prefab in the Project window to save the package beside it.
+In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. ResoPon skips expressions from Animator Override Controllers. You can also right-click a saved Prefab in the Project window.
 
 Check the **GameObject** field or drag in a different scene object or Prefab. Expand **変換オプション** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
 
-To omit avatar protection for this conversion only, select **アバター保護を無効化**. Each new window starts with protection enabled.
+Set **出力先** to choose an output folder. Leave it blank to save beside the Prefab or in `ResoPon/` at the project root for a scene object. Leave **Resonite フォルダ** blank for automatic detection. The mesh load timeout defaults to 300 seconds.
 
-Click **変換開始** to start. Select `ResoPon.exe` when prompted. When conversion starts, Unity saves the six settings above for the next time you open the conversion window or the standalone app. Closing the window before starting discards your edits.
+To omit avatar protection, select **アバター保護を無効化**. To convert the model without avatar setup, protection, or expressions, select **アバターセットアップを省略**. Both switches reset each time you open the window.
 
-The extension uses the Resonite location saved in ResoPon. The target you select determines the output folder. The extension always runs avatar setup. Unity removes temporary files after conversion.
+Click **変換開始** to start. Select the matching version of `ResoPon.exe` when prompted. Unity saves the shared settings when conversion starts. Closing the window before starting discards your edits.
 
-To use the saved conversion settings on the command line, run `ResoPon.exe --use-settings avatar.prefab`. Explicit command-line values take priority. Without this flag, the CLI ignores the saved settings.
+Enable **半透明マテリアルの変換先を手動で選ぶ** to choose Alpha or Cutout for each eligible material. ResoPon opens the dialog only when it finds eligible materials. Enable **作業ファイルを残す** to keep the working files. After conversion, click **Unity 作業フォルダを開く** to find `avatar.json` and mesh data.
+
+Run `ResoPon.exe --use-settings avatar.prefab` to load the saved avatar options, Resonite folder, and timeout. Specify the output folder and working file options separately.
 
 If NDMF is installed, both menus automatically run Manual Bake on a copy of the avatar and convert the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
 
@@ -147,9 +149,9 @@ Because of how XiexeToon works, it's hard to have both semi-transparency and sha
 
 You can choose how this is handled during conversion by turning on the following setting from the gear icon in the app.
 
-The setting is "Choose how to convert transparent materials." If the VRM, UnityPackage, or Prefab has applicable materials, you can select `Alpha` or `Cutout` for each before conversion.
-This applies to transparent MToon materials in VRM files and materials that convert to Alpha in UnityPackage/Prefab files.
-Unity materials are listed by asset path to distinguish identical names. All choices start at Alpha; select them again for each conversion.
+Enable **Choose how to convert transparent materials** to select `Alpha` or `Cutout` for each eligible material. Each conversion starts with `Alpha` selected.
+
+This applies to transparent MToon materials in VRM files and materials that convert to Alpha in VRChat avatars. The standalone app lists UnityPackage and Prefab materials by asset path. The Unity extension shows a number, the material name, and the asset path if available. Use the number to distinguish unsaved or baked materials with identical names.
 
 Choose Cutout to stop those parts from glowing. (In exchange, transparency becomes binary — fully transparent or fully opaque.)
 

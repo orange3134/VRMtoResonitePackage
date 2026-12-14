@@ -65,7 +65,9 @@ NDMF がある場合は、どちらの操作でもプレビューシーン内の
 NDMF の Manual Bake は新しい複製を作り、前方に移動し、同名の生成フォルダを置き換える。既存の生成物と衝突しないよう、処理ごとに `ResoPon_<GUID>` を複製の名前に使う。取得前にルートの名前とローカル位置を戻す。
 Unity 2022.3 ではプレビューシーンをアクティブにできないため、同期処理中だけ `EditorSceneManager` の非公開 API で新規オブジェクトの生成先を切り替え、例外時も復元する。NDMF のエラー報告にアクセスできる版では、この複製の `Error` と `InternalError` も失敗として扱う。Bake 失敗時に元の階層を使って変換を続けることはない。
 拡張は取得したデータを `Library/ResoPon/<識別子>/` に書き出す。`Dispose` が今回の Bake で生成した `Assets/ZZZ_GeneratedAssets/` 内のフォルダを削除する。
-[ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は右クリック時に対象と[変換オプションの初期値](avatar-conversion.md#入力形式別のオプション対応)を設定し、**変換開始** を押した時点の GameObject または Prefab から情報を取得する。ResoPon.exe には `avatar.json` のパス、`-o` と出力先、今回の変換オプションを渡す。起動時に設定を読み直す `--use-settings` は付けない。変換終了時に作業フォルダを削除する。エディターが強制終了すると一時ファイルが残ることがある。
+[ResoPonPrefabConverter](../tools/unity/Editor/ResoPonPrefabConverter.cs) は右クリック時に対象と[変換オプションの初期値](avatar-conversion.md#入力形式別のオプション対応)を設定し、**変換開始** を押した時点の GameObject または Prefab から情報を取得する。ResoPon.exe には `avatar.json` のパス、`-o` と出力先、今回の変換オプションを渡す。起動時に設定を読み直す `--use-settings` は付けない。**作業ファイルを残す** がオフなら終了時に `Library/ResoPon/` 内の今回の作業フォルダを削除する。エディターが強制終了すると一時ファイルが残ることがある。
+
+半透明材質の手動選択を有効にすると、拡張は `--prompt-editor-materials` を渡す。ResoPon は `avatar.json` の材質を変換時と同じ規則で判定し、Alpha の候補がある場合に選択画面を開く。同名の材質やパスのない材質を区別するため、選択した項目を材質配列のインデックスで変換ワーカーに渡す。キャンセル時はワーカーを起動せず、終了コード 4 を返す。
 
 拡張と EXE は共通型の現行形式だけを扱う。JSON にバージョン番号はなく、旧形式の `SceneObjects` は読み込めない。更新時は拡張、共通型、EXE を同じ版にそろえる。
 
