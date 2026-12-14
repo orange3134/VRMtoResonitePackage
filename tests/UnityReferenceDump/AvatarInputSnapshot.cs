@@ -100,9 +100,9 @@ internal static class AvatarInputSnapshot
         if (selected.SourceGuid != guid || selected.PrefabChildId != null ||
             AvatarInputParity.Hash(package.ByGuid(guid).DiskPath) != sha256)
             throw new InvalidDataException("Standalone selected a different prefab or scene.");
+        if (!string.IsNullOrEmpty(sceneRoot) && selected.SceneRootPath != sceneRoot)
+            throw new InvalidDataException($"Scene root mismatch: {selected.SceneRootPath} vs {sceneRoot}");
         using var source = VrchatAvatarParser.Extract(package, avatarName, null);
-        if (!string.IsNullOrEmpty(sceneRoot) && source.Scene.Name != sceneRoot)
-            throw new InvalidDataException($"Scene root mismatch: {source.Scene.Name} vs {sceneRoot}");
         var result = Components(source);
         try
         {

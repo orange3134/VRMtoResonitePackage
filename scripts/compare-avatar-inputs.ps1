@@ -36,7 +36,13 @@ foreach ($row in $results) {
     if ($row.status -ne 'partial' -or $row.error -notlike 'MISSING_PREFAB_SOURCE:*') { continue }
     $case = $cases | Where-Object id -eq $row.id
     try {
-        $selection = Read-JsonFile $case.unityResolvedCollection.resultPath
+        $collection = $case.unityResolvedCollection
+        $resultPath = $collection.resultPath
+        if (!$resultPath) {
+            $source = (Read-JsonFile $collection.coveragePath).cases | Where-Object id -eq $row.id
+            $resultPath = Join-Path (Split-Path -Parent $source.expectedPath) 'result.json'
+        }
+        $selection = Read-JsonFile $resultPath
         $files = @{}
         foreach ($file in $selection.dependencyFiles) {
             if ($file.path -match '\.prefab(\.meta)?$') { $files[$file.path] = $file.sha256 }

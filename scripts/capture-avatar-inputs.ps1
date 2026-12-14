@@ -16,6 +16,15 @@ function Save-Manifest($path, $entries) {
     [IO.File]::WriteAllText($path, $json)
 }
 
+function Test-ProjectFiles($files, $sourceRoot, $copyRoot) {
+    foreach ($file in $files.Keys) {
+        $path = Join-Path $copyRoot $file.Substring($sourceRoot.Length)
+        $actual = if ([IO.File]::Exists($path)) { Get-CaseHash $path } else { $null }
+        if ($actual -ne $files[$file]) { return $false }
+    }
+    return $true
+}
+
 if (!$Registry) { $Registry = "$repo/.local/avatar-tests.json" }
 $registryCases = (Read-JsonFile $Registry).cases
 if ($CaseId) {
@@ -52,8 +61,10 @@ foreach ($case in $registryCases) {
             $job.project = $VrmProject
         } else {
             $collection = $case.unityResolvedCollection
-            $selection = Read-JsonFile $collection.resultPath
             $source = @((Read-JsonFile $collection.coveragePath).cases | Where-Object id -eq $id)
+            $result = $collection.resultPath
+            if (!$result) { $result = Join-Path (Split-Path -Parent $source[0].expectedPath) 'result.json' }
+            $selection = Read-JsonFile $result
             if ($source.Count -ne 1 -or $source[0].inputSha256 -ne $job.inputHash -or
                 ($source[0].conversionArguments -join "\0") -cne ($case.arguments -join "\0") -or
                 $selection.id -ne $id -or $selection.status -ne 'captured' -or
@@ -64,9 +75,31 @@ foreach ($case in $registryCases) {
             $job.sha256 = $selection.inputSha256
             $job.guid = $selection.prefabGuid
             $job.sceneRoot = $selection.sceneRootPath
+            if ($inputFile -like '*.prefab') {
+                $full = [IO.Path]::GetFullPath($inputFile)
+                $relative = $job.path.Replace('/', '\')
+                if (!$full.EndsWith("\$relative", [StringComparison]::OrdinalIgnoreCase)) { throw 'Prefab path mismatch' }
+                $job.sourceRoot = $full.Substring(0, $full.Length - $relative.Length)
+                $job.files = @{}
+                foreach ($group in $source[0].dependencyFiles, $source[0].projectFiles) {
+                    if (!$group) { throw 'Missing prefab dependency records' }
+                    foreach ($entry in $group.PSObject.Properties) {
+                        $file = [IO.Path]::GetFullPath($entry.Name)
+                        if (!$file.StartsWith($job.sourceRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                            throw "Dependency outside project: $file"
+                        }
+                        $job.files[$file] = $entry.Value
+                    }
+                }
+                if (!$job.files[$full] -or !$job.files["$full.meta"] -or
+                    !(Test-ProjectFiles $job.files $job.sourceRoot $job.sourceRoot)) {
+                    throw 'Source project dependencies changed'
+                }
+            }
             foreach ($root in $projectsByPath.Keys) {
                 $asset = Join-Path $root $job.path
                 if ($root -ne $VrmProject -and [IO.File]::Exists($asset) -and (Get-CaseHash $asset) -eq $job.sha256) {
+                    if ($job.files -and !(Test-ProjectFiles $job.files $job.sourceRoot $root)) { continue }
                     $job.project = $root
                     break
                 }
@@ -103,9 +136,15 @@ foreach ($root in $projectsByPath.Keys) {
         '-batchmode','-projectPath',('"' + $root + '"'),'-executeMethod','ResoPonInputBatch.Run',
         '-resoponInputs',('"' + $manifest + '"'),'-logFile',('"' + $log + '"'))
     if ($proc.ExitCode) { Write-Warning "Unity exited $($proc.ExitCode). See $log" }
+    foreach ($job in $jobs) {
+        if ($job.files -and !(Test-ProjectFiles $job.files $job.sourceRoot $root)) {
+            $job.error = 'Capture project dependencies changed'
+        }
+    }
 }
+Save-Manifest "$Output/jobs.json" $rows
 $missing = @($rows | Where-Object {
-    !(Test-Path -LiteralPath "$($_.output)/capture.json") -or (Read-JsonFile "$($_.output)/capture.json").status -ne 'captured'
+    $_.error -or !(Test-Path -LiteralPath "$($_.output)/capture.json") -or (Read-JsonFile "$($_.output)/capture.json").status -ne 'captured'
 })
 Write-Host "Captured $($rows.Count - $missing.Count) of $($rows.Count) in $Output"
 if ($missing.Count) { throw "Capture incomplete: $($missing.id -join ', ')" }

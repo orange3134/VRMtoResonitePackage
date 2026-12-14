@@ -65,7 +65,14 @@ public static partial class VrchatAvatarParser
             var transform = Root == null ? null : Scene.TransformOfGameObject(Root.FileId);
             long? childId = Source.Extension == ".prefab" && transform?.Root["m_Father"]?.FileID is long parent && parent != 0
                 ? Root.FileId : null;
-            return new(Source.Guid, Root != null ? Subtree : null, SceneInstanceId, childId);
+            string scenePath = null;
+            if (Source.Extension == ".unity")
+            {
+                long parentId = SceneInstanceId == 0 ? transform?.Root["m_Father"]?.FileID ?? 0
+                    : Scene.Doc(SceneInstanceId)?.Root["m_Modification"]?["m_TransformParent"]?.FileID ?? 0;
+                scenePath = ScenePath(Scene, Name, parentId);
+            }
+            return new(Source.Guid, Root != null ? Subtree : null, SceneInstanceId, childId, scenePath);
         }
     }
 
@@ -111,7 +118,26 @@ public static partial class VrchatAvatarParser
     public static VrchatAvatar Parse(UnityPackage package, string avatarOverride = null)
         => Parse(package, avatarOverride, null);
 
-    internal sealed record AvatarSelection(string SourceGuid, HashSet<long> Subtree, long SceneInstanceId, long? PrefabChildId)
+    // The selected view detaches the avatar from its scene ancestors.
+    internal static string ScenePath(UnityScene scene, string name, long parentId)
+    {
+        var parts = new Stack<string>();
+        parts.Push(name);
+        var visited = new HashSet<long>();
+        while (parentId != 0)
+        {
+            if (!visited.Add(parentId)) return null;
+            var parent = scene.Doc(parentId);
+            var parentName = scene.OwnerGameObject(parent)?.Root?["m_Name"]?.AsString();
+            if (string.IsNullOrEmpty(parentName)) return null;
+            parts.Push(parentName);
+            parentId = parent.Root["m_Father"]?.FileID ?? 0;
+        }
+        return string.Join("/", parts);
+    }
+
+    internal sealed record AvatarSelection(string SourceGuid, HashSet<long> Subtree, long SceneInstanceId, long? PrefabChildId,
+        string SceneRootPath = null)
     {
         public UnityPackage CreateView(UnityPackage package) => SceneInstanceId != 0
             ? UnityPrefabInstances.CreateSceneInstanceView(package, SourceGuid, SceneInstanceId)

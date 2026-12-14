@@ -8,7 +8,7 @@ internal static class AvatarInputParity
 {
     private sealed record Manifest(Job[] Cases);
     private sealed record Job(string Id, string Input, string[] Arguments, string Output, string InputHash,
-        string Path, string Guid, string Sha256, string SceneRoot, string Error);
+        string Path, string Guid, string Sha256, string SceneRoot, string Error, Dictionary<string, string> Files);
     private sealed record Capture(string Id, string Status, string Path, string Guid, string Sha256, string After,
         string Mode, string Root, string Error);
     private sealed record Difference(string Path, JsonNode Unity, JsonNode Standalone);
@@ -56,6 +56,14 @@ internal static class AvatarInputParity
 
     private static Result Compare(Job job, string output, Action<UnityPackage, string> supplement)
     {
+        void VerifyDependencies()
+        {
+            if (!job.Input.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return;
+            if (job.Files is not { Count: > 0 }) throw new InvalidDataException("Recapture prefab with dependency hashes.");
+            foreach (var (path, digest) in job.Files)
+                if (!string.Equals(File.Exists(path) ? Hash(path) : null, digest, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Prefab dependency changed: {path}");
+        }
         string Read(string file) => File.ReadAllText(Path.Combine(job.Output, file));
         var capture = JsonSerializer.Deserialize<Capture>(Read("capture.json"), Json);
         if (capture.Status != "captured") throw new InvalidDataException(capture.Error ?? "Capture failed");
@@ -72,12 +80,14 @@ internal static class AvatarInputParity
             _ => throw new InvalidDataException("Unsupported selection arguments: " + string.Join(" ", job.Arguments))
         };
         Directory.CreateDirectory(output);
+        VerifyDependencies();
         var editor = Editor(job.Output, vrm);
         Write(output, "unity.json", editor);
         var standalone = Standalone(job.Input, name, job.Guid, job.Sha256, job.SceneRoot,
             supplement == null ? null : package => supplement(package, job.Id), out string error);
         Write(output, "standalone.json", standalone);
         if (Hash(job.Input) != job.InputHash) throw new IOException("Source changed during comparison");
+        VerifyDependencies();
         var compared = editor.Keys.Intersect(standalone.Keys).Order(StringComparer.Ordinal).ToArray();
         if (!editor.Keys.ToHashSet().SetEquals(standalone.Keys) || compared.Length == 0)
             error ??= "Incomplete projection";
