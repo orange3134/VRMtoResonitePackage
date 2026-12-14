@@ -199,6 +199,11 @@ internal static class OutlineExclusionSceneChecks
         Check(Math.Abs(Width(shaders, 0) - 0.25f) < 0.0001f && Width(shaders, 1) == 1f &&
             Width(shaders, 2) == 1f && Width(shaders, 3) == 1f,
             "Lite ignores stale vector maps, while tessellation, vector maps and vertex directions retain the authored width");
+        var outline = projected.Sources.Single(s => s.Guid == avatar.FbxMaterialGuids["Outline"]);
+        using var editor = MaterialInput.FromEditor([outline], [new(native, 2, [new(0, 0), new(1, 0)])], new());
+        await VrchatMaterialBuilder.Apply(root, assets, editor);
+        Check(Math.Abs(Width(native, 0) - 0.5f) < 0.0001f && Width(native, 0) == Width(native, 1),
+            "Editor mesh outline widths follow skinned normals in Unity units");
         root.Destroy();
     }
 

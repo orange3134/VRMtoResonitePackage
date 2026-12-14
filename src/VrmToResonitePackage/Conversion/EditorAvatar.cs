@@ -70,6 +70,20 @@ internal static class EditorAvatar
         }
 
         var scene = new VrchatAvatar { Name = nodes[0].Name, IndexedNodes = nodes };
+        // A motionless FX entry state inherits the renderer's current shape weights.
+        foreach (var renderer in input.Renderers.Where(r => r.Skinned))
+        {
+            var target = nodes[renderer.Node];
+            var source = new VrchatRendererMaterials
+            {
+                RendererGameObjectName = target.Name, SourcePath = target.Path, HasAuthoredWeightArray = true
+            };
+            scene.RendererMaterials.Add(source);
+            if (!channels.TryGetValue(renderer.Node, out var shapes)) continue;
+            scene.ModelBlendShapeNamesByPath[new(null, target.Path)] = shapes;
+            for (int i = 0; i < renderer.Weights.Length; i++)
+                source.InitialBlendShapes.Add((i, renderer.Weights[i]));
+        }
         var humanoid = input.HumanBones.Select(b => new HumanBoneInput(b.Name, nodes[b.Node])).ToArray();
         var descriptor = new DescriptorInput(new System.Numerics.Vector3(face.ViewPosition),
             new(face.LipSync, face.Visemes), Renderer(face.VisemeNode, false), Renderer(face.EyelidNode, true),

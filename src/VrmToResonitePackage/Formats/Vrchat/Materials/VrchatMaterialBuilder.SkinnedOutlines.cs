@@ -27,10 +27,11 @@ internal static partial class VrchatMaterialBuilder
             MeshX mesh = renderer.Mesh.Asset?.Data;
             float4x4?[] frames = null;
             List<(BlendShapeFrame frame, float factor)> morphFrames = null;
-            float sourceScale = 0;
+            // Editor meshes already use Unity units. Only imported meshes need a source scale.
+            float sourceScale = 1;
             if (renderer is SkinnedMeshRenderer skin && mesh is { HasNormals: true, HasBoneBindings: true } &&
                 mesh.BoneCount > 0 && skin.Bones.Count > 0 &&
-                importScales.TryGetValue(renderer.Slot, out sourceScale))
+                (importScales == null || importScales.TryGetValue(renderer.Slot, out sourceScale)))
             {
                 if (float.IsFinite(sourceScale) && sourceScale > 0)
                 {

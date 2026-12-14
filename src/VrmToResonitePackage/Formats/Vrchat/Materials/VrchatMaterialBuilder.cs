@@ -145,8 +145,8 @@ internal static partial class VrchatMaterialBuilder
         var materialCache = converted.Where(material => material != null).ToHashSet();
         UniLog.Log($"liltoonマテリアルを {materialCache.Count} 件生成し、{assigned} スロットに割り当てました。");
         await ApplyOutlineExclusions(root, assetsSlot, input.Textures, outlineSettings);
-        if (input.ImportScales == null) return;
         ApplySkinnedOutlineWidths(root, assetsSlot, input.ImportScales, outlineSettings);
+        if (input.ImportScales == null) return;
 
         // The FBX import created bare placeholder materials; drop the ones no renderer references now.
         var referenced = new HashSet<RefID>();
