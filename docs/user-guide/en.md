@@ -56,9 +56,11 @@ Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Pre
 
 In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab and saves the package in `ResoPon/` at the project root. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. ResoPon skips expressions from Animator Override Controllers. You can also right-click a saved Prefab in the Project window to save the package beside it.
 
-Check the **GameObject** field or drag in a different scene object or Prefab. Expand **変換オプション** to override face tracking, the expression menu, original scale, viewpoint offsets, or Near Clip for this conversion. Leave the dropdowns on **ResoPon の設定** and the numbers blank to use your saved settings. Collapsing the options keeps your edits.
+Check the **GameObject** field or drag in a different scene object or Prefab. Expand **変換オプション** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
 
-Click **変換開始** to start. Select `ResoPon.exe` when prompted. The extension uses the Resonite location saved in ResoPon. The target at startup determines the output folder. The extension always runs avatar setup with protection enabled. Unity removes temporary files after conversion.
+To omit avatar protection, select **アバター保護を無効化**. Each new window starts with protection enabled. Collapsing the options keeps your edits for this conversion only.
+
+Click **変換開始** to start. Select `ResoPon.exe` when prompted. The extension uses the Resonite location saved in ResoPon. The target you select determines the output folder. The extension always runs avatar setup. Unity removes temporary files after conversion.
 
 To use the saved conversion settings on the command line, run `ResoPon.exe --use-settings avatar.prefab`. Explicit command-line values take priority. Without this flag, the CLI ignores the saved settings.
 

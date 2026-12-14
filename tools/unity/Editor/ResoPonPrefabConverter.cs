@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using System.Threading.Tasks;
 using ResoPon.Contracts;
 using UnityEditor;
@@ -69,23 +71,10 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         scrollView.style.flexBasis = 0;
         scrollView.style.flexGrow = 1;
         form.Add(scrollView);
-        var options = new Foldout { text = "変換オプション", value = false };
+        var options = new ResoPonConversionOptions(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ResoPon", "settings.json"));
         options.style.marginTop = 6;
         scrollView.Add(options);
-        var choices = new List<string> { "ResoPon の設定", "有効", "無効" };
-        var face = new PopupField<string>("フェイストラッキング", choices, 0);
-        var menu = new PopupField<string>("表情メニュー", choices, 0);
-        var scale = new PopupField<string>("原寸維持", choices, 0);
-        options.Add(face);
-        options.Add(menu);
-        options.Add(scale);
-        options.Add(new Label("数値は空欄で ResoPon の設定を使用します。"));
-        var forward = new TextField("視点の前後 (m)");
-        var up = new TextField("視点の上下 (m)");
-        var near = new TextField("Near Clip (m)") { tooltip = "0 で無効" };
-        options.Add(forward);
-        options.Add(up);
-        options.Add(near);
 
         var warning = new HelpBox("", HelpBoxMessageType.Warning);
         form.Add(warning);
@@ -94,36 +83,15 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         start.style.marginTop = 6;
         form.Add(start);
 
-        bool Validate(out string arguments)
+        bool Validate(out List<string> arguments)
         {
-            string message = null;
-            var args = new List<string>();
+            options.TryGetArguments(out arguments, out string message);
             if (!IsSceneObject(target) && !IsPrefab(target))
                 message = "シーンの GameObject または Assets 内の Prefab を指定してください。";
-            if (face.index != 0) args.Add(face.index == 1 ? "--face-tracking" : "--no-face-tracking");
-            if (menu.index != 0) args.Add(menu.index == 1 ? "--expression-menu" : "--no-expression-menu");
-            if (scale.index != 0) args.Add(scale.index == 1 ? "--default-user-scale" : "--no-default-user-scale");
-            AddNumber(forward, "--view-forward");
-            AddNumber(up, "--view-up");
-            AddNumber(near, "--near-clip");
-            arguments = string.Join(" ", args);
             warning.text = message ?? "";
             warning.style.display = message == null ? DisplayStyle.None : DisplayStyle.Flex;
             start.SetEnabled(message == null);
             return message == null;
-
-            void AddNumber(TextField input, string flag)
-            {
-                if (message != null || string.IsNullOrWhiteSpace(input.value)) return;
-                if (!float.TryParse(input.value, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
-                    || float.IsNaN(value) || float.IsInfinity(value))
-                {
-                    message = input.label + " に数値を入力してください。小数点には . を使います。";
-                    return;
-                }
-                args.Add(flag);
-                args.Add(value.ToString("R", CultureInfo.InvariantCulture));
-            }
         }
 
         field.RegisterValueChangedCallback(e =>
@@ -134,7 +102,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         options.RegisterCallback<ChangeEvent<string>>(e => Validate(out _));
         start.clicked += () =>
         {
-            if (stage != null || !Validate(out string arguments)) return;
+            if (stage != null || !Validate(out var arguments)) return;
             string exe = EditorPrefs.GetString(ExePreference);
             bool chooseExecutable = !File.Exists(exe);
             if (chooseExecutable)
@@ -218,7 +186,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
     }
 
-    private async void StartConversion(string exe, bool chooseExecutable, string arguments)
+    private async void StartConversion(string exe, bool chooseExecutable, List<string> arguments)
     {
         bool fromScene = IsSceneObject(target);
         GameObject sceneRoot = fromScene ? target : null;
@@ -248,7 +216,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             }
             if (window) window.stage = "ResoPon を起動中…";
             string output = fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
-            var start = new ProcessStartInfo(exe, $"--use-settings \"{input}\" -o \"{output}\" {arguments}")
+            var start = new ProcessStartInfo(exe)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -257,6 +225,10 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 RedirectStandardError = true,
                 StandardErrorEncoding = System.Text.Encoding.UTF8,
             };
+            start.ArgumentList.Add(input);
+            start.ArgumentList.Add("-o");
+            start.ArgumentList.Add(output);
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
             start.EnvironmentVariables["RESOPON_NOPAUSE"] = "1";
             using (var process = Process.Start(start))
             {
@@ -321,6 +293,101 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
         process.WaitForExit();
         return (package, log);
+    }
+}
+
+internal sealed class ResoPonConversionOptions : Foldout
+{
+    [DataContract]
+    private sealed class SavedSettings
+    {
+        [DataMember] public string ResonitePath { get; set; }
+        [DataMember] public bool FaceTracking { get; set; }
+        [DataMember] public bool NoExpressionMenu { get; set; }
+        [DataMember] public bool DefaultUserScale { get; set; }
+        [DataMember] public float? ViewForward { get; set; }
+        [DataMember] public float? ViewUp { get; set; }
+        [DataMember] public float? NearClip { get; set; }
+        [DataMember] public int ImportTimeoutSeconds { get; set; }
+    }
+
+    private readonly Toggle face = new Toggle("フェイストラッキング");
+    private readonly Toggle menu = new Toggle("表情メニュー");
+    private readonly Toggle scale = new Toggle("原寸維持");
+    private readonly Toggle noProtection = new Toggle("アバター保護を無効化") { name = "no-protection" };
+    private readonly TextField forward = new TextField("視点の前後 (m)");
+    private readonly TextField up = new TextField("視点の上下 (m)");
+    private readonly TextField near = new TextField("Near Clip (m)") { tooltip = "0 で無効" };
+    private readonly SavedSettings settings;
+
+    internal ResoPonConversionOptions(string path)
+    {
+        text = "変換オプション";
+        value = false;
+        settings = Load(path);
+        face.value = settings.FaceTracking;
+        menu.value = !settings.NoExpressionMenu;
+        scale.value = settings.DefaultUserScale;
+        forward.value = settings.ViewForward?.ToString("R", CultureInfo.InvariantCulture) ?? "";
+        up.value = settings.ViewUp?.ToString("R", CultureInfo.InvariantCulture) ?? "";
+        near.value = (settings.NearClip ?? 0.075f).ToString("R", CultureInfo.InvariantCulture);
+        Add(face);
+        Add(menu);
+        Add(scale);
+        Add(noProtection);
+        Add(new Label("視点は空欄で自動調整します。"));
+        Add(forward);
+        Add(up);
+        Add(near);
+    }
+
+    private static SavedSettings Load(string path)
+    {
+        if (!File.Exists(path)) return new SavedSettings();
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var serializer = new DataContractJsonSerializer(typeof(SavedSettings));
+            return (SavedSettings)serializer.ReadObject(stream) ?? new SavedSettings();
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is SerializationException)
+        {
+            Debug.LogWarning($"ResoPon の設定を読み込めないため、初期値を使います。{e.Message}");
+            return new SavedSettings();
+        }
+    }
+
+    internal bool TryGetArguments(out List<string> args, out string error)
+    {
+        args = new List<string>();
+        if (!string.IsNullOrWhiteSpace(settings.ResonitePath))
+        {
+            args.Add("--resonite-path");
+            args.Add(settings.ResonitePath);
+        }
+        if (settings.ImportTimeoutSeconds > 0 && settings.ImportTimeoutSeconds <= uint.MaxValue / 1000)
+        {
+            args.Add("--import-timeout");
+            args.Add(settings.ImportTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
+        }
+        if (face.value) args.Add("--face-tracking");
+        if (!menu.value) args.Add("--no-expression-menu");
+        if (scale.value) args.Add("--default-user-scale");
+        if (noProtection.value) args.Add("--no-protection");
+        foreach (var (input, flag) in new[] { (forward, "--view-forward"), (up, "--view-up"), (near, "--near-clip") })
+        {
+            if (string.IsNullOrWhiteSpace(input.value)) continue;
+            if (!float.TryParse(input.value, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
+                || float.IsNaN(value) || float.IsInfinity(value))
+            {
+                error = input.label + " に数値を入力してください。小数点には . を使います。";
+                return false;
+            }
+            args.Add(flag);
+            args.Add(value.ToString("R", CultureInfo.InvariantCulture));
+        }
+        error = null;
+        return true;
     }
 }
 #endif
