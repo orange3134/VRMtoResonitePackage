@@ -72,6 +72,14 @@ internal static class ConversionResultChecks
         if (cli.NearClip != 0 || cli.ResonitePath != "other" || cli.OutputDirectory != Path.GetFullPath(directory) ||
             cli.ImportTimeoutSeconds != 0.25 || cli.NoAvatar || cli.NoProtection || cli.KeepWorkingFiles)
             throw new Exception("Explicit CLI values must override shared settings");
+        var disabled = CliOptions.Parse(["--face-tracking", "--no-expression-menu", "--default-user-scale",
+            "--no-face-tracking", "--expression-menu", "--no-default-user-scale", "--use-settings"]);
+        var enabled = CliOptions.Parse(["--use-settings", "--face-tracking", "--no-expression-menu", "--default-user-scale",
+            "--view-forward", "-0.02", "--view-up", "0", "--near-clip", "0.04"]);
+        if (disabled.FaceTracking || disabled.NoExpressionMenu || disabled.DefaultUserScale ||
+            !enabled.FaceTracking || !enabled.NoExpressionMenu || !enabled.DefaultUserScale ||
+            enabled.ViewForward != -0.02f || enabled.ViewUp != 0 || enabled.NearClip != 0.04f)
+            throw new Exception("Explicit Unity options must override the saved settings in either direction");
         Console.WriteLine("PASS: GUI and editor share conversion defaults and retain caller-specific options");
     }
 

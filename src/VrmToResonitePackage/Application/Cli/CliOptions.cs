@@ -22,6 +22,7 @@ internal sealed class CliOptions : ConversionOptions
 
         var options = new CliOptions();
         bool useSettings = false;
+        bool? faceTracking = null, noExpressionMenu = null, defaultUserScale = null;
         double? explicitTimeout = null;
         for (int i = 0; i < args.Length; i++)
         {
@@ -47,16 +48,25 @@ internal sealed class CliOptions : ConversionOptions
                     options.NoAvatar = true;
                     break;
                 case "--face-tracking":
-                    options.FaceTracking = true;
+                    faceTracking = true;
+                    break;
+                case "--no-face-tracking":
+                    faceTracking = false;
                     break;
                 case "--no-protection":
                     options.NoProtection = true;
                     break;
                 case "--no-expression-menu":
-                    options.NoExpressionMenu = true;
+                    noExpressionMenu = true;
+                    break;
+                case "--expression-menu":
+                    noExpressionMenu = false;
                     break;
                 case "--default-user-scale":
-                    options.DefaultUserScale = true;
+                    defaultUserScale = true;
+                    break;
+                case "--no-default-user-scale":
+                    defaultUserScale = false;
                     break;
                 case "--inspect":
                     options.InspectMode = true;
@@ -114,6 +124,9 @@ internal sealed class CliOptions : ConversionOptions
             }
         }
         if (useSettings) GuiSettings.Load().ApplyConversionDefaults(options);
+        options.FaceTracking = faceTracking ?? options.FaceTracking;
+        options.NoExpressionMenu = noExpressionMenu ?? options.NoExpressionMenu;
+        options.DefaultUserScale = defaultUserScale ?? options.DefaultUserScale;
         if (explicitTimeout.HasValue) options.ImportTimeoutSeconds = explicitTimeout.Value;
         return options;
     }
@@ -162,9 +175,12 @@ internal sealed class CliOptions : ConversionOptions
         Console.WriteLine("  --avatar-id <guid:fileID>  --vrchat-dump に表示された候補IDで選択");
         Console.WriteLine("  --no-avatar              アバターセットアップを行わずモデルのみ変換");
         Console.WriteLine("  --face-tracking          フェイストラッキング用AvatarExpressionDriverを生成");
+        Console.WriteLine("  --no-face-tracking       フェイストラッキングを無効化");
         Console.WriteLine("  --no-protection          SimpleAvatarProtection（アバター保護）を付けない");
         Console.WriteLine("  --no-expression-menu     表情メニューを生成しない（ハンドサイン・キーボード・APIは有効）");
+        Console.WriteLine("  --expression-menu        表情メニューの生成を有効化");
         Console.WriteLine("  --default-user-scale     DefaultUserScaleを付与し着用者を原寸サイズに縮小（低等身アバターの巨大化を防ぐ）");
+        Console.WriteLine("  --no-default-user-scale  DefaultUserScaleを付与しない");
         Console.WriteLine("  --view-forward <m>       視点の前方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
         Console.WriteLine("  --view-up <m>            視点の上方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
         Console.WriteLine("  --near-clip <m>          AvatarRenderSettingsのNearClip（既定: 0.075、0で無効）");
