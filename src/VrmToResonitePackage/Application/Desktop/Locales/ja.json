@@ -20,7 +20,7 @@
     "HelpThirdPartyNotices": "外部ソース・素材のライセンス表記",
     "HelpOpenLinkFailed": "リンクを開けませんでした。\n{0}\n\n{1}",
     "Close": "閉じる",
-    "Converting": "変換中...",
+    "Converting": "変換中…",
     "StageInitializingEngine": "Resonite を起動中…",
     "StageLoadingAvatar": "アバターを解析中…",
     "StageLoadingMeshes": "メッシュを読み込み中…",

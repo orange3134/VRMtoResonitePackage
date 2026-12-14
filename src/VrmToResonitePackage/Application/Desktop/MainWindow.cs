@@ -17,6 +17,7 @@ internal sealed class MainWindow : Window
     private readonly Grid _dropZone;
     private readonly TextBlock _title;
     private readonly TextBlock _message;
+    private readonly TextBlock _stageMessage;
     private readonly TextBlock _detail;
     private readonly Button _settingsButton;
     private readonly Button _helpButton;
@@ -128,6 +129,14 @@ internal sealed class MainWindow : Window
             Foreground = TextBrush,
             TextWrapping = TextWrapping.Wrap
         };
+        _stageMessage = new TextBlock
+        {
+            Margin = new Thickness(0, 10, 0, 0),
+            TextAlignment = TextAlignment.Center,
+            FontSize = 16,
+            Foreground = TextBrush,
+            TextWrapping = TextWrapping.Wrap
+        };
         _detail = new TextBlock
         {
             Margin = new Thickness(0, 12, 0, 0),
@@ -159,6 +168,7 @@ internal sealed class MainWindow : Window
         center.Children.Add(_title);
         center.Children.Add(_dropZone);
         center.Children.Add(_message);
+        center.Children.Add(_stageMessage);
         center.Children.Add(_detail);
         center.Children.Add(_openLogsButton);
         _root.Children.Add(center);
@@ -313,6 +323,7 @@ internal sealed class MainWindow : Window
         _packageIcon.Visibility = Visibility.Collapsed;
         _title.Visibility = Visibility.Collapsed;
         _message.Visibility = Visibility.Collapsed;
+        _stageMessage.Visibility = Visibility.Collapsed;
         _detail.Visibility = Visibility.Collapsed;
         _settingsButton.IsEnabled = true;
         _title.Text = "";
@@ -333,8 +344,9 @@ internal sealed class MainWindow : Window
         _detail.Visibility = Visibility.Visible;
         _settingsButton.IsEnabled = false;
         _spinnerTimer.Start();
-        _loadingCaption.Text = AppLocalization.Get("Converting");
         _message.Text = fileName;
+        _stageMessage.Text = "";
+        _stageMessage.Visibility = Visibility.Visible;
         _detail.Text = AppLocalization.Get("ConversionLogLocation");
     }
 
@@ -349,6 +361,7 @@ internal sealed class MainWindow : Window
         _loadingArea.Visibility = Visibility.Collapsed;
         _title.Visibility = Visibility.Visible;
         _message.Visibility = Visibility.Visible;
+        _stageMessage.Visibility = Visibility.Collapsed;
         _detail.Visibility = Visibility.Visible;
         _settingsButton.IsEnabled = true;
         _outputFiles = result.OutputFiles.Where(File.Exists).ToArray();
@@ -430,6 +443,7 @@ internal sealed class MainWindow : Window
             _packageIcon.Visibility = Visibility.Collapsed;
             _title.Visibility = Visibility.Visible;
             _message.Visibility = Visibility.Visible;
+            _stageMessage.Visibility = Visibility.Collapsed;
             _detail.Visibility = Visibility.Visible;
             _settingsButton.IsEnabled = true;
             _title.Text = AppLocalization.Get("ConversionFailed");
@@ -572,11 +586,14 @@ internal sealed class MainWindow : Window
         CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
-        var progress = new Progress<ConversionStage>(stage => _loadingCaption.Text = AppLocalization.Get("Stage" + stage));
+        var progress = new Progress<ConversionStage>(ShowConversionStage);
         return WorkerOutput.CaptureAsync((output, error) =>
             Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile, progress)),
             options.InputFiles.Count, logsDirectory);
     }
+
+    private void ShowConversionStage(ConversionStage stage) =>
+        _stageMessage.Text = AppLocalization.Get("Stage" + stage);
 
     private void WindowOnDragEnter(object sender, DragEventArgs e)
     {
@@ -685,7 +702,7 @@ internal sealed class MainWindow : Window
         }
     }
 
-    /// <summary>The rotating loading mark with the "変換中..." caption layered on top of it.</summary>
+    /// <summary>Keep the fixed caption inside the rotating ring in every language.</summary>
     private Grid BuildLoadingArea()
     {
         var area = new Grid
@@ -708,11 +725,16 @@ internal sealed class MainWindow : Window
             Text = AppLocalization.Get("Converting"),
             FontSize = 22,
             FontWeight = FontWeights.SemiBold,
-            Foreground = TextBrush,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            Foreground = TextBrush
         };
-        area.Children.Add(_loadingCaption);
+        area.Children.Add(new Viewbox
+        {
+            MaxWidth = 88,
+            StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _loadingCaption
+        });
         return area;
     }
 
