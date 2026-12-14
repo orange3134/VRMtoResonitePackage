@@ -12,6 +12,7 @@ public sealed partial class UnityPackage : IDisposable
 {
     private readonly string _root;
     private readonly Dictionary<string, UnityAsset> _byGuid;
+    private Dictionary<string, Lazy<UnityAsset>> ArchivePrefabs { get; init; }
     private readonly Dictionary<string, string> _textByGuid = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, UnityScene> _sceneByGuid = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<UnityScene, (IReadOnlySet<string> RootAnimators, IReadOnlySet<string> All)> _sceneFbxReferences = new();
@@ -43,7 +44,7 @@ public sealed partial class UnityPackage : IDisposable
 
     public IEnumerable<UnityAsset> AvatarSources => InputPrefab != null
         ? new[] { InputPrefab }
-        : ByExtension(".prefab").Concat(ByExtension(".unity")).Where(asset => !asset.IsReferenceOnly);
+        : ByExtension(".prefab").Concat(ByExtension(".unity")).Where(asset => !asset.IsReferenceOnly && asset.DiskPath != null);
 
     public static UnityPackage Open(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
@@ -108,7 +109,13 @@ public sealed partial class UnityPackage : IDisposable
     }
 
     public UnityAsset ByGuid(string guid)
-        => guid != null && _byGuid.TryGetValue(guid, out UnityAsset a) ? a : ResolveSubAsset(guid);
+    {
+        if (guid == null) return null;
+        _byGuid.TryGetValue(guid, out var asset);
+        if (asset?.DiskPath == null && ArchivePrefabs != null && ArchivePrefabs.TryGetValue(guid, out var prefab))
+            return prefab.Value;
+        return asset ?? ResolveSubAsset(guid);
+    }
 
     internal UnityModelFileIdResolver ModelFileIds(string guid)
     {
@@ -125,7 +132,7 @@ public sealed partial class UnityPackage : IDisposable
     // A non-owning parsing view. Source files and the caller's cached scenes stay unchanged.
     internal UnityPackage CreateView(string sourceGuid)
         => new(null, new Dictionary<string, UnityAsset>(_byGuid, StringComparer.OrdinalIgnoreCase), _modelIds)
-        { InputPrefab = ByGuid(sourceGuid) };
+        { InputPrefab = ByGuid(sourceGuid), ArchivePrefabs = ArchivePrefabs };
 
     internal void SetViewAsset(UnityAsset asset, UnityScene scene = null)
     {
@@ -235,7 +242,33 @@ public sealed partial class UnityPackage : IDisposable
                 MetaPath = File.Exists(metaFile) ? metaFile : null,
             };
         }
-        return new UnityPackage(root, byGuid);
+        return new UnityPackage(root, byGuid) { ArchivePrefabs = FaceEmoTemplates(root) };
+    }
+
+    // FaceEmo 1.7.0 (MIT, Copyright (c) 2023 suzuryg). See Resources/FaceEmo/LICENSE.md.
+    // Keep dependencies out of avatar discovery. Views share the archive's temporary files.
+    private static Dictionary<string, Lazy<UnityAsset>> FaceEmoTemplates(string root)
+    {
+        var templates = new Dictionary<string, Lazy<UnityAsset>>(StringComparer.OrdinalIgnoreCase);
+        Add("ff2776afeb0412e4595ffb3207ce4e74", "FaceEmo_IndicatorSound.prefab");
+        Add("a930c82b803f1ab40b03edb55045774a", "FaceEmo_EmoteLocker.prefab");
+        Add("0b0f2c8131cf5274c991ca89da14cf4b", "FaceEmo_EmoteOverrideExample.prefab");
+        return templates;
+
+        void Add(string guid, string name) => templates.Add(guid, new Lazy<UnityAsset>(() =>
+        {
+            using var resource = typeof(UnityPackage).Assembly.GetManifestResourceStream("ResoPon.FaceEmo." + name)
+                ?? throw new InvalidDataException($"FaceEmo の内蔵 Prefab が見つかりません: {name}");
+            string path = Path.Combine(root, name);
+            using var output = File.Create(path);
+            resource.CopyTo(output);
+            Console.WriteLine($"FaceEmo の内蔵 Prefab を使用: {name}");
+            return new UnityAsset
+            {
+                Guid = guid, DiskPath = path, IsReferenceOnly = true,
+                LogicalPath = "Packages/jp.suzuryg.face-emo/Editor/Detail/AV3/Template/" + name
+            };
+        }));
     }
 
     public void Dispose()

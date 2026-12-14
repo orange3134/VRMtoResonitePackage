@@ -68,6 +68,9 @@ ResoPon.exe "D:\MyUnityProject\Assets\Avatar\Avatar.prefab" -o "D:\ConvertedAvat
 外部フォルダのローカルパッケージやシンボリックリンク先は走査対象外です。
 入力アセットは変更せず、出力先の既定値はPrefabと同じフォルダです。
 ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Editor のインストールは不要です。
+FaceEmo で設定したアバターの `.unitypackage` は、FaceEmo がない環境でも変換できます。
+パッケージにない[標準 Prefab 3点](docs/vrchat-expression-import.md#faceemo-の標準-prefab)は ResoPon が補います。
+アバター固有の表情データや生成済み FX Controller はパッケージに含めてください。
 
 #### Unityの右クリックメニューから変換する
 

@@ -25,6 +25,14 @@ function Test-ProjectFiles($files, $sourceRoot, $copyRoot) {
     return $true
 }
 
+function Test-FaceEmoTemplates($templates, $root) {
+    foreach ($template in $templates) {
+        $path = Join-Path $root ("Packages/jp.suzuryg.face-emo/Editor/Detail/AV3/Template/" + [IO.Path]::GetFileName($template.path))
+        if (![IO.File]::Exists($path) -or (Get-CaseHash $path) -ne $template.sha256) { return $false }
+    }
+    return $true
+}
+
 if (!$Registry) { $Registry = "$repo/.local/avatar-tests.json" }
 $registryCases = (Read-JsonFile $Registry).cases
 if ($CaseId) {
@@ -75,6 +83,10 @@ foreach ($case in $registryCases) {
             $job.sha256 = $selection.inputSha256
             $job.guid = $selection.prefabGuid
             $job.sceneRoot = $selection.sceneRootPath
+            # Unity captures need the installed templates even when the converter embeds them.
+            $templates = @($selection.dependencyFiles | Where-Object {
+                $_.path -and $_.path.Replace('\', '/') -like '*/Packages/jp.suzuryg.face-emo/Editor/Detail/AV3/Template/*.prefab'
+            })
             if ($inputFile -like '*.prefab') {
                 $full = [IO.Path]::GetFullPath($inputFile)
                 $relative = $job.path.Replace('/', '\')
@@ -99,11 +111,13 @@ foreach ($case in $registryCases) {
             foreach ($root in $projectsByPath.Keys) {
                 $asset = Join-Path $root $job.path
                 if ($root -ne $VrmProject -and [IO.File]::Exists($asset) -and (Get-CaseHash $asset) -eq $job.sha256) {
+                    if (!(Test-FaceEmoTemplates $templates $root)) { continue }
                     if ($job.files -and !(Test-ProjectFiles $job.files $job.sourceRoot $root)) { continue }
                     $job.project = $root
                     break
                 }
             }
+            if (!$job.project -and $templates.Count) { throw "No matching project with the registered FaceEmo templates: $($job.path)" }
             if (!$job.project) { throw "No matching imported asset: $($job.path)" }
         }
         $projectsByPath[$job.project] += $job

@@ -73,7 +73,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | 参照元 | 対象と確認範囲 |
 |---|---|
 | Avatar Expression Editor | コントローラー判定。著作権表示と許諾文をソース・配布物に保持。[入力資料](controller-gestures.md)参照 |
-| FaceEmo | VRChat表情の検出と選択処理の移植。[取り込み資料](vrchat-expression-import.md)参照 |
+| FaceEmo | VRChat表情の検出と選択処理の移植、標準 Prefab 3点の同梱。[取り込み資料](vrchat-expression-import.md)参照 |
 | Resonite.UnitySDK | MaterialTuner、LilToonConverter、VrchatMaterialBuilder、ShaderPropertyFallbackConverter、ベイク計画。MToon・lilToon変換を照合 |
 | Unity Editor 2022.3.22f1（887be4894c44）/ Resonite.UnityShaders（aa22eff、MIT） | ローカルの `UnityStandardInput.cginc`・`UnityStandardCore.cginc` と Editor で作成した材質から、組み込み Standard の参照 ID・既定値・UV・反射と不透明度に使うチャンネルを確認。`XSFrag.cginc` と `XSLightingFunctions.cginc` で金属マップのサンプラーと出力側の係数を照合。同じファイル内の材質とテクスチャの参照 ID は、Editor で自作・保存した Prefab から採取した。変換処理とテスト材質は独立実装し、両シェーダーのソースや素材は配布しない。追加の第三者通知はない |
 | Unity Editor 2022.3.22f1（887be4894c44） | 自作材質のシェーダーを切り替え、保存された旧プロパティと `Material.HasProperty` の結果を比較。`UnityStandardInput.cginc` で遮蔽チャンネル、`UnityStandardBRDF.cginc` と `UnityGlobalIllumination.cginc` で反射のキーワードを確認。テスト材質は自作で、Unity のソース・素材や追加の配布依存は取り込んでいない |
@@ -213,9 +213,15 @@ FBX局所行列の復元は、[Autodesk FBX Developer Help 2020の変換行列�
 シーン採取と依存補完も本リポジトリの既存APIによる独立実装で、新しい配布依存・通知対象はない。
 ローカルのAizara再採取にはユーザー導入済みAvatarMenuCreatorForMA 1.39.0
 （Narazaka、Zlib、同梱LICENSEを確認）を使用した。Yuzukiの隔離プロジェクトには既存の
-FaceEmo 1.7.0（Copyright (c) 2023 suzuryg、MIT、内包コードの表示を含むLICENSE.md）を
-通知ごと保持し、参照するテンプレートもローカル検証に限る。両パッケージのコード・アセット・
-Unity採取値を本リポジトリや配布EXEへ取り込まないため、THIRD-PARTY-NOTICESの追加は不要。
+FaceEmo 1.7.0（Copyright (c) 2023 suzuryg、MIT）を通知ごと保持する。
+検証プロジェクトのアバター、Unity 採取値、AvatarMenuCreatorForMA は同梱しない。
+
+スタンドアロン版には [FaceEmo 1.7.0 の Template](https://github.com/suzuryg/face-emo/tree/829f9ddf5d75aa28cbfa93293ade8c901f191ea0/Packages/jp.suzuryg.face-emo/Editor/Detail/AV3/Template)
+から `FaceEmo_IndicatorSound.prefab`、`FaceEmo_EmoteLocker.prefab`、`FaceEmo_EmoteOverrideExample.prefab`
+を行末空白のみ除いて取り込んだ。パッケージの LICENSE.md で MIT 許諾を確認し、
+[原典と許諾文](../src/ResoPon.Core/Resources/FaceEmo/LICENSE.md) をテンプレートとともに
+ResoPon.Core に埋め込み、単一 EXE と THIRD-PARTY-NOTICES.md に表示を保持する。
+参照先の SDK、音声、Animator Controller、FaceEmo の内包ライブラリは取り込まない。
 
 共有Meshのv2回帰検査は自作の最小FBX・Prefabを既存のAssimpとパーサで読み取る。
 一括変換の相対パス回帰検査もPython標準ライブラリと自作データのみを使う。

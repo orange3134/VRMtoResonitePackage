@@ -34,6 +34,17 @@ DescriptorのViseme名と既知の `vrc.v_*` 名を除外し、まばたきは�
 メッシュ照合前の `--vrchat-dump` は仮の結果で、最初のセットの確定と後続クリップの削除は
 `VrchatExpressionDetection.FilterFaceCurves` で行う。比較にはUnityのApproximately相当を使う。
 
+## FaceEmo の標準 Prefab
+
+`.unitypackage` の読み込み時に FaceEmo 1.7.0 の `FaceEmo_IndicatorSound`、
+`FaceEmo_EmoteLocker`、`FaceEmo_EmoteOverrideExample` の GUID を参照した場合、
+アーカイブに実体があればその内容を使い、なければ内蔵の Prefab を展開する。
+元の fileID でインスタンスの上書きを適用し、内蔵 Prefab はアバター選択候補から除外する。
+Unity プロジェクト内の `.prefab` の直接読み込みと Unity 拡張はプロジェクトの実物を使う。
+
+この補完は Prefab の参照解決に限る。FaceEmo の編集・生成処理、通知音の再生、VRChat の
+Contact 動作は再現しない。アバターごとに生成した Prefab、FX Controller、表情クリップは入力に必要となる。
+
 ## 参照元とライセンス
 
 FaceEmo 1.7.0（commit `829f9ddf5d75aa28cbfa93293ade8c901f191ea0`）のソースを基準に、

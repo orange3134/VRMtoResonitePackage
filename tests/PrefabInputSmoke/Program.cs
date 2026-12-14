@@ -297,6 +297,11 @@ AnimatorState:
     ExpectInvalid(() => UnityPackage.Open(outside));
 
     string archive = Path.Combine(root, "avatar.unitypackage");
+    const string indicator = "ff2776afeb0412e4595ffb3207ce4e74";
+    const string locker = "a930c82b803f1ab40b03edb55045774a";
+    const string example = "0b0f2c8131cf5274c991ca89da14cf4b";
+    using (var project = UnityPackage.Open(selected))
+        Check(project.ByGuid(indicator) == null, "Project prefabs use only the project's installed dependencies");
     string embeddedMat = Guid.NewGuid().ToString("N"), sharedMat = Guid.NewGuid().ToString("N");
     string missingTexture = Guid.NewGuid().ToString("N");
     using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
@@ -305,6 +310,19 @@ AnimatorState:
         Entry(selectedGuid + "/pathname", "Assets/Selected.prefab");
         Entry(selectedGuid + "/asset", Avatar("Selected"));
         Entry(selectedGuid + "/asset.meta", "guid: " + selectedGuid);
+        Entry(locker + "/pathname", "Packages/jp.suzuryg.face-emo/FaceEmo_EmoteLocker.prefab");
+        Entry(locker + "/asset.meta", "guid: " + locker);
+        Entry(example + "/pathname", "Assets/Custom.prefab");
+        Entry(example + "/asset", $$"""
+            --- !u!1001 &123
+            PrefabInstance:
+              m_Modification:
+                m_Modifications:
+                - target: {fileID: 5859188294283514018, guid: {{indicator}}, type: 3}
+                  propertyPath: m_Name
+                  value: CustomIndicator
+              m_SourcePrefab: {fileID: 100100000, guid: {{indicator}}, type: 3}
+            """);
         Entry(embeddedMat + "/pathname", "Assets/Embedded.mat");
         Entry(embeddedMat + "/asset", """
             --- !u!21 &2100000
@@ -346,9 +364,24 @@ AnimatorState:
         }
     }
     string extracted;
+    string template;
     using (UnityPackage package = UnityPackage.Open(archive))
     {
         Check(package.InputPrefab == null, "Unitypackage remains unscoped");
+        Check(package.ByGuid(example).LogicalPath == "Assets/Custom.prefab" &&
+            package.ByGuid(Guid.NewGuid().ToString("N")) == null, "Archive contents win and unknown GUIDs remain unresolved");
+        using (var view = UnityPrefabInstances.CreateView(package, example, null))
+        {
+            Check(view.PrefabGraph.Scene(indicator).GameObjectName(5859188294283514018) == "CustomIndicator",
+                "An archive can override objects inside a missing FaceEmo template by fileID");
+            Check(view.ReadScene(view.ByGuid(locker)).GameObjectName(4843512441269474242) == "EmoteLocker",
+                "A meta-only FaceEmo reference resolves inside a prefab view");
+        }
+        var sound = package.ByGuid(indicator.ToUpperInvariant());
+        template = sound.DiskPath;
+        Check(package.ReadScene(sound).GameObjectName(5859188294283514018) == "FaceEmo_IndicatorSound" &&
+            !package.AvatarSources.Any(a => a.Guid is indicator or locker),
+            "FaceEmo sources retain their original names and are never avatar candidates");
         string MetallicMap(string guid) =>
             LilToonConverter.Parse(package.ReadScene(package.ByGuid(guid)).Doc(2100000)).MetallicMapGuid;
         string embeddedMap = MetallicMap(embeddedMat);
@@ -374,7 +407,8 @@ AnimatorState:
             "A captured dependency can supply a prefab but cannot become the selected archive avatar");
         extracted = package.ByGuid(selectedGuid).DiskPath;
     }
-    Check(!File.Exists(extracted) && File.Exists(archive), "Only extracted temporary files are cleaned up");
+    Check(!File.Exists(extracted) && !File.Exists(template) && File.Exists(archive),
+        "Extracted and built-in prefab files are cleaned up with the archive");
 
     // A clothing prefab can include an EditorOnly copy of the avatar's Body. That copy must
     // not exclude the Body renderer in a different FBX, even when the composition loads it last.

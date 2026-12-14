@@ -18,6 +18,8 @@
     <Compile Include="../VrmToResonitePackage/AssemblyInfo.cs" />
     <EmbeddedResource Include="../VrmToResonitePackage/Conversion/Avatar/LoadingFallback.png"
                       LogicalName="VrmToResonitePackage.Resources.LoadingFallback.png" />
+    <EmbeddedResource Include="Resources/FaceEmo/*.prefab" LogicalName="ResoPon.FaceEmo.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Resources/FaceEmo/LICENSE.md" LogicalName="ResoPon.FaceEmo.LICENSE.md" />
   </ItemGroup>
 
   <ItemGroup>
