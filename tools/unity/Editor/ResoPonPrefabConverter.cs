@@ -76,6 +76,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         form.Add(scrollView);
         var options = new ResoPonConversionOptions(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ResoPon", "settings.json"));
+        options.SetSceneTarget(IsSceneObject(target));
         options.style.marginTop = 6;
         scrollView.Add(options);
 
@@ -100,6 +101,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         field.RegisterValueChangedCallback(e =>
         {
             target = e.newValue as GameObject;
+            options.SetSceneTarget(IsSceneObject(target));
             Validate(out _);
         });
         options.RegisterCallback<ChangeEvent<string>>(e => Validate(out _));
@@ -343,6 +345,7 @@ internal sealed class ResoPonConversionOptions : Foldout
     internal bool KeepWorkingFiles => settings.KeepWorkingFiles;
 
     private readonly TextField output = new TextField("出力先") { name = "output-directory" };
+    private readonly Label outputHint;
     private readonly TextField resonite = new TextField("Resonite フォルダ") { name = "resonite-path" };
     private readonly Toggle prompt = new Toggle("半透明マテリアルの変換先を手動で選ぶ") { name = "prompt-materials" };
     private readonly Toggle keep = new Toggle("作業ファイルを残す") { name = "keep-working-files" };
@@ -376,11 +379,21 @@ internal sealed class ResoPonConversionOptions : Foldout
         forward.value = settings.ViewForward?.ToString("R", CultureInfo.InvariantCulture) ?? "";
         up.value = settings.ViewUp?.ToString("R", CultureInfo.InvariantCulture) ?? "";
         near.value = (settings.NearClip ?? 0.075f).ToString("R", CultureInfo.InvariantCulture);
+        outputHint = AddPlaceholder(output, "");
+        AddPlaceholder(resonite, "自動検出");
+        AddPlaceholder(forward, "自動");
+        AddPlaceholder(up, "自動");
+        AddPlaceholder(near, "0.075");
         AddFolder(output);
         AddFolder(resonite);
-        Add(new Label("空欄時は Prefab と同じ場所、シーンの場合はプロジェクト直下の ResoPon に出力します。Resonite は自動検出します。")
-            { style = { whiteSpace = WhiteSpace.Normal } });
         Add(prompt);
+        var guidance = new Label("変換開始後、対象の材質があれば ResoPon の別画面で材質ごとに Alpha または Cutout を選べます。")
+        {
+            name = "material-guidance",
+            style = { whiteSpace = WhiteSpace.Normal, display = prompt.value ? DisplayStyle.Flex : DisplayStyle.None }
+        };
+        Add(guidance);
+        prompt.RegisterValueChangedCallback(e => guidance.style.display = e.newValue ? DisplayStyle.Flex : DisplayStyle.None);
         Add(keep);
         Add(timeout);
         Add(noAvatar);
@@ -393,7 +406,6 @@ internal sealed class ResoPonConversionOptions : Foldout
         avatar.Add(menu);
         avatar.Add(scale);
         avatar.Add(noProtection);
-        avatar.Add(new Label("視点は空欄で自動調整します。"));
         avatar.Add(forward);
         avatar.Add(up);
         avatar.Add(near);
@@ -406,9 +418,32 @@ internal sealed class ResoPonConversionOptions : Foldout
             { style = { whiteSpace = WhiteSpace.Normal } });
     }
 
+    internal void SetSceneTarget(bool fromScene) =>
+        outputHint.text = fromScene ? "プロジェクト直下の ResoPon" : "入力ファイルと同じフォルダ";
+
+    private static Label AddPlaceholder(TextField field, string text)
+    {
+        var hint = new Label(text)
+        {
+            name = "placeholder",
+            pickingMode = PickingMode.Ignore,
+            style =
+            {
+                position = Position.Absolute, left = 2, right = 0, top = 0, bottom = 0,
+                unityTextAlign = TextAnchor.MiddleLeft, opacity = 0.6f, overflow = Overflow.Hidden
+            }
+        };
+        field.Q(className: TextField.inputUssClassName).Add(hint);
+        void UpdateHint() => hint.style.display = string.IsNullOrEmpty(field.value) ? DisplayStyle.Flex : DisplayStyle.None;
+        UpdateHint();
+        field.RegisterValueChangedCallback(_ => UpdateHint());
+        return hint;
+    }
+
     private void AddFolder(TextField field)
     {
         var row = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+        field.labelElement.style.minWidth = 116;
         field.style.flexGrow = 1;
         field.style.flexBasis = 0;
         row.Add(field);

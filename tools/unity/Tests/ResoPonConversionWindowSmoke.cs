@@ -131,11 +131,25 @@ public static class ResoPonConversionWindowSmoke
             if (field == null || field.value != selected || options == null || options.value ||
                 start == null || !start.enabledInHierarchy)
                 throw new Exception("Expected selection, collapsed options and enabled start button for " + menu);
+            options.value = true;
+            var output = options.Q<TextField>("output-directory");
+            CheckPlaceholder(output, selected.scene.isLoaded ? "プロジェクト直下の ResoPon" : "入力ファイルと同じフォルダ");
             field.value = null;
             if (start.enabledInHierarchy) throw new Exception("Start requires an object");
             field.value = replacement;
             if (!start.enabledInHierarchy) throw new Exception("Cannot change conversion target");
-            options.value = true;
+            CheckPlaceholder(output, replacement.scene.isLoaded ? "プロジェクト直下の ResoPon" : "入力ファイルと同じフォルダ");
+            CheckPlaceholder(options.Q<TextField>("resonite-path"), "自動検出");
+            CheckPlaceholder(options.Q<TextField>("view-forward"), "自動");
+            CheckPlaceholder(options.Q<TextField>("view-up"), "自動");
+            CheckPlaceholder(options.Q<TextField>("near-clip"), "0.075");
+            var prompt = options.Q<Toggle>("prompt-materials");
+            var guidance = options.Q<Label>("material-guidance");
+            prompt.value = true;
+            if (guidance == null || guidance.style.display.value != DisplayStyle.Flex)
+                throw new Exception("Material selection guidance is missing");
+            prompt.value = false;
+            if (guidance.style.display.value != DisplayStyle.None) throw new Exception("Unexpected material guidance");
             var timeout = options.Q<TextField>("import-timeout");
             foreach (string invalid in new[] { "", "0", "-1", "0.5", "4294968" })
             {
@@ -161,6 +175,20 @@ public static class ResoPonConversionWindowSmoke
         {
             window.Close();
         }
+    }
+
+    private static void CheckPlaceholder(TextField field, string expected)
+    {
+        var hint = field.Q<Label>("placeholder");
+        field.value = "";
+        if (hint == null || hint.text != expected || hint.style.display.value != DisplayStyle.Flex ||
+            hint.pickingMode != PickingMode.Ignore || field.value != "")
+            throw new Exception($"Expected {field.name} hint '{expected}', got '{hint?.text}' ({hint?.style.display.value})");
+        field.value = "0";
+        if (hint.style.display.value != DisplayStyle.None || field.value != "0")
+            throw new Exception("Placeholder obscures an explicit zero: " + field.name);
+        field.value = "";
+        if (hint.style.display.value != DisplayStyle.Flex) throw new Exception("Clearing must restore the placeholder");
     }
 }
 #endif
