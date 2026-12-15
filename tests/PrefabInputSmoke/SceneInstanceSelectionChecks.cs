@@ -146,9 +146,16 @@ Transform:
             string scenePath = asset("Assets/MultipleAvatars.unity", sceneGuid, sceneText);
             using var project = UnityPackage.Open(basePath);
             using var package = project.CreateView(sceneGuid);
+            var scene = package.ReadScene(package.ByGuid(sceneGuid));
+            Check(VrchatAvatarParser.ScenePath(scene, "Avatar", 9001) == "SceneContainer/Avatar" &&
+                  VrchatAvatarParser.ScenePath(scene, "Avatar", 9101) == "OtherContainer/Avatar",
+                "Scene paths distinguish identically named avatars under different parents");
             foreach (var (selected, other, id) in new[] { ("Selected", "Other", 2000L), ("Other", "Selected", 1000L) })
             {
                 var avatar = VrchatAvatarParser.Parse(package, selected);
+                Check(VrchatAvatarParser.SelectAvatar(package, selected).SceneRootPath ==
+                    (id == 1000 ? "SceneContainer/" : "OtherContainer/") + selected,
+                    "Scene selection retains the full path before detaching the avatar");
                 Check(avatar.Name == selected && avatar.MeshCopies.Count == 2 &&
                       avatar.MeshCopies.Any(c => c.Name == selected + "Body") &&
                       avatar.MeshCopies.Any(c => c.Name == selected + "Attachment") &&

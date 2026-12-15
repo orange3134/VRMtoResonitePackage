@@ -9,7 +9,7 @@ namespace VrmToResonitePackage;
 /// Assimp produces different attachment counts per primitive, which crashes
 /// FrooxEngine's submesh merge.
 /// </summary>
-internal static class AssimpMorphTargetReport
+public static class AssimpMorphTargetReport
 {
     public static void Write(string file)
     {

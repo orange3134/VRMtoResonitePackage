@@ -55,7 +55,7 @@ internal static class ConversionPerformanceChecks
         mesh.AddSubmesh<TriangleSubmesh>();
         for (int shapeIndex = 0; shapeIndex < 12; shapeIndex++)
         {
-            var shape = mesh.AddBlendShape("Shape " + shapeIndex);
+            var shape = mesh.AddDenseBlendShape("Shape " + shapeIndex);
             shape.HasNormals = shape.HasTangents = true;
             foreach (float weight in new[] { 0.5f, 1f })
             {

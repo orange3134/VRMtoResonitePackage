@@ -76,7 +76,9 @@ internal static class VrchatBlendShapeNormals
         if (!mesh.HasNormals || mesh.BlendShapeCount == 0) return 0;
         var triangles = mesh.Triangles.Select(t => (A: t.Vertex0IndexUnsafe, B: t.Vertex1IndexUnsafe, C: t.Vertex2IndexUnsafe)).ToArray();
         int count = mesh.VertexCount, changed = 0;
-        foreach (var shape in mesh.BlendShapes)
+        // Writing normal deltas requires dense frames, including for sparse imports.
+        mesh.EnsureDenseBlendShapes();
+        foreach (DenseBlendShape shape in mesh.BlendShapes)
         foreach (var frame in shape.Frames)
         {
             var moved = Enumerable.Range(0, count).Select(i => frame.RawPositions[i] != float3.Zero).ToArray();

@@ -16,7 +16,7 @@ internal static class NamedShapeRepairChecks
             source.AddVertex(new float3(1, 0, 0));
             source.AddVertex(new float3(0, 1, 0));
             source.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
-            source.AddBlendShape("Existing").AddFrame(1).RawPositions[0] = new float3(0, 0.1f, 0);
+            source.AddDenseBlendShape("Existing").AddFrame(1).RawPositions[0] = new float3(0, 0.1f, 0);
             var uri = await root.Engine.LocalDB.SaveAssetAsync(source);
             await default(ToWorld);
             SkinnedMeshRenderer Mesh(Slot slot)
@@ -35,7 +35,7 @@ internal static class NamedShapeRepairChecks
             for (int i = 0; i < 7200 && renderers.Any(r => r.MeshBlendshapeCount != 1 || r.BlendShapeWeights.Count != 1); i++) await default(NextUpdate);
             Check(renderers.All(r => r.MeshBlendshapeCount == 1 && r.BlendShapeWeights.Count == 1), "fixture meshes loaded");
             face.GetBlendShape("Existing").Value = 0.37f;
-            var faceModel = new VrmToResonitePackage.Vrm.VrmModel { ExpressionFaceMeshIndex = 0, MeshBindingRootPath = "Descriptor" };
+            var faceModel = new VrmToResonitePackage.AvatarModel { ExpressionFaceMeshIndex = 0, MeshBindingRootPath = "Descriptor" };
             faceModel.MeshBindingPaths[0] = "Face";
             var faceResolver = new VrmToResonitePackage.BlendshapeResolver(root, faceModel);
             var bindings = new[] { new ExpressionBinding("Face", "Existing"), new ExpressionBinding("Other/Face", "Existing"),
@@ -65,7 +65,9 @@ internal static class NamedShapeRepairChecks
                 face.TryGetBlendShape("Unreferenced") == null, "only requested source shapes restored");
             Check(Math.Abs(face.GetBlendShapeWeight("Existing") - 0.37f) < 0.0001f, "existing weight retained");
             Check(renderers.Skip(1).All(r => r.MeshBlendshapeCount == 1), "same names and ambiguous paths untouched");
-            Check(face.Mesh.Asset.Data.GetBlendShape(1).Frames.Single().RawPositions.All(p => p == float3.Zero), "restored frame is empty");
+            var restored = face.Mesh.Asset.Data.GetBlendShape(1).Frames.Single();
+            Check(Enumerable.Range(0, restored.Mesh.VertexCount).All(i => restored.GetPositionDelta(i) == float3.Zero),
+                "restored frame is empty");
             Check(await VrchatBlendShapeRepair.Apply(root, avatar, new Dictionary<Slot, string>(),
                 new Dictionary<string, Slot>(), expressionRoot: descriptor) == 0, "repair is idempotent");
             var shared = descriptor.AddSlot("Shared").AttachComponent<SkinnedMeshRenderer>();
@@ -80,7 +82,7 @@ internal static class NamedShapeRepairChecks
             for (int i = 0; i < 7200 && face.MeshBlendshapeCount != 3; i++) await default(NextUpdate);
             Check(face.Mesh.Asset.Data.BlendShapes.Select(s => s.Name).SequenceEqual(new[] { "Unreferenced", "eye.Existing", "Stripped" }) &&
                 Math.Abs(face.GetBlendShapeWeight("eye.Existing") - 0.37f) < 0.0001f, "source order and named weight restored");
-            Check(face.Mesh.Asset.Data.GetBlendShape(1).Frames.Single().RawPositions[0] == new float3(0, 0.1f, 0),
+            Check(face.Mesh.Asset.Data.GetBlendShape(1).Frames.Single().GetPositionDelta(0) == new float3(0, 0.1f, 0),
                 "channel rename preserves actual vertex deltas instead of inserting an empty frame");
             Check(shared.MeshBlendshapeCount == 2 && Math.Abs(shared.GetBlendShapeWeight("Existing") - 0.61f) < 0.0001f,
                 "another renderer sharing the original provider retains its channel order and weights");
@@ -94,7 +96,7 @@ internal static class NamedShapeRepairChecks
             for (int i = 0; i < 7200 && retained.MeshBlendshapeCount != 2; i++) await default(NextUpdate);
             Check(retained.TryGetBlendShape("Stripped") != null && renderers.Skip(1).All(r => r.MeshBlendshapeCount == 1),
                 "retained imported face restores named shapes while ambiguous suffixes remain untouched");
-            var conflict = new MeshX(source); conflict.AddBlendShape("eye.Existing").AddFrame(1);
+            var conflict = new MeshX(source); conflict.AddDenseBlendShape("eye.Existing").AddFrame(1);
             Check(VrchatBlendShapeRepair.RestoreChannelNames(conflict, avatar.ModelBlendShapeAliasesByPath[new(null, "Face")]) == -1 &&
                 conflict.GetBlendShape(0).Name == "Existing", "ambiguous rename is atomic and leaves original geometry intact");
             Console.WriteLine("PASS: named stripped-shape repair preserves weights, source identity, exact paths and ambiguity");

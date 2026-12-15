@@ -43,7 +43,7 @@ internal static class VrmExpressionChecks
                 var mesh = new MeshX();
                 mesh.AddVertex(new float3(0, 0, 0)); mesh.AddVertex(new float3(1, 0, 0)); mesh.AddVertex(new float3(0, 1, 0));
                 mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
-                foreach (string shape in Shapes) mesh.AddBlendShape(shape).AddFrame(1).SetPositionDelta(0, new float3(0, 0, 0.1f));
+                foreach (string shape in Shapes) mesh.AddDenseBlendShape(shape).AddFrame(1).SetPositionDelta(0, new float3(0, 0, 0.1f));
                 var provider = avatar.AttachComponent<StaticMesh>();
                 provider.URL.Value = await avatar.Engine.LocalDB.SaveAssetAsync(mesh); await default(ToWorld);
                 var face = avatar.AddSlot("Face").AttachComponent<SkinnedMeshRenderer>(); face.Mesh.Target = provider;
@@ -110,7 +110,7 @@ internal static class VrmExpressionChecks
         Console.WriteLine("VRM EXPRESSIONS: VRM0/1 presets, missing/custom presets, all 64 cells, outputs, blink, menus and package reload passed");
     }
 
-    private static async Task Verify(Slot avatar, VrmModel source, int version, bool sparse)
+    private static async Task Verify(Slot avatar, AvatarModel source, int version, bool sparse)
     {
         EquipAvatar(avatar); await Frames(30);
         var root = avatar.FindExpressionRoot();
@@ -194,7 +194,7 @@ internal static class VrmExpressionChecks
     }
 
     // Exercise the real parser for VRM0 percentage weights/aliases and VRM1 node binds.
-    private static VrmModel Fixture(string path, int version, bool sparse)
+    private static AvatarModel Fixture(string path, int version, bool sparse)
     {
         var preset = new Dictionary<string, object>();
         var custom = new Dictionary<string, object>();
@@ -231,7 +231,7 @@ internal static class VrmExpressionChecks
         return WriteFixture(path, json);
     }
 
-    private static VrmModel WriteFixture(string path, string json)
+    private static AvatarModel WriteFixture(string path, string json)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(json.PadRight((json.Length + 3) / 4 * 4));
         using (var writer = new BinaryWriter(File.Create(path)))
@@ -265,7 +265,7 @@ internal static class VrmExpressionChecks
             mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
             // ModelImporter removed the empty first channel.
             foreach (string name in new[] { "morph_1", "morph_2" })
-                mesh.AddBlendShape(name).AddFrame(1).SetPositionDelta(0, new float3(0, 0, .1f));
+                mesh.AddDenseBlendShape(name).AddFrame(1).SetPositionDelta(0, new float3(0, 0, .1f));
             var provider = root.AddSlot("Assets").AddSlot("Meshes").AddSlot("Mesh").AttachComponent<StaticMesh>();
             provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
             await default(ToWorld);

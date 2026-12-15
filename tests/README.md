@@ -2,6 +2,8 @@
 
 リポジトリ直下の PowerShell で、変更した処理に対応するコマンドを実行する。ソリューションのビルドでコンパイルされるのは ResoPon 本体だけなので、下表のテストは個別に起動する。
 
+Unity 拡張のエクスポーターやスタンドアロンの解析を変更したときは、[登録アバターで両経路の入力を比較する](../docs/avatar-input-parity.md)。
+
 ## 合成データで比較ツールを検証する
 
 Python 3.11 以降を使う。これらのテストは標準ライブラリと合成データで実行できる。各コマンドの終了コードが 0 で、`unittest` の集計に実行件数が 1 件以上と `OK` が出ることを確認する。
@@ -41,6 +43,22 @@ Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。下
 | Prefab から生成したシーン・スキン・マテリアル | `./scripts/run-agent-build.ps1 PrefabSceneSmoke "D:\Models\avatar.fbx" Body` | パスと `Body` を手元の FBX とその Renderer 名に置き換える。対象はスキンとブレンドシェイプを持つメッシュ。ヘッドレスエンジンで骨・描画設定や保存後の構造を検査する。[保存済みパッケージを使う各モード](PrefabSceneSmoke/README.md) |
 
 ソース ZIP を展開した場合は、たとえば `dotnet run --project tests/PrefabInputSmoke -c Release -p:UseAppHost=false` でインストール済みの `dotnet` から実行する。他の Smoke も同様にプロジェクト名を指定し、テストに渡す引数は `--` の後に置く。
+
+## Unity 拡張の入力を検証する
+
+`PrefabInputSmoke` は `avatar.json` のノード参照と `meshes.bin` の読み込みを検証する。MeshX の再読込と、不正な頂点番号の拒否も確認する。
+
+### Unity 拡張の表情参照を検証する
+
+Unity 2022.3 と VRChat SDK を導入した検証用プロジェクトで、右クリック拡張と同じ `Assets/Editor/` に [ResoPonDescriptorSmoke.cs](UnityEditor/ResoPonDescriptorSmoke.cs) を置く。Unity を `-batchmode -quit -executeMethod ResoPonDescriptorSmoke.Run` で起動し、終了コード 0 とログの `ResoPon descriptor smoke passed.` を確認する。視線追従の有無による目とまぶたの参照、通常の FX Controller と未対応の Override Controller が混在した場合の採取を検証する。
+
+### Manual Bake を検証する
+
+Unity 2022.3、VRChat SDK、NDMF 1.15.1 を導入した検証用プロジェクトで、[右クリック拡張](../README.md#unityの右クリックメニューから変換する)と同じ `Assets/Editor/` に [ResoPonManualBakeSmoke.cs](UnityEditor/ResoPonManualBakeSmoke.cs) を配置する。Hierarchy で Bake 可能なアバターのルートを選択し、**Tools → ResoPon → Tests → Manual Bake** を実行する。
+
+Bake の完了時にだけ追加した子が取得結果に含まれることと、成功時・意図的に失敗させたときの両方で元の階層、シーンの変更状態、生成フォルダの後片付けを確認する。成功時は Unity Console に `ResoPon Manual Bake smoke passed.` と表示する。テスト用スクリプトは NDMF に直接依存するため、NDMF 未導入の確認時は取り外す。
+
+未保存アセットの検査には編集済みのテスト用シーンでルートを選び、`ResoPonManualBakeSmoke.RunWithTemporaryAssets()` を呼ぶ。検査用の複製に未保存の Mesh、Material、Texture2D を割り当て、両方の Bake が終わっても各参照が同じ未保存オブジェクトを指すことを確認する。
 
 ## 実アバターで確認する
 

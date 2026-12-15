@@ -105,7 +105,7 @@ internal static class ExpressionMeshDriverChecks
         var mesh = new MeshX();
         mesh.AddVertex(new float3(0, 0, 0)); mesh.AddVertex(new float3(1, 0, 0)); mesh.AddVertex(new float3(0, 1, 0));
         mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
-        foreach (string name in shapes) mesh.AddBlendShape(name).AddFrame(1).SetPositionDelta(0, new float3(0, 0, 0.1f));
+        foreach (string name in shapes) mesh.AddDenseBlendShape(name).AddFrame(1).SetPositionDelta(0, new float3(0, 0, 0.1f));
         var provider = parent.AttachComponent<StaticMesh>();
         provider.URL.Value = await parent.Engine.LocalDB.SaveAssetAsync(mesh); await default(ToWorld);
         var renderer = parent.AddSlot("Face").AttachComponent<SkinnedMeshRenderer>(); renderer.Mesh.Target = provider;

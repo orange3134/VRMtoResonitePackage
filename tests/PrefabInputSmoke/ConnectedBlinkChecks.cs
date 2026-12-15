@@ -1,3 +1,5 @@
+using ResoPon.Contracts;
+using VrmToResonitePackage;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 
@@ -144,7 +146,7 @@ AnimatorStateTransition:
         Check(detected.Blink?.BlendShapeName == "vrc.blink" && detected.Blink.MeshGameObjectPath == "Body" &&
             detected.BlinkInitialValues.Count == 1 && detected.BlinkInitialValues.Single().Value == 0,
             "connected closed and open FX states identify one eyelid without resetting unrelated shapes");
-        Check(VrchatModelAdapter.ToVrmModel(detected).Expressions.Single(e => e.Preset == "blink")
+        Check(VrchatModelAdapter.ToAvatarModel(detected).Expressions.Single(e => e.Preset == "blink")
             .Binds.Single().Weight == 1, "connected FX eyelid reaches the avatar model");
         var closedAtStartup = Parse(controller, initialWeight: 100);
         Check(closedAtStartup.Blink == null && closedAtStartup.BlinkInitialValues.Count == 0 &&
@@ -152,6 +154,33 @@ AnimatorStateTransition:
             "a motionless startup preserves the authored closed eyelid");
         Check(Parse(controller, initialWeight: null).Blink == null,
             "a motionless startup requires a known initial eyelid weight");
+        VrchatAvatar EditorBlink(float weight, bool ambiguous = false)
+        {
+            string directory = Path.GetDirectoryName(selected)!;
+            var face = new AvatarDescriptor { ViewPosition = new float[3], Visemes = [] };
+            face.Fx.Add(new() { Guid = controllerGuid, FileId = 91 });
+            void Add(string guid, string extension, string text)
+            {
+                File.WriteAllText(Path.Combine(directory, guid + extension), text);
+                face.Animations.Add(new() { Guid = guid, Path = "Assets/" + guid + extension });
+            }
+            Add(controllerGuid, ".controller", controller);
+            Add(openGuid, ".anim", open);
+            Add(closedGuid, ".anim", closed);
+            var input = new AvatarInput { Descriptor = face, Physics = new() };
+            input.Nodes.Add(new() { Name = "Avatar", Parent = -1 });
+            var channels = new Dictionary<int, string[]>();
+            for (int i = 1; i <= (ambiguous ? 2 : 1); i++)
+            {
+                input.Nodes.Add(new() { Name = "Body", Parent = 0 });
+                input.Renderers.Add(new() { Node = i, Skinned = true, Weights = [weight] });
+                channels[i] = ["vrc.blink"];
+            }
+            return EditorAvatar.Parse(input, directory, channels);
+        }
+        Check(EditorBlink(0).Blink?.BlendShapeName == "vrc.blink" && EditorBlink(100).Blink == null &&
+            EditorBlink(0, ambiguous: true).Blink == null,
+            "Editor FX startup uses the open weight of a uniquely identified renderer");
         Check(Parse(controller, initialWeight: null, modelRenderer: true).Blink?.BlendShapeName == "vrc.blink",
             "a parsed FBX shape with no nonzero source defaults starts open");
         Check(Parse(controller, initialWeight: 45, modelRenderer: true).Blink == null,

@@ -2,6 +2,7 @@ using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
 using Renderite.Shared;
+using VrmToResonitePackage;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 
@@ -66,7 +67,7 @@ internal static class OutlineExclusionSceneChecks
         }
         mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
         ((TriangleSubmesh)mesh.GetSubmesh(0)).AddTriangle(3, 4, 5);
-        mesh.AddBlendShape("Eye").AddFrame(1).RawPositions[0] = new float3(0, 0, 1);
+        mesh.AddDenseBlendShape("Eye").AddFrame(1).RawPositions[0] = new float3(0, 0, 1);
         var provider = assets.AddSlot("Shared mesh").AttachComponent<StaticMesh>();
         var engine = root.Engine;
         await default(ToBackground);
@@ -90,7 +91,7 @@ internal static class OutlineExclusionSceneChecks
             second.Materials[1] == plain && material.Outline.Value == XiexeToonMaterial.OutlineStyle.Lit,
             "outline-free material preserves surface properties and is reused without changing the original");
         Check(first.Mesh.Asset.Data.GetSubmesh(1).RawIndicies.Take(3).SequenceEqual(new[] { 0, 1, 2 }) &&
-            first.Mesh.Asset.Data.BlendShapes.Single().Frames.Single().RawPositions[0] == new float3(0, 0, 1),
+            first.Mesh.Asset.Data.BlendShapes.Single().Frames.Single().GetPositionDelta(0) == new float3(0, 0, 1),
             "outline mask sampling honors bottom-left UVs, main transform and repeat, with blendshapes preserved after asset reload");
         // No mask means shader white; width zero still discards the outline of the whole submesh.
         info.OutlineMaskGuid = null; info.OutlineWidth = 0;
@@ -125,7 +126,7 @@ internal static class OutlineExclusionSceneChecks
             mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(start, start + 1, start + 2);
         }
         mesh.RawNormals[3] = float3.Zero;
-        var shape = mesh.AddBlendShape("Turn normal");
+        var shape = mesh.AddDenseBlendShape("Turn normal");
         shape.HasNormals = true;
         var half = shape.AddFrame(0.5f);
         var full = shape.AddFrame(1f);
@@ -135,11 +136,11 @@ internal static class OutlineExclusionSceneChecks
             full.RawNormals[i] = float3.Forward - float3.Right;
         }
         var provider = assets.AttachComponent<StaticMesh>();
-        provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
+        provider.URL.Value = await MeshAssetWriter.SaveAsync(root.Engine.LocalDB, mesh);
         await default(ToWorld);
         half.Weight = -0.5f;
         var signedFrames = assets.AddSlot("Signed morph frames").AttachComponent<StaticMesh>();
-        signedFrames.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
+        signedFrames.URL.Value = await MeshAssetWriter.SaveAsync(root.Engine.LocalDB, mesh);
         await default(ToWorld);
         var placeholder = assets.AddSlot("Outline").AttachComponent<UnlitMaterial>();
         var sources = new Dictionary<Slot, string>();
@@ -182,7 +183,8 @@ internal static class OutlineExclusionSceneChecks
         }
         signed.SetBlendShapeWeight(0, 0f);
         morphed.Add((signed, 0.4714045f));
-        await VrchatMaterialBuilder.Apply(root, assets, avatar, package, sources);
+        using var projected = VrchatMaterialBuilder.Project(root, avatar, package, sources);
+        await VrchatMaterialBuilder.Apply(root, assets, projected);
         float Width(SkinnedMeshRenderer skin, int index) => ((XiexeToonMaterial)skin.Materials[index]).OutlineWidth.Value;
         float x = Width(cloth, 0), y = Width(cloth, 1);
         Check(Math.Abs(x - 0.25f) < 0.0001f && Math.Abs(y - 0.5f) < 0.0001f &&
@@ -198,6 +200,11 @@ internal static class OutlineExclusionSceneChecks
         Check(Math.Abs(Width(shaders, 0) - 0.25f) < 0.0001f && Width(shaders, 1) == 1f &&
             Width(shaders, 2) == 1f && Width(shaders, 3) == 1f,
             "Lite ignores stale vector maps, while tessellation, vector maps and vertex directions retain the authored width");
+        var outline = projected.Sources.Single(s => s.Guid == avatar.FbxMaterialGuids["Outline"]);
+        using var editor = MaterialInput.FromEditor([outline], [new(native, 2, [new(0, 0), new(1, 0)])], new());
+        await VrchatMaterialBuilder.Apply(root, assets, editor);
+        Check(Math.Abs(Width(native, 0) - 0.5f) < 0.0001f && Width(native, 0) == Width(native, 1),
+            "Editor mesh outline widths follow skinned normals in Unity units");
         root.Destroy();
     }
 

@@ -19,7 +19,7 @@ internal static class SpringBoneChecks
         var keep = Child(root, "Dynamic Bone");
         var ignored = Child(root, "Ignored");
         Child(ignored, "Ignored tip");
-        var pb = new VrmModel { Source = ModelSource.VrchatFbx };
+        var pb = new AvatarModel { Source = ModelSource.VrchatFbx };
         pb.NodeNames.AddRange(["Physics", "Ignored", avatar.Name]);
         // The ignored branch is inside the chain. The avatar itself is above the
         // PhysBone root and must not exclude the root or its other child.
@@ -50,7 +50,7 @@ internal static class SpringBoneChecks
             new System.Numerics.Quaternion(0, 0, .06975647f, .9975641f)); // 8 degrees around Z
         capsule.SetCapsule(center, direction, 4 * radius);
         pbSkirt.Colliders.Add(capsule);
-        var physBone = VrchatModelAdapter.ToVrmModel(source);
+        var physBone = VrchatModelAdapter.ToAvatarModel(source);
         var order = new Dictionary<Slot, IReadOnlyList<Slot>> { [skirt] = new[] { right, left } };
         var attach = SpringBoneSetup.Prepare(avatar, physBone, metersPerUnit: _ => .01f, childOrder: order);
         Child(left, "Generated anchor");
@@ -81,7 +81,7 @@ internal static class SpringBoneChecks
         var spacer = Child(spring, "Helper");
         var tip = Child(spacer, "Tip");
         Child(tip, "Fixed child");
-        var model = new VrmModel { Source = ModelSource.Vrm1 };
+        var model = new AvatarModel { Source = ModelSource.Vrm1 };
         model.NodeNames.AddRange(["Accessory", "Tip", "Collider"]);
         model.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, JointNodes = { 0, 1 }, ColliderIndices = { 0 } });
         model.SpringColliders.Add(new VrmSpringCollider { NodeIndex = 2, Radius = .01f });
@@ -94,7 +94,7 @@ internal static class SpringBoneChecks
         var first = Child(avatar, "Hair A");
         var second = Child(avatar, "Hair B");
         var end = Child(second, "Hair end");
-        var legacy = new VrmModel { Source = ModelSource.Vrm0 };
+        var legacy = new AvatarModel { Source = ModelSource.Vrm0 };
         legacy.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, ColliderIndices = { 0 } });
         legacy.SpringChains.Add(new VrmSpringChain { RootNodes = { 1 } });
         legacy.SpringColliders.Add(new VrmSpringCollider { NodeIndex = 1, Radius = .01f,
@@ -147,7 +147,7 @@ internal static class SpringBoneChecks
         linkedChild.LocalPosition = float3.Up;
         foreach (var (slot, angle) in new[] { (fixedJoint, 0f), (wideJoint, 90f), (linkedJoint, 6f) })
             input.PhysBones.Add(new() { RootBoneName = slot.Name, AngleSegment = new(new(0, .05f, 0), angle, -.25f) });
-        SpringBoneSetup.Apply(arm, VrchatModelAdapter.ToVrmModel(input), metersPerUnit: _ => .01f);
+        SpringBoneSetup.Apply(arm, VrchatModelAdapter.ToAvatarModel(input), metersPerUnit: _ => .01f);
         var chain = joint.GetComponentInChildren<DynamicBoneChain>();
         var fixedChain = fixedJoint.GetComponentInChildren<DynamicBoneChain>();
         var wideChain = wideJoint.GetComponentInChildren<DynamicBoneChain>();
@@ -213,7 +213,7 @@ internal static class SpringBoneChecks
         shallow.AddSlot("Second leaf").LocalPosition = float3.Right;
         var source = new VrchatAvatar();
         source.PhysBones.Add(new() { RootBoneName = root.Name, Radius = .02f, IgnoreMultiChild = true });
-        SpringBoneSetup.Apply(avatar, VrchatModelAdapter.ToVrmModel(source), metersPerUnit: slot => slot.Parent == shallow ? .01f : 1f);
+        SpringBoneSetup.Apply(avatar, VrchatModelAdapter.ToAvatarModel(source), metersPerUnit: slot => slot.Parent == shallow ? .01f : 1f);
         var chain = root.GetComponentInChildren<DynamicBoneChain>();
         if (chain.Bones.Count != 6 || chain.Bones[0].BoneSlot.Target.Parent == shallow || Math.Abs(chain.BaseBoneRadius.Value - 2f) > .0001f)
             throw new Exception("Branched PhysBone radius must use the shallow simulation root's units");
@@ -244,7 +244,7 @@ internal static class SpringBoneChecks
             ComponentOwnerTemplate = "tail" });
         source.PhysBones.Add(new() { RootBoneName = overlappingRoot.Name, ComponentOwner = skirtOwner });
         source.PhysBones.Add(new() { RootBoneName = overlappingRoot.Name, ComponentOwner = hairOwner });
-        var model = VrchatModelAdapter.ToVrmModel(source);
+        var model = VrchatModelAdapter.ToAvatarModel(source);
         var owners = model.NodeTargets.Where(pair => pair.Value == skirtOwner || pair.Value == hairOwner)
             .ToDictionary(pair => pair.Key, pair => pair.Value == skirtOwner ? skirt : hair);
         SpringBoneSetup.Apply(avatar, model, owners);
@@ -290,7 +290,7 @@ internal static class SpringBoneChecks
         avatar.MeshCopies.Add(new VrchatMeshCopy("cm", skin.Name, skin.Name, true, true)
             { Transform = new VrchatPrefabTransform { GameObjectKey = "skin" } });
         var sources = new Dictionary<Slot, string> { [root] = "cm", [target] = "cm", [mesh] = "cm", [skin] = "cm" };
-        var model = new VrmModel { Source = ModelSource.VrchatFbx };
+        var model = new AvatarModel { Source = ModelSource.VrchatFbx };
         var nodes = new Dictionary<int, Slot>();
         foreach (bool matchScale in new[] { false, true })
         {

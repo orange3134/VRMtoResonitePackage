@@ -11,13 +11,13 @@ namespace VrmToResonitePackage.Vrm;
 /// </summary>
 public static class VrmParser
 {
-    public static VrmModel Parse(string vrmPath)
+    public static AvatarModel Parse(string vrmPath)
     {
         using FileStream stream = File.OpenRead(vrmPath);
         using JsonDocument doc = JsonDocument.Parse(ReadGlbJsonChunk(stream));
         JsonElement root = doc.RootElement;
 
-        var model = new VrmModel();
+        var model = new AvatarModel();
         ParseGltfCommon(root, model);
 
         if (root.TryGetProperty("extensions", out JsonElement extensions))
@@ -45,7 +45,7 @@ public static class VrmParser
         return new GlbContainer(stream).ReadJson(stream);
     }
 
-    private static void ParseGltfCommon(JsonElement root, VrmModel model)
+    private static void ParseGltfCommon(JsonElement root, AvatarModel model)
     {
         if (root.TryGetProperty("nodes", out JsonElement nodes))
         {
@@ -277,7 +277,7 @@ public static class VrmParser
 
     // ---------------------------------------------------------------- VRM 0.x
 
-    private static void ParseVrm0(JsonElement vrm, VrmModel model)
+    private static void ParseVrm0(JsonElement vrm, AvatarModel model)
     {
         if (vrm.TryGetProperty("meta", out JsonElement meta))
         {
@@ -636,7 +636,7 @@ public static class VrmParser
 
     // ---------------------------------------------------------------- VRM 1.0
 
-    private static void ParseVrm1(JsonElement extensions, JsonElement vrm, JsonElement gltfRoot, VrmModel model)
+    private static void ParseVrm1(JsonElement extensions, JsonElement vrm, JsonElement gltfRoot, AvatarModel model)
     {
         if (vrm.TryGetProperty("meta", out JsonElement meta))
         {
@@ -731,7 +731,7 @@ public static class VrmParser
         }
     }
 
-    private static void ParseVrm1Expression(string preset, string name, JsonElement expression, VrmModel model, bool isCustom = false)
+    private static void ParseVrm1Expression(string preset, string name, JsonElement expression, AvatarModel model, bool isCustom = false)
     {
         var result = new VrmExpression
         {
@@ -768,7 +768,7 @@ public static class VrmParser
         model.Expressions.Add(result);
     }
 
-    private static void ParseVrm1SpringBones(JsonElement springBone, VrmModel model)
+    private static void ParseVrm1SpringBones(JsonElement springBone, AvatarModel model)
     {
         if (springBone.TryGetProperty("colliders", out JsonElement colliders))
         {
@@ -954,7 +954,7 @@ public static class VrmParser
         };
     }
 
-    private static void AddDefaultFirstPersonAutoAnnotations(VrmModel model, bool nodeBased)
+    private static void AddDefaultFirstPersonAutoAnnotations(AvatarModel model, bool nodeBased)
     {
         if (nodeBased)
         {

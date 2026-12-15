@@ -4,34 +4,17 @@ using System.Text.Json.Serialization;
 namespace VrmToResonitePackage;
 
 [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
-internal sealed class CliOptions
+internal sealed class CliOptions : ConversionOptions
 {
-    public List<string> InputFiles { get; } = new();
-    public string OutputDirectory { get; set; }
     public string ResonitePath { get; set; }
     public bool ShowHelp { get; set; }
-    public bool NoAvatar { get; set; }
-    public bool FaceTracking { get; set; }
-    public bool NoProtection { get; set; }
-    public bool NoExpressionMenu { get; set; }
-    public bool DefaultUserScale { get; set; }
-    public bool KeepWorkingFiles { get; set; }
-    public float? ViewForward { get; set; }
-    public float? ViewUp { get; set; }
-    public float? NearClip { get; set; }
-    internal const int DefaultImportTimeoutSeconds = 300;
-    public double ImportTimeoutSeconds { get; set; } = DefaultImportTimeoutSeconds;
-    public HashSet<string> TransparentCutoutMaterials { get; } = new(StringComparer.Ordinal);
     public bool InspectMode { get; set; }
     public bool InspectVerbose { get; set; }
     public bool AssimpDump { get; set; }
     public bool VrchatDump { get; set; }
 
-    /// <summary>Selects a specific avatar by name when a .unitypackage contains several.</summary>
-    public string AvatarName { get; set; }
-    [JsonInclude]
-    internal Vrchat.AvatarCandidateId AvatarId { get; set; }
     internal string BatchCheckpoint { get; set; }
+    internal bool PromptEditorMaterials { get; set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -39,6 +22,9 @@ internal sealed class CliOptions
             return ConversionProcess.ReadWorkerOptions(request, first, checkpoint, installation);
 
         var options = new CliOptions();
+        bool useSettings = false;
+        bool? faceTracking = null, noExpressionMenu = null, defaultUserScale = null;
+        double? explicitTimeout = null;
         for (int i = 0; i < args.Length; i++)
         {
             string arg = args[i];
@@ -48,6 +34,9 @@ internal sealed class CliOptions
                 case "--help":
                 case "/?":
                     options.ShowHelp = true;
+                    break;
+                case "--use-settings":
+                    useSettings = true;
                     break;
                 case "-o":
                 case "--output":
@@ -60,16 +49,25 @@ internal sealed class CliOptions
                     options.NoAvatar = true;
                     break;
                 case "--face-tracking":
-                    options.FaceTracking = true;
+                    faceTracking = true;
+                    break;
+                case "--no-face-tracking":
+                    faceTracking = false;
                     break;
                 case "--no-protection":
                     options.NoProtection = true;
                     break;
                 case "--no-expression-menu":
-                    options.NoExpressionMenu = true;
+                    noExpressionMenu = true;
+                    break;
+                case "--expression-menu":
+                    noExpressionMenu = false;
                     break;
                 case "--default-user-scale":
-                    options.DefaultUserScale = true;
+                    defaultUserScale = true;
+                    break;
+                case "--no-default-user-scale":
+                    defaultUserScale = false;
                     break;
                 case "--inspect":
                     options.InspectMode = true;
@@ -107,7 +105,10 @@ internal sealed class CliOptions
                     if (!double.TryParse(seconds, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeout) ||
                         !IsSupportedImportTimeout(timeout))
                         throw new ArgumentException($"{arg} の値が不正です: {seconds}（0.001～4294967.294 秒）");
-                    options.ImportTimeoutSeconds = timeout;
+                    explicitTimeout = timeout;
+                    break;
+                case "--prompt-editor-materials":
+                    options.PromptEditorMaterials = true;
                     break;
                 case "--transparent-cutout":
                 case "--mtoon-transparent-cutout":
@@ -126,6 +127,14 @@ internal sealed class CliOptions
                     break;
             }
         }
+        if (options.PromptEditorMaterials && (options.InputFiles.Count != 1 ||
+            !Path.GetExtension(options.InputFiles[0]).Equals(".json", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("--prompt-editor-materials には Unity の avatar.json を 1 件指定してください。");
+        if (useSettings) GuiSettings.Load().ApplyConversionDefaults(options);
+        options.FaceTracking = faceTracking ?? options.FaceTracking;
+        options.NoExpressionMenu = noExpressionMenu ?? options.NoExpressionMenu;
+        options.DefaultUserScale = defaultUserScale ?? options.DefaultUserScale;
+        if (explicitTimeout.HasValue) options.ImportTimeoutSeconds = explicitTimeout.Value;
         return options;
     }
 
@@ -167,14 +176,18 @@ internal sealed class CliOptions
         Console.WriteLine();
         Console.WriteLine("オプション:");
         Console.WriteLine("  -o, --output <dir>       出力先フォルダ");
+        Console.WriteLine("  --use-settings           GUI の変換設定を使用（出力先・セットアップ省略・保護の無効化・作業ファイル保持は除く。引数を優先）");
         Console.WriteLine("  --resonite-path <dir>    Resoniteのインストールフォルダ");
         Console.WriteLine("  --avatar <name>          パッケージ内のアバターを名前で選択");
         Console.WriteLine("  --avatar-id <guid:fileID>  --vrchat-dump に表示された候補IDで選択");
         Console.WriteLine("  --no-avatar              アバターセットアップを行わずモデルのみ変換");
         Console.WriteLine("  --face-tracking          フェイストラッキング用AvatarExpressionDriverを生成");
+        Console.WriteLine("  --no-face-tracking       フェイストラッキングを無効化");
         Console.WriteLine("  --no-protection          SimpleAvatarProtection（アバター保護）を付けない");
         Console.WriteLine("  --no-expression-menu     表情メニューを生成しない（ハンドサイン・キーボード・APIは有効）");
+        Console.WriteLine("  --expression-menu        表情メニューの生成を有効化");
         Console.WriteLine("  --default-user-scale     DefaultUserScaleを付与し着用者を原寸サイズに縮小（低等身アバターの巨大化を防ぐ）");
+        Console.WriteLine("  --no-default-user-scale  DefaultUserScaleを付与しない");
         Console.WriteLine("  --view-forward <m>       視点の前方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
         Console.WriteLine("  --view-up <m>            視点の上方オフセット（VRChatのDescriptorには加算、推定時は既定値を上書き）");
         Console.WriteLine("  --near-clip <m>          AvatarRenderSettingsのNearClip（既定: 0.075、0で無効）");

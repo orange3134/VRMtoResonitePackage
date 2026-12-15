@@ -4,11 +4,17 @@
 
 ## ソースの配置
 
-`src/VrmToResonitePackage/` では、変更する対象で最初のフォルダを選ぶ。
+ビルド時の参照は `ResoPon.exe → ResoPon.Core → ResoPon.Contracts` の一方向。配布用の単一 EXE には両ライブラリが含まれる。
+
+- [ResoPon.Contracts](../src/ResoPon.Contracts) は Unity と変換処理が共有する入力型と[進捗・出力通知](../src/ResoPon.Contracts/ConversionMessage.cs)を定義する。リポジトリ直下で `dotnet build src/ResoPon.Contracts -c Release` を実行すると、`src/ResoPon.Contracts/bin/Release/netstandard2.1/ResoPon.Contracts.dll` ができる。Unity への配置は[導入手順](../README.md#unityの右クリックメニューから変換する)を参照。
+- [ResoPon.Core](../src/ResoPon.Core) は `ConversionOptions` を受け取る `Converter.RunAsync`、候補の取得、診断処理を提供する。下表の `Formats/` と `Conversion/` もこのライブラリにコンパイルする。画像処理には WPF を使う。
+- [ResoPon.exe](../src/VrmToResonitePackage) は GUI・CLI とワーカープロセスを管理する。ワーカーが Resonite の DLL 解決を設定してから変換処理を呼ぶ。Unity 拡張は同じ EXE を別プロセスで起動する。
+
+`src/VrmToResonitePackage/` のソースは次の場所にある。
 
 | フォルダ | 担当すること | 主な配置 |
 |---|---|---|
-| [Application](../src/VrmToResonitePackage/Application) | アプリの起動、操作、設定、更新 | `Program.cs` が起動方法を選ぶ。`Cli/` は引数と診断コマンド、`Desktop/` は WPF の画面とその翻訳・画像・テーマを持つ。 |
+| [Application](../src/VrmToResonitePackage/Application) | アプリの起動、操作、設定、更新 | `Program.cs` が起動方法を選ぶ。`Cli/` は引数の解析、`Desktop/` は WPF の画面とその翻訳・画像・テーマを持つ。診断レポートは [Core の Diagnostics](../src/ResoPon.Core/Diagnostics) で作る。 |
 | [Formats](../src/VrmToResonitePackage/Formats) | 元のアバター形式に固有のデータを読み、変換に反映する | `Vrm/` は GLB 前処理と VRM の材質・表情・メタデータ、`Unity/` はアセット・Prefab・FBX の読み取りと参照解決、`Vrchat/` はその上で Descriptor・PhysBone・材質・FX を解釈する。 |
 | [Conversion](../src/VrmToResonitePackage/Conversion) | 変換の実行順を決め、Resonite のアバターを組み立ててパッケージを保存・検査する | `Converter*.cs` は形式ごとの工程をつなぐ。`Runtime/` は DLL の検出と LocalDB の管理、`Avatar/` はリグ・描画・揺れもの、`Expressions/` は共通の表情モデルと再生処理を持つ。 |
 
@@ -29,16 +35,16 @@
 | 比較スクリプト、Prefab 入力、シーン生成、表情をテストする | [変更内容別の実行コマンド・必要環境・確認範囲](../tests/README.md) |
 
 同じ入力・選択アバターで比較する。変換の成否、Unity解析との一致、保存後の検査、クライアントでの装着・動作確認はそれぞれ記録する。
-[tools/unity/Editor](../tools/unity/Editor) は Unity 側の基準値を採取する。[scripts](../scripts) はケースの選択・変換・比較を実行し、[tests](../tests) は変換前・保存後のデータ採取と回帰テストを担う。`.local/` は再利用するケース登録と基準値、`.tmp_verify/` は一時ビルドと実行ごとの結果の保存先。
+[tools/unity/Editor](../tools/unity/Editor) には Unity 側の基準値を採取するスクリプトと、利用者が導入する[右クリック変換拡張](../tools/unity/Editor/ResoPonPrefabConverter.cs)がある。[scripts](../scripts) はケースの選択・変換・比較を実行し、[tests](../tests) は変換前・保存後のデータ採取と回帰テストを担う。`.local/` は再利用するケース登録と基準値、`.tmp_verify/` は一時ビルドと実行ごとの結果の保存先。
 
 ## 変換処理を調べる
 
 [Program.cs](../src/VrmToResonitePackage/Application/Program.cs) は起動引数に応じて CLI と GUI を切り替える。引数の解析は [CliOptions.cs](../src/VrmToResonitePackage/Application/Cli/CliOptions.cs)、画面の操作と設定は [Desktop](../src/VrmToResonitePackage/Application/Desktop) の各ウィンドウにある。
 
-[Converter.cs](../src/VrmToResonitePackage/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrm.cs) または [VRChat の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) を呼ぶ。
-両経路は [Avatar](../src/VrmToResonitePackage/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/VrmToResonitePackage/Conversion/PackageInspector.cs) が保存結果を再読込する。
+[Converter.cs](../src/VrmToResonitePackage/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrm.cs)または [VRChat の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) を呼ぶ。
+各経路は [Avatar](../src/VrmToResonitePackage/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/VrmToResonitePackage/Conversion/PackageInspector.cs) が保存結果を再読込する。
 
-VRChat 経路は [Unity](../src/VrmToResonitePackage/Formats/Unity) で Prefab の参照を解決してから、[VrchatModelAdapter](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) で骨・瞬き・揺れものの設定を [VrmModel](../src/VrmToResonitePackage/Formats/Vrm/VrmModel.cs) に移す。ここから両形式が共通のアバター構築処理を使う。
+VRChat アバターの単独変換では、ResoPon の [Formats/Unity](../src/VrmToResonitePackage/Formats/Unity) が Prefab の参照を解決する。Unity 拡張を使う場合は、ResoPon.exe が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson) を読む。両経路とも [VrchatAvatarInput](../src/VrmToResonitePackage/Formats/Vrchat/VrchatAvatarInput.cs) を `VrchatAvatarParser.Parse` に渡して `VrchatAvatar` を生成し、[VrchatModelAdapter](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) で [AvatarModel](../src/VrmToResonitePackage/Conversion/Avatar/AvatarModel.cs) に変換する。[VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) がそのモデルを使ってリグ、揺れもの、表情を設定する。
 
 | 依頼・症状 | 最初に読む実装 | 確認する結果・手順 |
 |---|---|---|

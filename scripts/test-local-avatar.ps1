@@ -70,6 +70,7 @@ try {
     $exe = $build.Exe
     $dll = Join-Path $build.Directory 'ResoPon.dll'
     $result.converterSha256 = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+    $result.librarySha256 = $build.LibraryHashes
     $extra = @($case.arguments | Where-Object { $null -ne $_ })
     if ($Mode -eq 'Dump') {
         $flag = if ([IO.Path]::GetExtension($case.inputPath) -eq '.vrm') { '--assimp-dump' } else { '--vrchat-dump' }

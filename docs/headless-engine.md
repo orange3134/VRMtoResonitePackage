@@ -29,6 +29,22 @@ FrooxEngineの公開プロパティや列挙型の戻り値型が変わると、
 安定したメソッド、件数、インデクサーなどを優先する。保存済みのデコンパイル結果は古い場合があるため、
 変更前に `ilspycmd` 等で実行対象の DLL のシグネチャを確認する。
 
+Resonite 2026.12.14.1415 の `Elements.Assets.dll` では、ブレンドシェイプに
+Dense と Sparse の 2 形式がある。Unity の頂点差分を書き込むときは
+`MeshX.AddDenseBlendShape` で作成し、読み込み済みメッシュの法線を書き換える前に
+`EnsureDenseBlendShapes()` を呼ぶ。読み取りには両形式で使える `GetNormalDelta` や
+`FillDensePositionBuffer` などを使う。旧 API を参照した EXE は再ビルドが必要になる。
+この対応ではインストール済み DLL の公開 API を参照し、外部コードや DLL の同梱は追加していない。
+
+同版で法線と接線を含む 128 頂点・2 フレームの合成データに
+`ConvertBlendShapesToSparseIfEfficient()` を適用すると、変換後に `HasNormals` と
+`HasTangents` が両方とも false になった。ResoPon の変換処理ではこの自動圧縮を使わない。
+`PrefabSceneSmoke` でも、法線だけが変化するメッシュを `LocalDB.SaveAssetAsync(mesh)` で保存すると、
+再読込時に Sparse 形式になり、輪郭線の幅に法線差分が反映されなかった。
+このテストでは変換処理と同じ `MeshAssetWriter.SaveAsync` でメッシュを保存する。
+`PrefabInputSmoke` の `CheckSparseRename` では両フラグを明示した Sparse 形式を作り、
+名前の修復前後でフレームの重み、位置・法線・接線の差分が保持されることを確認する。
+
 ## LocalDB
 
 Resonite本体とResoPon、または複数のResoPonプロセスでDataディレクトリを共有してはいけない。
@@ -57,8 +73,10 @@ Resonite本体とResoPon、または複数のResoPonプロセスでDataディレ
 例外が `ThrowAsync` 経由で別スレッドに届き、Windowsの0xe0434352ダイアログと異常終了になる。
 Shutdown呼び出し元のtry/catchでは捕捉できない。
 
-CLIはログを開くと `RESOPON_LOG:`、パッケージの書き出しが完了すると `RESOPON_OUTPUT:` に続けて
-絶対パスを標準出力へ書く。GUIは各子プロセスの出力からその実行のファイルを特定する。
+変換ワーカーは工程ごとに `RESOPON_PROGRESS:` に続けて [ConversionStage](../src/ResoPon.Contracts/ConversionMessage.cs) の名前を標準出力へ書く。
+GUI と Unity 拡張はこの名前から進捗の表示文を選ぶ。未知の工程名は無視する。Unity のデータ取得と NDMF の進捗は拡張が直接表示する。
+変換ワーカーはログを開く前に `RESOPON_LOG:` に続けてログの予定パスを標準出力へ書く。
+パッケージの書き出しが完了すると `RESOPON_OUTPUT:` に続けて出力先の絶対パスを書く。GUI は各子プロセスの出力からその実行のファイルを特定する。
 複数ジョブの一部が失敗した場合は、最初の失敗のログと書き出し済みのパッケージを表示する。
 子プロセスを起動できなかった場合もそのジョブのエラーを記録し、残りのジョブを続ける。
 

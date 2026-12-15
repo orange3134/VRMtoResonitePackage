@@ -1,24 +1,25 @@
 # アバター変換の共通実装
 
-VRM・VRChatの両経路で使う `AvatarSetup.cs`、`SpringBoneSetup.cs`、`MeshLoadingSetup.cs`、
-`LoadingStandInSetup.cs` と、`Converter.Vrm.cs`・`Converter.Vrchat.cs` からの呼び出し順を扱う。
+リグや揺れものを構築する順序は、VRM では `Converter.Vrm.cs`、VRChat では
+[VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) で確認できる。
+VRChat では単独起動と Unity 拡張の両方で [Converter.ConvertVrchat](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) がこのビルダーを呼び、パッケージを保存する。
 入力形式ごとの解析・前処理・マテリアル変換は
 [VRM変換](vrm-conversion.md)と[VRChat変換](vrchat-conversion.md)を参照する。
 
 ## 共通モデルと処理の責務
 
-VRMは `VrmParser`、VRChatはパーサーと `VrchatModelAdapter` が共通の `VrmModel` を生成する。
-`VrmModel` はVRM専用の実行経路を意味せず、VRChatでは `Source=ModelSource.VrchatFbx` として
-入力形式を区別する。骨・表情・揺れものの取り込み規則と参照解決は各入力経路が担当し、
-解決した情報からResoniteのコンポーネントを構築する処理を共有する。
+すべての入力形式で、Resonite のコンポーネントを構築するために [AvatarModel](../src/VrmToResonitePackage/Conversion/Avatar/AvatarModel.cs) を使う。
+VRM では `VrmParser.Parse` が、VRChat では単独変換と Unity 拡張のどちらでも `VrchatModelAdapter.ToAvatarModel` がこのモデルを生成する。
+各入力経路で骨・表情・揺れものの参照を解決する。座標変換などで入力形式を区別するときは `AvatarModel.Source` を参照する。
 
 - `AvatarSetup` がリグ、視点、口パク・瞬き・視線の追跡、FirstPersonを構築する。
 - マテリアルは各経路で適用し、その後に `AvatarSetup.ApplyFirstPersonAutoAsync` を実行して
   一人称用rendererにも最終マテリアルを参照させる。
 - `SpringBoneSetup` が共通モデルの揺れものを構築する。
-- `AvatarSetup` は感情表情のメニューや駆動を生成せず、`Converter` が共通の表情システムを
-  一度だけ構築する。入力形式ごとの表情取り込みと初期値の反映を終えてから接続する。
-- 最終的なrenderer構成に対して `MeshLoadingSetup.Apply` を実行する。
+- 表情を取り込んで初期値を反映した後、VRM では `VrmExpressionAdapter.BuildAsync`、
+  VRChat では `VrchatAvatarBuilder.BuildAsync` が共通の `ExpressionSystemSetup.BuildAsync` を呼ぶ。
+- [Converter.ExportPackage](../src/VrmToResonitePackage/Conversion/Converter.cs) は `MeshLoadingSetup.Apply` の後に 30 回の更新を待ち、ルート名を確定する。
+  単独の VRChat 変換だけがこの時点で Prefab の並び順と FBX 階層を整理する。続いて全経路でアセットを整理し、パッケージを保存する。
 
 VRM・VRChat とも、モデル取り込み時に作った `Assets` スロットを一人称設定でも共有する。
 リグ設定がこのスロットを `CenteredRoot` 配下へ移すため、保存前にアバタールート直下へ戻す。
@@ -38,7 +39,26 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 
 ## 入力形式別のオプション対応
 
-`CliOptions`、`SettingsWindow` と `Converter` の両変換経路を基準にする。
+GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/VrmToResonitePackage/Application/Desktop/GuiSettings.cs) で保存設定を適用する。CLI で保存値を上書きするには `--no-face-tracking`、`--expression-menu`、`--no-default-user-scale` も使える。
+Unity 拡張は変換ウィンドウを開くときに `%APPDATA%\ResoPon\settings.json` を読み、各項目の初期値にする。変換開始時には画面の値から引数を組み立てる。視点のオフセットと Near Clip は空欄なら引数を省略し、0 を入力した場合は 0 を渡す。**アバター保護を無効化** は毎回オフで、オンにした場合だけ `--no-protection` を渡す。
+
+入力と EXE の確認後、Unity はアバターの取得前に次の表の共通設定を保存する。ファイルがなければ新規作成する。保存直前のファイルから他の設定を引き継ぎ、`NoProtection` は削除する。保存に失敗しても警告を表示して画面の値で変換を続ける。変換が失敗した場合や材質選択でキャンセルした場合も、保存済みの設定は残る。
+
+| 設定 | スタンドアロン版 | Unity 拡張 | Unity が保存するキー |
+|---|---|---|---|
+| フェイストラッキング、表情メニュー、原寸維持 | GUI と CLI | 対応 | `FaceTracking`、`NoExpressionMenu`、`DefaultUserScale` |
+| 視点の前後・上下、Near Clip | GUI と CLI | 対応 | `ViewForward`、`ViewUp`、`NearClip` |
+| 出力先、Resonite フォルダ | GUI と CLI | 直接入力または参照 | `OutputDirectory`、`ResonitePath` |
+| 半透明材質の変換先 | GUI で選択、CLI で対象を指定 | Unity で取得後に同じ選択画面を開く | `PromptMtoonTransparentBlendMode`。材質ごとの選択は今回限り |
+| 作業ファイルの保持 | GUI と CLI | Unity の取得データも保持 | `KeepWorkingFiles` |
+| 読み込みタイムアウト | GUI は保存値を使用。CLI で変更可 | Resonite でメッシュが利用可能になるまでの待機に適用。1～4294967 秒の整数、既定 300 秒 | `ImportTimeoutSeconds` |
+| アバター保護の無効化 | GUI と CLI | 今回限り | 保存しない |
+| セットアップの省略 | CLI | 今回限り。保護や表情も付かない | `NoAvatar` は読み込まず既存値を保持 |
+| 変換対象 | ファイルとアバター候補を選択 | GameObject または Prefab を 1 件指定 | 保存しない |
+| 表示言語 | GUI | GameObject 欄の右で日本語と英語を選択 | 切り替え時に `Language`（`ja` または `en`）だけを保存 |
+| 更新確認 | GUI | 設定欄なし | `CheckForUpdates` は既存値を保持 |
+
+CLI の `--use-settings` は先頭 2 行と Resonite フォルダ、タイムアウトを読み込む。明示した引数を優先する。次の表はスタンドアロン版での入力別の対応を示す。
 ○は対応、—は対象外。対応は設定を適用する処理があることを示し、任意のモデルでの完全再現を保証しない。
 UnityPackageとUnityプロジェクト内のPrefabは同じVRChat変換経路を使う。
 Prefabには所属プロジェクトと関連アセットが必要で、単独ファイルでは変換できない。
@@ -104,7 +124,7 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
 
 ## アバターセットアップ
 
-- BipedRigは `VrmModel.HumanBones` を正とし、インポータが名前推測で付けた分類を消してから
+- BipedRigは `AvatarModel.HumanBones` を正とし、インポータが名前推測で付けた分類を消してから
   割り当てる。装飾ボーンの誤分類を残さない。対応表を得る方法は各入力形式の仕様に従う。
 - BipedRigとVRIKはモデル子ではなくアバタールートへ作成する。
 - 手の基準方向は両手とも `+Z=手首から中指`、`+Y=手の甲`。
@@ -172,7 +192,8 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 変換結果の `.resonitepackage` 出力と検査は従来どおり。
 
 - `modular_avatar/MeshNotLoaded=false` の公開中は対象 renderer を無効にし、代替表示を有効にする。
-  全 mesh の読み込み後は変数名を空にし、各 driver の既定値により表示を切り替える。
+  全 mesh の読み込み後は変数名を空にし、各 renderer の変換時の有効・無効を復元する。
+  一人称用の複製は元の renderer に表示を連動させたまま、読み込み状態だけを監視する。
   代替表示自身とシステムの音声範囲表示は監視対象に含めない。
 - `VirtualParent` は `modular_avatar/AvatarPoseNode.Head` を参照し、位置と回転だけを Drive する。
   オフセットは頭から上に約 0.05236、表示は Y180 度の両面・透過 `UnlitMaterial` の Quad。

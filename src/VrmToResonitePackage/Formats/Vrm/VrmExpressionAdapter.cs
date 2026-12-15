@@ -1,11 +1,10 @@
 using FrooxEngine;
-using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage.Expressions;
 
 internal static class VrmExpressionAdapter
 {
-    public static Task<Slot> BuildAsync(Slot avatar, VrmModel vrm, BlendshapeResolver resolver, bool menu)
+    public static Task<Slot> BuildAsync(Slot avatar, AvatarModel vrm, BlendshapeResolver resolver, bool menu)
     {
         var model = new ExpressionModel();
         var fields = new Dictionary<ExpressionBinding, IField<float>>();

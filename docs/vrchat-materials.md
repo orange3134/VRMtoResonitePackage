@@ -1,6 +1,10 @@
 # VRChatのマテリアル変換
 
-材質の選択と継承は[VRChat変換の全体設計](vrchat-conversion.md)で解決したPrefabの参照を使う。
+単独変換では[Prefab の参照](vrchat-conversion.md)から材質と Material Variant の継承元を解決し、`MaterialProperties.FromYaml` で保存済みの値を取り込む。
+Unity 拡張では [EditorMaterials.Parse](../src/VrmToResonitePackage/Conversion/EditorMaterials.cs) が `avatar.json` の値から直接 [MaterialProperties](../src/VrmToResonitePackage/Formats/Vrchat/Materials/MaterialProperties.cs) を作る。
+両経路とも `VrchatMaterialBuilder.ParseMaterial` がシェーダーを判定し、色、キーワード、数値、テクスチャと UV 変換を解釈する。
+単独変換の `VrchatMaterialBuilder.Project` と Unity 拡張の `EditorMaterials.Project` は、材質とレンダラーの割り当てを [MaterialInput](../src/VrmToResonitePackage/Formats/Vrchat/Materials/MaterialInput.cs) にまとめる。`VrchatMaterialBuilder.Apply` が材質を生成して各スロットに設定する。割り当てがないスロットでは既存の材質を保持し、明示的な空参照では材質を外す。
+lilToon は `m_Floats` を読む。Toon Standard と汎用変換では `m_Ints` も読み、名前が同じなら `m_Floats` を優先する。
 
 ## 変換先と材質の選択
 
@@ -97,7 +101,9 @@ GUIの「半透明マテリアルの変換先を手動で選ぶ」はUnityPackag
 通常変換で `XiexeToonMaterial.BlendMode=Alpha` になる材質を選べる。lilToon以外も同じ判定を使う。
 FakeShadow、Opaque、既存のCutout、premultiply（ResoniteのTransparent）、Additive、Multiplyは対象外。
 
-同名材質を区別するため、GUIでは `Assets/.../Name.mat` などの論理アセットパスを表示する。
+同名材質を区別するため、スタンドアロン版の GUI は `Assets/.../Name.mat` などの論理アセットパスを表示する。
+Unity 拡張では `avatar.json` の材質を同じ基準で判定し、番号と材質名に、存在すればパスを添える。
+番号は材質配列のインデックスに 1 を足した値で、Bake 後にパスのない材質も個別に選べる。
 初期選択はすべてAlpha。設定のON / OFFは保存するが、材質の選択は変換ごとに行う。
 既存の設定JSONの `PromptMtoonTransparentBlendMode` 名は互換性のため維持する。
 

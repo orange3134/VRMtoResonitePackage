@@ -17,6 +17,7 @@ Install [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japane
 Please download ResoPon from [Booth](https://orange3134.booth.pm/items/8515694) or the [GitHub releases](https://github.com/orange3134/VRMtoResonitePackage/releases).
 
 If Resonite isn't detected automatically, open the gear icon in ResoPon and set the "Resonite folder."
+The Unity context menu also uses the saved Resonite folder.
 
 ## 🔰Getting Started
 
@@ -30,7 +31,7 @@ Drag the avatar file you want to upload onto the ResoPon window. Unitypackage, P
 
 - VRM 0.x and 1.0 are supported.
 - If a `.unitypackage` contains multiple avatars, select the one you want to convert.
-- Select a `.prefab` inside its original Unity project. A Prefab copied out on its own won't work. You don't need to launch Unity Editor, but the related assets and required packages must be resolvable within the project. ResoPon does not run Modular Avatar / NDMF builds.
+- The standalone app can convert `.unitypackage` and `.prefab` files without Unity Editor installed. Select a `.prefab` inside its original Unity project with the related assets and required packages available. The standalone app does not run Modular Avatar or NDMF builds.
 
 Conversion starts. The time required depends on your avatar and PC.
 The resulting `.resonitepackage` is saved next to the input file by default. To change this, open the gear icon and set the "Output folder."
@@ -40,6 +41,40 @@ The resulting `.resonitepackage` is saved next to the input file by default. To 
 Once conversion finishes, launch Resonite, enter a world, and drag the icon on screen into the Resonite window.
 
 ![image.png](assets/import-to-resonite.png)
+
+To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) and extract **Source code (zip)** for your version of `ResoPon.exe`. If you built it yourself, use the same source checkout. Copy the following files into `Assets/Editor/`. When upgrading, update all extension files and `ResoPon.exe` together.
+
+- `tools/unity/Editor/ResoPonPrefabConverter.cs`
+- `tools/unity/Editor/ResoPonAvatarExporter.cs`
+- `tools/unity/Editor/ResoPonMeshExporter.cs`
+- `tools/unity/Editor/ResoPonMaterialExporter.cs`
+- `tools/unity/Editor/ResoPonPhysicsExporter.cs`
+- In `src/ResoPon.Contracts/`, copy `AvatarInput.cs`, `AvatarMesh.cs`, `AvatarMaterial.cs`, `AvatarPhysics.cs`, and `ConversionMessage.cs`. If you have the compiled `ResoPon.Contracts.dll`, copy it instead of these five files.
+- `tools/unity/Editor/ResoPonLogo.png` (logo by YOUR)
+
+Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
+
+In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. You can also right-click a saved Prefab in the Project window.
+
+If you use a custom FX Controller, save changes to the controller, animation clips, and Avatar Masks before conversion. If ResoPon reports unsaved changes, save the file it names and try again. ResoPon skips expressions from Animator Override Controllers.
+
+Check the **GameObject** field or drag in a different scene object or Prefab. Choose **English** or **日本語** from the menu on the right. Unity saves the language immediately. The standalone app uses it the next time you open it.
+
+Expand **Conversion Options** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
+
+Set **Output folder** to choose where to save the package. Leave it blank to save beside the Prefab or in `ResoPon/` at the project root for a scene object. Leave **Resonite folder** blank for automatic detection. The mesh load timeout defaults to 300 seconds.
+
+To omit avatar protection, select **Disable avatar protection**. To convert the model without avatar setup, protection, or expressions, select **Skip avatar setup**. Both switches reset each time you open the window.
+
+Enable **Choose how to convert transparent materials** to select Alpha or Cutout for each eligible material. ResoPon opens the dialog only when it finds eligible materials. Enable **Keep working files** to inspect the exported data later.
+
+Click **Start Conversion**. Select the matching version of `ResoPon.exe` when prompted. Unity saves the shared conversion options when conversion starts. Closing the window before starting discards changes to those options.
+
+Run `ResoPon.exe --use-settings avatar.prefab` to load the saved avatar options, Resonite folder, and timeout. Specify the output folder and working file options separately.
+
+If NDMF is installed, both menus automatically run Manual Bake on a copy of the avatar and convert the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
+
+The **ResoPon Conversion** window shows the current stage and elapsed time. If conversion fails and a log exists, click **Open log**. If you kept the working files, click **Open Unity working folder** to find `avatar.json` and the mesh data. When conversion finishes, click **Show in Explorer** and drag the generated `.resonitepackage` into Resonite.
 
 Your avatar shows up!
 
@@ -102,7 +137,7 @@ Resonite policies
 
 ### Is the uploaded avatar private to me? (Can other people save it?)
 
-By default, the avatar is private to you and other people cannot save it.
+By default, avatar setup adds protection that prevents others from saving your avatar. If you skip setup or the rig lacks required humanoid bones, the package is saved without protection. The Unity extension warns you about missing bones when conversion finishes.
 
 You can also make it usable by anyone by choosing "Do not add avatar protection" from the gear icon in the app.
 
@@ -118,9 +153,9 @@ Because of how XiexeToon works, it's hard to have both semi-transparency and sha
 
 You can choose how this is handled during conversion by turning on the following setting from the gear icon in the app.
 
-The setting is "Choose how to convert transparent materials." If the VRM, UnityPackage, or Prefab has applicable materials, you can select `Alpha` or `Cutout` for each before conversion.
-This applies to transparent MToon materials in VRM files and materials that convert to Alpha in UnityPackage/Prefab files.
-Unity materials are listed by asset path to distinguish identical names. All choices start at Alpha; select them again for each conversion.
+Enable **Choose how to convert transparent materials** to select `Alpha` or `Cutout` for each eligible material. Each conversion starts with `Alpha` selected.
+
+This applies to transparent MToon materials in VRM files and materials that convert to Alpha in VRChat avatars. The standalone app lists UnityPackage and Prefab materials by asset path. The Unity extension shows a number, the material name, and the asset path if available. Use the number to distinguish unsaved or baked materials with identical names.
 
 Choose Cutout to stop those parts from glowing. (In exchange, transparency becomes binary — fully transparent or fully opaque.)
 
@@ -147,7 +182,7 @@ The avatar needs shape keys that meet Resonite's face-tracking requirements.
 
 ### There's no Expressions button in the context menu
 
-Check that "Do not generate an expression menu" and "Skip avatar setup" are off in the gear settings, then convert and import the avatar again.
+Check that "Do not generate an expression menu" is off in the gear settings, then convert and import the avatar again.
 The menu is also omitted if there are no importable facial expressions.
 
 "Do not generate an expression menu" only omits the menu. Hand gestures and keyboard expression controls remain available.

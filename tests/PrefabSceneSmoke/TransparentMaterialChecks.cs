@@ -17,6 +17,7 @@ internal static class TransparentMaterialChecks
     public static async Task Run(Slot parent, string temp)
     {
         await CheckVrm(parent, temp);
+        await CheckEditorBindings(parent, temp);
         string folder = Path.Combine(temp, "TransparentFixtures");
         Directory.CreateDirectory(Path.Combine(folder, "Assets"));
         Directory.CreateDirectory(Path.Combine(folder, "ProjectSettings"));
@@ -264,9 +265,10 @@ internal static class TransparentMaterialChecks
             var copied = root.AddSlot("Material copy").AttachComponent<SkinnedMeshRenderer>();
             var placeholder = root.AddSlot("Imported material").AttachComponent<UnlitMaterial>();
             for (int i = 0; i < 8; i++) copied.Materials.Add(placeholder);
-            await VrchatMaterialBuilder.Apply(root, root.AddSlot("Copy assets"), parsedAvatar, package,
+            using var copyMaterials = VrchatMaterialBuilder.Project(root, parsedAvatar, package,
                 new Dictionary<Slot, string> { [copied.Slot] = copy.FbxGuid },
                 new Dictionary<string, Slot> { [copy.Transform.GameObjectKey] = copied.Slot });
+            await VrchatMaterialBuilder.Apply(root, root.AddSlot("Copy assets"), copyMaterials);
             CheckCopy(copied);
             var modelMappings = new Dictionary<string, string>();
             VrchatAvatarParser.ParseFbxMaterialMappings(package, package.ByGuid(modelGuid),
@@ -312,8 +314,8 @@ internal static class TransparentMaterialChecks
             async Task<XiexeToonMaterial[]> Build(Slot target, HashSet<string> selection)
             {
                 var renderer = target.AddSlot("Surface").AttachComponent<MeshRenderer>();
-                await VrchatMaterialBuilder.Apply(target, target.AddSlot("Assets"), avatar, package,
-                    new Dictionary<Slot, string>(), transparentCutoutMaterials: selection);
+                using var projected = VrchatMaterialBuilder.Project(target, avatar, package, new Dictionary<Slot, string>());
+                await VrchatMaterialBuilder.Apply(target, target.AddSlot("Assets"), projected, selection);
                 return renderer.Materials.Select(m => (XiexeToonMaterial)m).ToArray();
             }
         }
@@ -351,6 +353,44 @@ internal static class TransparentMaterialChecks
                 "    m_Colors:\n    - _Color: {r: 0.2, g: 0.3, b: 0.4, a: 0.65}\n    m_TexEnvs: []\n");
             File.WriteAllText(path + ".meta", "guid: " + GuidFor(id) + "\n");
         }
+    }
+
+    private static async Task CheckEditorBindings(Slot parent, string temp)
+    {
+        var root = parent.AddSlot("Editor material bindings");
+        var first = root.AddSlot("Surface").AttachComponent<MeshRenderer>();
+        var second = root.AddSlot("Surface").AttachComponent<SkinnedMeshRenderer>();
+        var placeholder = root.AddSlot("Placeholder").AttachComponent<UnlitMaterial>();
+        second.Materials.Add(placeholder);
+        second.Materials.Add(placeholder);
+        static ResoPon.Contracts.AvatarMaterial Source(int queue) => new()
+        {
+            Name = "Fabric", Guid = "shared", Path = "Assets/Fabric.mat",
+            ShaderName = "VRChat/Mobile/Toon Lit", Keywords = [], RenderQueue = queue
+        };
+        using var input = EditorMaterials.Project(temp, [Source(2001), Source(2002)],
+            [[1, -1, 0], [0]], [first, second]);
+        await VrchatMaterialBuilder.Apply(root, root.AddSlot("Assets"), input);
+        Check(first.Materials.Count == 3 && first.Materials[1] == null &&
+              first.Materials[0] is XiexeToonMaterial a && a.RenderQueue.Value == 2002 &&
+              first.Materials[2] is XiexeToonMaterial b && b.RenderQueue.Value == 2001 &&
+              second.Materials.Count == 1 && second.Materials[0] == b,
+            "Editor indices distinguish namesakes, clear empty slots and share repeated materials across renderers");
+        var materials = new[] { Source(2001), Source(3000), Source(3000) };
+        foreach (var material in materials.Skip(1))
+        {
+            material.ShaderName = "Hidden/lilToonTransparent";
+            material.Guid = material.Path = "";
+        }
+        var choices = EditorMaterials.TransparentChoices(temp, materials);
+        Check(choices.Values.SequenceEqual([1, 2]), "Only Alpha materials are offered, including baked namesakes");
+        using var alpha = EditorMaterials.Project(temp, materials.ToList(), [[1, 2]], [first]);
+        await VrchatMaterialBuilder.Apply(root, root.AddSlot("Alpha"), alpha,
+            editorCutoutMaterialIndices: new HashSet<int> { choices.Values.Last() });
+        Check(first.Materials[0] is XiexeToonMaterial left && left.BlendMode.Value == BlendMode.Alpha &&
+              first.Materials[1] is XiexeToonMaterial right && right.BlendMode.Value == BlendMode.Cutout,
+            "Unity cutout selection applies to only the selected material index");
+        root.Destroy();
     }
 
     private static string GuidFor(int id) => id.ToString("x32");
@@ -598,7 +638,7 @@ internal static class TransparentMaterialChecks
     {
         var root = parent.AddSlot("VRM transparent cutoff regression");
         var assets = root.AddSlot("Assets");
-        var model = new VrmModel();
+        var model = new AvatarModel();
         foreach (var info in new[]
         {
             new VrmMaterialInfo { Name = "Selected", IsMToon = true, AlphaMode = "blend", AlphaCutoff = 0.005f },

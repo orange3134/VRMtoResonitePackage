@@ -8,8 +8,8 @@ internal static partial class VrchatMaterialBuilder
 {
     private readonly record struct OutlineUse(MeshRenderer Renderer, int Index, float NormalLength);
 
-    private static void ApplySkinnedOutlineWidths(Slot root, Slot assets, VrchatAvatar avatar,
-        IReadOnlyDictionary<Slot, string> sources, IReadOnlyDictionary<XiexeToonMaterial, LilToonInfo> materials)
+    private static void ApplySkinnedOutlineWidths(Slot root, Slot assets,
+        IReadOnlyDictionary<Slot, float> importScales, IReadOnlyDictionary<XiexeToonMaterial, LilToonInfo> materials)
     {
         var uses = materials.Where(pair => pair.Value.OutlineVertexR2Width != 2 &&
                 (pair.Value.IsLilToonLite || pair.Value.OutlineVectorTexGuid == null) &&
@@ -27,12 +27,12 @@ internal static partial class VrchatMaterialBuilder
             MeshX mesh = renderer.Mesh.Asset?.Data;
             float4x4?[] frames = null;
             List<(BlendShapeFrame frame, float factor)> morphFrames = null;
-            float sourceScale = 0;
+            // Editor meshes already use Unity units. Only imported meshes need a source scale.
+            float sourceScale = 1;
             if (renderer is SkinnedMeshRenderer skin && mesh is { HasNormals: true, HasBoneBindings: true } &&
                 mesh.BoneCount > 0 && skin.Bones.Count > 0 &&
-                sources.TryGetValue(renderer.Slot, out string guid) && !string.IsNullOrEmpty(guid))
+                (importScales == null || importScales.TryGetValue(renderer.Slot, out sourceScale)))
             {
-                sourceScale = avatar.ImportScaleFor(guid);
                 if (float.IsFinite(sourceScale) && sourceScale > 0)
                 {
                     morphFrames = ActiveMorphFrames(mesh, skin.BlendShapeWeights);
@@ -112,7 +112,8 @@ internal static partial class VrchatMaterialBuilder
                 BlendShapeFrame frame = shape[frameIndex];
                 if (!float.IsFinite(frame.Weight) ||
                     frameIndex > 0 && frame.Weight <= shape[frameIndex - 1].Weight ||
-                    frame.RawNormals is not { Length: var length } || length < mesh.VertexCount)
+                    frame is DenseBlendShapeFrame dense &&
+                    (dense.RawNormals is not { Length: var length } || length < mesh.VertexCount))
                     return null;
             }
             if (weight == 0 && shape[0].Weight >= 0) continue;

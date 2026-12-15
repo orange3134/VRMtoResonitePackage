@@ -1,0 +1,247 @@
+#if UNITY_EDITOR_WIN
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.UIElements;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+public static class ResoPonConversionWindowSmoke
+{
+    public static void Run()
+    {
+        CheckOptions();
+        var original = Selection.activeObject;
+        var root = new GameObject("Window smoke");
+        var path = AssetDatabase.GenerateUniqueAssetPath("Assets/WindowSmoke.prefab");
+        try
+        {
+            var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
+            Check("Assets/ResoPonで変換", prefab, root);
+            Check("GameObject/ResoPonで変換", root, prefab);
+            CheckLanguage(root);
+            Debug.Log("PASS: ResoPon conversion window waits for explicit start for Prefab and GameObject");
+        }
+        finally
+        {
+            Selection.activeObject = original;
+            UnityEngine.Object.DestroyImmediate(root);
+            AssetDatabase.DeleteAsset(path);
+        }
+    }
+
+    private static void CheckOptions()
+    {
+        string path = Path.Combine("Library", Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var defaults = new ResoPonConversionOptions(path);
+            var defaultArgs = new[] { "--import-timeout", "300", "--near-clip", "0.075" };
+            if (!defaults.TryGetArguments(out var args, out _) || !args.SequenceEqual(defaultArgs) || defaults.OutputDirectory != null)
+                throw new Exception("Missing settings must use automatic offsets and enable protection");
+            if (File.Exists(path)) throw new Exception("Opening and validating the window must not write settings");
+            if (!defaults.TrySave(out var error) || !File.Exists(path)) throw new Exception("Create settings: " + error);
+            File.WriteAllText(path, "{\"FaceTracking\":true,\"NoExpressionMenu\":true,\"DefaultUserScale\":true," +
+                "\"ViewForward\":-0.012,\"ViewUp\":null,\"NearClip\":0,\"NoProtection\":true," +
+                "\"ResonitePath\":\"D:/My Games/Resonite\",\"ImportTimeoutSeconds\":120,\"OutputDirectory\":\"D:/Out\"}");
+            var options = new ResoPonConversionOptions(path);
+            string installation = Path.GetFullPath("D:/My Games/Resonite");
+            var protection = options.Q<Toggle>("no-protection");
+            if (protection.value || options.Q<PopupField<string>>() != null ||
+                options.Q<TextField>("view-forward").value != "-0.012" || options.Q<TextField>("view-up").value != "" ||
+                options.Q<TextField>("near-clip").value != "0" || options.Q<TextField>("output-directory").value != "D:/Out")
+                throw new Exception("Expected explicit values, automatic vertical offset and protection enabled");
+            File.WriteAllText(path, "{}");
+            protection.value = true;
+            if (!options.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] {
+                "--resonite-path", installation, "--import-timeout", "120", "--face-tracking", "--no-expression-menu",
+                "--default-user-scale", "--no-protection", "--view-forward", "-0.012", "--near-clip", "0" }))
+                throw new Exception("Use the values shown when the window opened and honor the protection checkbox");
+            File.WriteAllText(path, "{\"Language\":\"ja\",\"OutputDirectory\":\"出力先\",\"ResonitePath\":null," +
+                "\"NoAvatar\":true,\"FaceTracking\":false,\"NoExpressionMenu\":false,\"DefaultUserScale\":false," +
+                "\"KeepWorkingFiles\":true,\"CheckForUpdates\":false,\"NoProtection\":true," +
+                "\"ImportTimeoutSeconds\":130,\"FutureOption\":{\"nested\":[42]}}");
+            options.Q<TextField>("view-up").value = "0.005";
+            options.Q<TextField>("output-directory").value = "D:/変換 出力先";
+            options.Q<TextField>("import-timeout").value = "240";
+            options.Q<Toggle>("keep-working-files").value = true;
+            options.Q<Toggle>("prompt-materials").value = true;
+            options.Q<Toggle>("no-avatar").value = true;
+            if (!options.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] {
+                "--resonite-path", installation, "--import-timeout", "240", "--keep-working-files",
+                "--prompt-editor-materials", "--no-avatar" }))
+                throw new Exception("Skipping setup must keep material and file options only");
+            if (!options.TrySave(out error)) throw new Exception("Save options: " + error);
+            string saved = File.ReadAllText(path);
+            var restored = new ResoPonConversionOptions(path);
+            if (saved.Contains("NoProtection") || !saved.Contains("出力先") || !saved.Contains("nested") ||
+                !saved.Contains("NoAvatar") || !saved.Contains("ResonitePath") || !saved.Contains("KeepWorkingFiles") ||
+                !saved.Contains("CheckForUpdates") || !saved.Contains("Language") ||
+                !restored.TryGetArguments(out args, out _) || restored.OutputDirectory != Path.GetFullPath("D:/変換 出力先") ||
+                !restored.KeepWorkingFiles || !args.SequenceEqual(new[] {
+                    "--resonite-path", installation, "--import-timeout", "240", "--keep-working-files",
+                    "--prompt-editor-materials", "--face-tracking", "--no-expression-menu",
+                    "--default-user-scale", "--view-forward", "-0.012", "--view-up", "0.005", "--near-clip", "0" }))
+                throw new Exception("Save the shared options without overwriting unrelated settings or skipping protection");
+            options.Q<TextField>("view-up").value = "";
+            foreach (var toggle in options.Query<Toggle>().ToList().Where(t => !string.IsNullOrEmpty(t.name) && !string.IsNullOrEmpty(t.label)))
+                toggle.value = !toggle.value;
+            options.Q<TextField>("view-forward").value = "";
+            options.Q<TextField>("output-directory").value = "";
+            options.Q<TextField>("resonite-path").value = "";
+            if (!options.TryGetArguments(out args, out _) || !args.SequenceEqual(new[] {
+                "--import-timeout", "240", "--near-clip", "0" }) || options.OutputDirectory != null)
+                throw new Exception("User edits must override saved switches and allow automatic offsets");
+            if (!options.TrySave(out error) || !new ResoPonConversionOptions(path).TryGetArguments(out args, out _) ||
+                !args.SequenceEqual(new[] { "--import-timeout", "240", "--near-clip", "0" }))
+                throw new Exception("Switches and automatic offsets must be reset on disk");
+            File.WriteAllText(path, "{}");
+            var reopened = new ResoPonConversionOptions(path);
+            if (reopened.Q<Toggle>("no-protection").value || !reopened.TryGetArguments(out args, out _) ||
+                !args.SequenceEqual(defaultArgs))
+                throw new Exception("Reopening must reload the settings and restore protection");
+            File.WriteAllText(path, "{");
+            var broken = new ResoPonConversionOptions(path);
+            if (!broken.TryGetArguments(out args, out _) || !args.SequenceEqual(defaultArgs))
+                throw new Exception("Unreadable settings must fall back to protected defaults");
+            if (broken.TrySave(out error) || string.IsNullOrEmpty(error) ||
+                broken.ChangeLanguage(true, out error) || string.IsNullOrEmpty(error) || File.ReadAllText(path) != "{")
+                throw new Exception("An unreadable settings file must remain intact");
+            Debug.Log("PASS: ResoPon saves conversion options and preserves other settings");
+            Debug.Log("PASS: ResoPon loads initial values once and disables protection only on request");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static void CheckLanguage(GameObject root)
+    {
+        string path = Path.Combine("Library", Guid.NewGuid().ToString("N") + ".json");
+        var window = ScriptableObject.CreateInstance<ResoPonPrefabConverter>();
+        try
+        {
+            File.WriteAllText(path, "{\"Language\":\"ja-JP\",\"ImportTimeoutSeconds\":120,\"CheckForUpdates\":false,\"FutureOption\":123}");
+            window.SettingsPath = path;
+            window.ShowUtility();
+            var view = window.rootVisualElement;
+            var field = view.Q<ObjectField>();
+            var language = view.Q<DropdownField>("language");
+            var options = view.Q<ResoPonConversionOptions>();
+            var start = view.Q<Button>("start-conversion");
+            var timeout = options.Q<TextField>("import-timeout");
+            if (language.value != "日本語" || start.text != "変換開始" || timeout.value != "120")
+                throw new Exception("Expected the saved language and timeout");
+            field.value = root;
+            options.value = true;
+            timeout.value = "invalid";
+            language.value = "English";
+            if (field.value != root || !options.value || timeout.value != "invalid" || start.enabledInHierarchy ||
+                window.titleContent.text != "ResoPon Conversion" || start.text != "Start Conversion" ||
+                options.text != "Conversion Options" || !view.Q<HelpBox>("validation-warning").text.Contains("timeout") ||
+                options.Q<TextField>("output-directory").Q<Label>("placeholder").text != "Project root/ResoPon")
+                throw new Exception("Switching language must refresh the form and keep the target and pending edits");
+            var restored = new ResoPonConversionOptions(path);
+            string saved = File.ReadAllText(path);
+            if (!restored.English || restored.Q<TextField>("import-timeout").value != "120" ||
+                !saved.Contains("FutureOption") || !saved.Contains("CheckForUpdates"))
+                throw new Exception("Only the language should be saved when switching");
+            timeout.value = "240";
+            language.value = "日本語";
+            if (start.text != "変換開始" || !start.enabledInHierarchy || timeout.value != "240" ||
+                options.text != "変換オプション" || new ResoPonConversionOptions(path).English)
+                throw new Exception("Cannot return to Japanese with the pending edits");
+            Debug.Log("PASS: ResoPon switches languages and saves only the language");
+        }
+        finally
+        {
+            window.Close();
+            File.Delete(path);
+        }
+    }
+
+    private static void Check(string menu, GameObject selected, GameObject replacement)
+    {
+        Selection.activeObject = selected;
+        if (!EditorApplication.ExecuteMenuItem(menu)) throw new Exception(menu);
+        var windows = Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>();
+        if (windows.Length != 1) throw new Exception("Expected one conversion window");
+        var window = windows[0];
+        try
+        {
+            var view = window.rootVisualElement;
+            var field = view.Q<ObjectField>();
+            var options = view.Q<ResoPonConversionOptions>();
+            var start = view.Q<Button>(name: "start-conversion");
+            if (field == null || field.value != selected || options == null || options.value ||
+                start == null || !start.enabledInHierarchy)
+                throw new Exception("Expected selection, collapsed options and enabled start button for " + menu);
+            options.value = true;
+            var executable = options.Q<TextField>("converter-exe");
+            if (executable == null || executable.value != EditorPrefs.GetString("ResoPon.ConverterExecutable") ||
+                executable.parent.Q<Button>() == null)
+                throw new Exception("The current executable must be visible and replaceable");
+            var output = options.Q<TextField>("output-directory");
+            string sceneHint = options.English ? "Project root/ResoPon" : "プロジェクト直下の ResoPon";
+            string fileHint = options.English ? "Same folder as input" : "入力ファイルと同じフォルダ";
+            CheckPlaceholder(output, selected.scene.isLoaded ? sceneHint : fileHint);
+            field.value = null;
+            if (start.enabledInHierarchy) throw new Exception("Start requires an object");
+            field.value = replacement;
+            if (!start.enabledInHierarchy) throw new Exception("Cannot change conversion target");
+            CheckPlaceholder(output, replacement.scene.isLoaded ? sceneHint : fileHint);
+            CheckPlaceholder(options.Q<TextField>("resonite-path"), options.English ? "Auto-detect" : "自動検出");
+            CheckPlaceholder(options.Q<TextField>("view-forward"), options.English ? "Auto" : "自動");
+            CheckPlaceholder(options.Q<TextField>("view-up"), options.English ? "Auto" : "自動");
+            CheckPlaceholder(options.Q<TextField>("near-clip"), "0.075");
+            var prompt = options.Q<Toggle>("prompt-materials");
+            var guidance = options.Q<Label>("material-guidance");
+            prompt.value = true;
+            if (guidance == null || guidance.style.display.value != DisplayStyle.Flex)
+                throw new Exception("Material selection guidance is missing");
+            prompt.value = false;
+            if (guidance.style.display.value != DisplayStyle.None) throw new Exception("Unexpected material guidance");
+            var timeout = options.Q<TextField>("import-timeout");
+            foreach (string invalid in new[] { "", "0", "-1", "0.5", "4294968" })
+            {
+                timeout.value = invalid;
+                if (start.enabledInHierarchy) throw new Exception("Invalid mesh timeout accepted: " + invalid);
+            }
+            timeout.value = "4294967";
+            if (!start.enabledInHierarchy) throw new Exception("Valid timeout rejected");
+            var offset = options.Q<TextField>("view-forward");
+            offset.value = "NaN";
+            if (start.enabledInHierarchy) throw new Exception("Non-finite offsets cannot be passed to ResoPon");
+            var skip = options.Q<Toggle>("no-avatar");
+            skip.value = true;
+            if (!start.enabledInHierarchy || offset.enabledInHierarchy) throw new Exception("Ignored offsets cannot block model conversion");
+            skip.value = false;
+            if (start.enabledInHierarchy || !offset.enabledInHierarchy) throw new Exception("Resuming setup must validate offsets");
+            offset.value = "-0.02";
+            options.value = false;
+            if (!start.enabledInHierarchy || offset.value != "-0.02")
+                throw new Exception("Collapsing options lost the edited offset");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static void CheckPlaceholder(TextField field, string expected)
+    {
+        var hint = field.Q<Label>("placeholder");
+        field.value = "";
+        if (hint == null || hint.text != expected || hint.style.display.value != DisplayStyle.Flex ||
+            hint.pickingMode != PickingMode.Ignore || field.value != "")
+            throw new Exception($"Expected {field.name} hint '{expected}', got '{hint?.text}' ({hint?.style.display.value})");
+        field.value = "0";
+        if (hint.style.display.value != DisplayStyle.None || field.value != "0")
+            throw new Exception("Placeholder obscures an explicit zero: " + field.name);
+        field.value = "";
+        if (hint.style.display.value != DisplayStyle.Flex) throw new Exception("Clearing must restore the placeholder");
+    }
+}
+#endif

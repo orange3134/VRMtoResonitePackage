@@ -49,6 +49,7 @@ static void Run()
     VrmToResonitePackage.ResoniteLocator.InstallAssemblyResolver(
         Environment.GetEnvironmentVariable("RESONITE_PATH") ?? @"C:\Program Files (x86)\Steam\steamapps\common\Resonite");
     CheckCapsuleEndpoints();
+    EditorMaterialChecks.Run();
     MaterialEquivalenceChecks.Run();
     MaterialBakeResolutionChecks.Run();
     System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(
@@ -60,6 +61,7 @@ static void Run()
     BlendShapeNormalChecks.Run();
     OutlineExclusionChecks.Run();
     NativeAssetChecks.Run();
+    EditorMeshChecks.Run();
     Console.WriteLine("PASS: FBX morph seams survive vertex welding (7400/7500, compressed arrays, existing colors)");
     var rootResolver = new UnityModelFileIdResolver(null);
     Check(rootResolver.ResolveName(919132149155446097L) == "RootNode" &&
@@ -77,6 +79,7 @@ static void Run()
     string otherGuid = new('b', 32);
     string materialGuid = new('c', 32);
     string selected = Asset("Assets/Selected.prefab", selectedGuid, Avatar("Selected"));
+    CheckSceneInput(Path.Combine(root, "avatar.json"));
     string descriptorWithAudio = Asset("Assets/DescriptorWithAudio.prefab", "acd00000000000000000000000000001",
         Avatar("DescriptorWithAudio").Replace("fileID: 11500000", "fileID: 542108242") + """
 
@@ -100,6 +103,7 @@ MonoBehaviour:
     PrefabGraphChecks.Run(Asset);
     ConversionPerformanceChecks.Run(Asset);
     HumanoidSkeletonMappingChecks.CheckParser(Asset);
+    AvatarInputChecks.Run(Asset);
     ExpressionAnimationRootChecks.Run(Asset);
     Asset("Assets/Other.prefab", otherGuid, Avatar("Other"));
     Asset("Library/PackageCache/com.example.materials@123/Surface.mat", materialGuid,
@@ -148,6 +152,7 @@ AnimationClip:
     ConnectedBlinkChecks.Run(Asset, selected);
     ExpressionDefaultChecks.Run(Asset, selected);
     ModularArmatureChecks.Run(Asset);
+    ModularAvatarPlanChecks.Run();
     CheckAnimatorBlink(Asset, selected);
     CheckFbxDefaultOccurrences();
     AnimatorReachabilityChecks.Run(Asset, selected);
@@ -182,7 +187,7 @@ AnimationClip:
             Check(face.Visemes.Single(v => v.ResonitePreset == preset).BlendShapeName == $"face{slot}", "Animator mapping " + preset);
         face.Blink = new VrchatBlink { MeshGameObjectName = "Body", BlendShapeIndex = 0 };
         face.FbxBlendShapeNames["Body"] = new List<string> { "blink" };
-        var model = VrchatModelAdapter.ToVrmModel(face);
+        var model = VrchatModelAdapter.ToAvatarModel(face);
         Check(face.Visemes.Select(v => v.MeshGameObjectPath).Distinct().Count() == 15 &&
               model.MeshBindingPaths.Values.ToHashSet().SetEquals(Enumerable.Range(0, 15).Select(i => $"Branch{i}/Body")),
             "Same-named Animator renderers retain full distinct binding paths through adaptation");
@@ -192,7 +197,7 @@ AnimationClip:
         face.HumanBones["leftEye"] = "HumanoidEye";
         face.LeftEyeBoneName = "DescriptorEye.L";
         face.RightEyeBoneName = "DescriptorEye.R";
-        var eyes = VrchatModelAdapter.ToVrmModel(face);
+        var eyes = VrchatModelAdapter.ToAvatarModel(face);
         Check(eyes.GetNodeName(eyes.HumanBones["leftEye"]) == "DescriptorEye.L" &&
               eyes.GetNodeName(eyes.HumanBones["rightEye"]) == "DescriptorEye.R",
             "Descriptor eye references override and supplement humanoid eye mappings");
@@ -224,7 +229,7 @@ AnimationClip:
         using var package = UnityPackage.Open(selected);
         var face = new VrchatAvatar();
         VrchatAnimatorFaceParser.Apply(package, UnityYaml.ParseFlatDocument($"lipSync: 4\nbaseAnimationLayers:\n- type: 5\n  animatorController: {{guid: {controllerGuid}}}\n"), face);
-        var model = VrchatModelAdapter.ToVrmModel(face);
+        var model = VrchatModelAdapter.ToAvatarModel(face);
         Check(face.Visemes.Single(v => v.ResonitePreset == "PP").MeshGameObjectPath == "" &&
               model.MeshBindingPaths[model.Expressions.Single(e => e.Preset == "PP").Binds.Single().MeshIndex] == "",
             "Empty Animator curve path preserves the root viseme through adaptation");
@@ -292,6 +297,11 @@ AnimatorState:
     ExpectInvalid(() => UnityPackage.Open(outside));
 
     string archive = Path.Combine(root, "avatar.unitypackage");
+    const string indicator = "ff2776afeb0412e4595ffb3207ce4e74";
+    const string locker = "a930c82b803f1ab40b03edb55045774a";
+    const string example = "0b0f2c8131cf5274c991ca89da14cf4b";
+    using (var project = UnityPackage.Open(selected))
+        Check(project.ByGuid(indicator) == null, "Project prefabs use only the project's installed dependencies");
     string embeddedMat = Guid.NewGuid().ToString("N"), sharedMat = Guid.NewGuid().ToString("N");
     string missingTexture = Guid.NewGuid().ToString("N");
     using (var gzip = new GZipStream(File.Create(archive), CompressionMode.Compress))
@@ -300,6 +310,19 @@ AnimatorState:
         Entry(selectedGuid + "/pathname", "Assets/Selected.prefab");
         Entry(selectedGuid + "/asset", Avatar("Selected"));
         Entry(selectedGuid + "/asset.meta", "guid: " + selectedGuid);
+        Entry(locker + "/pathname", "Packages/jp.suzuryg.face-emo/FaceEmo_EmoteLocker.prefab");
+        Entry(locker + "/asset.meta", "guid: " + locker);
+        Entry(example + "/pathname", "Assets/Custom.prefab");
+        Entry(example + "/asset", $$"""
+            --- !u!1001 &123
+            PrefabInstance:
+              m_Modification:
+                m_Modifications:
+                - target: {fileID: 5859188294283514018, guid: {{indicator}}, type: 3}
+                  propertyPath: m_Name
+                  value: CustomIndicator
+              m_SourcePrefab: {fileID: 100100000, guid: {{indicator}}, type: 3}
+            """);
         Entry(embeddedMat + "/pathname", "Assets/Embedded.mat");
         Entry(embeddedMat + "/asset", """
             --- !u!21 &2100000
@@ -341,9 +364,24 @@ AnimatorState:
         }
     }
     string extracted;
+    string template;
     using (UnityPackage package = UnityPackage.Open(archive))
     {
         Check(package.InputPrefab == null, "Unitypackage remains unscoped");
+        Check(package.ByGuid(example).LogicalPath == "Assets/Custom.prefab" &&
+            package.ByGuid(Guid.NewGuid().ToString("N")) == null, "Archive contents win and unknown GUIDs remain unresolved");
+        using (var view = UnityPrefabInstances.CreateView(package, example, null))
+        {
+            Check(view.PrefabGraph.Scene(indicator).GameObjectName(5859188294283514018) == "CustomIndicator",
+                "An archive can override objects inside a missing FaceEmo template by fileID");
+            Check(view.ReadScene(view.ByGuid(locker)).GameObjectName(4843512441269474242) == "EmoteLocker",
+                "A meta-only FaceEmo reference resolves inside a prefab view");
+        }
+        var sound = package.ByGuid(indicator.ToUpperInvariant());
+        template = sound.DiskPath;
+        Check(package.ReadScene(sound).GameObjectName(5859188294283514018) == "FaceEmo_IndicatorSound" &&
+            !package.AvatarSources.Any(a => a.Guid is indicator or locker),
+            "FaceEmo sources retain their original names and are never avatar candidates");
         string MetallicMap(string guid) =>
             LilToonConverter.Parse(package.ReadScene(package.ByGuid(guid)).Doc(2100000)).MetallicMapGuid;
         string embeddedMap = MetallicMap(embeddedMat);
@@ -369,7 +407,8 @@ AnimatorState:
             "A captured dependency can supply a prefab but cannot become the selected archive avatar");
         extracted = package.ByGuid(selectedGuid).DiskPath;
     }
-    Check(!File.Exists(extracted) && File.Exists(archive), "Only extracted temporary files are cleaned up");
+    Check(!File.Exists(extracted) && !File.Exists(template) && File.Exists(archive),
+        "Extracted and built-in prefab files are cleaned up with the archive");
 
     // A clothing prefab can include an EditorOnly copy of the avatar's Body. That copy must
     // not exclude the Body renderer in a different FBX, even when the composition loads it last.
@@ -1082,12 +1121,12 @@ Transform:
         + Change("VisemeSkinnedMesh", "{fileID: 0}", true)
         + Change("customEyeLookSettings.eyelidsBlendshapes.Array.size", "0") + localObjects);
     Check(cleared.Visemes.Count == 0 && cleared.Blink == null &&
-          VrchatModelAdapter.ToVrmModel(cleared).Expressions.Count == 0,
+          VrchatModelAdapter.ToAvatarModel(cleared).Expressions.Count == 0,
         "Descriptor arrays can shrink and object references can be explicitly cleared");
     var noBlink = Read(settings
         + Change("customEyeLookSettings.eyelidsBlendshapes", "ffffffff1300000014000000")
         + Change("customEyeLookSettings.eyelidsBlendshapes.Array.data[0]", "-1") + localObjects);
-    Check(noBlink.Blink == null && VrchatModelAdapter.ToVrmModel(noBlink).Expressions.All(e => e.Preset != "blink"),
+    Check(noBlink.Blink == null && VrchatModelAdapter.ToAvatarModel(noBlink).Expressions.All(e => e.Preset != "blink"),
         "Descriptor Blink=-1 never substitutes LookingUp/LookingDown indices (Plum layout)");
     Check(Read(settings + Change("enableEyeLook", "0") + localObjects).LeftEyeBoneName == null,
         "Variant can disable inherited eye settings");
@@ -1281,7 +1320,7 @@ Transform:
     var hair = excludedCollider.PhysBones.Single(p => p.RootBoneName == "HairRoot");
     Check(excludedCollider.EditorOnlyPrefabObjects[hair.RootBoneTarget.PrefabGuid].Contains(7) &&
           excludedCollider.PhysBones.All(p => p.Colliders.Count == 0) &&
-          VrchatModelAdapter.ToVrmModel(excludedCollider).SpringColliders.Count == 0,
+          VrchatModelAdapter.ToAvatarModel(excludedCollider).SpringColliders.Count == 0,
         "A visible bone must not restore a collider whose component owner is EditorOnly");
     string modifications = $$"""
     m_Modifications:
@@ -1320,7 +1359,7 @@ Transform:
         File.WriteAllText(input, rootText.Replace("    m_TransformParent: {fileID: 33}\n",
             "    m_TransformParent: {fileID: 33}\n" + colliderChange + "\n"));
         var changed = Read();
-        var springs = VrchatModelAdapter.ToVrmModel(changed);
+        var springs = VrchatModelAdapter.ToAvatarModel(changed);
         Check(changed.PhysBones.Single(p => p.RootBoneName == "OverrideBone").Colliders.Single().Enabled == enabled &&
               springs.SpringColliders.Count == (enabled ? 1 : 0) &&
               springs.SpringChains.Single(c => c.Name == "OverrideBone").ColliderIndices.Count == (enabled ? 1 : 0),
@@ -1738,7 +1777,7 @@ MonoBehaviour:
         var descriptor = new YamlDocument { Root = UnityYaml.ParseFlatDocument(
             "lipSync: 3\nVisemeSkinnedMesh: {fileID: 2}\nVisemeBlendShapes: [Blink]\nenableEyeLook: 1\ncustomEyeLookSettings:\n  eyelidType: 2\n  eyelidsSkinnedMesh: {fileID: 2}\n  eyelidsBlendshapes: 00000000\n") };
         InvokeParser("ParseDescriptor", bakedPackage, bakedScene, descriptor, bakedAvatar, bakedPackage.InputPrefab.Guid);
-        var adapted = VrchatModelAdapter.ToVrmModel(bakedAvatar);
+        var adapted = VrchatModelAdapter.ToAvatarModel(bakedAvatar);
         bool authoredFace = adapted.Expressions.Count == 2 && adapted.Expressions.All(e =>
             adapted.NodeTargets[adapted.MeshToNodes[e.Binds.Single().MeshIndex].Single()] is { } target &&
             target.PrefabGuid == bakedPackage.InputPrefab.Guid && target.TransformFileId == 3);
@@ -2359,7 +2398,7 @@ AnimatorState:
     Check(Read(inactiveSibling).Blink?.BlendShapeName == "blink", "Inactive sibling Any State cannot disable blink");
     Check(Read(anyStateDisabled).Blink == null, "Any State disable takes precedence over default blink state");
     Check(Read(controller).Blink?.BlendShapeName == "blink", "Startup parameter driver enables Body blink across layers");
-    var blinkModel = VrchatModelAdapter.ToVrmModel(Read(controller));
+    var blinkModel = VrchatModelAdapter.ToAvatarModel(Read(controller));
     Check(blinkModel.MeshBindingPaths[blinkModel.Expressions.Single(e => e.Preset == "blink").Binds.Single().MeshIndex] == "Face/Body",
         "Animator blink retains its full renderer path through adaptation");
     string blinkClip = File.ReadAllText(blinkPath);
@@ -2374,7 +2413,7 @@ AnimatorState:
         "Blink with an additional neutral Smile requirement cannot become a single-shape driver");
     File.WriteAllText(blinkPath, blinkClip);
     File.WriteAllText(blinkPath, blinkClip.Replace("path: Face/Body", "path:"));
-    var rootBlink = VrchatModelAdapter.ToVrmModel(Read(controller));
+    var rootBlink = VrchatModelAdapter.ToAvatarModel(Read(controller));
     Check(rootBlink.MeshBindingPaths[rootBlink.Expressions.Single(e => e.Preset == "blink").Binds.Single().MeshIndex] == "",
         "Empty Animator curve path preserves the root blink through adaptation");
     File.WriteAllText(blinkPath, blinkClip);
@@ -2497,14 +2536,150 @@ static void CheckCapsuleEndpoints()
     capsule.SetCapsule(up, up, 1.5f);
     Check(capsule.Offset == up * .5f && capsule.Tail == up * 1.5f, "Capsule exposes both public endpoints");
     capsule.Tail = up * 2;
-    var edited = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    var edited = VrchatModelAdapter.ToAvatarModel(avatar).SpringColliders.Single();
     Check(edited.Offset == up * 1.25f && edited.CapsuleDirection == up && edited.CapsuleHeight == 2f,
         "Endpoint edits reach capsule conversion");
     capsule.SetCapsule(up, up, .375f);
     capsule.Offset = up;
-    var shortCapsule = VrchatModelAdapter.ToVrmModel(avatar).SpringColliders.Single();
+    var shortCapsule = VrchatModelAdapter.ToAvatarModel(avatar).SpringColliders.Single();
     Check(capsule.Tail == null && shortCapsule.Offset == up && shortCapsule.CapsuleDirection == up && shortCapsule.CapsuleHeight == .375f,
         "Short capsules retain their authored height");
+}
+
+static void CheckSceneInput(string path)
+{
+    const long controllerId = 9223372036854775806;
+    var input = new ResoPon.Contracts.AvatarInput
+    {
+        Nodes = [Node("Live", -1), Node("Face", 0), Node("Face", 0)],
+        HumanBones = [new() { Name = "LeftThumbProximal", Node = 1 }],
+        Renderers = [new() { Node = 2, Bones = [1, -1], Mesh = 0, Materials = [], Weights = [25], Skinned = true }],
+        Descriptor = new()
+        {
+            ViewPosition = [0, 1.5f, 0], LipSync = 3, VisemeNode = 2, Visemes = ["sil"],
+            Fx = [new() { Guid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", FileId = controllerId }]
+        },
+        Physics = new()
+        {
+            Bones = [new()
+            {
+                Owner = 0, Root = 2, Enabled = true, Radius = .04f, IgnoreTransforms = [1, 1], Colliders = [0, 0],
+                RadiusCurve = [], EndpointPosition = [0, 0, 0], LimitRotation = [0, 0, 0], KeyedCurves = []
+            }],
+            Colliders = [new()
+            {
+                Owner = 1, Enabled = true, Radius = .1f, Position = [0, .1f, 0], Rotation = [0, 0, 0, 1]
+            }]
+        }
+    };
+    input.Nodes[2].Active = false;
+    var options = new System.Text.Json.JsonSerializerOptions { IncludeFields = true };
+    var json = System.Text.Json.JsonSerializer.SerializeToNode(input, options).AsObject();
+    File.WriteAllText(path, json.ToJsonString());
+    var actual = EditorAvatar.Read(path);
+
+    Check(actual.Nodes[0].Name == "Live" && actual.Nodes[2].Parent == 0 && !actual.Nodes[2].Active &&
+        actual.Descriptor.VisemeNode == 2 && actual.Descriptor.Fx.Single().FileId == controllerId &&
+        actual.Renderers[0].Bones.SequenceEqual(new[] { 1, -1 }),
+        "Editor input preserves inactive siblings, bone identity and 64-bit controller IDs without a prefab");
+    var channels = new Dictionary<int, string[]> { [1] = ["Close"], [2] = ["sil"] };
+    ExpectInvalid(() => EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels));
+    actual.Descriptor.Fx.Clear();
+    var face = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
+    var model = VrchatModelAdapter.ToAvatarModel(face);
+    var spring = model.SpringChains.Single();
+    Check(spring.RootNodes.Single() == 2 && spring.ComponentOwnerNode == 0 &&
+        spring.ExcludedRootNodes.Single() == 1 && spring.HitRadius == .04f &&
+        spring.ColliderIndices.Single() == 0 && model.SpringColliders.Single().NodeIndex == 1,
+        "Editor PhysBone owner, root, exclusions and shared colliders retain their node identities");
+    Check(model.HumanBones["leftThumbMetacarpal"] == 1 && face.Visemes.Single().BlendShapeName == "sil" &&
+        model.MeshToNodes[model.Expressions.Single().Binds.Single().MeshIndex].Single() == 2,
+        "Descriptor binds the selected renderer among same-name siblings");
+
+    actual.Descriptor.EyelidNode = 1;
+    actual.Descriptor.LipSync = 0;
+    var withoutTracking = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
+    Check(withoutTracking.ExpressionFaceTarget?.NodeIndex == 1 && withoutTracking.EyelidRendererPath == null &&
+        withoutTracking.Blink == null, "Eyelid expression mesh survives disabled eye tracking without enabling blinks");
+    actual.Descriptor.LipSync = 3;
+    actual.Descriptor.EnableEyeLook = true;
+    actual.Descriptor.BlinkIndex = 0;
+    actual.Descriptor.LeftEye = 2;
+    actual.HumanBones.Add(new() { Name = "LeftEye", Node = 1 });
+    face = EditorAvatar.Parse(actual, Path.GetDirectoryName(path), channels);
+    model = VrchatModelAdapter.ToAvatarModel(face);
+    Check(model.HumanBones["leftEye"] == 2 && face.ViewPosition == new System.Numerics.Vector3(0, 1.5f, 0),
+        "Descriptor eye overrides the humanoid mapping and preserves the view offset");
+    var blink = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
+    Check(model.MeshToNodes[blink.MeshIndex].Single() == 1 &&
+        model.MeshToNodes[model.ExpressionFaceMeshIndex].Single() == 2 &&
+        face.DescriptorFaceChannels["Face"].Contains("sil") && face.DescriptorFaceChannels["Face"].Contains("Close"),
+        "Descriptor separates eyelids and visemes on same-name siblings");
+
+    const string guid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const string clipGuid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    var folder = Path.GetDirectoryName(path);
+    File.WriteAllText(Path.Combine(folder, guid + ".controller"), $$"""
+        --- !u!91 &91
+        AnimatorController:
+          m_AnimatorLayers:
+          - m_StateMachine: {fileID: 100}
+        --- !u!1107 &100
+        AnimatorStateMachine:
+          m_DefaultState: {fileID: 101}
+        --- !u!1102 &101
+        AnimatorState:
+          m_Motion: {fileID: 7400000, guid: {{clipGuid}}}
+        """);
+    File.WriteAllText(Path.Combine(folder, clipGuid + ".anim"), """
+        --- !u!74 &7400000
+        AnimationClip:
+          m_FloatCurves:
+          - curve:
+              m_Curve:
+              - time: 0
+                value: 50
+            attribute: blendShape.Smile
+            path: Face
+            classID: 137
+          - curve:
+              m_Curve:
+              - time: 0
+                value: 75
+            attribute: blendShape.vrc.v_sil
+            path: Face
+            classID: 137
+        """);
+    actual.Descriptor.Fx.Add(new() { Guid = guid, FileId = 91 });
+    actual.Descriptor.Animations.Add(new() { Guid = guid, Path = "Assets/Base.controller" });
+    actual.Descriptor.Animations.Add(new() { Guid = clipGuid, Path = "Assets/Base.anim" });
+    face = EditorAvatar.Parse(actual, folder, channels);
+    model = VrchatModelAdapter.ToAvatarModel(face);
+    Check(model.FxExpressions.Clips.Single().Curves.Single().Binding.Shape == "Smile" &&
+        model.BaseExpressionInitialValues.Count == 1 && model.BaseExpressionInitialValues[new("Face", "Smile")] == .5f,
+        "Editor FX defaults exclude curves outside imported expressions");
+
+    json["Nodes"][2]["Parent"] = 2;
+    File.WriteAllText(path, json.ToJsonString());
+    ExpectInvalid(() => EditorAvatar.Read(path));
+    json["Nodes"][2]["Parent"] = 0;
+    json["Physics"]["Bones"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject());
+    File.WriteAllText(path, json.ToJsonString());
+    ExpectInvalid(() => EditorAvatar.Read(path));
+    json["Physics"]["Bones"] = new System.Text.Json.Nodes.JsonArray();
+    json.Remove("Descriptor");
+    File.WriteAllText(path, json.ToJsonString());
+    ExpectInvalid(() => EditorAvatar.Read(path));
+    json["Version"] = 1;
+    File.WriteAllText(path, json.ToJsonString());
+    try { EditorAvatar.Read(path); }
+    catch (System.Text.Json.JsonException) { return; }
+    throw new Exception("Expected rejection of a versioned Unity input");
+
+    static ResoPon.Contracts.AvatarNode Node(string name, int parent) => new()
+    {
+        Name = name, Parent = parent, Active = true, Position = [0, 0, 0], Rotation = [0, 0, 0, 1], Scale = [1, 1, 1]
+    };
 }
 
 static void CheckUnityChanMainTexture()

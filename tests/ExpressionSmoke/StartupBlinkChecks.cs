@@ -36,7 +36,7 @@ internal static class StartupBlinkChecks
             source.BaseExpressionInitialValues.Add(new("Clothes", "Mouth.Open"), 0);
             source.BaseExpressionInitialValues.Add(new("Face", "V.AA"), 0);
             source.ExpressionVisemeNames.Add("V.AA");
-            var model = VrchatModelAdapter.ToVrmModel(source);
+            var model = VrchatModelAdapter.ToAvatarModel(source);
             var resolver = new BlendshapeResolver(avatar, model);
             var initialValues = resolver.ApplyBaseExpressionDefaults(source.BaseExpressionInitialValues);
             Check(initialValues.Count == 1, "only the actual face non-viseme default is applied");

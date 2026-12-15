@@ -135,7 +135,7 @@ AnimatorStateTransition:
         var detected = Parse("  - m_StateMachine: {fileID: 200}\n  - m_StateMachine: {fileID: 100}\n    m_DefaultWeight: 1\n");
         Check(detected.Blink?.Preset == "blinkLeft" && detected.AdditionalBlinks.Single().Preset == "blinkRight" &&
             detected.BlinkInitialValues.Count == 3, "active loop overrides earlier baseline layer");
-        var model = VrchatModelAdapter.ToVrmModel(detected);
+        var model = VrchatModelAdapter.ToAvatarModel(detected);
         Check(model.Expressions.Count == 2 && model.Expressions.All(e => e.Binds.Count == 1 && e.Binds[0].Weight == 1),
             "both eyelid bindings reach the common avatar adapter");
         Check(Parse("  - m_StateMachine: {fileID: 100}\n  - m_StateMachine: {fileID: 200}\n    m_DefaultWeight: 1\n").Blink == null,

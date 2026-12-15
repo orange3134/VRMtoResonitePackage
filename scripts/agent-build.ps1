@@ -34,6 +34,16 @@ function Get-AgentBuildDirectory {
     return Join-Path $main ".tmp_verify/smoke-build/$Project"
 }
 
+function Get-AgentLibraryHashes {
+    param([string]$Directory)
+    $hashes = [ordered]@{}
+    foreach ($name in 'ResoPon.Core.dll', 'ResoPon.Contracts.dll') {
+        $path = Join-Path $Directory $name
+        if ([IO.File]::Exists($path)) { $hashes[$name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+    }
+    return $hashes
+}
+
 function Open-AgentBuild {
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
@@ -55,7 +65,9 @@ function Open-AgentBuild {
     try {
         if ($SkipBuild) {
             $saved = if ([IO.File]::Exists($stamp)) { Get-Content -LiteralPath $stamp -Raw -Encoding UTF8 | ConvertFrom-Json }
+            $libraries = Get-AgentLibraryHashes $dir
             if (!$saved -or $saved.repo -ne $repo -or $saved.head -ne $head -or ![IO.File]::Exists($exe) -or
+                ($saved.libraries | ConvertTo-Json -Compress) -ne ($libraries | ConvertTo-Json -Compress) -or
                 ![IO.File]::Exists($dll) -or $saved.sha256 -ne (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash) {
                 throw "No successful $Project build for this worktree and revision. Run without -SkipBuild."
             }
@@ -75,9 +87,10 @@ function Open-AgentBuild {
             }
             if (![IO.File]::Exists($exe)) { throw "Build did not produce $exe." }
             $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
-            @{repo=$repo; head=$head; sha256=$hash} | ConvertTo-Json | Set-Content -LiteralPath $stamp -Encoding UTF8
+            $libraries = Get-AgentLibraryHashes $dir
+            @{repo=$repo; head=$head; sha256=$hash; libraries=$libraries} | ConvertTo-Json | Set-Content -LiteralPath $stamp -Encoding UTF8
         }
-        return [pscustomobject]@{Directory=$dir; Exe=$exe; Lock=$lock}
+        return [pscustomobject]@{Directory=$dir; Exe=$exe; Lock=$lock; LibraryHashes=$libraries}
     } catch {
         $lock.Dispose()
         throw

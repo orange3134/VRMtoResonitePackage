@@ -2,14 +2,15 @@ using Elements.Core;
 using FrooxEngine;
 using FrooxEngine.Store;
 using VrmToResonitePackage.Vrm;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
-internal static partial class Converter
+public static partial class Converter
 {
-    private static async Task<string> ConvertVrm(World world, string vrmPath, CliOptions options, PackageOutput packages)
+    private static async Task<string> ConvertVrm(World world, string vrmPath, ConversionOptions options, PackageOutput packages)
     {
-        VrmModel vrm = VrmParser.Parse(vrmPath);
+        AvatarModel vrm = VrmParser.Parse(vrmPath);
         string displayName = !string.IsNullOrWhiteSpace(vrm.Title)
             ? vrm.Title
             : Path.GetFileNameWithoutExtension(vrmPath);
@@ -18,10 +19,8 @@ internal static partial class Converter
         Console.WriteLine($"ヒューマノイドボーン: {vrm.HumanBones.Count}, 表情: {vrm.Expressions.Count}, " +
                           $"揺れもの: {vrm.SpringChains.Count}チェーン");
 
-        string outputDirectory = options.OutputDirectory ?? Path.GetDirectoryName(vrmPath);
-        Directory.CreateDirectory(outputDirectory);
-        string outputPath = Path.Combine(outputDirectory,
-            SanitizeFileName(Path.GetFileNameWithoutExtension(vrmPath)) + ".resonitepackage");
+        string outputPath = PackagePath(options.OutputDirectory ?? Path.GetDirectoryName(vrmPath),
+            Path.GetFileNameWithoutExtension(vrmPath));
 
         // Resonite's importer keys its behavior off the file extension; a VRM is a GLB container.
         // The preprocessor also fixes morph target naming quirks of older exporters.
@@ -47,6 +46,7 @@ internal static partial class Converter
                 // textures, and materials are packaged under the imported object.
                 Slot assetsSlot = root.AddSlot("Assets");
 
+                Report(ConversionStage.LoadingMeshes);
                 Console.WriteLine("モデルをインポート中...");
                 await ImportModel(glbPath, root, assetsSlot, options.ImportTimeoutSeconds, unityFbx: false);
                 await default(ToWorld);
@@ -70,56 +70,32 @@ internal static partial class Converter
                 if (await Vrchat.VrchatBlendShapeRepair.ApplyVrm(root, vrm, nodeSlots) > 0)
                     await WaitForAssets(assetsSlot);
 
-                if (options.NoAvatar)
+                BlendshapeResolver expressionResolver = null;
+                if (!options.NoAvatar)
                 {
-                    await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
-                        options.TransparentCutoutMaterials);
-                }
-                else
-                {
+                    Report(ConversionStage.BuildingRig);
                     Console.WriteLine("アバターをセットアップ中...");
-                    var setupOptions = new AvatarSetupOptions
-                    {
-                        FaceTracking = options.FaceTracking,
-                        Protect = !options.NoProtection,
-                        DefaultUserScale = options.DefaultUserScale,
-                        ViewForward = options.ViewForward,
-                        ViewUp = options.ViewUp,
-                    };
-                    if (options.NearClip.HasValue)
-                    {
-                        setupOptions.NearClip = options.NearClip.Value;
-                    }
-                    var expressionResolver = new BlendshapeResolver(root, vrm, nodeSlots);
-                    AvatarSetup.Build(root, assetsSlot, vrm, setupOptions, expressionResolver, nodeSlots);
-                    await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath,
-                        options.TransparentCutoutMaterials);
+                    expressionResolver = new BlendshapeResolver(root, vrm, nodeSlots);
+                    AvatarSetup.Build(root, assetsSlot, vrm, AvatarSetupOptions.From(options), expressionResolver, nodeSlots);
+                }
+                Report(ConversionStage.ConvertingMaterials);
+                await MaterialTuner.Apply(root, assetsSlot, vrm, vrmPath, options.TransparentCutoutMaterials);
+                if (!options.NoAvatar)
+                {
                     await AvatarSetup.ApplyFirstPersonAutoAsync(root, assetsSlot, vrm, nodeSlots);
+                    Report(ConversionStage.BuildingExpressions);
                     await Expressions.VrmExpressionAdapter.BuildAsync(root, vrm, expressionResolver, !options.NoExpressionMenu);
                 }
 
+                Report(ConversionStage.BuildingPhysics);
                 SpringBoneSetup.Apply(root, vrm, nodeSlots);
                 VrmMetadataSetup.Apply(root, vrm);
                 await SetupThumbnail(root, assetsSlot, vrm, vrmPath);
 
-                await MeshLoadingSetup.Apply(root);
-
-                // Let deferred import tasks (alpha detection, normal map detection, ...) settle.
-                for (int i = 0; i < 30; i++)
-                {
-                    await default(NextUpdate);
-                }
-
-                root.Name = displayName;
-                Console.WriteLine("パッケージを書き出し中...");
-                outputPath = await ExportPackage(world, root, assetsSlot, outputPath, packages);
+                outputPath = await ExportPackage(world, root, assetsSlot, displayName, outputPath, packages);
             }).ConfigureAwait(false);
         }).ConfigureAwait(false);
 
-        if (!File.Exists(outputPath))
-        {
-            throw new IOException($"パッケージが出力されませんでした: {outputPath}");
-        }
         return outputPath;
     }
 
@@ -128,7 +104,7 @@ internal static partial class Converter
     /// attaches an <see cref="ItemTextureThumbnailSource"/> to the package root so it shows up as
     /// the inventory/item thumbnail. A missing or unextractable thumbnail is non-fatal.
     /// </summary>
-    private static async Task SetupThumbnail(Slot root, Slot assetsSlot, VrmModel vrm, string vrmPath)
+    private static async Task SetupThumbnail(Slot root, Slot assetsSlot, AvatarModel vrm, string vrmPath)
     {
         if (!vrm.ThumbnailImageIndex.HasValue)
         {

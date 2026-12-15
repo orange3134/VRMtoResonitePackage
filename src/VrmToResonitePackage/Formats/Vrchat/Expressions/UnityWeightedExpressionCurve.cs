@@ -13,9 +13,12 @@ internal static partial class UnityWeightedExpressionCurve
     }
 
     private static bool TryReadWeights(YamlNode key, int mode, out (double In, double Out) weights)
+        => TryReadWeights(mode, key["inWeight"]?.AsFloat(float.NaN) ?? float.NaN,
+            key["outWeight"]?.AsFloat(float.NaN) ?? float.NaN, out weights);
+
+    internal static bool TryReadWeights(int mode, float input, float output, out (double In, double Out) weights)
     {
-        weights = ((mode & 1) == 0 ? 1d / 3 : key["inWeight"]?.AsFloat(float.NaN) ?? float.NaN,
-            (mode & 2) == 0 ? 1d / 3 : key["outWeight"]?.AsFloat(float.NaN) ?? float.NaN);
+        weights = ((mode & 1) == 0 ? 1d / 3 : input, (mode & 2) == 0 ? 1d / 3 : output);
         return mode is >= 0 and <= 3 && weights.In is >= 0 and <= 1 && weights.Out is >= 0 and <= 1;
     }
 
@@ -30,7 +33,7 @@ internal static partial class UnityWeightedExpressionCurve
         return TryBake(curve, weights);
     }
 
-    private static bool TryBake(ExpressionCurve curve, IReadOnlyList<(double In, double Out)> weights)
+    internal static bool TryBake(ExpressionCurve curve, IReadOnlyList<(double In, double Out)> weights)
     {
         var baked = new List<ExpressionKey> { curve.Keys[0] };
         for (int i = 1; i < curve.Keys.Count; i++)

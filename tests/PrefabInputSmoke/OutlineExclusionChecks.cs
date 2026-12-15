@@ -25,7 +25,7 @@ internal static class OutlineExclusionChecks
         var triangles = source.AddSubmesh<TriangleSubmesh>();
         triangles.AddTriangle(0, 1, 2); triangles.AddTriangle(3, 4, 5); triangles.AddTriangle(6, 7, 8);
         source.AddSubmesh<TriangleSubmesh>().AddTriangle(2, 1, 0);
-        var frame = source.AddBlendShape("Eye backing off").AddFrame(1);
+        var frame = source.AddDenseBlendShape("Eye backing off").AddFrame(1);
         frame.RawPositions[0] = new float3(0, 0, -1);
         var mesh = new MeshX(source);
         var split = VrchatMaterialBuilder.SplitOutlineTriangles(mesh, 0, uv => uv.x == 0);
@@ -37,7 +37,7 @@ internal static class OutlineExclusionChecks
             source.RawNormals.Take(9).SequenceEqual(mesh.RawNormals.Take(9)) &&
             source.RawUV0s.Take(9).SequenceEqual(mesh.RawUV0s.Take(9)) &&
             source.RawBoneBindings.Take(9).SequenceEqual(mesh.RawBoneBindings.Take(9)) &&
-            frame.RawPositions.Take(9).SequenceEqual(mesh.BlendShapes.Single().Frames.Single().RawPositions.Take(9)),
+            frame.RawPositions.Take(9).SequenceEqual(Enumerable.Range(0, 9).Select(mesh.BlendShapes.Single().Frames.Single().GetPositionDelta)),
             "source mesh, vertices, UVs, normals, skin weights and morph deltas remain unchanged");
         Check(VrchatMaterialBuilder.SplitOutlineTriangles(mesh, 0, _ => false) == (-1, 0) && mesh.SubmeshCount == 3,
             "unmasked submesh is unchanged");

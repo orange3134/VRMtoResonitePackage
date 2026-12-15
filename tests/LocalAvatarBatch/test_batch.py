@@ -37,6 +37,8 @@ class BatchFixture:
             output = Path(command[command.index("-o") + 1])
             output.mkdir()
             (output / "ResoPon.dll").write_bytes(b"test converter")
+            (output / "ResoPon.Core.dll").write_bytes(b"test core")
+            (output / "ResoPon.Contracts.dll").write_bytes(b"test contracts")
             (output / "UnityReferenceDump.dll").write_bytes(b"test reference producer")
         elif command[2] == "--inspect":
             self.assertEqual(b"package fixture", (Path(cwd) / command[3]).read_bytes())
@@ -406,6 +408,7 @@ class UnityBatchTests(BatchFixture, unittest.TestCase):
             binary = Path(command[command.index("--reference-dump") + 1])
             batch.write_json(output / "report.json", {
                 "converterSha256": batch.sha256(binary.with_name("ResoPon.dll")),
+                "librarySha256": batch.avatar_registry.library_hashes(binary.parent),
                 "cases": [{"id": "case-0", "status": self.parity, "differences": int(self.parity == "different"),
                            **self.replay_metadata}]})
             return subprocess.CompletedProcess(command, int(self.parity != "matched"))

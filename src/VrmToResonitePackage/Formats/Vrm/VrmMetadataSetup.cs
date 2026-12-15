@@ -1,5 +1,4 @@
 using FrooxEngine;
-using VrmToResonitePackage.Vrm;
 
 namespace VrmToResonitePackage;
 
@@ -8,7 +7,7 @@ internal static class VrmMetadataSetup
     private const string VrmMetadataNamespace = "vrm";
     private const string VrmMetaVariable = VrmMetadataNamespace + "/meta";
 
-    public static void Apply(Slot root, VrmModel vrm)
+    public static void Apply(Slot root, AvatarModel vrm)
     {
         if (string.IsNullOrWhiteSpace(vrm.MetaJson))
         {

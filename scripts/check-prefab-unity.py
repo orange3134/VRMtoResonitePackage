@@ -22,6 +22,7 @@ import avatar_registry
 
 REPO = Path(__file__).resolve().parents[1]
 EXPORTERS = REPO / "tools/unity/Editor"
+REFERENCE_SCRIPTS = sorted(EXPORTERS.glob("ResoPon*Reference*.cs"))
 
 
 def load_replay():
@@ -89,7 +90,7 @@ def editor_path(project, explicit):
 def exporter_plan(project):
     """Reuse identical installed exporters; never overwrite another version."""
     missing, installed = [], {}
-    for source in sorted(EXPORTERS.glob("*.cs")):
+    for source in REFERENCE_SCRIPTS:
         found = list((project / "Assets").rglob(source.name))
         if len(found) > 1 or any("Editor" not in p.relative_to(project / "Assets").parts[:-1] or
                                 p.is_symlink() or sha(p) != sha(source) for p in found):
@@ -290,7 +291,7 @@ def main(argv=None):
                   sourceFiles={str(p.relative_to(REPO)): sha(p) for p in
                                [Path(__file__), Path(avatar_registry.__file__), REPO / "scripts/test-unity-resolved.py",
                                 REPO / "scripts/compare-unity-reference.py", REPO / "scripts/blink_reference.py",
-                                *sorted(EXPORTERS.glob("*.cs"))]})
+                                *REFERENCE_SCRIPTS]})
     folder = project / "Assets" / ("ResoPonReference_" + uuid.uuid4().hex)
     copied = {}
     accepted_coverage = None

@@ -136,7 +136,7 @@ MonoBehaviour:
             detected.AdditionalBlinks.Count == 0 && detected.BlinkInitialValues.Count == 1 &&
             detected.BlinkInitialValues.Single().Value == 0,
             "descriptor expression defaults select the authored blink in a mixed startup loop");
-        Check(VrchatModelAdapter.ToVrmModel(detected).Expressions.Single(e => e.Preset == "blink")
+        Check(VrchatModelAdapter.ToAvatarModel(detected).Expressions.Single(e => e.Preset == "blink")
             .Binds.Single().Weight == 1, "the selected eyelid reaches the avatar adapter at full weight");
         string StartupPlayback(string properties, int speedMultiplier = 0) => controller
             .Replace("  m_AnimatorLayers:", $$"""
@@ -255,7 +255,7 @@ MonoBehaviour:
         const string pet = "Pet/Face";
         string petPulse = CurveAt(pet, "PetBlink", 0, 100, 0);
         var faceAndPet = Parse(controller, pulse + petPulse, descriptor);
-        var faceAndPetModel = VrchatModelAdapter.ToVrmModel(faceAndPet);
+        var faceAndPetModel = VrchatModelAdapter.ToAvatarModel(faceAndPet);
         var faceBinds = faceAndPetModel.Expressions.Single(e => e.Preset == "blink").Binds;
         Check(faceBinds.Count == 1 && faceAndPetModel.MeshBindingPaths[faceBinds[0].MeshIndex] == "Head/Face" &&
             faceBinds[0].Target is MorphTarget.Named("まばたき") &&
@@ -284,7 +284,7 @@ MonoBehaviour:
         descriptorFace = null;
         var lashes = Parse(controller, pair + CurveAt("Lashes", "lashBlinkLeft", 0, 100, 0) +
             CurveAt("Lashes", "lashBlinkRight", 0, 100, 0), descriptor);
-        var lashModel = VrchatModelAdapter.ToVrmModel(lashes);
+        var lashModel = VrchatModelAdapter.ToAvatarModel(lashes);
         Check(lashModel.Expressions.Count == 2 &&
             lashModel.Expressions.All(e => e.Binds.Count == 2 &&
                 e.Binds.Select(b => lashModel.MeshBindingPaths[b.MeshIndex]).ToHashSet().SetEquals(["Head/Face", "Lashes"])),
@@ -407,7 +407,7 @@ AnimatorState:
         asset("Assets/EditorBank.anim", editorClipGuid, editorPulse.Replace("path: Head/Face", "path: Pet/Face"));
         foreach (string graph in new[] { twoBanks, splitBanks })
         {
-            var model = VrchatModelAdapter.ToVrmModel(Parse(graph, pulse, descriptor));
+            var model = VrchatModelAdapter.ToAvatarModel(Parse(graph, pulse, descriptor));
             var bind = model.Expressions.Single(e => e.Preset == "blink").Binds.Single();
             Check(model.MeshBindingPaths[bind.MeshIndex] == "Head/Face" &&
                 bind.Target is MorphTarget.Named("まばたき") && bind.Weight == 1,
@@ -416,14 +416,14 @@ AnimatorState:
         faceChannels = ["まばたき", "vrc.blink"];
         string deleted = editorPulse.Replace("vrc.blink", "DeletedBlink");
         asset("Assets/EditorBank.anim", editorClipGuid, deleted);
-        var knownFace = VrchatModelAdapter.ToVrmModel(Parse(twoBanks, pulse, descriptor));
+        var knownFace = VrchatModelAdapter.ToAvatarModel(Parse(twoBanks, pulse, descriptor));
         var surviving = knownFace.Expressions.Single(e => e.Preset == "blink").Binds.Single();
         Check(knownFace.MeshBindingPaths[surviving.MeshIndex] == "Head/Face" &&
             surviving.Target is MorphTarget.Named("まばたき"),
             "a channel present only on a namesake renderer cannot displace the SDK face blink");
         var missing = Parse(twoBanks, deleted, descriptor);
         Check(missing.HasMissingAnimatorBlinkChannel && missing.Blink == null && missing.BlinkInitialValues.Count == 0 &&
-            VrchatModelAdapter.ToVrmModel(missing).Expressions.All(e => e.Preset != "blink"),
+            VrchatModelAdapter.ToAvatarModel(missing).Expressions.All(e => e.Preset != "blink"),
             "two banks whose named channels have disappeared cannot create a blink");
         asset("Assets/EditorBank.anim", editorClipGuid, deleted + Curve("vrc.blink", 0, 100, 0));
         var partial = Parse(twoBanks, pulse, descriptor);
@@ -435,7 +435,7 @@ AnimatorState:
         foreach (string survivingSide in new[] { "eyeBlinkLeft", "eyeBlinkRight" })
         {
             faceChannels = ["まばたき", survivingSide, "Mouth"];
-            var fallback = VrchatModelAdapter.ToVrmModel(Parse(twoBanks, pulse, descriptor));
+            var fallback = VrchatModelAdapter.ToAvatarModel(Parse(twoBanks, pulse, descriptor));
             Check(fallback.Expressions.Single(e => e.Preset == "blink").Binds.Single().Target is MorphTarget.Named("まばたき") &&
                 fallback.Expressions.All(e => e.Preset is not ("blinkLeft" or "blinkRight")),
                 "a stale half of an editor pair leaves the complete SDK blink in control");
@@ -557,7 +557,7 @@ AnimatorState:
 
     private static void CheckLashPair(VrchatAvatar avatar, string name, string facePath = "Head/Face", string lashPath = "Head/Lashes")
     {
-        var model = VrchatModelAdapter.ToVrmModel(avatar);
+        var model = VrchatModelAdapter.ToAvatarModel(avatar);
         Check(model.Expressions.Count == 2, name + " retains separate left and right blink expressions");
         foreach (string side in new[] { "Left", "Right" })
         {

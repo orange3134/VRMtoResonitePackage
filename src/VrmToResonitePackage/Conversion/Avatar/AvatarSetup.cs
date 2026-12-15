@@ -4,6 +4,7 @@ using FrooxEngine;
 using FrooxEngine.CommonAvatar;
 using FrooxEngine.FinalIK;
 using Renderite.Shared;
+using ResoPon.Contracts;
 using VrmToResonitePackage.Expressions;
 using VrmToResonitePackage.Vrm;
 
@@ -77,7 +78,7 @@ internal static class AvatarSetup
         ["rightLittleDistal"] = BodyNode.RightPinky_Distal,
     };
 
-    public static void Build(Slot root, Slot assetsSlot, VrmModel vrm, AvatarSetupOptions options,
+    public static void Build(Slot root, Slot assetsSlot, AvatarModel vrm, AvatarSetupOptions options,
         BlendshapeResolver resolver = null, IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         // Capture renderer paths before rig/eye setup changes the hierarchy.
@@ -88,6 +89,7 @@ internal static class AvatarSetup
         if (rig == null || !rig.IsBiped)
         {
             UniLog.Warning("ヒューマノイドの必須ボーンが揃っていないため、アバターセットアップをスキップします。");
+            Console.WriteLine(ConversionMessage.SetupSkipped);
             return;
         }
 
@@ -218,7 +220,7 @@ internal static class AvatarSetup
 
     // ---------------------------------------------------------------- rig
 
-    private static BipedRig SetupRig(Slot root, VrmModel vrm, Dictionary<string, Slot> slotsByName,
+    private static BipedRig SetupRig(Slot root, AvatarModel vrm, Dictionary<string, Slot> slotsByName,
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         // The model importer may have already classified the rig heuristically.
@@ -295,7 +297,7 @@ internal static class AvatarSetup
     /// <summary>
     /// Uses the VRChat descriptor when available and otherwise places the headset from the eyes or head.
     /// </summary>
-    internal static float3 ComputeEyePosition(BipedRig rig, VrmModel vrm, float3 up, float3 forward,
+    internal static float3 ComputeEyePosition(BipedRig rig, AvatarModel vrm, float3 up, float3 forward,
         AvatarSetupOptions options)
     {
         if ((options.RigViewpoint?.Resolve(rig) ?? options.ViewPosition) is float3 authoredPosition)
@@ -488,7 +490,7 @@ internal static class AvatarSetup
 
     // ---------------------------------------------------------------- eyes & blink
 
-    private static void SetupEyesAndBlink(Slot root, BipedRig rig, VrmModel vrm, Slot headsetRef,
+    private static void SetupEyesAndBlink(Slot root, BipedRig rig, AvatarModel vrm, Slot headsetRef,
         Dictionary<string, Slot> slotsByName, BlendshapeResolver resolver)
     {
         Slot head = rig[BodyNode.Head];
@@ -564,7 +566,7 @@ internal static class AvatarSetup
     /// field bound more than once keeps the strongest weight.
     /// </summary>
     private static List<(IField<float> field, float weight)> ResolveBinds(
-        BlendshapeResolver resolver, VrmModel vrm, string preset)
+        BlendshapeResolver resolver, AvatarModel vrm, string preset)
     {
         var result = new List<(IField<float> field, float weight)>();
         VrmExpression expression = vrm.FindPreset(preset);
@@ -729,7 +731,7 @@ internal static class AvatarSetup
     /// auto-assignment is bypassed entirely, so only blendshapes the source explicitly declares get
     /// linked. VRM provides the five vowels; VRChat provides up to all 15 visemes.
     /// </summary>
-    private static void SetupVisemesFromVrm(Slot root, VrmModel vrm, BlendshapeResolver resolver)
+    private static void SetupVisemesFromVrm(Slot root, AvatarModel vrm, BlendshapeResolver resolver)
     {
         var bindings = new List<(Viseme Viseme, SkinnedMeshRenderer Skin, IField<float> Weight)>();
 
@@ -836,7 +838,7 @@ internal static class AvatarSetup
         RenderingContext.RenderToAsset,
     };
 
-    private static void SetupFirstPersonVisibility(Slot root, Slot assetsSlot, VrmModel vrm,
+    private static void SetupFirstPersonVisibility(Slot root, Slot assetsSlot, AvatarModel vrm,
         IReadOnlyDictionary<int, Slot> nodeSlots)
     {
         List<VrmFirstPersonMeshAnnotation> effectiveAnnotations = vrm.FirstPersonMeshAnnotations
@@ -902,7 +904,7 @@ internal static class AvatarSetup
         }
     }
 
-    public static async Task ApplyFirstPersonAutoAsync(Slot root, Slot assetsSlot, VrmModel vrm,
+    public static async Task ApplyFirstPersonAutoAsync(Slot root, Slot assetsSlot, AvatarModel vrm,
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         List<VrmFirstPersonMeshAnnotation> autoAnnotations = vrm.FirstPersonMeshAnnotations
@@ -995,7 +997,12 @@ internal static class AvatarSetup
             renderer.Mesh.Asset.ReleaseReadLock(readLock);
         }
 
-        int remainingTriangles = EraseTrianglesByBoneWeight(source, eraseBones);
+        var (removed, remainingTriangles) = EraseTrianglesByBoneWeight(source, eraseBones);
+        if (!removed)
+        {
+            await default(ToWorld);
+            return false;
+        }
         if (remainingTriangles == 0)
         {
             await default(ToWorld);
@@ -1063,17 +1070,18 @@ internal static class AvatarSetup
         return eraseBones.ToArray();
     }
 
-    internal static Slot ResolveModelNode(VrmModel model, int index, Dictionary<string, Slot> slotsByName,
+    internal static Slot ResolveModelNode(AvatarModel model, int index, Dictionary<string, Slot> slotsByName,
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         // Explicit references never fall back to a same-named bone in another model.
-        bool useIdentity = model.Source == ModelSource.VrchatFbx ? model.NodeTargets.ContainsKey(index) : nodeSlots != null;
+        bool useIdentity = model.Source == ModelSource.VrchatFbx
+            ? model.NodeTargets.ContainsKey(index) || nodeSlots?.ContainsKey(index) == true : nodeSlots != null;
         Slot slot = useIdentity ? nodeSlots?.GetValueOrDefault(index) :
             model.GetNodeName(index) is string name ? slotsByName.GetValueOrDefault(name) : null;
         return slot is { IsDestroyed: false } ? slot : null;
     }
 
-    private static Slot ResolveFirstPersonBone(Slot root, VrmModel vrm, Dictionary<string, Slot> slotsByName,
+    private static Slot ResolveFirstPersonBone(Slot root, AvatarModel vrm, Dictionary<string, Slot> slotsByName,
         IReadOnlyDictionary<int, Slot> nodeSlots = null)
     {
         if (vrm.Source == ModelSource.VrchatFbx)
@@ -1081,7 +1089,7 @@ internal static class AvatarSetup
             // Build owns the avatar-root rig. Imported clothing rigs are not authoritative.
             Slot rigHead = root.GetComponent<BipedRig>()?.TryGetBone(BodyNode.Head);
             if (rigHead is { IsDestroyed: false }) return rigHead;
-            return vrm.HumanBones.TryGetValue("head", out int node) && vrm.NodeTargets.ContainsKey(node)
+            return vrm.HumanBones.TryGetValue("head", out int node) && nodeSlots?.ContainsKey(node) == true
                 ? ResolveModelNode(vrm, node, slotsByName, nodeSlots) : null;
         }
         if (vrm.Source == ModelSource.Vrm0 && vrm.FirstPersonBoneIndex >= 0)
@@ -1103,9 +1111,10 @@ internal static class AvatarSetup
         return false;
     }
 
-    private static int EraseTrianglesByBoneWeight(MeshX mesh, int[] eraseBoneIndices)
+    private static (bool Removed, int Remaining) EraseTrianglesByBoneWeight(MeshX mesh, int[] eraseBoneIndices)
     {
         var eraseSet = new HashSet<int>(eraseBoneIndices);
+        bool removed = false;
         int remaining = 0;
         for (int submeshIndex = 0; submeshIndex < mesh.SubmeshCount; submeshIndex++)
         {
@@ -1122,11 +1131,12 @@ internal static class AvatarSetup
                     UsesAnyBone(mesh.RawBoneBindings[triangle.Vertex2IndexUnsafe], eraseSet))
                 {
                     triangles.Remove(i);
+                    removed = true;
                 }
             }
             remaining += triangles.Count;
         }
-        return remaining;
+        return (removed, remaining);
     }
 
     private static bool UsesAnyBone(BoneBinding binding, HashSet<int> eraseBoneIndices)
@@ -1182,7 +1192,7 @@ internal static class AvatarSetup
     }
 
     internal static IEnumerable<(MeshRenderer Renderer, VrmFirstPersonFlag Flag)> ResolveAnnotatedRenderers(
-        Slot root, VrmModel vrm, IEnumerable<VrmFirstPersonMeshAnnotation> annotations,
+        Slot root, AvatarModel vrm, IEnumerable<VrmFirstPersonMeshAnnotation> annotations,
         IReadOnlyDictionary<int, Slot> nodeSlots)
     {
         var renderers = FindVrmMeshRenderers(vrm, root.GetComponentsInChildren<MeshRenderer>(), nodeSlots)
@@ -1203,7 +1213,7 @@ internal static class AvatarSetup
     }
 
     internal static IEnumerable<(int Node, int Mesh, T Renderer)> FindVrmMeshRenderers<T>(
-        VrmModel vrm, IEnumerable<T> renderers, IReadOnlyDictionary<int, Slot> nodeSlots) where T : MeshRenderer
+        AvatarModel vrm, IEnumerable<T> renderers, IReadOnlyDictionary<int, Slot> nodeSlots) where T : MeshRenderer
     {
         var sourceNames = vrm.NodeNames.ToLookup(name => name);
         var byName = renderers.ToLookup(renderer => renderer.Slot.Name);

@@ -12,16 +12,16 @@ namespace VrmToResonitePackage;
 /// </summary>
 internal sealed class BlendshapeResolver
 {
-    private readonly VrmModel _vrm;
+    private readonly AvatarModel _vrm;
     private readonly List<SkinnedMeshRenderer> _renderers;
     private readonly Dictionary<string, Slot> _slotsByName;
     private readonly Dictionary<SkinnedMeshRenderer, string> _rendererPaths;
     private readonly Dictionary<int, SkinnedMeshRenderer[]> _identityRenderers = new();
     private readonly Dictionary<IField<float>, float> _initialWeights = new();
 
-    public BlendshapeResolver(Slot root, VrmModel vrm) : this(root, vrm, null) { }
+    public BlendshapeResolver(Slot root, AvatarModel vrm) : this(root, vrm, null) { }
 
-    public BlendshapeResolver(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes,
+    public BlendshapeResolver(Slot root, AvatarModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes,
         IReadOnlyDictionary<Expressions.ExpressionBinding, float> initialOverrides = null)
     {
         _vrm = vrm;

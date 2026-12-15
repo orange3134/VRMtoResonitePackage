@@ -6,6 +6,13 @@ using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
 
+if (args is ["--input-parity", _, _] or ["--input-parity", _, _, "--dependencies", _])
+{
+    ResoniteLocator.InstallAssemblyResolver(ResoniteLocator.Locate(null));
+    return AvatarInputParity.Run(args[1], args[2], args.Length == 3 ? null :
+        (package, id) => AddCapturedDependencies(package, Path.Combine(args[4], id + ".json")));
+}
+
 if (args.Length == 3 && args[0] == "--vrm-bones")
 {
     try

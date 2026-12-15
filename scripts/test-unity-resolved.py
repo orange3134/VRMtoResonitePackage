@@ -68,6 +68,7 @@ def main(argv=None):
     binary_hash = sha256(binary)
     converter = binary.with_name("ResoPon.dll")
     converter_hash = sha256(converter)
+    libraries = avatar_registry.library_hashes(binary.parent)
     comparator = load_comparator()
     output.mkdir(parents=True, exist_ok=False)
     work.mkdir(parents=True, exist_ok=False)
@@ -139,7 +140,7 @@ def main(argv=None):
               "sourceFiles": {str(p.relative_to(repo)): sha256(p) for p in source_paths},
               "coveragePath": str(coverage_path), "coverageSha256": manifest.digest,
               "referenceDump": str(binary), "referenceDumpSha256": binary_hash,
-              "converterSha256": converter_hash,
+              "converterSha256": converter_hash, "librarySha256": libraries,
               "summary": dict(collections.Counter(r["status"] for r in results)),
               "blinkComparisonSummary": dict(collections.Counter(
                   r.get("blinkComparison", {}).get("status", "not-run") for r in results)), "cases": results}

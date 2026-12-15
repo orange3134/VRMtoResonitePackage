@@ -7,7 +7,7 @@ public sealed partial class UnityPackage
     private string _nativeAssetDirectory;
 
     private static bool IsNativeContainer(UnityAsset asset) =>
-        asset?.Extension is ".asset" or ".mat" or ".anim" or ".controller" or ".prefab" or ".unity";
+        asset?.Extension is ".asset" or ".mat" or ".anim" or ".controller" or ".mask" or ".prefab" or ".unity";
 
     private UnitySerializedAssets SerializedFile(UnityAsset asset)
     {
@@ -28,11 +28,14 @@ public sealed partial class UnityPackage
     }
 
     internal UnityScene ReadController(YamlNode reference)
+        => ReadController(reference?.Guid, reference?.FileID);
+
+    internal UnityScene ReadController(string guid, long? fileId)
     {
-        var asset = ByGuid(reference?.Guid);
+        var asset = ByGuid(guid);
         if (asset?.HasContent != true || asset.Extension is not (".controller" or ".asset")) return null;
         var scene = ReadScene(asset);
-        long id = reference.FileID ?? (asset.Extension == ".controller" && scene.Documents.Values.Count(d => d.ClassId == 91) == 1
+        long id = fileId ?? (asset.Extension == ".controller" && scene.Documents.Values.Count(d => d.ClassId == 91) == 1
             ? scene.Documents.Values.Single(d => d.ClassId == 91).FileId : 0);
         if (scene.Doc(id)?.ClassId != 91) return null;
         return UnityScene.FromDocuments(scene.Documents.Values.Where(d => d.ClassId != 91 || d.FileId == id));

@@ -37,13 +37,13 @@ internal static class SpringBoneSetup
         return null;
     }
 
-    public static void Apply(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
+    public static void Apply(Slot root, AvatarModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
         Func<Slot, float> metersPerUnit = null)
         => Prepare(root, vrm, resolvedNodes, metersPerUnit)();
 
     // VRChat avatar setup inserts eye pivots, anchors and other slots under the rig.
     // Capture the prefab topology now, then attach drivers after the rig is ready.
-    internal static Action Prepare(Slot root, VrmModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
+    internal static Action Prepare(Slot root, AvatarModel vrm, IReadOnlyDictionary<int, Slot> resolvedNodes = null,
         Func<Slot, float> metersPerUnit = null, IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> childOrder = null)
     {
         if (vrm.SpringChains.Count == 0) return () => { };
@@ -74,7 +74,7 @@ internal static class SpringBoneSetup
             _slotsByName = SlotIndex.Build(root);
         }
 
-        public Action Prepare(VrmModel vrm, IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> childOrder)
+        public Action Prepare(AvatarModel vrm, IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> childOrder)
         {
             var chains = new List<PreparedChain>();
             foreach (VrmSpringChain chain in vrm.SpringChains)
@@ -139,7 +139,7 @@ internal static class SpringBoneSetup
             public bool InitiallyActive => Source.Enabled && Root.IsActive && (Owner?.IsActive ?? true);
         }
 
-        private void Attach(VrmModel vrm, List<PreparedChain> chains)
+        private void Attach(AvatarModel vrm, List<PreparedChain> chains)
         {
             int count = 0;
             // SetupFromChildren claims position and rotation drives even for a disabled chain.
@@ -180,7 +180,7 @@ internal static class SpringBoneSetup
             UniLog.Log($"揺れものを {count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
         }
 
-        private bool AttachAngleSegment(VrmModel vrm, Slot root, Slot owner, VrmSpringChain source,
+        private bool AttachAngleSegment(AvatarModel vrm, Slot root, Slot owner, VrmSpringChain source,
             VrmSpringAngleSegment segment)
         {
             float units = _metersPerUnit?.Invoke(root) ?? 1f;
@@ -212,7 +212,7 @@ internal static class SpringBoneSetup
             return true;
         }
 
-        private void FinishChain(VrmModel vrm, Slot root, Slot owner, VrmSpringChain source,
+        private void FinishChain(AvatarModel vrm, Slot root, Slot owner, VrmSpringChain source,
             Slot controller, DynamicBoneChain chain, bool pinAngleSegment = false)
         {
             foreach (int colliderIndex in source.ColliderIndices.Distinct())
@@ -477,7 +477,7 @@ internal static class SpringBoneSetup
             return TemplateFromHierarchy(boneRoot.EnumerateParents().Reverse().Append(boneRoot).Select(s => s.Name));
         }
 
-        private List<IDynamicBoneCollider> GetOrCreateColliders(VrmModel vrm, int colliderIndex)
+        private List<IDynamicBoneCollider> GetOrCreateColliders(AvatarModel vrm, int colliderIndex)
         {
             if (_colliderCache.TryGetValue(colliderIndex, out List<IDynamicBoneCollider> existing))
             {
@@ -534,7 +534,7 @@ internal static class SpringBoneSetup
             return sphere;
         }
 
-        private Slot ResolveNode(VrmModel vrm, int nodeIndex) =>
+        private Slot ResolveNode(AvatarModel vrm, int nodeIndex) =>
             AvatarSetup.ResolveModelNode(vrm, nodeIndex, _slotsByName, _resolvedNodes);
     }
 }

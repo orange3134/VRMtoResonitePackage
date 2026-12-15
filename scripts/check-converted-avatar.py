@@ -149,7 +149,8 @@ def main(argv=None):
         report['dirty'] = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=repo, text=True).strip())
         for project in ('UnityReferenceDump', 'PackageRegressionDump'):
             run('build-' + project, ['dotnet', 'build', 'tests/' + project, '-c', 'Release', '-o', build])
-        binaries = {name: build / (name + '.dll') for name in ('ResoPon', 'UnityReferenceDump', 'PackageRegressionDump')}
+        binaries = {name: build / (name + '.dll') for name in
+                    ('ResoPon', 'ResoPon.Core', 'ResoPon.Contracts', 'UnityReferenceDump', 'PackageRegressionDump')}
         report['binaries'] = {name: {'path': str(path), 'sha256': comparison.sha256(path)} for name, path in binaries.items()}
         report['sourceFiles'] = {str(p.relative_to(repo)): comparison.sha256(p) for p in
                                  [Path(__file__), Path(__file__).with_name('compare-converted-structure.py'),

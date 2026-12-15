@@ -1,35 +1,46 @@
+using ResoPon.Contracts;
 using VrmToResonitePackage.Unity;
 
 namespace VrmToResonitePackage.Vrchat;
 
 internal static class VrchatAnimatorDefaults
 {
-    public static Dictionary<string, (int Type, float Value)> ReadExpressionParameters(UnityPackage package,
-        YamlNode descriptor)
+    internal static IEnumerable<ExpressionParameter> ExtractParameters(UnityPackage package, YamlNode descriptor)
     {
-        var result = new Dictionary<string, (int, float)>(StringComparer.Ordinal);
         var reference = descriptor?["expressionParameters"];
         if (descriptor?["customExpressions"]?.AsBool() != true || reference?.Guid == null ||
-            (reference.FileID ?? 0) == 0) return result;
+            (reference.FileID ?? 0) == 0) yield break;
         var document = package.ReadAssetDocument(reference.Guid, reference.FileID.Value);
         var script = document?.Root?["m_Script"];
         if (document?.ClassId != 114 || script?.Guid != VrchatConstants.AvatarDescriptorScriptGuid ||
-            script.FileID != -1506855854) return result;
+            script.FileID != -1506855854) yield break;
+        foreach (var p in document.Root["parameters"]?.Seq ?? new())
+            yield return new ExpressionParameter
+            {
+                Name = p["name"]?.AsString(),
+                Type = p["valueType"]?.AsInt(-1) ?? -1,
+                Value = p["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN,
+            };
+    }
 
-        foreach (var group in (document.Root["parameters"]?.Seq ?? new())
-            .Where(parameter => !string.IsNullOrEmpty(parameter["name"]?.AsString()))
-            .GroupBy(parameter => parameter["name"].AsString(), StringComparer.Ordinal))
+    internal static Dictionary<string, (int Type, float Value)> Defaults(IEnumerable<ExpressionParameter> parameters)
+    {
+        var result = new Dictionary<string, (int, float)>(StringComparer.Ordinal);
+        foreach (var group in parameters.GroupBy(p => p.Name, StringComparer.Ordinal))
         {
             if (group.Count() != 1) continue;
-            var parameter = group.First();
-            float value = parameter["defaultValue"]?.AsFloat(float.NaN) ?? float.NaN;
-            if (!float.IsFinite(value)) continue;
-            int type = parameter["valueType"]?.AsInt(-1) ?? -1;
-            if (type == 0 && (double)value is >= int.MinValue and <= int.MaxValue) result.Add(group.Key, (3, (int)value));
-            if (type == 1) result.Add(group.Key, (1, value));
-            if (type == 2) result.Add(group.Key, (4, value != 0 ? 1 : 0));
+            var p = group.First();
+            AddParameter(result, p.Name, p.Type, p.Value);
         }
         return result;
+    }
+
+    internal static void AddParameter(Dictionary<string, (int Type, float Value)> result, string name, int type, float value)
+    {
+        if (string.IsNullOrEmpty(name) || !float.IsFinite(value)) return;
+        if (type == 0 && (double)value is >= int.MinValue and <= int.MaxValue) result.Add(name, (3, (int)value));
+        if (type == 1) result.Add(name, (1, value));
+        if (type == 2) result.Add(name, (4, value != 0 ? 1 : 0));
     }
 
     /// <summary>Solo applies to siblings in one transition list, before testing conditions.</summary>

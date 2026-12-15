@@ -9,6 +9,7 @@ internal static class MixedScaleSkinChecks
     public static async Task Run(Slot parent)
     {
         CheckModelPlacement(parent);
+        CheckNestedTransformParent(parent);
         CheckNestedPrimaryPlacement(parent);
         CheckPrimaryScaleOverrides(parent);
         CheckAdditionalScaleOverride(parent);
@@ -55,7 +56,7 @@ internal static class MixedScaleSkinChecks
                 vertex.BoneBinding = new BoneBinding { boneIndex0 = i, weight0 = 1 };
             }
             mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
-            var frame = mesh.AddBlendShape("Fit").AddFrame(1);
+            var frame = mesh.AddDenseBlendShape("Fit").AddFrame(1);
             frame.SetPositionDelta(0, new float3(0.03f, 0.02f, 0));
             var provider = root.AttachComponent<StaticMesh>();
             provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
@@ -246,6 +247,26 @@ internal static class MixedScaleSkinChecks
                 $"Model placement {clothingUnits} / {bodyUnits}: scale={clothing.GlobalScale}, offset={clothing.GlobalPosition - bodyNode.GlobalPosition}, parentScale={bodyNode.GlobalScale}");
             root.Destroy();
         }
+    }
+
+    private static void CheckNestedTransformParent(Slot parent)
+    {
+        var root = parent.AddSlot("FBX intermediate parent");
+        var wrapper = root.AddSlot("Body");
+        var model = wrapper.AddSlot("RootNode");
+        model.LocalScale = float3.One * 2f;
+        var armature = model.AddSlot("Armature");
+        armature.LocalPosition = root.GlobalPosition;
+        var avatar = new VrchatAvatar { FbxGuid = "body", FbxTransformNodeName = "Armature", FbxImportScale = .5f };
+        var roots = new Dictionary<string, Slot> { ["body"] = wrapper };
+        var converter = typeof(VrchatAvatar).Assembly.GetType("VrmToResonitePackage.Converter")!;
+        converter.GetMethod("ApplyVrchatPrefabHierarchy", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new object[] { root, avatar, roots, new Dictionary<Slot, string>(),
+                new Dictionary<Slot, string>(), null, null, null });
+        Check(armature.Parent == model && MathX.Distance(armature.GlobalScale, root.GlobalScale) < .00001f &&
+              MathX.Distance(armature.LocalScale, float3.One * .5f) < .00001f,
+            "Applying the authored pose must retain the named transform's intermediate FBX parent");
+        root.Destroy();
     }
 
     private static void CheckNestedPrimaryPlacement(Slot parent)

@@ -40,6 +40,8 @@ class PrefabCaptureTests(unittest.TestCase):
         self.binary = self.root / "UnityReferenceDump.dll"
         self.binary.write_bytes(b"mock producer")
         self.binary.with_name("ResoPon.dll").write_bytes(b"mock converter")
+        self.binary.with_name("ResoPon.Core.dll").write_bytes(b"mock core")
+        self.binary.with_name("ResoPon.Contracts.dll").write_bytes(b"mock contracts")
         self.output = self.root / "result"
         self.args = [str(self.prefab), "--unity", str(self.unity), "--reference-dump", str(self.binary),
                      "--output", str(self.output)]
@@ -272,14 +274,22 @@ class PrefabCaptureTests(unittest.TestCase):
         self.assertEqual("user's other version", source.read_text())
         self.assertFalse(self.output.exists())
 
+    def test_reference_capture_needs_no_converter_or_contracts(self):
+        missing, installed = capture.exporter_plan(self.project)
+        self.assertFalse(installed)
+        self.assertEqual({source.name for source in missing}, {
+            "ResoPonBlinkReference.cs", "ResoPonReferenceExporter.cs",
+            "ResoPonResolvedReference.cs", "ResoPonResolvedReferenceBatch.cs",
+        })
+
     def test_installed_identical_exporters_preserved(self):
         directory = self.project / "Assets/Editor"
         directory.mkdir()
-        for source in capture.EXPORTERS.glob("*.cs"):
+        for source in capture.EXPORTERS.glob("ResoPon*Reference*.cs"):
             (directory / source.name).write_bytes(source.read_bytes())
         code, _ = self.run_capture()
         self.assertEqual(0, code)
-        self.assertEqual({p.name for p in capture.EXPORTERS.glob("*.cs")}, {p.name for p in directory.glob("*.cs")})
+        self.assertEqual({p.name for p in capture.EXPORTERS.glob("ResoPon*Reference*.cs")}, {p.name for p in directory.glob("*.cs")})
 
     def test_changed_temporary_script_is_not_deleted(self):
         def modified(command, **kwargs):

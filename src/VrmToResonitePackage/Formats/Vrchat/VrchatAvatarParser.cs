@@ -1,4 +1,5 @@
 using Elements.Core;
+using ResoPon.Contracts;
 using Vec3 = System.Numerics.Vector3;
 using Quat = System.Numerics.Quaternion;
 using VrmToResonitePackage.Unity;
@@ -64,7 +65,14 @@ public static partial class VrchatAvatarParser
             var transform = Root == null ? null : Scene.TransformOfGameObject(Root.FileId);
             long? childId = Source.Extension == ".prefab" && transform?.Root["m_Father"]?.FileID is long parent && parent != 0
                 ? Root.FileId : null;
-            return new(Source.Guid, Root != null ? Subtree : null, SceneInstanceId, childId);
+            string scenePath = null;
+            if (Source.Extension == ".unity")
+            {
+                long parentId = SceneInstanceId == 0 ? transform?.Root["m_Father"]?.FileID ?? 0
+                    : Scene.Doc(SceneInstanceId)?.Root["m_Modification"]?["m_TransformParent"]?.FileID ?? 0;
+                scenePath = ScenePath(Scene, Name, parentId);
+            }
+            return new(Source.Guid, Root != null ? Subtree : null, SceneInstanceId, childId, scenePath);
         }
     }
 
@@ -110,7 +118,26 @@ public static partial class VrchatAvatarParser
     public static VrchatAvatar Parse(UnityPackage package, string avatarOverride = null)
         => Parse(package, avatarOverride, null);
 
-    internal sealed record AvatarSelection(string SourceGuid, HashSet<long> Subtree, long SceneInstanceId, long? PrefabChildId)
+    // The selected view detaches the avatar from its scene ancestors.
+    internal static string ScenePath(UnityScene scene, string name, long parentId)
+    {
+        var parts = new Stack<string>();
+        parts.Push(name);
+        var visited = new HashSet<long>();
+        while (parentId != 0)
+        {
+            if (!visited.Add(parentId)) return null;
+            var parent = scene.Doc(parentId);
+            var parentName = scene.OwnerGameObject(parent)?.Root?["m_Name"]?.AsString();
+            if (string.IsNullOrEmpty(parentName)) return null;
+            parts.Push(parentName);
+            parentId = parent.Root["m_Father"]?.FileID ?? 0;
+        }
+        return string.Join("/", parts);
+    }
+
+    internal sealed record AvatarSelection(string SourceGuid, HashSet<long> Subtree, long SceneInstanceId, long? PrefabChildId,
+        string SceneRootPath = null)
     {
         public UnityPackage CreateView(UnityPackage package) => SceneInstanceId != 0
             ? UnityPrefabInstances.CreateSceneInstanceView(package, SourceGuid, SceneInstanceId)
@@ -158,15 +185,29 @@ public static partial class VrchatAvatarParser
 
     internal static VrchatAvatar Parse(UnityPackage package, string avatarOverride, AvatarCandidateId id)
     {
+        using var source = Extract(package, avatarOverride, id);
+        return Parse(source);
+    }
+
+    internal static VrchatAvatarInput Extract(UnityPackage package, string avatarOverride, AvatarCandidateId id)
+    {
         using var profile = ConversionProfile.Start("parse-input");
         var (_, selected) = SelectCandidate(package, avatarOverride, id);
         profile?.Mark("find-candidates");
-        using var view = selected.Selection().CreateView(package);
-        profile?.Mark("create-view");
-        return ParseSelectedView(view, selected.Id);
+        var view = selected.Selection().CreateView(package);
+        try
+        {
+            profile?.Mark("create-view");
+            return ExtractSelectedView(view, selected.Id);
+        }
+        catch
+        {
+            view.Dispose();
+            throw;
+        }
     }
 
-    private static VrchatAvatar ParseSelectedView(UnityPackage package, AvatarCandidateId id)
+    private static VrchatAvatarInput ExtractSelectedView(UnityPackage package, AvatarCandidateId id)
     {
         using var profile = ConversionProfile.Start("parse-view");
         var (candidates, selected) = SelectCandidate(package, null, id);
@@ -242,9 +283,9 @@ public static partial class VrchatAvatarParser
         }
         ParseFbxBlendShapeNames(package, avatar);
         profile?.Mark("models-and-shape-names");
-        ParseHumanoid(package, avatar);
+        var humanoid = ReadHumanoid(package, avatar);
         profile?.Mark("humanoid");
-        ParseDescriptor(package, descriptorScene, effectiveDescriptor, avatar, descriptorGuid);
+        var descriptor = ReadDescriptor(package, descriptorScene, effectiveDescriptor, avatar, descriptorGuid);
         ParseRenderers(package, selected.Source.Guid, avatar);
         avatar.RendererMaterials.RemoveAll(renderer => avatar.EditorOnlyFbxGuids.Contains(renderer.FbxGuid ?? ""));
         foreach (string excluded in avatar.EditorOnlyFbxGuids)
@@ -259,17 +300,21 @@ public static partial class VrchatAvatarParser
                 included.Contains(c.Root?["m_GameObject"]?.FileID ?? 0)).Select(c => c.Root));
         }
         var expressionDescriptor = VrchatModularExpressionInputs.Create(effectiveDescriptor.Root, expressionComponents);
-        VrchatAnimatorFaceParser.Apply(package, expressionDescriptor, avatar);
-        avatar.Expressions = VrchatExpressionParser.Parse(package, expressionDescriptor, expressionComponents);
-        // Restrict neutral resets to imported expression bindings. Clothing and other
-        // Animator properties continue to use the authored prefab/FBX state.
-        var expressionBindings = avatar.Expressions.Clips.SelectMany(c => c.Curves).Select(c => c.Binding).ToHashSet();
-        foreach (var binding in avatar.BaseExpressionInitialValues.Keys.Where(b => !expressionBindings.Contains(b)).ToArray())
-            avatar.BaseExpressionInitialValues.Remove(binding);
-        if (avatar.BaseExpressionInitialValues.Count > 0)
-            UniLog.Log($"Animator base expression defaults: {avatar.BaseExpressionInitialValues.Count} constant binding(s).");
-        var faceReference = ExpressionFaceReference(effectiveDescriptor.Root);
-        var faceIdentity = ResolveObjectIdentity(package, faceReference?.Guid ?? descriptorGuid, faceReference?.FileID ?? 0);
+        var fx = new FxInput(FxController.FromDescriptor(expressionDescriptor).ToArray(),
+            VrchatAnimatorDefaults.ExtractParameters(package, expressionDescriptor), expressionComponents);
+        profile?.Mark("expressions");
+        var includedByScene = IncludedObjectsByScene(package, avatar, selected.Source.Guid, null);
+        var physics = ReadPhysics(package, includedByScene, avatar);
+        profile?.Mark("physics");
+        return new(avatar, humanoid, descriptor, fx, physics, package,
+            new(selected.Source.Guid, descriptorRoot, includedByScene));
+    }
+
+    private static void FinishPrefab(VrchatAvatarInput input, (string Guid, long Id) faceIdentity)
+    {
+        var package = input.Assets;
+        var avatar = input.Scene;
+        var descriptorRoot = input.Prefab.DescriptorRoot;
         if (descriptorRoot.Guid == faceIdentity.Guid && package.ByGuid(descriptorRoot.Guid)?.Extension == ".fbx")
         {
             var resolver = package.ModelFileIds(descriptorRoot.Guid);
@@ -282,18 +327,13 @@ public static partial class VrchatAvatarParser
                 UniLog.Log($"Expression animation root resolved from Unity renderer fileID: {roots[0]}");
             }
         }
-        profile?.Mark("expressions");
-        ParsePhysics(package, selected.Source.Guid, avatar);
-        profile?.Mark("physics");
+        CapturePhysicsTargets(package, avatar, input.Prefab.IncludedObjects);
         // An accessory FBX changes model placement, but the descriptor and skeleton
         // can still be authored on the selected prefab. Use their owning occurrence.
         avatar.RigViewpoint = package.ByGuid(descriptorRoot.Guid)?.Extension == ".fbx"
             ? VrchatViewpoint.Capture(package, avatar, descriptorRoot.Guid, descriptorRoot.Id)
             : VrchatViewpoint.CaptureUnpacked(avatar, package.PrefabGraph.Scene(descriptorRoot.Guid), descriptorRoot.Guid, descriptorRoot.Id);
-        profile?.Mark("viewpoint");
-        ParseModularAvatarComponents(package, selected.Source.Guid, avatar);
-        profile?.Mark("modular-avatar");
-        return avatar;
+        ParseModularAvatarComponents(package, input.Prefab.SourceGuid, avatar);
     }
 
     private static void ParseFbxBlendShapeNames(UnityPackage package, VrchatAvatar avatar)
@@ -1478,6 +1518,9 @@ public static partial class VrchatAvatarParser
     }
 
     private static void ParseHumanoid(UnityPackage package, VrchatAvatar avatar)
+        => ApplyHumanoid(avatar, ReadHumanoid(package, avatar));
+
+    private static List<HumanBoneInput> ReadHumanoid(UnityPackage package, VrchatAvatar avatar)
     {
         UnityAsset fbx = package.ByGuid(avatar.FbxGuid);
         var humanoidModel = package.ModelFileIds(avatar.FbxGuid);
@@ -1485,49 +1528,32 @@ public static partial class VrchatAvatarParser
         if (fbx?.MetaPath == null || !File.Exists(fbx.MetaPath))
         {
             UniLog.Warning("FBXの.metaが見つからないため、ヒューマノイドボーンを取得できません。");
-            return;
+            return [];
         }
         YamlNode meta = UnityYaml.ParseFlatDocument(File.ReadAllText(fbx.MetaPath));
         ParseFbxMaterialMappings(package, fbx, meta, avatar.FbxMaterialGuids);
-        YamlNode human = meta["ModelImporter"]?["humanDescription"]?["human"];
-        if (human?.Seq != null)
-        {
-            foreach (YamlNode entry in human.Seq)
-            {
-                string boneName = entry?["boneName"]?.AsString();
-                string humanName = entry?["humanName"]?.AsString();
-                string vrmName = VrchatConstants.NormalizeHumanName(humanName);
-                if (!string.IsNullOrEmpty(boneName) && vrmName != null)
-                {
-                    avatar.HumanBones[vrmName] = boneName;
-                }
-            }
-        }
-        if (avatar.HumanBones.Count == 0)
-        {
-            ParseHumanoidFromSkeleton(meta, avatar);
-        }
-        foreach (var (bone, name) in avatar.HumanBones)
+        VrchatBoneTarget Target(string name)
         {
             var paths = humanoidModel.NodePathsUnder(0).Where(path => path.Split('/')[^1] == name).ToArray();
-            avatar.HumanBoneTargets[bone] = new VrchatBoneTarget(avatar.FbxGuid, name,
-                paths.Length == 1 ? paths[0] : null);
+            return new(avatar.FbxGuid, name, paths.Length == 1 ? paths[0] : null);
         }
-        UniLog.Log($"ヒューマノイドボーンを {avatar.HumanBones.Count} 個取得しました。");
-    }
 
-    private static void ParseHumanoidFromSkeleton(YamlNode meta, VrchatAvatar avatar)
-    {
-        foreach (var (role, bone) in HumanoidSkeletonMapper.Infer(meta))
-            avatar.HumanBones.Add(role, bone);
-        if (avatar.HumanBones.Count > 0)
+        var bones = new List<HumanBoneInput>();
+        foreach (var entry in meta["ModelImporter"]?["humanDescription"]?["human"]?.Seq ?? new())
         {
-            UniLog.Warning($"FBXのhumanDescription.humanが空のため、skeletonの階層・位置・名前から {avatar.HumanBones.Count} 個のヒューマノイドボーンを推定しました。");
+            string name = entry?["boneName"]?.AsString();
+            string role = entry?["humanName"]?.AsString();
+            if (!string.IsNullOrEmpty(name) && !string.IsNullOrWhiteSpace(role))
+                bones.Add(new(role, Target(name)));
         }
-        else
-        {
-            UniLog.Warning("FBXのhumanDescription.humanが空で、skeletonから必須15部位を一意に推定できませんでした。");
-        }
+        if (bones.Count > 0) return bones;
+
+        foreach (var (role, name) in HumanoidSkeletonMapper.Infer(meta))
+            bones.Add(new(role, Target(name), IsVrmRole: true));
+        UniLog.Warning(bones.Count > 0
+            ? $"FBXのhumanDescription.humanが空のため、skeletonの階層・位置・名前から {bones.Count} 個のヒューマノイドボーンを推定しました。"
+            : "FBXのhumanDescription.humanが空で、skeletonから必須15部位を一意に推定できませんでした。");
+        return bones;
     }
 
     private static string SelectHumanoidFbxGuid(
@@ -1741,120 +1767,56 @@ public static partial class VrchatAvatarParser
 
     // ---------------------------------------------------------------- descriptor (viseme/blink/view)
 
-    private static void ParseDescriptor(UnityPackage package, UnityScene scene, YamlDocument descriptor,
+    private static (string Guid, long Id) ParseDescriptor(UnityPackage package, UnityScene scene, YamlDocument descriptor,
+        VrchatAvatar avatar, string descriptorGuid)
+    {
+        var input = ReadDescriptor(package, scene, descriptor, avatar, descriptorGuid);
+        var face = ApplyDescriptor(avatar, input);
+        return (face.UseMouthForExpressions ? input.Mouth : input.Eyelids)?.Identity ?? default;
+    }
+
+    private static DescriptorInput ReadDescriptor(UnityPackage package, UnityScene scene, YamlDocument descriptor,
         VrchatAvatar avatar, string descriptorGuid)
     {
         YamlNode d = descriptor.Root;
-
-        YamlNode view = d?["ViewPosition"];
-        if (view != null && view.IsMap)
-        {
-            avatar.ViewPosition = new Vec3(view.Vec("x"), view.Vec("y"), view.Vec("z"));
-        }
-
-        // Preserve explicit connections even when the parameter-driven FX pose is neutral.
-        int lipSync = d?["lipSync"]?.AsInt(-1) ?? -1;
-        YamlNode visemeShapes = d?["VisemeBlendShapes"];
-        // Variant descriptors often reference a local stripped renderer; follow it to the source
-        // FBX GUID/fileID so the imported renderer name is preserved.
-        string visemeMesh = ResolveReferenceGameObjectName(package, scene, d?["VisemeSkinnedMesh"]);
-        avatar.VisemeRendererName = visemeMesh;
+        var view = d?["ViewPosition"];
+        var lipSync = VrchatAnimatorFaceParser.ReadLipSync(d);
         var visemeRef = d?["VisemeSkinnedMesh"];
+        var eye = d?["customEyeLookSettings"];
+        bool eyeLook = eye != null && d?["enableEyeLook"]?.AsBool() == true;
+        bool blendShapeLids = eye?["eyelidType"]?.AsInt() == 2;
+        var eyelidRef = blendShapeLids ? eye["eyelidsSkinnedMesh"] : null;
         var descriptorOwner = d?["m_GameObject"];
         var graph = package.PrefabGraph;
-        string ReadFaceRenderer(YamlNode renderer)
+        FaceRendererInput Renderer(YamlNode reference, string name, bool animated)
         {
-            string path = graph?.RendererAnimationPath(
+            if ((reference?.FileID ?? 0) == 0) return null;
+            string guid = reference.Guid ?? descriptorGuid;
+            long id = reference.FileID.Value;
+            var identity = ResolveObjectIdentity(package, guid, id);
+            string path = !animated ? null : graph?.RendererAnimationPath(
                 graph.Identity(descriptorOwner?.Guid ?? descriptorGuid, descriptorOwner?.FileID ?? 0),
-                graph.Identity(renderer?.Guid ?? descriptorGuid, renderer?.FileID ?? 0));
-            if (path != null && ResolveReferencedBlendShapeNames(package, scene, renderer, new()) is {} names)
-                avatar.DescriptorFaceChannels[path] = names;
-            return path;
+                graph.Identity(guid, id));
+            return new(new(ResolveDescriptorMeshTarget(package, identity), name), path,
+                animated ? ResolveReferencedBlendShapeNames(package, scene, reference, new()) : null, identity);
         }
-        avatar.VisemeRendererPath = ReadFaceRenderer(visemeRef);
-        var visemeTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, d?["VisemeSkinnedMesh"], avatar.FbxGuid);
-        // FaceEmo selects one face mesh: visemes, eyelids, then the direct Body child.
-        var faceReference = ExpressionFaceReference(d);
-        avatar.ExpressionFaceTarget = faceReference == null ? null :
-            ResolveDescriptorMeshTarget(package, descriptorGuid, faceReference, avatar.FbxGuid);
-        avatar.ExpressionFacePath = faceReference == null ? "Body" : null;
-        if (faceReference != null && ResolveObjectIdentity(package, faceReference.Guid ?? descriptorGuid, faceReference.FileID ?? 0) ==
-            ResolveObjectIdentity(package, d["VisemeSkinnedMesh"]?.Guid ?? descriptorGuid, d["VisemeSkinnedMesh"]?.FileID ?? 0))
-            foreach (var shape in visemeShapes?.Seq ?? new())
-                if (!string.IsNullOrEmpty(shape.AsString())) avatar.ExpressionVisemeNames.Add(shape.AsString());
-        // Explicit null is authored intent, not a failed lookup eligible for global fallback.
-        bool namedFallback = lipSync == 4 && (visemeTarget != null || !string.IsNullOrEmpty(visemeMesh));
-        if ((lipSync == 3 || namedFallback) && visemeShapes?.Seq != null && (d?["VisemeSkinnedMesh"]?.FileID ?? 0) != 0)
-        {
-            foreach ((string preset, int idx) in VrchatConstants.VisemeToVrcSlot())
-            {
-                if (idx < 0 || idx >= visemeShapes.Seq.Count)
-                {
-                    continue;
-                }
-                string shape = visemeShapes.Seq[idx]?.AsString();
-                if (string.IsNullOrEmpty(shape) || shape == "-none-")
-                {
-                    continue;
-                }
-                avatar.Visemes.Add(new VrchatViseme
-                {
-                    ResonitePreset = preset,
-                    BlendShapeName = shape,
-                    MeshGameObjectName = visemeMesh,
-                    MeshTarget = visemeTarget,
-                    RequireNamedRenderer = namedFallback && visemeTarget == null,
-                });
-            }
-        }
+        VrchatBoneTarget EyeBone(YamlNode reference) => eyeLook
+            ? ResolvePhysicsTarget(package, reference?.Guid ?? descriptorGuid, reference?.FileID ?? 0, avatar.FbxGuid)
+            : null;
 
-        // Blink: customEyeLookSettings with blendshape eyelids (eyelidType == 2).
-        YamlNode eye = d?["customEyeLookSettings"];
-        bool eyeLook = (d?["enableEyeLook"]?.AsBool() ?? false);
-        if (eyeLook && eye != null)
-        {
-            avatar.LeftEyeBoneTarget = ResolvePhysicsTarget(package, eye["leftEye"]?.Guid ?? descriptorGuid,
-                eye["leftEye"]?.FileID ?? 0, avatar.FbxGuid);
-            avatar.RightEyeBoneTarget = ResolvePhysicsTarget(package, eye["rightEye"]?.Guid ?? descriptorGuid,
-                eye["rightEye"]?.FileID ?? 0, avatar.FbxGuid);
-            avatar.LeftEyeBoneName = avatar.LeftEyeBoneTarget?.Name;
-            avatar.RightEyeBoneName = avatar.RightEyeBoneTarget?.Name;
-
-            int eyelidType = eye["eyelidType"]?.AsInt(0) ?? 0;
-            if (eyelidType == 2)
-            {
-                var renderer = eye["eyelidsSkinnedMesh"];
-                avatar.EyelidRendererPath = ReadFaceRenderer(renderer);
-                // eyelidsBlendshapes = [Blink, LookingUp, LookingDown]. Resonite drives blink via the
-                // EyeLinearDriver only, so take element [0] (Blink) and deliberately ignore the
-                // LookingUp/LookingDown shapes (they would otherwise be mis-wired as blink).
-                int[] eyelids = VrchatConstants.DecodeIntArray(eye["eyelidsBlendshapes"]);
-                int blinkIndex = eyelids.Length > 0 ? eyelids[0] : -1;
-                if (blinkIndex < 0) return;
-                string eyelidMesh = ResolveReferenceGameObjectName(package, scene, renderer);
-                if (eyelidMesh == null)
-                {
-                    avatar.UnresolvedBlinkRenderer = new UnityObjectId(renderer?.Guid ?? descriptorGuid, renderer?.FileID ?? 0);
-                    return;
-                }
-                avatar.Blink = new VrchatBlink { MeshGameObjectName = eyelidMesh, BlendShapeIndex = blinkIndex,
-                    MeshTarget = ResolveDescriptorMeshTarget(package, descriptorGuid, renderer, avatar.FbxGuid),
-                    BlendShapeName = ResolveReferencedBlendShape(package, scene, renderer, blinkIndex, new()) };
-            }
-        }
+        // Only the first slot is blink. The other two drive looking up and down.
+        int blink = eyeLook && blendShapeLids
+            ? VrchatConstants.DecodeIntArray(eye["eyelidsBlendshapes"]).FirstOrDefault(-1) : -1;
+        string eyelidName = blink >= 0 ? ResolveReferenceGameObjectName(package, scene, eyelidRef) : null;
+        // Even when eye tracking is disabled, eyelids can be the expression target.
+        return new(view?.IsMap == true ? ReadVec3(view) : null, lipSync,
+            Renderer(visemeRef, ResolveReferenceGameObjectName(package, scene, visemeRef), true),
+            Renderer(eyelidRef, eyelidName, eyeLook), EyeBone(eye?["leftEye"]), EyeBone(eye?["rightEye"]), blink,
+            blink >= 0 && eyelidName == null ? new UnityObjectId(eyelidRef?.Guid ?? descriptorGuid, eyelidRef?.FileID ?? 0) : null);
     }
 
-    private static YamlNode ExpressionFaceReference(YamlNode descriptor)
-        => descriptor?["lipSync"]?.AsInt() == 3 && (descriptor["VisemeSkinnedMesh"]?.FileID ?? 0) != 0
-            ? descriptor["VisemeSkinnedMesh"]
-            : descriptor?["customEyeLookSettings"]?["eyelidType"]?.AsInt() == 2 &&
-              (descriptor["customEyeLookSettings"]["eyelidsSkinnedMesh"]?.FileID ?? 0) != 0
-                ? descriptor["customEyeLookSettings"]["eyelidsSkinnedMesh"] : null;
-
-    private static VrchatBoneTarget ResolveDescriptorMeshTarget(UnityPackage package, string descriptorGuid,
-        YamlNode reference, string primaryFbxGuid)
+    private static VrchatBoneTarget ResolveDescriptorMeshTarget(UnityPackage package, (string Guid, long Id) identity)
     {
-        var identity = ResolveObjectIdentity(package, reference?.Guid ?? descriptorGuid, reference?.FileID ?? 0);
         if (identity.Guid == null) return null;
         var asset = package.ByGuid(identity.Guid);
         if (asset?.Extension is ".prefab" or ".unity")
@@ -2949,14 +2911,23 @@ public static partial class VrchatAvatarParser
             ParsePhysics(view, sourceGuid, avatar);
             return;
         }
-        ParseModelHierarchyState(package, avatar);
         var includedByScene = IncludedObjectsByScene(package, avatar, sourceGuid, sourceSubtree);
+        ApplyPhysics(avatar, ReadPhysics(package, includedByScene, avatar));
+        CapturePhysicsTargets(package, avatar, includedByScene);
+    }
+
+    private static List<PhysBoneInput> ReadPhysics(UnityPackage package,
+        IReadOnlyDictionary<string, HashSet<long>> includedByScene, VrchatAvatar avatar)
+    {
+        ParseModelHierarchyState(package, avatar);
+        var physics = new List<PhysBoneInput>();
+        var colliders = new Dictionary<UnityObjectId, ColliderInput>();
         foreach (var entry in package.PrefabGraph.Scenes)
         {
             string guid = entry.Guid;
             UnityScene scene = entry.Scene;
             var included = includedByScene[guid];
-            ParsePhysBones(scene, includedByScene, avatar, guid, package);
+            ReadPhysBones(scene, includedByScene, avatar, guid, package, physics, colliders);
             string skeletonModel = SelectLocalSkeletonModel(package, scene, avatar.FbxGuid);
             // A saved unpacked rig carries its pose in ordinary Transform documents,
             // not FBX property modifications. Collect all verified skeleton nodes,
@@ -3019,6 +2990,12 @@ public static partial class VrchatAvatarParser
                 if (targets.Length > 1) avatar.HierarchyOrders.Add(new(OrderTarget(transform.FileId), targets));
             }
         }
+        return physics;
+    }
+
+    private static void CapturePhysicsTargets(UnityPackage package, VrchatAvatar avatar,
+        IReadOnlyDictionary<string, HashSet<long>> includedByScene)
+    {
         CaptureTargetPlacements(package, avatar, includedByScene,
             avatar.PhysBones.SelectMany(b => b.IgnoreBoneTargets
                 .Concat(b.EnabledColliders.Select(c => c.AttachBoneTarget)).Append(b.RootBoneTarget))
@@ -3198,10 +3175,10 @@ public static partial class VrchatAvatarParser
         return ResolvePhysicsTarget(package, ownerGuid, ownerId, primaryGuid);
     }
 
-    private static void ParsePhysBones(UnityScene scene, IReadOnlyDictionary<string, HashSet<long>> includedByScene,
-        VrchatAvatar avatar, string sceneGuid, UnityPackage package)
+    private static void ReadPhysBones(UnityScene scene, IReadOnlyDictionary<string, HashSet<long>> includedByScene,
+        VrchatAvatar avatar, string sceneGuid, UnityPackage package, List<PhysBoneInput> physics,
+        Dictionary<UnityObjectId, ColliderInput> shapes)
     {
-        int initialCount = avatar.PhysBones.Count;
         foreach (YamlDocument pb in scene.MonoBehavioursByScript(
                      VrchatConstants.PhysBoneDllGuid, VrchatConstants.PhysBoneScriptFileId))
         {
@@ -3219,12 +3196,11 @@ public static partial class VrchatAvatarParser
 
             var owner = r?["rootTransform"]?.FileID is not (null or 0)
                 ? ResolvePhysicsOwner(package, scene, sceneGuid, r, avatar.FbxGuid) : rootTarget;
-            var bone = new VrchatPhysBone
+            var bone = new PhysBoneInput
             {
                 Enabled = r?["m_Enabled"]?.AsBool(true) ?? true,
-                RootBoneName = rootBone,
-                RootBoneTarget = rootTarget,
-                ComponentOwner = owner != rootTarget ? owner : null,
+                Root = r?["rootTransform"]?.FileID is not (null or 0) ? rootTarget : null,
+                Owner = owner,
                 Pull = r?["pull"]?.AsFloat(0.2f) ?? 0.2f,
                 Spring = r?["spring"]?.AsFloat(0.2f) ?? 0.2f,
                 Stiffness = r?["stiffness"]?.AsFloat(0.2f) ?? 0.2f,
@@ -3232,33 +3208,31 @@ public static partial class VrchatAvatarParser
                 GravityFalloff = r?["gravityFalloff"]?.AsFloat(0f) ?? 0f,
                 Immobile = r?["immobile"]?.AsFloat(0f) ?? 0f,
                 Radius = r?["radius"]?.AsFloat(0f) ?? 0f,
-                BuildRadiusCurve = ReadRadiusCurve(r?["radiusCurve"], ReadVec3(r?["endpointPosition"]).LengthSquared() > 0f),
-                IgnoreMultiChild = (r?["multiChildType"]?.AsInt() ?? 0) == 0,
+                MultiChildType = r?["multiChildType"]?.AsInt() ?? 0,
             };
-            if (r?["limitType"]?.AsInt() == 1)
+            var keys = r?["radiusCurve"]?["m_Curve"]?.Seq?.Select(key => new PhysBoneCurveKey
             {
-                Vec3 endpoint = ReadVec3(r?["endpointPosition"]);
-                Vec3 limitRotation = ReadVec3(r?["limitRotation"]);
-                float limit = r?["maxAngleX"]?.AsFloat(float.NaN) ?? float.NaN;
-                bool hasAngleCurve = HasCurveKeys(r?["maxAngleXCurve"]);
-                bool hasRotationCurve = HasCurveKeys(r?["limitRotationXCurve"]) ||
-                    HasCurveKeys(r?["limitRotationYCurve"]) || HasCurveKeys(r?["limitRotationZCurve"]);
-                bool hasSegmentCurve = HasCurveKeys(r?["pullCurve"]) || HasCurveKeys(r?["springCurve"]) ||
-                    HasCurveKeys(r?["stiffnessCurve"]) || HasCurveKeys(r?["gravityCurve"]) ||
-                    HasCurveKeys(r?["gravityFalloffCurve"]) || HasCurveKeys(r?["immobileCurve"]) ||
-                    HasCurveKeys(r?["maxStretchCurve"]) || HasCurveKeys(r?["maxSquishCurve"]) ||
-                    HasCurveKeys(r?["stretchMotionCurve"]);
-                bool invalidRadiusCurve = HasCurveKeys(r?["radiusCurve"]) &&
-                    bone.BuildRadiusCurve?.Invoke(1) == null;
-                if (float.IsFinite(endpoint.X) && float.IsFinite(endpoint.Y) && float.IsFinite(endpoint.Z) &&
-                    float.IsFinite(endpoint.LengthSquared()) && endpoint.LengthSquared() > 0f &&
-                    limitRotation == Vec3.Zero && !hasAngleCurve && !hasRotationCurve &&
-                    !hasSegmentCurve && !invalidRadiusCurve && float.IsFinite(bone.Radius) && bone.Radius >= 0f &&
-                    float.IsFinite(bone.Gravity) && limit is >= 0f and <= 90f)
-                    bone.AngleSegment = new VrmSpringAngleSegment(endpoint, limit, bone.Gravity);
-                else if (endpoint.LengthSquared() > 0f)
-                    UniLog.Warning($"PhysBone の Angle 制限は単純な静止姿勢中心の単一セグメントとして扱えません: {rootBone}");
-            }
+                Time = key["time"]?.AsFloat() ?? 0,
+                Value = key["value"]?.AsFloat() ?? 0,
+                InSlope = key["inSlope"]?.AsFloat() ?? 0,
+                OutSlope = key["outSlope"]?.AsFloat() ?? 0,
+                WeightedMode = key["weightedMode"]?.AsInt() ?? 0,
+                InWeight = key["inWeight"]?.AsFloat(float.NaN) ?? float.NaN,
+                OutWeight = key["outWeight"]?.AsFloat(float.NaN) ?? float.NaN
+            }).ToArray();
+            bool hasOtherCurves = HasCurveKeys(r?["maxAngleXCurve"]) || HasCurveKeys(r?["limitRotationXCurve"]) ||
+                HasCurveKeys(r?["limitRotationYCurve"]) || HasCurveKeys(r?["limitRotationZCurve"]) ||
+                HasCurveKeys(r?["pullCurve"]) || HasCurveKeys(r?["springCurve"]) ||
+                HasCurveKeys(r?["stiffnessCurve"]) || HasCurveKeys(r?["gravityCurve"]) ||
+                HasCurveKeys(r?["gravityFalloffCurve"]) || HasCurveKeys(r?["immobileCurve"]) ||
+                HasCurveKeys(r?["maxStretchCurve"]) || HasCurveKeys(r?["maxSquishCurve"]) ||
+                HasCurveKeys(r?["stretchMotionCurve"]);
+            bone.RadiusCurve = keys;
+            bone.Endpoint = ReadVec3(r?["endpointPosition"]);
+            bone.LimitType = r?["limitType"]?.AsInt() ?? 0;
+            bone.LimitRotation = ReadVec3(r?["limitRotation"]);
+            bone.MaxAngleX = r?["maxAngleX"]?.AsFloat(float.NaN) ?? float.NaN;
+            bone.HasOtherCurves = hasOtherCurves;
             YamlNode ignore = r?["ignoreTransforms"];
             if (ignore?.Seq != null)
             {
@@ -3267,8 +3241,7 @@ public static partial class VrchatAvatarParser
                     var target = ResolvePhysicsTarget(package, t?.Guid ?? sceneGuid, t?.FileID ?? 0, avatar.FbxGuid);
                     if (target?.Name != null)
                     {
-                        bone.IgnoreBoneNames.Add(target.Name);
-                        bone.IgnoreBoneTargets.Add(target);
+                        bone.Ignored.Add(target);
                     }
                 }
             }
@@ -3278,48 +3251,54 @@ public static partial class VrchatAvatarParser
                 foreach (YamlNode c in colliders.Seq)
                 {
                     var identity = package.PrefabGraph.Identity(c?.Guid ?? sceneGuid, c?.FileID ?? 0);
-                    var collider = ParseCollider(package, identity, includedByScene);
-                    if (collider != null)
-                    {
-                        bone.Colliders.Add(collider);
-                    }
+                    if (!shapes.TryGetValue(identity, out var collider))
+                        shapes[identity] = collider = ReadCollider(package, identity, includedByScene);
+                    if (collider != null) bone.Colliders.Add(collider);
                 }
             }
-            avatar.PhysBones.Add(bone);
-        }
-        int parsedCount = avatar.PhysBones.Count - initialCount;
-        if (parsedCount > 0)
-        {
-            UniLog.Log($"PhysBone を {parsedCount} 個取得しました。");
+            physics.Add(bone);
         }
     }
 
     private static bool HasCurveKeys(YamlNode node) => node?["m_Curve"]?.Seq is { Count: > 0 };
 
-    private static Func<int, Expressions.ExpressionCurve> ReadRadiusCurve(YamlNode node, bool hasEndpoint)
+    internal static void ConfigurePhysBone(VrchatPhysBone bone, PhysBoneCurveKey[] keys, Vec3 endpoint,
+        int limitType, Vec3 limitRotation, float limit, bool hasOtherCurves)
     {
-        if (node?["m_Curve"]?.Seq is not { Count: > 0 } keys) return null;
-        return levels => BakeRadiusCurve(keys, hasEndpoint ? levels : 0);
+        bool hasEndpoint = endpoint.LengthSquared() > 0f;
+        if (keys is { Length: > 0 })
+            bone.BuildRadiusCurve = levels => BakeRadiusCurve(keys, hasEndpoint ? levels : 0);
+        if (limitType != 1 || !hasEndpoint) return;
+        if (float.IsFinite(endpoint.LengthSquared()) && limitRotation == Vec3.Zero && !hasOtherCurves &&
+            (bone.BuildRadiusCurve == null || bone.BuildRadiusCurve(1) != null) &&
+            float.IsFinite(bone.Radius) && bone.Radius >= 0f && float.IsFinite(bone.Gravity) && limit is >= 0f and <= 90f)
+            bone.AngleSegment = new VrmSpringAngleSegment(endpoint, limit, bone.Gravity);
+        else
+            UniLog.Warning($"PhysBone の Angle 制限は単純な静止姿勢中心の単一セグメントとして扱えません: {bone.RootBoneName}");
     }
 
-    private static Expressions.ExpressionCurve BakeRadiusCurve(IReadOnlyList<YamlNode> keys, int endpointLevels)
+    private static Expressions.ExpressionCurve BakeRadiusCurve(PhysBoneCurveKey[] keys, int endpointLevels)
     {
         var curve = new Expressions.ExpressionCurve();
+        var weights = new List<(double In, double Out)>(keys.Length);
         foreach (var key in keys)
         {
-            float time = key["time"]?.AsFloat() ?? 0;
+            float time = key.Time;
             if (endpointLevels > 0) time = time * endpointLevels / (endpointLevels + 1f);
-            var point = new Expressions.ExpressionKey(time, key["value"]?.AsFloat() ?? 0,
-                key["inSlope"]?.AsFloat() ?? 0, key["outSlope"]?.AsFloat() ?? 0);
+            var point = new Expressions.ExpressionKey(time, key.Value,
+                key.InStep ? float.PositiveInfinity : key.InSlope, key.OutStep ? float.PositiveInfinity : key.OutSlope);
             if (!float.IsFinite(point.Time) || !float.IsFinite(point.Value) ||
                 float.IsNaN(point.InSlope) || float.IsNaN(point.OutSlope) ||
                 (curve.Keys.Count > 0 && point.Time <= curve.Keys[^1].Time)) return null;
+            if (!UnityWeightedExpressionCurve.TryReadWeights(key.WeightedMode, key.InWeight, key.OutWeight, out var weight))
+                return null;
+            weights.Add(weight);
             curve.Keys.Add(point);
         }
-        return UnityWeightedExpressionCurve.TryBake(curve, keys) ? curve : null;
+        return UnityWeightedExpressionCurve.TryBake(curve, weights) ? curve : null;
     }
 
-    private static VrchatPhysBoneCollider ParseCollider(UnityPackage package, UnityObjectId identity,
+    private static ColliderInput ReadCollider(UnityPackage package, UnityObjectId identity,
         IReadOnlyDictionary<string, HashSet<long>> includedByScene)
     {
         var scene = package.PrefabGraph.Scene(identity.Occurrence);
@@ -3330,40 +3309,14 @@ public static partial class VrchatAvatarParser
         }
         YamlNode r = doc.Root;
 
-        // insideBounds colliders keep bones *inside* the shape (inverted collision). Resonite's
-        // DynamicBoneCollider only pushes bones out, so converting these is wrong — skip them.
-        if (r?["insideBounds"]?.AsBool(false) ?? false)
-        {
-            return null;
-        }
-
-        int shapeType = r?["shapeType"]?.AsInt(0) ?? 0;
-        if (shapeType == 2) // plane: no DynamicBoneCollider equivalent.
-        {
-            return null;
-        }
-        float radius = r?["radius"]?.AsFloat(0f) ?? 0f;
-        float height = r?["height"]?.AsFloat(0f) ?? 0f;
-        Vec3 position = ReadVec3(r?["position"]);
-        Quat rotation = ReadQuat(r?["rotation"]);
-
-        var attachTarget = ResolvePhysicsRoot(package, scene, identity.Occurrence, r, null);
-        if (string.IsNullOrEmpty(attachTarget?.Name))
-        {
-            return null;
-        }
-
-        var collider = new VrchatPhysBoneCollider
-        {
-            Enabled = r?["m_Enabled"]?.AsBool(true) ?? true,
-            AttachBoneName = attachTarget.Name,
-            AttachBoneTarget = attachTarget,
-            Radius = radius,
-            Offset = position,
-        };
-        if (shapeType == 1)
-            collider.SetCapsule(position, Vec3.Transform(Vec3.UnitY, rotation), height);
-        return collider;
+        var target = ResolvePhysicsRoot(package, scene, identity.Occurrence, r, null);
+        if (string.IsNullOrEmpty(target?.Name)) return null;
+        bool explicitRoot = r?["rootTransform"]?.FileID is not (null or 0);
+        var owner = explicitRoot ? ResolvePhysicsOwner(package, scene, identity.Occurrence, r, null) : target;
+        return new(owner, explicitRoot ? target : null, r?["m_Enabled"]?.AsBool(true) ?? true,
+            r?["insideBounds"]?.AsBool(false) ?? false, r?["shapeType"]?.AsInt(0) ?? 0,
+            r?["radius"]?.AsFloat() ?? 0, r?["height"]?.AsFloat() ?? 0,
+            ReadVec3(r?["position"]), ReadQuat(r?["rotation"]));
     }
 
     private static Vec3 ReadVec3(YamlNode node)

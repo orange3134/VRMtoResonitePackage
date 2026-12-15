@@ -10,17 +10,14 @@ internal sealed class UnitySerializedAssets : IDisposable
     private readonly AssetsManager manager = new();
     private readonly AssetsFileInstance file;
     private readonly string guid;
+    private readonly string logicalPath;
     private readonly Dictionary<long, YamlDocument> documents = new();
 
     public UnitySerializedAssets(UnityAsset asset)
     {
         guid = asset.SourceGuid ?? asset.Guid;
+        logicalPath = asset.LogicalPath;
         file = manager.LoadAssetsFile(asset.DiskPath, false);
-        if (!file.file.Metadata.TypeTreeEnabled)
-        {
-            manager.UnloadAll();
-            throw new InvalidDataException($"Unity asset has no embedded type tree: {asset.LogicalPath}");
-        }
     }
 
     public int ClassId(long id) => file.file.GetAssetInfo(id)?.TypeId ?? 0;
@@ -28,6 +25,8 @@ internal sealed class UnitySerializedAssets : IDisposable
 
     public YamlDocument Read(long id)
     {
+        if (!file.file.Metadata.TypeTreeEnabled)
+            throw new InvalidDataException($"Unity asset has no embedded type tree: {logicalPath}");
         if (documents.TryGetValue(id, out var cached)) return cached;
         var info = file.file.GetAssetInfo(id);
         if (info == null) return null;

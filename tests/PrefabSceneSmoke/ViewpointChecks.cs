@@ -105,7 +105,7 @@ internal static class ViewpointChecks
         rig[BodyNode.RightEye] = right;
         left.LocalPosition = new float3(-.02f, .06f, .025f);
         right.LocalPosition = new float3(.02f, .06f, .025f);
-        var vrm = new VrmModel { FirstPersonOffset = new(.04f, -.03f, -.02f) };
+        var vrm = new AvatarModel { FirstPersonOffset = new(.04f, -.03f, -.02f) };
         float3 Compute(CliOptions offsets = null) => AvatarSetup.ComputeEyePosition(rig, vrm, float3.Up, float3.Forward,
             new AvatarSetupOptions { ViewForward = offsets?.ViewForward, ViewUp = offsets?.ViewUp });
         foreach (var source in new[] { ModelSource.Vrm0, ModelSource.Vrm1 })

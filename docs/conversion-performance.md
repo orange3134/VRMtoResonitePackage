@@ -23,7 +23,7 @@ LocalDBへの取り込みも含むため、圧縮単体の時間は別の保存�
 |---|---|
 | `run` | ログ初期化後のエンジン起動、ワールド作成、変換全体 |
 | `vrchat` | 展開、解析、FBX前処理・import、階層、表情補修、材質、FirstPerson、書き出し |
-| `parse-input` / `parse-view` | 候補探索、選択範囲の合成、モデル、Renderer、表情、PhysBone、MA |
+| `parse-input` / `parse-view` | 単独起動の候補探索、選択範囲の合成、モデル、Renderer、FX と PhysBone の入力抽出。後続の FX 解釈と `FinishPrefab` は `vrchat` の `avatar-parse` に含む |
 | `fbx-fileids:<asset>` | FBX参照解決器の構築。繰り返し回数と合計時間も調べる |
 | `repair-mesh:<renderer>` | メッシュ複製、shape編集、LocalDB保存 |
 | `materials` / `outline-mesh:<renderer>` | 材質生成、輪郭線補正の複製・三角形分類・保存 |
@@ -134,8 +134,8 @@ GUIは候補選択時に `UnityPackage.Open` / `ListAvatars` を実行して破�
 ### GUIの子プロセス結果を一度に取得する
 
 [MainWindow.RunConversionProcessAsync](../src/VrmToResonitePackage/Application/Desktop/MainWindow.cs) がジョブ単位で変換を依頼する。
-[ConversionProcess.RunBatch](../src/VrmToResonitePackage/Conversion/ConversionProcess.cs) はワーカーの標準出力と標準エラーを並行して読み取り、終了を待つ。
-[ConversionRunResult](../src/VrmToResonitePackage/Conversion/ConversionRunResult.cs) は両ストリームの全文をメモリに保持し、終了コードと出力ファイルからジョブの成否を判定する。
+[ConversionProcess.RunBatch](../src/VrmToResonitePackage/Application/ConversionProcess.cs) はワーカーの標準出力と標準エラーを並行して読み取り、終了を待つ。
+[WorkerOutput.CaptureAsync](../src/VrmToResonitePackage/Application/WorkerOutput.cs) が両ストリームの全文をメモリに保持する。`FromChildProcess` が終了コードと出力ファイルからジョブの成否を判定し、`ConversionRunResult` にまとめる。
 
 ## ログの読み違いを避ける
 

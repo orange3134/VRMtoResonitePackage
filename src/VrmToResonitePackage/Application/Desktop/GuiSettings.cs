@@ -88,24 +88,29 @@ internal sealed class GuiSettings
         ImportTimeoutSeconds = other.ImportTimeoutSeconds;
     }
 
+    internal void ApplyConversionDefaults(CliOptions options)
+    {
+        options.ResonitePath ??= ResonitePath;
+        options.FaceTracking |= FaceTracking;
+        options.NoExpressionMenu |= NoExpressionMenu;
+        options.DefaultUserScale |= DefaultUserScale;
+        options.ViewForward ??= ViewForward;
+        options.ViewUp ??= ViewUp;
+        options.NearClip ??= NearClip;
+        if (CliOptions.IsSupportedImportTimeout(ImportTimeoutSeconds))
+            options.ImportTimeoutSeconds = ImportTimeoutSeconds;
+    }
+
     public CliOptions ToCliOptions(IEnumerable<string> files)
     {
         var options = new CliOptions
         {
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? null : Path.GetFullPath(OutputDirectory),
-            ResonitePath = ResonitePath,
             NoAvatar = NoAvatar,
-            FaceTracking = FaceTracking,
             NoProtection = NoProtection,
-            NoExpressionMenu = NoExpressionMenu,
-            DefaultUserScale = DefaultUserScale,
-            KeepWorkingFiles = KeepWorkingFiles,
-            ViewForward = ViewForward,
-            ViewUp = ViewUp,
-            NearClip = NearClip,
-            ImportTimeoutSeconds = CliOptions.IsSupportedImportTimeout(ImportTimeoutSeconds)
-                ? ImportTimeoutSeconds : CliOptions.DefaultImportTimeoutSeconds
+            KeepWorkingFiles = KeepWorkingFiles
         };
+        ApplyConversionDefaults(options);
         foreach (string file in files)
         {
             options.InputFiles.Add(Path.GetFullPath(file));

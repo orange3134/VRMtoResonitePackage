@@ -2,7 +2,6 @@ namespace VrmToResonitePackage;
 
 internal sealed class PackageOutput
 {
-    internal const string BatchFileVariable = "RESOPON_BATCH_OUTPUTS_FILE";
     private readonly HashSet<string> _completed = new(StringComparer.OrdinalIgnoreCase);
 
     public PackageOutput(string batchFile = null)

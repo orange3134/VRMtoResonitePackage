@@ -31,3 +31,14 @@ class AnalysisBuildTests(unittest.TestCase):
             self.assertEqual(2, run.returncode)
             self.assertIn(b"--converter must match", run.stderr)
             self.assertFalse(output.exists())
+            dump.with_name("ResoPon.dll").write_bytes(converter.read_bytes())
+            for directory in (converter.parent, dump.parent):
+                (directory / "ResoPon.Contracts.dll").write_bytes(b"library A")
+            for name in ("ResoPon.Core.dll", "ResoPon.Contracts.dll"):
+                converter.with_name(name).write_bytes(b"library A")
+                dump.with_name(name).write_bytes(b"library B")
+                run = subprocess.run(run.args, capture_output=True)
+                self.assertEqual(2, run.returncode)
+                self.assertIn(f"--converter must match {name}".encode(), run.stderr)
+                self.assertFalse(output.exists())
+                dump.with_name(name).write_bytes(b"library A")

@@ -6,6 +6,14 @@ namespace VrmToResonitePackage.Vrchat;
 /// <summary>Constant FX base-layer values underlying the imported face expressions.</summary>
 internal static class VrchatExpressionDefaults
 {
+    internal static void KeepImportedBindings(VrchatAvatar avatar)
+    {
+        var imported = avatar.Expressions.Clips.SelectMany(c => c.Curves).Select(c => c.Binding).ToHashSet();
+        var defaults = avatar.BaseExpressionInitialValues;
+        foreach (var binding in defaults.Keys.Where(b => !imported.Contains(b)).ToArray())
+            defaults.Remove(binding);
+    }
+
     public static Dictionary<ExpressionBinding, float> Read(YamlNode state, YamlNode clip)
     {
         var result = new Dictionary<ExpressionBinding, float>();

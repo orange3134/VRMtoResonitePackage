@@ -5,8 +5,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using VrmToResonitePackage.Vrm;
 using VrmToResonitePackage.Vrchat;
+using ResoPon.Contracts;
 
 namespace VrmToResonitePackage;
 
@@ -17,6 +17,7 @@ internal sealed class MainWindow : Window
     private readonly Grid _dropZone;
     private readonly TextBlock _title;
     private readonly TextBlock _message;
+    private readonly TextBlock _stageMessage;
     private readonly TextBlock _detail;
     private readonly Button _settingsButton;
     private readonly Button _helpButton;
@@ -128,6 +129,14 @@ internal sealed class MainWindow : Window
             Foreground = TextBrush,
             TextWrapping = TextWrapping.Wrap
         };
+        _stageMessage = new TextBlock
+        {
+            Margin = new Thickness(0, 10, 0, 0),
+            TextAlignment = TextAlignment.Center,
+            FontSize = 16,
+            Foreground = TextBrush,
+            TextWrapping = TextWrapping.Wrap
+        };
         _detail = new TextBlock
         {
             Margin = new Thickness(0, 12, 0, 0),
@@ -159,6 +168,7 @@ internal sealed class MainWindow : Window
         center.Children.Add(_title);
         center.Children.Add(_dropZone);
         center.Children.Add(_message);
+        center.Children.Add(_stageMessage);
         center.Children.Add(_detail);
         center.Children.Add(_openLogsButton);
         _root.Children.Add(center);
@@ -313,6 +323,7 @@ internal sealed class MainWindow : Window
         _packageIcon.Visibility = Visibility.Collapsed;
         _title.Visibility = Visibility.Collapsed;
         _message.Visibility = Visibility.Collapsed;
+        _stageMessage.Visibility = Visibility.Collapsed;
         _detail.Visibility = Visibility.Collapsed;
         _settingsButton.IsEnabled = true;
         _title.Text = "";
@@ -334,6 +345,8 @@ internal sealed class MainWindow : Window
         _settingsButton.IsEnabled = false;
         _spinnerTimer.Start();
         _message.Text = fileName;
+        _stageMessage.Text = "";
+        _stageMessage.Visibility = Visibility.Visible;
         _detail.Text = AppLocalization.Get("ConversionLogLocation");
     }
 
@@ -348,6 +361,7 @@ internal sealed class MainWindow : Window
         _loadingArea.Visibility = Visibility.Collapsed;
         _title.Visibility = Visibility.Visible;
         _message.Visibility = Visibility.Visible;
+        _stageMessage.Visibility = Visibility.Collapsed;
         _detail.Visibility = Visibility.Visible;
         _settingsButton.IsEnabled = true;
         _outputFiles = result.OutputFiles.Where(File.Exists).ToArray();
@@ -415,7 +429,7 @@ internal sealed class MainWindow : Window
             {
                 if (batchFile != null) File.Delete(batchFile);
             }
-            ShowComplete(ConversionRunResult.Combine(results));
+            ShowComplete(WorkerOutput.Combine(results));
         }
         catch (Exception ex)
         {
@@ -429,6 +443,7 @@ internal sealed class MainWindow : Window
             _packageIcon.Visibility = Visibility.Collapsed;
             _title.Visibility = Visibility.Visible;
             _message.Visibility = Visibility.Visible;
+            _stageMessage.Visibility = Visibility.Collapsed;
             _detail.Visibility = Visibility.Visible;
             _settingsButton.IsEnabled = true;
             _title.Text = AppLocalization.Get("ConversionFailed");
@@ -468,7 +483,7 @@ internal sealed class MainWindow : Window
                 string.Equals(extension, ".vrm", StringComparison.OrdinalIgnoreCase))
             {
                 ShowConverting(AppLocalization.Format("AnalyzingFile", Path.GetFileName(file)));
-                IReadOnlyList<string> transparentMaterials = await Task.Run(() => ListMtoonTransparentMaterials(file));
+                IReadOnlyList<string> transparentMaterials = await Task.Run(() => ConversionPreview.ListMtoonTransparentMaterials(file));
                 if (transparentMaterials.Count > 0)
                 {
                     IReadOnlyList<string> cutoutMaterials = SelectTransparentModes(transparentMaterials);
@@ -492,7 +507,7 @@ internal sealed class MainWindow : Window
                 string.Equals(extension, ".prefab", StringComparison.OrdinalIgnoreCase))
             {
                 ShowConverting(AppLocalization.Format("AnalyzingFile", Path.GetFileName(file)));
-                IReadOnlyList<VrchatAvatarChoice> avatars = await Task.Run(() => ListPackageAvatars(file));
+                IReadOnlyList<VrchatAvatarChoice> avatars = await Task.Run(() => ConversionPreview.ListPackageAvatarsOrEmpty(file));
                 VrchatAvatarChoice selected = avatars.Count == 1 ? avatars[0] : null;
                 if (avatars.Count > 1)
                 {
@@ -508,7 +523,7 @@ internal sealed class MainWindow : Window
                 if (_settings.PromptMtoonTransparentBlendMode)
                 {
                     IReadOnlyList<string> transparentMaterials = await Task.Run(() =>
-                        ListUnityTransparentMaterials(file, option.AvatarId));
+                        ConversionPreview.ListUnityTransparentMaterials(file, option.AvatarId));
                     if (transparentMaterials.Count > 0)
                     {
                         IReadOnlyList<string> cutoutMaterials = SelectTransparentModes(transparentMaterials);
@@ -555,40 +570,6 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private static IReadOnlyList<VrchatAvatarChoice> ListPackageAvatars(string path)
-    {
-        using var profile = ConversionProfile.Start("avatar-list");
-        try
-        {
-            using Unity.UnityPackage package = Unity.UnityPackage.Open(path);
-            profile?.Mark("package-open");
-            return Vrchat.VrchatAvatarParser.ListAvatars(package);
-        }
-        catch
-        {
-            // If listing fails, fall through to a normal (auto-select) conversion.
-            return Array.Empty<VrchatAvatarChoice>();
-        }
-    }
-
-    private static IReadOnlyList<string> ListMtoonTransparentMaterials(string path)
-    {
-        VrmModel model = VrmParser.Parse(path);
-        return model.Materials.Values
-            .Where(material => material.IsMToon && material.AlphaMode == "blend")
-            .Select(material => material.Name)
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-    }
-
-    private static IReadOnlyList<string> ListUnityTransparentMaterials(string path, AvatarCandidateId id)
-    {
-        using Unity.UnityPackage package = Unity.UnityPackage.Open(path);
-        Vrchat.VrchatAvatar avatar = Vrchat.VrchatAvatarParser.Parse(package, null, id);
-        return Vrchat.VrchatMaterialBuilder.ListTransparentMaterials(avatar, package);
-    }
-
     private VrchatAvatarChoice SelectAvatar(string packageFile, IReadOnlyList<VrchatAvatarChoice> avatars)
     {
         var dialog = new AvatarSelectionWindow(Path.GetFileName(packageFile), avatars) { Owner = this };
@@ -601,14 +582,18 @@ internal sealed class MainWindow : Window
         return dialog.ShowDialog() == true ? dialog.CutoutMaterials : null;
     }
 
-    private static Task<ConversionRunResult> RunConversionProcessAsync(
+    private Task<ConversionRunResult> RunConversionProcessAsync(
         CliOptions options, string resonitePath, string batchFile)
     {
         string logsDirectory = Path.Combine(AppContext.BaseDirectory, "Logs");
-        return ConversionRunResult.CaptureAsync((output, error) =>
-            Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile)),
+        var progress = new Progress<ConversionStage>(ShowConversionStage);
+        return WorkerOutput.CaptureAsync((output, error) =>
+            Task.Run(() => ConversionProcess.RunBatch(options, resonitePath, output, error, batchFile, progress)),
             options.InputFiles.Count, logsDirectory);
     }
+
+    private void ShowConversionStage(ConversionStage stage) =>
+        _stageMessage.Text = AppLocalization.Get("Stage" + stage);
 
     private void WindowOnDragEnter(object sender, DragEventArgs e)
     {
@@ -717,7 +702,7 @@ internal sealed class MainWindow : Window
         }
     }
 
-    /// <summary>The rotating loading mark with the "変換中..." caption layered on top of it.</summary>
+    /// <summary>Keep the fixed caption inside the rotating ring in every language.</summary>
     private Grid BuildLoadingArea()
     {
         var area = new Grid
@@ -740,11 +725,16 @@ internal sealed class MainWindow : Window
             Text = AppLocalization.Get("Converting"),
             FontSize = 22,
             FontWeight = FontWeights.SemiBold,
-            Foreground = TextBrush,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
+            Foreground = TextBrush
         };
-        area.Children.Add(_loadingCaption);
+        area.Children.Add(new Viewbox
+        {
+            MaxWidth = 88,
+            StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _loadingCaption
+        });
         return area;
     }
 

@@ -1,5 +1,11 @@
 # Third-party notices
 
+## ResoPon logo
+
+YOUR created the ResoPon logo. The Unity extension includes a white version
+with a transparent background in `tools/unity/Editor/ResoPonLogo.png`.
+ResoPon has permission to adapt and redistribute the logo with this credit.
+
 ## pstack (development tools)
 
 The repository includes the Codex port of Lauren Tan's pstack from
@@ -59,9 +65,18 @@ The source files, relative to `Packages/jp.suzuryg.face-emo/`, are:
 These parts are adapted to ResoPon's Unity YAML reader and fixed-pose output,
 primarily in `VrchatFaceEmoExpressionImporter`, `VrchatExpressionDetection`,
 `VrchatExpressionParser`, and the face-mesh selection in `VrchatAvatarParser`.
-FaceEmo's Unity Editor package, UI, assets, and bundled third-party libraries
-are not included by this integration. The following notice applies to the
-FaceEmo-derived portions, not to the entire converter or to input avatar assets.
+
+ResoPon.Core also embeds three MIT-licensed Prefab templates from the same
+commit under `Editor/Detail/AV3/Template/`. They supply missing references
+in Unity archives. Only trailing whitespace was removed.
+
+- `FaceEmo_IndicatorSound.prefab`
+- `FaceEmo_EmoteLocker.prefab`
+- `FaceEmo_EmoteOverrideExample.prefab`
+
+FaceEmo's Unity Editor package, UI, audio, controllers and bundled third-party
+libraries are excluded. The following license covers the FaceEmo-derived
+portions, including the three templates.
 
 The MIT License (MIT)
 Copyright (c) 2023 suzuryg

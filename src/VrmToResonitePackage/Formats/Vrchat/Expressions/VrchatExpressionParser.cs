@@ -8,17 +8,20 @@ namespace VrmToResonitePackage.Vrchat;
 public static class VrchatExpressionParser
 {
     public static ExpressionModel Parse(UnityPackage package, YamlNode descriptor, IEnumerable<YamlNode> modularComponents = null)
+        => ParseFx(package, FxController.FromDescriptor(descriptor), modularComponents);
+
+    internal static ExpressionModel ParseFx(UnityPackage package, IEnumerable<FxController> layers,
+        IEnumerable<YamlNode> modularComponents = null)
     {
         var model = new ExpressionModel { DetectedExpressions = new(), ImportedPatterns = new() };
         var clips = new Dictionary<string, ExpressionClip>(StringComparer.Ordinal);
         var importer = new VrchatFaceEmoExpressionImporter(modularComponents, ReadClip);
         var controllers = new List<(UnityScene Scene, string Id)>();
-        foreach (var playable in descriptor?["baseAnimationLayers"]?.Seq ?? new())
+        foreach (var layer in layers)
         {
-            if (playable["isDefault"]?.AsBool() == true || playable["type"]?.AsInt() != 5) continue;
-            var asset = package.ByGuid(playable["animatorController"]?.Guid);
+            var asset = package.ByGuid(layer.Guid);
             if (asset?.HasContent != true) continue;
-            var scene = package.ReadController(playable["animatorController"]);
+            var scene = package.ReadController(layer.Guid, layer.FileId);
             if (scene == null) { Warn(asset.LogicalPath + ": unsupported controller type"); continue; }
             controllers.Add((scene, asset.Guid + ":" + controllers.Count));
         }

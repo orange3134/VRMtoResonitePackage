@@ -16,6 +16,14 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 
 ## 使用範囲
 
+Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab のインスタンス化、GameObject の読み取りとメッシュ・マテリアル・アニメーションの取得を行う独立実装。拡張の配布対象はメニューと情報取得の C# スクリプト、共通型（`src/ResoPon.Contracts/` の `Avatar*.cs` と `ConversionMessage.cs` の計 5 本または `ResoPon.Contracts.dll`）、`ResoPonLogo.png`。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
+
+ロゴは YOUR さん制作。デスクトップ版の `Application/Desktop/Images/logo.svg`（導入コミット `9b9c155`）を白色・背景透過の PNG に加工し、Unity 拡張の `tools/unity/Editor/ResoPonLogo.png` として配布する。2026-12-14 にプロジェクト管理者が、作者表記を残して Unity 拡張向けに加工・公開再配布できることを確認した。作者表記は導入手順と [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) に残す。EXE に含める画像は従来の SVG で、PNG はソース配布に含める。
+
+`ResoPon.Core` と `ResoPon.Contracts` は既存の変換処理と入力型を分割して単一 EXE に含める。AssetsTools.NET の参照先は Core に移した。共通入力型に外部依存はなく、分割による第三者コードの追加や通知対象の変更はない。
+
+変換ウィンドウの配置では、Unity がユーティリティウィンドウの位置を保存・復元する条件を UnityCsReference 2022.3 で確認した。参照範囲は [EditorWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/EditorWindow.cs) と [ContainerWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/ContainerWindow.cs)。コードの取り込みはなく、追加の配布通知はない。
+
 FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復元は、本リポジトリの解析結果と
 インストール済みResoniteのMeshX APIによる独立実装。登録アバターのUnity採取値はローカルで照合し、
 回帰試験には自作のメッシュとウェイトを使う。追加の外部コード・アバターデータは配布しない。
@@ -65,7 +73,7 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 | 参照元 | 対象と確認範囲 |
 |---|---|
 | Avatar Expression Editor | コントローラー判定。著作権表示と許諾文をソース・配布物に保持。[入力資料](controller-gestures.md)参照 |
-| FaceEmo | VRChat表情の検出と選択処理の移植。[取り込み資料](vrchat-expression-import.md)参照 |
+| FaceEmo | VRChat表情の検出と選択処理の移植、標準 Prefab 3点の同梱。[取り込み資料](vrchat-expression-import.md)参照 |
 | Resonite.UnitySDK | MaterialTuner、LilToonConverter、VrchatMaterialBuilder、ShaderPropertyFallbackConverter、ベイク計画。MToon・lilToon変換を照合 |
 | Unity Editor 2022.3.22f1（887be4894c44）/ Resonite.UnityShaders（aa22eff、MIT） | ローカルの `UnityStandardInput.cginc`・`UnityStandardCore.cginc` と Editor で作成した材質から、組み込み Standard の参照 ID・既定値・UV・反射と不透明度に使うチャンネルを確認。`XSFrag.cginc` と `XSLightingFunctions.cginc` で金属マップのサンプラーと出力側の係数を照合。同じファイル内の材質とテクスチャの参照 ID は、Editor で自作・保存した Prefab から採取した。変換処理とテスト材質は独立実装し、両シェーダーのソースや素材は配布しない。追加の第三者通知はない |
 | Unity Editor 2022.3.22f1（887be4894c44） | 自作材質のシェーダーを切り替え、保存された旧プロパティと `Material.HasProperty` の結果を比較。`UnityStandardInput.cginc` で遮蔽チャンネル、`UnityStandardBRDF.cginc` と `UnityGlobalIllumination.cginc` で反射のキーワードを確認。テスト材質は自作で、Unity のソース・素材や追加の配布依存は取り込んでいない |
@@ -98,6 +106,20 @@ VRM 1.0の左右判定と面の表裏の処理は、自作の骨・メッシュ�
 `Resonite~/ResoniteHook/MA.Gadgets/resources/loading_standin.resonitepackage` 内の画像とバイト一致する。
 SHA-256 は `30a0bc21f298c2e75427245468405849b6c7ea67eb9ced14ecbc5dc1ef3eabb3`。
 生成アバターへのライセンスコメント追加は行わず、出典と許諾文はソース・配布物側に保持する。
+
+Unity 拡張の Manual Bake 連携では [NDMF](https://github.com/bdunderscore/ndmf) 1.15.1 の
+`Menus.cs`、`AvatarProcessor.cs`、`BuildContext.cs`、`AssetSaver.cs`、エラー報告の型を参照し、
+プロジェクトに導入済みの API を呼び出す。NDMF の `COPYING.md` は MIT、Copyright (c) 2023-2024 bd_ (and other contributors)。
+未保存アセットの扱いは NDMF 1.15.3 の `VisitAssets.cs` も参照し、Unity の API で複製と参照の検査を実装した。
+検証には [Modular Avatar](https://github.com/bdunderscore/modular-avatar) 1.19.5 の Bone Proxy も使用した
+（コードは MIT、Copyright (c) 2022 bd_、`Editor/images` は別条件）。
+連携とテストは独立実装で、これらのソース・ライブラリ・画像を取り込まず、配布物の通知対象は増えない。
+
+Unity のメッシュ取得と外部プロセスへの受け渡しの設計では modular-avatar-resonite の
+`1ec58b5`（MIT、Copyright (c) 2025 bd_）の `Editor/SerializeAvatar/AvatarSerializer.cs`、
+`Editor/ResoniteBackendRunner.cs`、`Resonite~/ResoniteHook/Puppeteer/conversion/` の `RootConverter.cs`、`MeshTranslator.cs`、`MeshRenderer.cs` を参照した。
+メッシュのバイナリ形式と MeshX の構築処理は ResoPon 独自の実装。PhysBone はプロジェクトに入っている VRChat SDK の型を使う。
+検証環境は Unity 2022.3.22f1、VRChat SDK 3.10.7。参照先のコードや SDK は同梱せず、配布物の通知対象は増えない。
 
 PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプセルの球配置は
 modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
@@ -137,7 +159,7 @@ EditorOnly の所有元を持つコライダーの扱いは、既存の prefab �
 無効なコライダーの扱いはインストール済み FrooxEngine.dll の `DynamicBoneChain.Simulate`
 による静的参照の読み取りを確認した。エンジンの実装コードは取り込んでいない。
 
-`Application/Desktop/Images/ResoPon.png`、`.ico`、`logo.svg`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
+`Application/Desktop/Images/ResoPon.png`、`.ico`、`loading.svg`、`arrow.svg` は作者が自作と確認済み。
 Modular Avatar の `Editor/images` はMITの対象外だが、本アプリには含めていない。
 
 ## Unity参照データの採取ツール
@@ -191,9 +213,15 @@ FBX局所行列の復元は、[Autodesk FBX Developer Help 2020の変換行列�
 シーン採取と依存補完も本リポジトリの既存APIによる独立実装で、新しい配布依存・通知対象はない。
 ローカルのAizara再採取にはユーザー導入済みAvatarMenuCreatorForMA 1.39.0
 （Narazaka、Zlib、同梱LICENSEを確認）を使用した。Yuzukiの隔離プロジェクトには既存の
-FaceEmo 1.7.0（Copyright (c) 2023 suzuryg、MIT、内包コードの表示を含むLICENSE.md）を
-通知ごと保持し、参照するテンプレートもローカル検証に限る。両パッケージのコード・アセット・
-Unity採取値を本リポジトリや配布EXEへ取り込まないため、THIRD-PARTY-NOTICESの追加は不要。
+FaceEmo 1.7.0（Copyright (c) 2023 suzuryg、MIT）を通知ごと保持する。
+検証プロジェクトのアバター、Unity 採取値、AvatarMenuCreatorForMA は同梱しない。
+
+スタンドアロン版には [FaceEmo 1.7.0 の Template](https://github.com/suzuryg/face-emo/tree/829f9ddf5d75aa28cbfa93293ade8c901f191ea0/Packages/jp.suzuryg.face-emo/Editor/Detail/AV3/Template)
+から `FaceEmo_IndicatorSound.prefab`、`FaceEmo_EmoteLocker.prefab`、`FaceEmo_EmoteOverrideExample.prefab`
+を行末空白のみ除いて取り込んだ。パッケージの LICENSE.md で MIT 許諾を確認し、
+[原典と許諾文](../src/ResoPon.Core/Resources/FaceEmo/LICENSE.md) をテンプレートとともに
+ResoPon.Core に埋め込み、単一 EXE と THIRD-PARTY-NOTICES.md に表示を保持する。
+参照先の SDK、音声、Animator Controller、FaceEmo の内包ライブラリは取り込まない。
 
 共有Meshのv2回帰検査は自作の最小FBX・Prefabを既存のAssimpとパーサで読み取る。
 一括変換の相対パス回帰検査もPython標準ライブラリと自作データのみを使う。

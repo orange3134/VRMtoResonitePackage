@@ -4,20 +4,37 @@ using VrmToResonitePackage.Vrm;
 namespace VrmToResonitePackage.Vrchat;
 
 /// <summary>
-/// Adapts a parsed <see cref="VrchatAvatar"/> into the <see cref="VrmModel"/> shape the downstream
-/// avatar/rig/spring setup consumes. Synthetic node/mesh indices retain prefab object and model
-/// identities where available, alongside GameObject names, Animator paths and shape names/indices.
+/// Converts a parsed <see cref="VrchatAvatar"/> to the <see cref="AvatarModel"/> that VRM and VRChat
+/// share for rig and spring bone setup. Synthetic node and mesh indices preserve prefab and model
+/// identities where available, alongside GameObject names, Animator paths and shape names and indices.
 /// </summary>
 public static class VrchatModelAdapter
 {
-    public static VrmModel ToVrmModel(VrchatAvatar avatar)
+    public static AvatarModel ToAvatarModel(VrchatAvatar avatar)
     {
-        var model = new VrmModel { Source = ModelSource.VrchatFbx, Title = avatar.Name };
+        var model = new AvatarModel
+        {
+            Source = ModelSource.VrchatFbx,
+            Title = avatar.Name,
+            RigViewpoint = avatar.RigViewpoint,
+            FxExpressions = avatar.Expressions,
+            BaseExpressionInitialValues = avatar.BaseExpressionInitialValues,
+            BlinkInitialValues = avatar.BlinkInitialValues,
+        };
+
+        foreach (var target in avatar.IndexedNodes)
+        {
+            model.NodeTargets.Add(model.NodeNames.Count, target);
+            model.NodeNames.Add(target.Name);
+            model.NodeMeshIndices.Add(-1);
+        }
+        if (avatar.IndexedNodes.Count > 0) model.MeshBindingRootPath = "";
 
         // Intern bone/mesh names into a synthetic node table (index -> name).
         var nodeIndexByName = new Dictionary<string, int>(StringComparer.Ordinal);
         int NodeFor(string name, VrchatBoneTarget target = null)
         {
+            if (target?.NodeIndex is int node) return node;
             if (string.IsNullOrEmpty(name))
             {
                 return -1;
@@ -48,14 +65,14 @@ public static class VrchatModelAdapter
             }
         }
         // The descriptor may reference eye bones absent from, or different to, the humanoid map.
-        if (!string.IsNullOrEmpty(avatar.LeftEyeBoneName))
+        if (avatar.LeftEyeBoneTarget?.NodeIndex != null || !string.IsNullOrEmpty(avatar.LeftEyeBoneName))
             model.HumanBones["leftEye"] = NodeFor(avatar.LeftEyeBoneName, avatar.LeftEyeBoneTarget);
-        if (!string.IsNullOrEmpty(avatar.RightEyeBoneName))
+        if (avatar.RightEyeBoneTarget?.NodeIndex != null || !string.IsNullOrEmpty(avatar.RightEyeBoneName))
             model.HumanBones["rightEye"] = NodeFor(avatar.RightEyeBoneName, avatar.RightEyeBoneTarget);
 
         // One synthetic mesh per face/eyelid GameObject that owns blendshapes.
         var meshIndexByGameObject = new Dictionary<(string Name, string Path, VrchatBoneTarget Target), int>();
-        int MeshFor(string gameObjectName, string bindingPath = null, VrchatBoneTarget target = null)
+        int MeshFor(string gameObjectName, string bindingPath, VrchatBoneTarget target)
         {
             gameObjectName ??= target?.Name;
             // A null/empty name (variant-of-FBX stripped mesh) maps to a mesh with no node hint, so
@@ -65,9 +82,8 @@ public static class VrchatModelAdapter
             {
                 meshIndex = meshIndexByGameObject.Count;
                 if (bindingPath != null) model.MeshBindingPaths[meshIndex] = bindingPath;
-                model.MeshToNodes[meshIndex] = string.IsNullOrEmpty(gameObjectName)
-                    ? new List<int>()
-                    : new List<int> { NodeFor(gameObjectName, target) };
+                int node = avatar.IndexedNodes.Count > 0 ? target?.NodeIndex ?? -1 : NodeFor(gameObjectName, target);
+                model.MeshToNodes[meshIndex] = node < 0 ? [] : [node];
                 meshIndexByGameObject[key] = meshIndex;
             }
             return meshIndex;
@@ -76,12 +92,44 @@ public static class VrchatModelAdapter
         if (avatar.ExpressionFaceTarget != null || avatar.ExpressionFacePath != null)
             model.ExpressionFaceMeshIndex = MeshFor(avatar.ExpressionFaceTarget?.Name,
                 avatar.ExpressionFacePath, avatar.ExpressionFaceTarget);
+        AddFace(avatar, model, MeshFor);
+
+        var physics = new Physics(model);
+        foreach (VrchatPhysBone pb in avatar.PhysBones)
+        {
+            int rootNode = NodeFor(pb.RootBoneName, pb.RootBoneTarget);
+            if (rootNode < 0)
+            {
+                continue;
+            }
+            var chain = physics.AddChain(pb, rootNode, pb.ComponentOwner is { } owner ? NodeFor(owner.Name, owner) : null);
+            foreach (var (ignoredBoneName, ignoredIndex) in pb.IgnoreBoneNames.Select((name, index) => (name, index)))
+            {
+                int ignoredNode = NodeFor(ignoredBoneName, pb.IgnoreBoneTargets.ElementAtOrDefault(ignoredIndex));
+                if (ignoredNode >= 0 && !chain.ExcludedRootNodes.Contains(ignoredNode))
+                {
+                    chain.ExcludedRootNodes.Add(ignoredNode);
+                }
+            }
+            // StaticColliders uses its referenced spheres even when their component is disabled.
+            foreach (VrchatPhysBoneCollider collider in pb.EnabledColliders)
+            {
+                int node = NodeFor(collider.AttachBoneName, collider.AttachBoneTarget);
+                if (node >= 0) physics.AddCollider(chain, node, collider);
+            }
+        }
+
+        return model;
+    }
+
+    private static void AddFace(VrchatAvatar avatar, AvatarModel model, Func<string, string, VrchatBoneTarget, int> meshFor)
+    {
         model.ExpressionVisemeNames.UnionWith(avatar.ExpressionVisemeNames);
 
         // Visemes (resolved by blendshape name on the viseme mesh).
         foreach (VrchatViseme viseme in avatar.Visemes)
         {
-            int meshIndex = MeshFor(viseme.MeshGameObjectName, viseme.MeshGameObjectPath, viseme.MeshTarget);
+            int meshIndex = meshFor(viseme.MeshGameObjectName, viseme.MeshGameObjectPath, viseme.MeshTarget);
             var expression = new VrmExpression { Preset = viseme.ResonitePreset, Name = viseme.ResonitePreset };
             expression.Binds.Add(new VrmExpressionBind { MeshIndex = meshIndex, Target = new MorphTarget.Named(viseme.BlendShapeName), Weight = 1f,
                 RequiredRendererName = viseme.RequireNamedRenderer ? viseme.MeshGameObjectName : null });
@@ -104,71 +152,55 @@ public static class VrchatModelAdapter
             }
             blink.Binds.Add(new VrmExpressionBind
             {
-                MeshIndex = MeshFor(sourceBlink.MeshGameObjectName, sourceBlink.MeshGameObjectPath, sourceBlink.MeshTarget),
+                MeshIndex = meshFor(sourceBlink.MeshGameObjectName, sourceBlink.MeshGameObjectPath, sourceBlink.MeshTarget),
                 Target = shapeName != null ? new MorphTarget.Named(shapeName) : new MorphTarget.Indexed(sourceBlink.BlendShapeIndex),
                 Weight = 1f,
             });
         }
+    }
 
-        // Spring bones from PhysBones. Identical colliders shared by several PhysBones are
-        // de-duplicated so chains reference one collider instance instead of a private copy each.
-        var colliderIndices = new Dictionary<(int Node, System.Numerics.Vector3 Center,
-            System.Numerics.Vector3 Direction, float Height, float Radius), int>();
-        foreach (VrchatPhysBone pb in avatar.PhysBones)
+    private sealed class Physics(AvatarModel model)
+    {
+        private readonly Dictionary<(int Node, System.Numerics.Vector3 Center,
+            System.Numerics.Vector3 Direction, float Height, float Radius), int> colliderIndices = new();
+
+        internal VrmSpringChain AddChain(VrchatPhysBone pb, int rootNode, int? owner)
         {
-            int rootNode = NodeFor(pb.RootBoneName, pb.RootBoneTarget);
-            if (rootNode < 0)
+            var chain = new VrmSpringChain
             {
-                continue;
-            }
-            var chain = new VrmSpringChain { Name = pb.RootBoneName, Enabled = pb.Enabled, HitRadius = MathX.Max(0f, pb.Radius),
-                BuildRadiusCurve = pb.BuildRadiusCurve, IgnoreMultiChild = pb.IgnoreMultiChild,
-                AngleSegment = pb.AngleSegment };
-            if (pb.ComponentOwner is { } owner)
-            {
-                chain.ComponentOwnerNode = NodeFor(owner.Name, owner);
-                chain.ComponentOwnerTemplate = pb.ComponentOwnerTemplate;
-            }
+                Name = pb.RootBoneName,
+                Enabled = pb.Enabled,
+                HitRadius = MathX.Max(0f, pb.Radius),
+                BuildRadiusCurve = pb.BuildRadiusCurve,
+                IgnoreMultiChild = pb.IgnoreMultiChild,
+                AngleSegment = pb.AngleSegment,
+                ComponentOwnerNode = owner,
+                ComponentOwnerTemplate = pb.ComponentOwnerTemplate
+            };
             chain.RootNodes.Add(rootNode);
-            foreach (var (ignoredBoneName, ignoredIndex) in pb.IgnoreBoneNames.Select((name, index) => (name, index)))
-            {
-                int ignoredNode = NodeFor(ignoredBoneName, pb.IgnoreBoneTargets.ElementAtOrDefault(ignoredIndex));
-                if (ignoredNode >= 0 && !chain.ExcludedRootNodes.Contains(ignoredNode))
-                {
-                    chain.ExcludedRootNodes.Add(ignoredNode);
-                }
-            }
-            // StaticColliders uses its referenced spheres even when their component is disabled.
-            foreach (VrchatPhysBoneCollider collider in pb.EnabledColliders)
-            {
-                int node = NodeFor(collider.AttachBoneName, collider.AttachBoneTarget);
-                if (node < 0)
-                {
-                    continue;
-                }
-                var (center, direction, height) = collider.Geometry();
-                var signature = (node, center, direction, height, collider.Radius);
-                if (!colliderIndices.TryGetValue(signature, out int colliderIndex))
-                {
-                    colliderIndex = model.SpringColliders.Count;
-                    model.SpringColliders.Add(new VrmSpringCollider
-                    {
-                        NodeIndex = node,
-                        Offset = center,
-                        CapsuleDirection = direction,
-                        CapsuleHeight = height,
-                        Radius = collider.Radius,
-                    });
-                    colliderIndices[signature] = colliderIndex;
-                }
-                if (!chain.ColliderIndices.Contains(colliderIndex))
-                {
-                    chain.ColliderIndices.Add(colliderIndex);
-                }
-            }
             model.SpringChains.Add(chain);
+            return chain;
         }
 
-        return model;
+        internal void AddCollider(VrmSpringChain chain, int node, VrchatPhysBoneCollider collider)
+        {
+            var (center, direction, height) = collider.Geometry();
+            var signature = (node, center, direction, height, collider.Radius);
+            if (!colliderIndices.TryGetValue(signature, out int colliderIndex))
+            {
+                colliderIndex = model.SpringColliders.Count;
+                model.SpringColliders.Add(new VrmSpringCollider
+                {
+                    NodeIndex = node,
+                    Offset = center,
+                    CapsuleDirection = direction,
+                    CapsuleHeight = height,
+                    Radius = collider.Radius,
+                });
+                colliderIndices[signature] = colliderIndex;
+            }
+            if (!chain.ColliderIndices.Contains(colliderIndex))
+                chain.ColliderIndices.Add(colliderIndex);
+        }
     }
 }

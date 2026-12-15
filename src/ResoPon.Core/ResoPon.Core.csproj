@@ -1,0 +1,88 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>VrmToResonitePackage</RootNamespace>
+    <!-- Resonite DLLs are loaded from the user's Resonite installation at runtime.
+         They are referenced here only for compilation and never copied/redistributed. -->
+    <ResonitePath Condition="'$(ResonitePath)' == '' and '$(RESONITE_PATH)' != ''">$(RESONITE_PATH)</ResonitePath>
+    <ResonitePath Condition="'$(ResonitePath)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Resonite</ResonitePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
+    <ProjectReference Include="../ResoPon.Contracts/ResoPon.Contracts.csproj" />
+    <Compile Include="../VrmToResonitePackage/Conversion/**/*.cs" LinkBase="Conversion" />
+    <Compile Include="../VrmToResonitePackage/Formats/**/*.cs" LinkBase="Formats" />
+    <Compile Include="../VrmToResonitePackage/AssemblyInfo.cs" />
+    <EmbeddedResource Include="../VrmToResonitePackage/Conversion/Avatar/LoadingFallback.png"
+                      LogicalName="VrmToResonitePackage.Resources.LoadingFallback.png" />
+    <EmbeddedResource Include="Resources/FaceEmo/*.prefab" LogicalName="ResoPon.FaceEmo.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Resources/FaceEmo/LICENSE.md" LogicalName="ResoPon.FaceEmo.LICENSE.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="FrooxEngine">
+      <HintPath>$(ResonitePath)\FrooxEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="LZ4">
+      <HintPath>$(ResonitePath)\LZ4.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="FrooxEngine.Store">
+      <HintPath>$(ResonitePath)\FrooxEngine.Store.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Elements.Core">
+      <HintPath>$(ResonitePath)\Elements.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Elements.Assets">
+      <HintPath>$(ResonitePath)\Elements.Assets.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SkyFrost.Base">
+      <HintPath>$(ResonitePath)\SkyFrost.Base.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SkyFrost.Base.Models">
+      <HintPath>$(ResonitePath)\SkyFrost.Base.Models.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AssimpNet">
+      <HintPath>$(ResonitePath)\AssimpNet.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Renderite.Shared">
+      <HintPath>$(ResonitePath)\Renderite.Shared.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ProtoFlux.Core">
+      <HintPath>$(ResonitePath)\ProtoFlux.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ProtoFlux.Nodes.Core">
+      <HintPath>$(ResonitePath)\ProtoFlux.Nodes.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ProtoFlux.Nodes.FrooxEngine">
+      <HintPath>$(ResonitePath)\ProtoFlux.Nodes.FrooxEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ProtoFluxBindings">
+      <HintPath>$(ResonitePath)\ProtoFluxBindings.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Awwdio">
+      <HintPath>$(ResonitePath)\Awwdio.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AssetsTools.NET" Version="3.0.5" />
+  </ItemGroup>
+
+</Project>

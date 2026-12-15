@@ -5,12 +5,13 @@ using VrmToResonitePackage.Vrm;
 namespace VrmToResonitePackage.Vrchat;
 
 /// <summary>
-/// Engine-independent representation of a VRChat avatar parsed from a .unitypackage, mirroring
-/// the role <see cref="Vrm.VrmModel"/> plays for VRM. Model paths and authored object identities
-/// distinguish same-named objects; display names are retained for diagnostics and legacy input.
+/// VRChat avatar data that <see cref="VrchatModelAdapter"/> maps to the shared <see cref="AvatarModel"/>.
+/// Model paths and authored object identities distinguish objects with the same name.
+/// Display names support diagnostics and legacy input.
 /// </summary>
 public sealed class VrchatAvatar
 {
+    internal IReadOnlyList<VrchatBoneTarget> IndexedNodes { get; init; } = [];
     internal VrchatFbxAsset PrimaryFbx { get; } = new();
     public Expressions.ExpressionModel Expressions { get; set; } = new();
     public VrchatBoneTarget ExpressionFaceTarget { get; set; }
@@ -305,7 +306,10 @@ public sealed record VrchatMeshCopy(string FbxGuid, string SourceName, string Na
 
 /// <summary>A serialized bone reference, scoped to its model and complete transform path.</summary>
 public sealed record VrchatBoneTarget(string FbxGuid, string Name, string Path = null,
-    string PrefabGuid = null, long TransformFileId = 0);
+    string PrefabGuid = null, long TransformFileId = 0)
+{
+    internal int? NodeIndex { get; init; }
+}
 
 public sealed class VrchatModularMergeArmature
 {
@@ -340,10 +344,10 @@ public sealed record VrchatAvatarChoice(
     bool IsPrefabVariant,
     bool IsComposedPrefab)
 {
-    internal AvatarCandidateId Id { get; init; }
+    public AvatarCandidateId Id { get; init; }
 }
 
-internal sealed record AvatarCandidateId(string SourceGuid, long DescriptorId)
+public sealed record AvatarCandidateId(string SourceGuid, long DescriptorId)
 {
     public override string ToString() => FormattableString.Invariant($"{SourceGuid}:{DescriptorId}");
 

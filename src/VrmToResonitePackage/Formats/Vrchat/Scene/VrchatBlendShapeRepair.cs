@@ -90,7 +90,7 @@ internal static class VrchatBlendShapeRepair
         return repaired;
     }
 
-    internal static async Task<int> ApplyVrm(Slot root, Vrm.VrmModel model, IReadOnlyDictionary<int, Slot> resolvedNodes = null)
+    internal static async Task<int> ApplyVrm(Slot root, AvatarModel model, IReadOnlyDictionary<int, Slot> resolvedNodes = null)
     {
         int repaired = 0;
         var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>();
@@ -161,7 +161,7 @@ internal static class VrchatBlendShapeRepair
             foreach (string name in expected)
                 if (!mesh.HasBlendShape(name))
                 {
-                    mesh.AddBlendShape(name).AddFrame(1f);
+                    mesh.AddDenseBlendShape(name).AddFrame(1f);
                     inserted++;
                 }
             mesh.SortBlendshapes((a, b) => order[a.Name].CompareTo(order[b.Name]));
@@ -383,7 +383,7 @@ internal static class VrchatBlendShapeRepair
         foreach (string name in expected.Distinct(StringComparer.Ordinal))
         {
             if (!requested.Contains(name) || mesh.HasBlendShape(name)) continue;
-            mesh.AddBlendShape(name).AddFrame(1f);
+            mesh.AddDenseBlendShape(name).AddFrame(1f);
             inserted++;
         }
         return inserted;
@@ -424,7 +424,7 @@ internal static class VrchatBlendShapeRepair
             {
                 return -1;
             }
-            mesh.InsertBlendshapeAt(expectedName, expectedIndex).AddFrame(1f);
+            mesh.InsertDenseBlendshapeAt(expectedName, expectedIndex).AddFrame(1f);
             inserted++;
             current++;
         }
@@ -457,7 +457,7 @@ internal static class VrchatBlendShapeRepair
 
         public void Restore(MeshX mesh)
         {
-            BlendShape shape = mesh.AddBlendShape(_name);
+            var shape = mesh.AddDenseBlendShape(_name);
             shape.HasNormals = _hasNormals;
             shape.HasTangents = _hasTangents;
             foreach (FrameSnapshot frame in _frames)
@@ -488,16 +488,19 @@ internal static class VrchatBlendShapeRepair
 
         public static FrameSnapshot Capture(BlendShapeFrame frame, bool hasNormals, bool hasTangents)
         {
-            return new FrameSnapshot(
-                frame.Weight,
-                Copy(frame.RawPositions),
-                hasNormals ? Copy(frame.RawNormals) : null,
-                hasTangents ? Copy(frame.RawTangents) : null);
+            int count = frame.Mesh.VertexCount;
+            var positions = new Elements.Core.float3[count];
+            var normals = hasNormals ? new Elements.Core.float3[count] : null;
+            var tangents = hasTangents ? new Elements.Core.float3[count] : null;
+            frame.FillDensePositionBuffer(positions);
+            if (hasNormals) frame.FillDenseNormalsBuffer(normals);
+            if (hasTangents) frame.FillDenseTangentsBuffer(tangents);
+            return new FrameSnapshot(frame.Weight, positions, normals, tangents);
         }
 
-        public void Restore(BlendShape shape)
+        public void Restore(DenseBlendShape shape)
         {
-            BlendShapeFrame frame = shape.AddFrame(_weight);
+            var frame = shape.AddFrame(_weight);
             Array.Copy(_positions, frame.RawPositions, _positions.Length);
             if (_normals != null)
             {
@@ -507,17 +510,6 @@ internal static class VrchatBlendShapeRepair
             {
                 Array.Copy(_tangents, frame.RawTangents, _tangents.Length);
             }
-        }
-
-        private static Elements.Core.float3[] Copy(Elements.Core.float3[] source)
-        {
-            if (source == null)
-            {
-                return null;
-            }
-            var copy = new Elements.Core.float3[source.Length];
-            Array.Copy(source, copy, source.Length);
-            return copy;
         }
     }
 }
