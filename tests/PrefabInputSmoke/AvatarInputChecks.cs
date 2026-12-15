@@ -88,8 +88,14 @@ internal static class AvatarInputChecks
 
         using var package = UnityPackage.Open(path);
         using var saved = VrchatAvatarParser.Extract(package, null, null);
+        const string mask = "4cfcb43deaea4bab877ca3f427523be3";
+        editor.Descriptor.Animations.Add(new AnimationAsset { Guid = mask, Path = "Assets/Eyes.mask" });
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(path), mask + ".mask"),
+            "--- !u!319 &31900000\nAvatarMask:\n  m_Elements: []\n");
         using var live = EditorAvatar.Extract(editor, Path.GetDirectoryName(path),
             new Dictionary<int, string[]> { [1] = ["sil"] });
+        if (live.Assets.ReadAssetDocument(mask, 31900000)?.Root["m_Elements"]?.Seq?.Count != 0)
+            throw new Exception("Editor FX mask was not available to the blink parser.");
         foreach (var source in new[] { saved, live })
         {
             var raw = source.Physics.Single();

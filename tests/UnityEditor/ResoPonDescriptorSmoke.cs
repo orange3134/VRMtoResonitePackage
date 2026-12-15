@@ -39,7 +39,7 @@ public static class ResoPonDescriptorSmoke
                     descriptor.LeftEye != (enabled ? node : -1) || descriptor.BlinkIndex != (enabled ? 7 : -1))
                     throw new Exception($"Invalid expression mesh or eye tracking data with enableEyeLook={enabled}.");
             }
-            CheckFx(data, root, exporter);
+            CheckFx(data, root, exporter, directory.FullName);
             Debug.Log("ResoPon descriptor smoke passed.");
         }
         finally
@@ -49,13 +49,27 @@ public static class ResoPonDescriptorSmoke
         }
     }
 
-    private static void CheckFx(SerializedObject data, GameObject root, ResoPonAvatarExporter exporter)
+    private static void CheckFx(SerializedObject data, GameObject root, ResoPonAvatarExporter exporter, string output)
     {
         string folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", "ResoPonFx_" + Guid.NewGuid().ToString("N")));
         if (string.IsNullOrEmpty(folder)) throw new IOException("Failed to create the FX test folder.");
         try
         {
             var controller = AnimatorController.CreateAnimatorControllerAtPath(folder + "/Base.controller");
+            string maskPath = folder + "/Eyes.mask";
+            var mask = new AvatarMask();
+            AssetDatabase.CreateAsset(mask, maskPath);
+            var fx = controller.layers;
+            fx[0].avatarMask = mask;
+            controller.layers = fx;
+            string clipPath = folder + "/Smile.anim";
+            var clip = new AnimationClip();
+            AssetDatabase.CreateAsset(clip, clipPath);
+            var binding = EditorCurveBinding.FloatCurve("Face", typeof(SkinnedMeshRenderer), "blendShape.Smile");
+            AnimationUtility.SetEditorCurve(clip, binding, AnimationCurve.Constant(0, 1, 25));
+            controller.AddMotion(clip);
+            AssetDatabase.SaveAssetIfDirty(controller);
+            AssetDatabase.SaveAssetIfDirty(clip);
             var replacement = new AnimatorOverrideController(controller);
             AssetDatabase.CreateAsset(replacement, folder + "/Override.overrideController");
             data.FindProperty("customizeAnimationLayers").boolValue = true;
@@ -69,7 +83,27 @@ public static class ResoPonDescriptorSmoke
                 layer.FindPropertyRelative("animatorController").objectReferenceValue = i == 0 ? replacement : controller;
             }
             data.ApplyModifiedPropertiesWithoutUndo();
+            byte[] saved = File.ReadAllBytes(clipPath);
+            AnimationUtility.SetEditorCurve(clip, binding, AnimationCurve.Constant(0, 1, 75));
+            EditorUtility.SetDirty(clip);
+            try
+            {
+                exporter.ExportScene(root);
+                throw new Exception("Export accepted an unsaved FX clip.");
+            }
+            catch (InvalidOperationException e) when (e.Message.Contains(clipPath)) { }
+            if (!EditorUtility.IsDirty(clip) || !System.Linq.Enumerable.SequenceEqual(saved, File.ReadAllBytes(clipPath)))
+                throw new Exception("Export saved the user's changes.");
+            AssetDatabase.SaveAssetIfDirty(clip);
             var descriptor = exporter.ExportScene(root).Descriptor;
+            foreach (string path in new[] { maskPath, clipPath })
+            {
+                string id = AssetDatabase.AssetPathToGUID(path);
+                var copy = Path.Combine(output, id + Path.GetExtension(path));
+                if (!descriptor.Animations.Exists(a => a.Guid == id && a.Path == path) ||
+                    !System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(path), File.ReadAllBytes(copy)))
+                    throw new Exception("Missing or stale FX dependency: " + path);
+            }
             string guid = AssetDatabase.AssetPathToGUID(folder + "/Base.controller");
             if (descriptor.Fx.Count != 1 || descriptor.Fx[0].Guid != guid || !descriptor.Animations.Exists(a => a.Guid == guid))
                 throw new Exception("Expected only the supported FX controller and its asset.");
