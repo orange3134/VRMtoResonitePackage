@@ -35,6 +35,11 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private double finished;
     private Vector2 scroll;
     private Texture2D logo;
+    private bool english;
+    internal string SettingsPath { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ResoPon", "settings.json");
+
+    private string Local(string ja, string en) => english ? en : ja;
 
     private void OnEnable()
     {
@@ -70,24 +75,35 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         var form = new VisualElement { style = { flexGrow = 1 } };
         view.Add(form);
         var field = new ObjectField("GameObject") { objectType = typeof(GameObject), allowSceneObjects = true, value = target };
-        form.Add(field);
+        var options = new ResoPonConversionOptions(SettingsPath);
+        var language = new DropdownField(new List<string> { "日本語", "English" }, options.English ? 1 : 0)
+        {
+            name = "language",
+            tooltip = "言語 / Language",
+            style = { width = 96 }
+        };
+        var row = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+        field.style.flexGrow = 1;
+        field.style.flexBasis = 0;
+        field.labelElement.style.minWidth = 78;
+        row.Add(field);
+        row.Add(language);
+        form.Add(row);
         var scrollView = new ScrollView();
         scrollView.style.flexBasis = 0;
         scrollView.style.flexGrow = 1;
         form.Add(scrollView);
-        var options = new ResoPonConversionOptions(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ResoPon", "settings.json"));
         options.SetSceneTarget(IsSceneObject(target));
         string savedExe = EditorPrefs.GetString(ExePreference);
         var executable = new TextField("ResoPon.exe") { name = "converter-exe", value = savedExe, isReadOnly = true };
-        options.AddPathPicker(executable, path => EditorUtility.OpenFilePanel("ResoPon.exe を選択",
+        options.AddPathPicker(executable, path => EditorUtility.OpenFilePanel(Local("ResoPon.exe を選択", "Select ResoPon.exe"),
             File.Exists(path) ? Path.GetDirectoryName(path) : "", "exe"));
         options.style.marginTop = 6;
         scrollView.Add(options);
 
-        var warning = new HelpBox("", HelpBoxMessageType.Warning);
+        var warning = new HelpBox("", HelpBoxMessageType.Warning) { name = "validation-warning" };
         form.Add(warning);
-        var start = new Button { text = "変換開始", name = "start-conversion" };
+        var start = new Button { name = "start-conversion" };
         start.style.height = 30;
         start.style.marginTop = 6;
         form.Add(start);
@@ -96,13 +112,26 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         {
             options.TryGetArguments(out arguments, out string message);
             if (!IsSceneObject(target) && !IsPrefab(target))
-                message = "シーンの GameObject または Assets 内の Prefab を指定してください。";
+                message = Local("シーンの GameObject または Assets 内の Prefab を指定してください。", "Select a scene GameObject or a Prefab in Assets.");
             warning.text = message ?? "";
             warning.style.display = message == null ? DisplayStyle.None : DisplayStyle.Flex;
             start.SetEnabled(message == null);
             return message == null;
         }
 
+        void ApplyLanguage()
+        {
+            english = options.English;
+            titleContent = new GUIContent(Local("ResoPon 変換", "ResoPon Conversion"));
+            start.text = Local("変換開始", "Start Conversion");
+            Validate(out _);
+        }
+        language.RegisterValueChangedCallback(e =>
+        {
+            bool saved = options.ChangeLanguage(e.newValue == "English", out var error);
+            ApplyLanguage();
+            if (!saved) EditorUtility.DisplayDialog("ResoPon", error, "OK");
+        });
         field.RegisterValueChangedCallback(e =>
         {
             target = e.newValue as GameObject;
@@ -117,7 +146,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             string exe = executable.value;
             if (!File.Exists(exe))
             {
-                exe = EditorUtility.OpenFilePanel("ResoPon.exe を選択", "", "exe");
+                exe = EditorUtility.OpenFilePanel(Local("ResoPon.exe を選択", "Select ResoPon.exe"), "", "exe");
                 if (string.IsNullOrEmpty(exe)) return;
             }
             if (!options.TrySave(out settingsWarning)) Debug.LogWarning(settingsWarning);
@@ -125,38 +154,40 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             progress.style.display = DisplayStyle.Flex;
             StartConversion(exe, exe != savedExe, arguments, options.OutputDirectory, options.KeepWorkingFiles);
         };
-        Validate(out _);
+        ApplyLanguage();
     }
 
     private void DrawProgress()
     {
         EditorGUILayout.LabelField(targetName, EditorStyles.boldLabel);
         var elapsed = TimeSpan.FromSeconds((finished == 0 ? EditorApplication.timeSinceStartup : finished) - started);
-        EditorGUILayout.LabelField("経過時間", $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
+        EditorGUILayout.LabelField(Local("経過時間", "Elapsed time"), $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}");
         scroll = EditorGUILayout.BeginScrollView(scroll);
         if (!string.IsNullOrEmpty(settingsWarning))
             EditorGUILayout.HelpBox(settingsWarning, MessageType.Warning);
         if (!string.IsNullOrEmpty(failure))
         {
-            EditorGUILayout.HelpBox("変換に失敗しました", MessageType.Error);
+            EditorGUILayout.HelpBox(Local("変換に失敗しました", "Conversion failed"), MessageType.Error);
             GUILayout.Label(failure, EditorStyles.wordWrappedLabel);
-            if (File.Exists(logFile) && GUILayout.Button("ログを開く")) EditorUtility.OpenWithDefaultApp(logFile);
+            if (File.Exists(logFile) && GUILayout.Button(Local("ログを開く", "Open log"))) EditorUtility.OpenWithDefaultApp(logFile);
         }
         else if (!string.IsNullOrEmpty(outputFile))
         {
             if (setupSkipped)
-                EditorGUILayout.HelpBox("必須のヒューマノイドボーンが不足しています。アバターのセットアップと保護を省略してパッケージを保存しました。", MessageType.Warning);
+                EditorGUILayout.HelpBox(Local(
+                    "必須のヒューマノイドボーンが不足しています。アバターのセットアップと保護を省略してパッケージを保存しました。",
+                    "Required humanoid bones are missing. The package was saved without avatar setup or protection."), MessageType.Warning);
             else
-                EditorGUILayout.HelpBox("変換が完了しました", MessageType.Info);
+                EditorGUILayout.HelpBox(Local("変換が完了しました", "Conversion complete"), MessageType.Info);
             GUILayout.Label(outputFile, EditorStyles.wordWrappedLabel);
-            if (GUILayout.Button("クリップボードにコピー")) GUIUtility.systemCopyBuffer = outputFile;
-            if (GUILayout.Button("エクスプローラーで表示")) EditorUtility.RevealInFinder(outputFile);
+            if (GUILayout.Button(Local("クリップボードにコピー", "Copy path to clipboard"))) GUIUtility.systemCopyBuffer = outputFile;
+            if (GUILayout.Button(Local("エクスプローラーで表示", "Show in Explorer"))) EditorUtility.RevealInFinder(outputFile);
         }
         else
         {
-            EditorGUILayout.HelpBox(stage ?? "変換を準備中…", MessageType.Info);
+            EditorGUILayout.HelpBox(stage ?? Local("変換を準備中…", "Preparing conversion…"), MessageType.Info);
         }
-        if (finished != 0 && Directory.Exists(workingDirectory) && GUILayout.Button("Unity 作業フォルダを開く"))
+        if (finished != 0 && Directory.Exists(workingDirectory) && GUILayout.Button(Local("Unity 作業フォルダを開く", "Open Unity working folder")))
             EditorUtility.OpenWithDefaultApp(workingDirectory);
         EditorGUILayout.EndScrollView();
     }
@@ -190,7 +221,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private static void Open(GameObject selected)
     {
         var window = CreateInstance<ResoPonPrefabConverter>();
-        window.titleContent = new GUIContent("ResoPon 変換");
         window.target = selected;
         window.minSize = new Vector2(380, 250);
         window.ShowUtility();
@@ -214,7 +244,9 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         var window = this;
         targetName = fromScene ? path : Path.GetFileName(path);
         started = EditorApplication.timeSinceStartup;
-        stage = fromScene ? "Unity で GameObject と依存アセットを取得中…" : "Unity で Prefab と依存アセットを準備中…";
+        stage = fromScene
+            ? Local("Unity で GameObject と依存アセットを取得中…", "Reading GameObject and dependencies in Unity…")
+            : Local("Unity で Prefab と依存アセットを準備中…", "Preparing Prefab and dependencies in Unity…");
         EditorApplication.LockReloadAssemblies();
         try
         {
@@ -222,19 +254,21 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             Directory.CreateDirectory(work);
             if (ResoPonAvatarExporter.HasNdmf)
             {
-                if (window) window.stage = "NDMF Manual Bake を実行中…";
+                if (window) window.stage = Local("NDMF Manual Bake を実行中…", "Running NDMF Manual Bake…");
                 await Task.Yield();
             }
             if (fromScene && !sceneRoot)
-                throw new InvalidOperationException("変換対象の GameObject が見つかりません。");
+                throw new InvalidOperationException(Local("変換対象の GameObject が見つかりません。", "The selected GameObject is no longer available."));
             string input = Path.Combine(work, "avatar.json");
-            using (var exporter = new ResoPonAvatarExporter(work))
+            using (var exporter = new ResoPonAvatarExporter(work, english))
             {
                 var avatar = exporter.Export(path, sceneRoot);
                 File.WriteAllText(input, JsonUtility.ToJson(avatar, prettyPrint: true));
             }
             bool prompt = arguments.Contains("--prompt-editor-materials");
-            if (window) window.stage = prompt ? "ResoPon で半透明マテリアルを確認中…" : "ResoPon を起動中…";
+            if (window) window.stage = prompt
+                ? Local("ResoPon で半透明マテリアルを確認中…", "Checking transparent materials in ResoPon…")
+                : Local("ResoPon を起動中…", "Starting ResoPon…");
             output ??= fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
             var start = new ProcessStartInfo(exe)
             {
@@ -252,19 +286,19 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             start.EnvironmentVariables["RESOPON_NOPAUSE"] = "1";
             using (var process = Process.Start(start))
             {
-                Debug.Log($"ResoPon で変換中: {path}");
+                Debug.Log(Local($"ResoPon で変換中: {path}", $"Converting in ResoPon: {path}"));
                 var progress = new Progress<ConversionStage>(step =>
                 {
                     if (window && window.finished == 0) window.stage = step switch
                     {
-                        ConversionStage.InitializingEngine => "Resonite を起動中…",
-                        ConversionStage.LoadingAvatar => "アバターを解析中…",
-                        ConversionStage.LoadingMeshes => "メッシュを読み込み中…",
-                        ConversionStage.BuildingRig => "リグを設定中…",
-                        ConversionStage.ConvertingMaterials => "マテリアルを変換中…",
-                        ConversionStage.BuildingPhysics => "揺れものを設定中…",
-                        ConversionStage.BuildingExpressions => "表情を設定中…",
-                        ConversionStage.ExportingPackage => "パッケージを書き出し中…",
+                        ConversionStage.InitializingEngine => Local("Resonite を起動中…", "Starting Resonite…"),
+                        ConversionStage.LoadingAvatar => Local("アバターを解析中…", "Reading avatar…"),
+                        ConversionStage.LoadingMeshes => Local("メッシュを読み込み中…", "Loading meshes…"),
+                        ConversionStage.BuildingRig => Local("リグを設定中…", "Setting up rig…"),
+                        ConversionStage.ConvertingMaterials => Local("マテリアルを変換中…", "Converting materials…"),
+                        ConversionStage.BuildingPhysics => Local("揺れものを設定中…", "Setting up physics…"),
+                        ConversionStage.BuildingExpressions => Local("表情を設定中…", "Setting up expressions…"),
+                        ConversionStage.ExportingPackage => Local("パッケージを書き出し中…", "Saving package…"),
                         _ => window.stage
                     };
                 });
@@ -275,18 +309,19 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 string error = await errors;
                 if (prompt && process.ExitCode == 4)
                 {
-                    if (window) window.stage = "変換をキャンセルしました";
+                    if (window) window.stage = Local("変換をキャンセルしました", "Conversion canceled");
                     return;
                 }
                 if (process.ExitCode != 0)
-                    throw new InvalidOperationException($"ResoPon 終了コード {process.ExitCode}\n{error}");
+                    throw new InvalidOperationException(Local($"ResoPon 終了コード {process.ExitCode}",
+                        $"ResoPon exited with code {process.ExitCode}") + "\n" + error);
                 if (!File.Exists(package))
-                    throw new IOException(("ResoPon の出力ファイルを確認できません。\n" + error).TrimEnd());
+                    throw new IOException((Local("ResoPon の出力ファイルを確認できません。\n", "Could not find the ResoPon output file.\n") + error).TrimEnd());
                 if (chooseExecutable) EditorPrefs.SetString(ExePreference, exe);
                 if (Path.GetFullPath(package).StartsWith(Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar,
                     StringComparison.OrdinalIgnoreCase)) AssetDatabase.Refresh();
                 if (window) window.outputFile = Path.GetFullPath(package);
-                Debug.Log($"ResoPon 変換完了: {package}");
+                Debug.Log(Local($"ResoPon 変換完了: {package}", $"ResoPon conversion complete: {package}"));
             }
         }
         catch (Exception error)
@@ -307,7 +342,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 if (keepWorkingFiles)
                 {
                     if (window) window.workingDirectory = work;
-                    Debug.Log($"ResoPon Unity 作業フォルダ: {work}");
+                    Debug.Log(Local($"ResoPon Unity 作業フォルダ: {work}", $"ResoPon Unity working folder: {work}"));
                 }
                 else Directory.Delete(work, true);
             }
@@ -338,6 +373,7 @@ internal sealed class ResoPonConversionOptions : Foldout
     [DataContract]
     private sealed class SavedSettings
     {
+        [DataMember] public string Language { get; set; }
         [DataMember] public string OutputDirectory { get; set; }
         [DataMember] public string ResonitePath { get; set; }
         [DataMember] public bool KeepWorkingFiles { get; set; }
@@ -351,32 +387,41 @@ internal sealed class ResoPonConversionOptions : Foldout
         [DataMember] public int ImportTimeoutSeconds { get; set; }
     }
 
+    internal bool English { get; private set; }
+    private string Local(string ja, string en) => English ? en : ja;
     internal string OutputDirectory => settings.OutputDirectory;
     internal bool KeepWorkingFiles => settings.KeepWorkingFiles;
 
-    private readonly TextField output = new TextField("出力先") { name = "output-directory" };
+    private readonly TextField output = new TextField { name = "output-directory" };
     private readonly Label outputHint;
-    private readonly TextField resonite = new TextField("Resonite フォルダ") { name = "resonite-path" };
-    private readonly Toggle prompt = new Toggle("半透明マテリアルの変換先を手動で選ぶ") { name = "prompt-materials" };
-    private readonly Toggle keep = new Toggle("作業ファイルを残す") { name = "keep-working-files" };
-    private readonly Toggle noAvatar = new Toggle("アバターセットアップを省略") { name = "no-avatar" };
-    private readonly TextField timeout = new TextField("読み込みタイムアウト (秒)") { name = "import-timeout" };
-    private readonly Toggle face = new Toggle("フェイストラッキング") { name = "face-tracking" };
-    private readonly Toggle menu = new Toggle("表情メニュー") { name = "expression-menu" };
-    private readonly Toggle scale = new Toggle("原寸維持") { name = "default-user-scale" };
-    private readonly Toggle noProtection = new Toggle("アバター保護を無効化") { name = "no-protection" };
-    private readonly TextField forward = new TextField("視点の前後 (m)") { name = "view-forward" };
-    private readonly TextField up = new TextField("視点の上下 (m)") { name = "view-up" };
-    private readonly TextField near = new TextField("Near Clip (m)") { name = "near-clip", tooltip = "0 で無効" };
+    private readonly Label resoniteHint, forwardHint, upHint;
+    private readonly Label guidance, saveHint;
+    private readonly HelpBox skipWarning;
+    private readonly List<Button> browseButtons = new();
+    private bool sceneTarget;
+    private readonly TextField resonite = new TextField { name = "resonite-path" };
+    private readonly Toggle prompt = new Toggle { name = "prompt-materials" };
+    private readonly Toggle keep = new Toggle { name = "keep-working-files" };
+    private readonly Toggle noAvatar = new Toggle { name = "no-avatar" };
+    private readonly TextField timeout = new TextField { name = "import-timeout" };
+    private readonly Toggle face = new Toggle { name = "face-tracking" };
+    private readonly Toggle menu = new Toggle { name = "expression-menu" };
+    private readonly Toggle scale = new Toggle { name = "default-user-scale" };
+    private readonly Toggle noProtection = new Toggle { name = "no-protection" };
+    private readonly TextField forward = new TextField { name = "view-forward" };
+    private readonly TextField up = new TextField { name = "view-up" };
+    private readonly TextField near = new TextField("Near Clip (m)") { name = "near-clip" };
     private readonly SavedSettings settings;
     private readonly string settingsPath;
 
     internal ResoPonConversionOptions(string path)
     {
-        text = "変換オプション";
         value = false;
         settingsPath = path;
+        English = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "ja";
         settings = Load(path);
+        if (!string.IsNullOrWhiteSpace(settings.Language))
+            English = !string.Equals(settings.Language.Trim().Split('-', '_')[0], "ja", StringComparison.OrdinalIgnoreCase);
         output.value = settings.OutputDirectory ?? "";
         resonite.value = settings.ResonitePath ?? "";
         prompt.value = settings.PromptMtoonTransparentBlendMode;
@@ -390,14 +435,14 @@ internal sealed class ResoPonConversionOptions : Foldout
         up.value = settings.ViewUp?.ToString("R", CultureInfo.InvariantCulture) ?? "";
         near.value = (settings.NearClip ?? 0.075f).ToString("R", CultureInfo.InvariantCulture);
         outputHint = AddPlaceholder(output, "");
-        AddPlaceholder(resonite, "自動検出");
-        AddPlaceholder(forward, "自動");
-        AddPlaceholder(up, "自動");
+        resoniteHint = AddPlaceholder(resonite, "");
+        forwardHint = AddPlaceholder(forward, "");
+        upHint = AddPlaceholder(up, "");
         AddPlaceholder(near, "0.075");
         AddFolder(output);
         AddFolder(resonite);
         Add(prompt);
-        var guidance = new Label("変換開始後、対象の材質があれば ResoPon の別画面で材質ごとに Alpha または Cutout を選べます。")
+        guidance = new Label
         {
             name = "material-guidance",
             style = { whiteSpace = WhiteSpace.Normal, display = prompt.value ? DisplayStyle.Flex : DisplayStyle.None }
@@ -407,9 +452,9 @@ internal sealed class ResoPonConversionOptions : Foldout
         Add(keep);
         Add(timeout);
         Add(noAvatar);
-        var warning = new HelpBox("セットアップを省略するとアバター保護や表情も付きません。", HelpBoxMessageType.Warning);
-        warning.style.display = DisplayStyle.None;
-        Add(warning);
+        skipWarning = new HelpBox("", HelpBoxMessageType.Warning);
+        skipWarning.style.display = DisplayStyle.None;
+        Add(skipWarning);
         var avatar = new VisualElement();
         Add(avatar);
         avatar.Add(face);
@@ -422,14 +467,54 @@ internal sealed class ResoPonConversionOptions : Foldout
         noAvatar.RegisterValueChangedCallback(e =>
         {
             avatar.SetEnabled(!e.newValue);
-            warning.style.display = e.newValue ? DisplayStyle.Flex : DisplayStyle.None;
+            skipWarning.style.display = e.newValue ? DisplayStyle.Flex : DisplayStyle.None;
         });
-        Add(new Label("変換開始時に設定を保存します。保護の無効化とセットアップの省略は今回限りです。")
-            { style = { whiteSpace = WhiteSpace.Normal } });
+        saveHint = new Label { style = { whiteSpace = WhiteSpace.Normal } };
+        Add(saveHint);
+        ApplyLanguage();
     }
 
-    internal void SetSceneTarget(bool fromScene) =>
-        outputHint.text = fromScene ? "プロジェクト直下の ResoPon" : "入力ファイルと同じフォルダ";
+    internal bool ChangeLanguage(bool english, out string error)
+    {
+        English = english;
+        ApplyLanguage();
+        return WriteSettings(languageOnly: true, out error);
+    }
+
+    private void ApplyLanguage()
+    {
+        text = Local("変換オプション", "Conversion Options");
+        output.label = Local("出力先", "Output folder");
+        resonite.label = Local("Resonite フォルダ", "Resonite folder");
+        prompt.label = Local("半透明マテリアルの変換先を手動で選ぶ", "Choose how to convert transparent materials");
+        keep.label = Local("作業ファイルを残す", "Keep working files");
+        noAvatar.label = Local("アバターセットアップを省略", "Skip avatar setup");
+        timeout.label = Local("読み込みタイムアウト (秒)", "Import timeout (seconds)");
+        face.label = Local("フェイストラッキング", "Face tracking");
+        menu.label = Local("表情メニュー", "Expression menu");
+        scale.label = Local("原寸維持", "Keep original scale");
+        noProtection.label = Local("アバター保護を無効化", "Disable avatar protection");
+        forward.label = Local("視点の前後 (m)", "View offset, forward (m)");
+        up.label = Local("視点の上下 (m)", "View offset, up (m)");
+        near.tooltip = Local("0 で無効", "Set to 0 to disable");
+        resoniteHint.text = Local("自動検出", "Auto-detect");
+        forwardHint.text = upHint.text = Local("自動", "Auto");
+        foreach (var button in browseButtons) button.text = Local("参照…", "Browse…");
+        guidance.text = Local("変換開始後、対象の材質があれば ResoPon の別画面で材質ごとに Alpha または Cutout を選べます。",
+            "After conversion starts, ResoPon opens a separate window to choose Alpha or Cutout for each eligible material.");
+        skipWarning.text = Local("セットアップを省略するとアバター保護や表情も付きません。",
+            "Skipping setup also skips avatar protection and expressions.");
+        saveHint.text = Local("変換開始時に設定を保存します。保護の無効化とセットアップの省略は今回限りです。",
+            "Options are saved when conversion starts. Disabling protection and skipping setup apply only to this conversion.");
+        SetSceneTarget(sceneTarget);
+    }
+
+    internal void SetSceneTarget(bool fromScene)
+    {
+        sceneTarget = fromScene;
+        outputHint.text = fromScene ? Local("プロジェクト直下の ResoPon", "Project root/ResoPon")
+            : Local("入力ファイルと同じフォルダ", "Same folder as input");
+    }
 
     private static Label AddPlaceholder(TextField field, string text)
     {
@@ -460,15 +545,17 @@ internal sealed class ResoPonConversionOptions : Foldout
         field.style.flexGrow = 1;
         field.style.flexBasis = 0;
         row.Add(field);
-        row.Add(new Button(() =>
+        var browse = new Button(() =>
         {
             string path = choose(field.value);
             if (!string.IsNullOrEmpty(path)) field.value = path;
-        }) { text = "参照…" });
+        }) { text = Local("参照…", "Browse…") };
+        browseButtons.Add(browse);
+        row.Add(browse);
         Add(row);
     }
 
-    private static SavedSettings Load(string path)
+    private SavedSettings Load(string path)
     {
         if (!File.Exists(path)) return new SavedSettings();
         try
@@ -479,14 +566,19 @@ internal sealed class ResoPonConversionOptions : Foldout
         }
         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is SerializationException)
         {
-            Debug.LogWarning($"ResoPon の設定を読み込めないため、初期値を使います。{e.Message}");
+            Debug.LogWarning(Local("ResoPon の設定を読み込めないため、初期値を使います。", "Could not read ResoPon settings. Using defaults. ") + e.Message);
             return new SavedSettings();
         }
     }
 
     internal bool TrySave(out string error)
     {
-        if (!TryReadForm(out error)) return false;
+        return TryReadForm(out error) && WriteSettings(languageOnly: false, out error);
+    }
+
+    private bool WriteSettings(bool languageOnly, out string error)
+    {
+        error = null;
         try
         {
             bool exists = File.Exists(settingsPath);
@@ -497,7 +589,7 @@ internal sealed class ResoPonConversionOptions : Foldout
                 using var reader = JsonReaderWriterFactory.CreateJsonReader(stream, XmlDictionaryReaderQuotas.Max);
                 json.Load(reader);
                 if (json.DocumentElement?.GetAttribute("type") != "object")
-                    throw new SerializationException("設定の形式が不正です。");
+                    throw new SerializationException(Local("設定の形式が不正です。", "Invalid settings format."));
             }
             else
             {
@@ -520,18 +612,25 @@ internal sealed class ResoPonConversionOptions : Foldout
                 if (data[key] is XmlElement previous) data.ReplaceChild(element, previous);
                 else data.AppendChild(element);
             }
-            Set(nameof(settings.OutputDirectory), settings.OutputDirectory);
-            Set(nameof(settings.ResonitePath), settings.ResonitePath);
-            Set(nameof(settings.PromptMtoonTransparentBlendMode), settings.PromptMtoonTransparentBlendMode);
-            Set(nameof(settings.KeepWorkingFiles), settings.KeepWorkingFiles);
-            Set(nameof(settings.ImportTimeoutSeconds), settings.ImportTimeoutSeconds);
-            Set(nameof(settings.FaceTracking), settings.FaceTracking);
-            Set(nameof(settings.NoExpressionMenu), settings.NoExpressionMenu);
-            Set(nameof(settings.DefaultUserScale), settings.DefaultUserScale);
-            Set(nameof(settings.ViewForward), settings.ViewForward);
-            Set(nameof(settings.ViewUp), settings.ViewUp);
-            Set(nameof(settings.NearClip), settings.NearClip);
-            if (data["NoProtection"] is XmlElement protection) data.RemoveChild(protection);
+            if (languageOnly)
+            {
+                Set(nameof(settings.Language), English ? "en" : "ja");
+            }
+            else
+            {
+                Set(nameof(settings.OutputDirectory), settings.OutputDirectory);
+                Set(nameof(settings.ResonitePath), settings.ResonitePath);
+                Set(nameof(settings.PromptMtoonTransparentBlendMode), settings.PromptMtoonTransparentBlendMode);
+                Set(nameof(settings.KeepWorkingFiles), settings.KeepWorkingFiles);
+                Set(nameof(settings.ImportTimeoutSeconds), settings.ImportTimeoutSeconds);
+                Set(nameof(settings.FaceTracking), settings.FaceTracking);
+                Set(nameof(settings.NoExpressionMenu), settings.NoExpressionMenu);
+                Set(nameof(settings.DefaultUserScale), settings.DefaultUserScale);
+                Set(nameof(settings.ViewForward), settings.ViewForward);
+                Set(nameof(settings.ViewUp), settings.ViewUp);
+                Set(nameof(settings.NearClip), settings.NearClip);
+                if (data["NoProtection"] is XmlElement protection) data.RemoveChild(protection);
+            }
 
             Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
             string temporary = settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -551,7 +650,10 @@ internal sealed class ResoPonConversionOptions : Foldout
         }
         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is SerializationException || e is XmlException)
         {
-            error = $"変換設定を保存できませんでした。今回の変換には入力した値を使います。\n{e.Message}";
+            error = (languageOnly
+                ? Local("言語を保存できませんでした。このウィンドウだけに反映します。", "Could not save the language. It will apply only to this window.")
+                : Local("変換設定を保存できませんでした。今回の変換には入力した値を使います。",
+                    "Could not save conversion options. This conversion will use the values you entered.")) + "\n" + e.Message;
             return false;
         }
     }
@@ -571,7 +673,8 @@ internal sealed class ResoPonConversionOptions : Foldout
         if (!int.TryParse(timeout.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int seconds)
             || seconds < 1 || seconds > 4294967)
         {
-            error = "読み込みタイムアウトは 1 ～ 4294967 秒の整数で指定してください。";
+            error = Local("読み込みタイムアウトは 1 ～ 4294967 秒の整数で指定してください。",
+                "Enter a whole number from 1 to 4294967 for the import timeout in seconds.");
             return false;
         }
         try
@@ -581,7 +684,7 @@ internal sealed class ResoPonConversionOptions : Foldout
         }
         catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is IOException)
         {
-            error = "フォルダのパスを確認してください。";
+            error = Local("フォルダのパスを確認してください。", "Check the folder paths.");
             return false;
         }
         settings.ImportTimeoutSeconds = seconds;
@@ -593,7 +696,7 @@ internal sealed class ResoPonConversionOptions : Foldout
         return true;
     }
 
-    private static bool TryReadNumber(TextField input, out float? number, out string error)
+    private bool TryReadNumber(TextField input, out float? number, out string error)
     {
         number = null;
         error = null;
@@ -601,7 +704,8 @@ internal sealed class ResoPonConversionOptions : Foldout
         if (!float.TryParse(input.value, NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
             || float.IsNaN(value) || float.IsInfinity(value))
         {
-            error = input.label + " に数値を入力してください。小数点には . を使います。";
+            error = Local(input.label + " に数値を入力してください。小数点には . を使います。",
+                $"Enter a number for {input.label}. Use a period as the decimal separator.");
             return false;
         }
         number = value;

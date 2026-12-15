@@ -20,6 +20,7 @@ public static class ResoPonConversionWindowSmoke
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
             Check("Assets/ResoPonで変換", prefab, root);
             Check("GameObject/ResoPonで変換", root, prefab);
+            CheckLanguage(root);
             Debug.Log("PASS: ResoPon conversion window waits for explicit start for Prefab and GameObject");
         }
         finally
@@ -104,13 +105,59 @@ public static class ResoPonConversionWindowSmoke
             var broken = new ResoPonConversionOptions(path);
             if (!broken.TryGetArguments(out args, out _) || !args.SequenceEqual(defaultArgs))
                 throw new Exception("Unreadable settings must fall back to protected defaults");
-            if (broken.TrySave(out error) || string.IsNullOrEmpty(error) || File.ReadAllText(path) != "{")
+            if (broken.TrySave(out error) || string.IsNullOrEmpty(error) ||
+                broken.ChangeLanguage(true, out error) || string.IsNullOrEmpty(error) || File.ReadAllText(path) != "{")
                 throw new Exception("An unreadable settings file must remain intact");
             Debug.Log("PASS: ResoPon saves conversion options and preserves other settings");
             Debug.Log("PASS: ResoPon loads initial values once and disables protection only on request");
         }
         finally
         {
+            File.Delete(path);
+        }
+    }
+
+    private static void CheckLanguage(GameObject root)
+    {
+        string path = Path.Combine("Library", Guid.NewGuid().ToString("N") + ".json");
+        var window = ScriptableObject.CreateInstance<ResoPonPrefabConverter>();
+        try
+        {
+            File.WriteAllText(path, "{\"Language\":\"ja-JP\",\"ImportTimeoutSeconds\":120,\"CheckForUpdates\":false,\"FutureOption\":123}");
+            window.SettingsPath = path;
+            window.ShowUtility();
+            var view = window.rootVisualElement;
+            var field = view.Q<ObjectField>();
+            var language = view.Q<DropdownField>("language");
+            var options = view.Q<ResoPonConversionOptions>();
+            var start = view.Q<Button>("start-conversion");
+            var timeout = options.Q<TextField>("import-timeout");
+            if (language.value != "日本語" || start.text != "変換開始" || timeout.value != "120")
+                throw new Exception("Expected the saved language and timeout");
+            field.value = root;
+            options.value = true;
+            timeout.value = "invalid";
+            language.value = "English";
+            if (field.value != root || !options.value || timeout.value != "invalid" || start.enabledInHierarchy ||
+                window.titleContent.text != "ResoPon Conversion" || start.text != "Start Conversion" ||
+                options.text != "Conversion Options" || !view.Q<HelpBox>("validation-warning").text.Contains("timeout") ||
+                options.Q<TextField>("output-directory").Q<Label>("placeholder").text != "Project root/ResoPon")
+                throw new Exception("Switching language must refresh the form and keep the target and pending edits");
+            var restored = new ResoPonConversionOptions(path);
+            string saved = File.ReadAllText(path);
+            if (!restored.English || restored.Q<TextField>("import-timeout").value != "120" ||
+                !saved.Contains("FutureOption") || !saved.Contains("CheckForUpdates"))
+                throw new Exception("Only the language should be saved when switching");
+            timeout.value = "240";
+            language.value = "日本語";
+            if (start.text != "変換開始" || !start.enabledInHierarchy || timeout.value != "240" ||
+                options.text != "変換オプション" || new ResoPonConversionOptions(path).English)
+                throw new Exception("Cannot return to Japanese with the pending edits");
+            Debug.Log("PASS: ResoPon switches languages and saves only the language");
+        }
+        finally
+        {
+            window.Close();
             File.Delete(path);
         }
     }
@@ -126,7 +173,7 @@ public static class ResoPonConversionWindowSmoke
         {
             var view = window.rootVisualElement;
             var field = view.Q<ObjectField>();
-            var options = view.Q<Foldout>();
+            var options = view.Q<ResoPonConversionOptions>();
             var start = view.Q<Button>(name: "start-conversion");
             if (field == null || field.value != selected || options == null || options.value ||
                 start == null || !start.enabledInHierarchy)
@@ -137,15 +184,17 @@ public static class ResoPonConversionWindowSmoke
                 executable.parent.Q<Button>() == null)
                 throw new Exception("The current executable must be visible and replaceable");
             var output = options.Q<TextField>("output-directory");
-            CheckPlaceholder(output, selected.scene.isLoaded ? "プロジェクト直下の ResoPon" : "入力ファイルと同じフォルダ");
+            string sceneHint = options.English ? "Project root/ResoPon" : "プロジェクト直下の ResoPon";
+            string fileHint = options.English ? "Same folder as input" : "入力ファイルと同じフォルダ";
+            CheckPlaceholder(output, selected.scene.isLoaded ? sceneHint : fileHint);
             field.value = null;
             if (start.enabledInHierarchy) throw new Exception("Start requires an object");
             field.value = replacement;
             if (!start.enabledInHierarchy) throw new Exception("Cannot change conversion target");
-            CheckPlaceholder(output, replacement.scene.isLoaded ? "プロジェクト直下の ResoPon" : "入力ファイルと同じフォルダ");
-            CheckPlaceholder(options.Q<TextField>("resonite-path"), "自動検出");
-            CheckPlaceholder(options.Q<TextField>("view-forward"), "自動");
-            CheckPlaceholder(options.Q<TextField>("view-up"), "自動");
+            CheckPlaceholder(output, replacement.scene.isLoaded ? sceneHint : fileHint);
+            CheckPlaceholder(options.Q<TextField>("resonite-path"), options.English ? "Auto-detect" : "自動検出");
+            CheckPlaceholder(options.Q<TextField>("view-forward"), options.English ? "Auto" : "自動");
+            CheckPlaceholder(options.Q<TextField>("view-up"), options.English ? "Auto" : "自動");
             CheckPlaceholder(options.Q<TextField>("near-clip"), "0.075");
             var prompt = options.Q<Toggle>("prompt-materials");
             var guidance = options.Q<Label>("material-guidance");

@@ -19,8 +19,12 @@ internal sealed class ResoPonAvatarExporter : IDisposable
     private readonly string directory;
     private readonly Dictionary<Object, Object> temporaryCopies = new();
 
-    internal ResoPonAvatarExporter(string directory)
+    private readonly bool english;
+    private string Local(string ja, string en) => english ? en : ja;
+
+    internal ResoPonAvatarExporter(string directory, bool english = false)
     {
+        this.english = english;
         this.directory = directory;
     }
 
@@ -93,12 +97,13 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         var copies = new HashSet<Object>(temporaryCopies.Values);
         foreach (var asset in EditorUtility.CollectDependencies(new Object[] { root }))
             if (Temporary(asset) && !copies.Contains(asset))
-                throw new InvalidOperationException($"NDMF の実行前に未保存の {asset.GetType().Name}「{asset.name}」をアセットとして保存してください。");
+                throw new InvalidOperationException(Local($"NDMF の実行前に未保存の {asset.GetType().Name}「{asset.name}」をアセットとして保存してください。",
+                    $"Save the {asset.GetType().Name} '{asset.name}' as an asset before running NDMF."));
     }
 
     // ManualProcessAvatar instantiates a second copy. A preview scene cannot be the
     // active scene, so scope Unity's editor-only creation target to the synchronous bake.
-    private static Action RedirectNewObjects(Scene scene)
+    private Action RedirectNewObjects(Scene scene)
     {
         const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         var manager = typeof(EditorSceneManager);
@@ -106,7 +111,8 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         var set = manager.GetMethod("SetTargetSceneForNewGameObjects", flags, null, new[] { typeof(Scene) }, null);
         var clear = manager.GetMethod("ClearTargetSceneForNewGameObjects", flags);
         if (get == null || set == null || clear == null)
-            throw new InvalidOperationException("この Unity では NDMF Manual Bake 用のシーンを分離できません。");
+            throw new InvalidOperationException(Local("この Unity では NDMF Manual Bake 用のシーンを分離できません。",
+                "This version of Unity cannot isolate the NDMF Manual Bake scene."));
         var previous = (Scene)get.Invoke(null, null);
         set.Invoke(null, new object[] { scene });
         return () =>
@@ -129,11 +135,13 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             var method = Processor.GetMethod("ManualProcessAvatar", BindingFlags.Static | BindingFlags.Public)
                 ?? Processor.GetMethod("ProcessAvatarUI", new[] { typeof(GameObject) });
             if (method == null)
-                throw new InvalidOperationException("この NDMF の Manual Bake を呼び出せません。NDMF を更新してください。");
+                throw new InvalidOperationException(Local("この NDMF の Manual Bake を呼び出せません。NDMF を更新してください。",
+                    "Manual Bake is unavailable. Update NDMF and try again."));
             var args = method.GetParameters().Length == 1 ? new object[] { root } : new object[] { root, Type.Missing };
             baked = (GameObject)method.Invoke(null, args);
             if (!baked || HasBuildError())
-                throw new InvalidOperationException("NDMF Manual Bake に失敗しました。NDMF のエラーレポートを確認してください。");
+                throw new InvalidOperationException(Local("NDMF Manual Bake に失敗しました。NDMF のエラーレポートを確認してください。",
+                    "NDMF Manual Bake failed. Check the NDMF error report."));
 
             // Manual Bake adds a clone suffix and moves the clone forward for viewing.
             baked.name = name;
@@ -142,7 +150,8 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         }
         catch (TargetInvocationException ex)
         {
-            throw new InvalidOperationException("NDMF Manual Bake に失敗しました。\n" + ex.InnerException?.Message, ex.InnerException);
+            throw new InvalidOperationException(Local("NDMF Manual Bake に失敗しました。\n",
+                "NDMF Manual Bake failed.\n") + ex.InnerException?.Message, ex.InnerException);
         }
         finally
         {
@@ -181,7 +190,7 @@ internal sealed class ResoPonAvatarExporter : IDisposable
         {
             string folder = "Assets/ZZZ_GeneratedAssets/" + bakeName + suffix;
             if (AssetDatabase.IsValidFolder(folder) && !AssetDatabase.DeleteAsset(folder))
-                Debug.LogWarning("ResoPon の一時アセットを削除できませんでした: " + folder);
+                Debug.LogWarning(Local("ResoPon の一時アセットを削除できませんでした: ", "Could not remove temporary ResoPon assets: ") + folder);
         }
     }
 
@@ -246,7 +255,9 @@ internal sealed class ResoPonAvatarExporter : IDisposable
     {
         var component = root.GetComponents<MonoBehaviour>().FirstOrDefault(c =>
             c && c.GetType().FullName == "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor");
-        if (!component) throw new InvalidOperationException("VRCAvatarDescriptor のあるアバターのルートを選択してください。");
+        if (!component)
+            throw new InvalidOperationException(Local("VRCAvatarDescriptor のあるアバターのルートを選択してください。",
+                "Select the avatar root with a VRCAvatarDescriptor."));
 
         using var data = new SerializedObject(component);
         int Target(string field) => node((data.FindProperty(field)?.objectReferenceValue as Component)?.transform);
@@ -300,11 +311,13 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             var controller = layer.FindPropertyRelative("animatorController").objectReferenceValue;
             if (!controller) continue;
             if (!AssetDatabase.TryGetGUIDAndLocalFileIdentifier(controller, out string guid, out long fileId))
-                throw new InvalidOperationException("FX Controller をプロジェクトに保存してください。");
+                throw new InvalidOperationException(Local("FX Controller をプロジェクトに保存してください。",
+                    "Save the FX Controller in the project."));
             string path = AssetDatabase.GetAssetPath(controller);
             if (controller is AnimatorOverrideController || Path.GetExtension(path).ToLowerInvariant() is not (".controller" or ".asset"))
             {
-                Debug.LogWarning($"ResoPon はこの FX Controller に対応していないため、表情の取得をスキップします: {path}", controller);
+                Debug.LogWarning(Local($"ResoPon はこの FX Controller に対応していないため、表情の取得をスキップします: {path}",
+                    $"ResoPon skipped expressions from this unsupported FX Controller: {path}"), controller);
                 continue;
             }
             descriptor.Fx.Add(new ControllerReference { Guid = guid, FileId = fileId });
