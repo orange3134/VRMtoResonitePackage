@@ -3,9 +3,7 @@ using System.Reflection;
 namespace VrmToResonitePackage;
 
 /// <summary>
-/// The application version, derived at build time from the build date/time (see the csproj
-/// &lt;Version&gt;). Shown in the console header, the conversion log and the GUI title so that
-/// user bug reports can be tied to a specific build.
+/// SemVer shared by the console, conversion log, GUI and Unity release.
 /// </summary>
 internal static class AppVersion
 {
@@ -18,7 +16,7 @@ internal static class AppVersion
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         if (!string.IsNullOrEmpty(informational))
         {
-            // Strip any build-metadata suffix (e.g. "+<commit>") to keep just the date/time version.
+            // Strip any build-metadata suffix (e.g. "+<commit>") to keep just the release version.
             int plus = informational.IndexOf('+');
             return plus >= 0 ? informational[..plus] : informational;
         }

@@ -84,7 +84,8 @@ internal static class AutoUpdater
 
     public static async Task<UpdateRelease> CheckAsync(CancellationToken cancellationToken = default)
     {
-        if (!CanSelfUpdate || !Version.TryParse(AppVersion.Display, out Version currentVersion))
+        string[] current = AppVersion.Display.Split('-', 2);
+        if (!CanSelfUpdate || !Version.TryParse(current[0], out Version currentVersion))
         {
             return null;
         }
@@ -97,7 +98,10 @@ internal static class AutoUpdater
 
         JsonElement root = document.RootElement;
         string tag = root.GetProperty("tag_name").GetString();
-        if (!TryParseReleaseVersion(tag, out Version latestVersion) || latestVersion <= currentVersion)
+        if (!TryParseReleaseVersion(tag, out Version latestVersion) ||
+            latestVersion.Revision >= 0 || // Ignore legacy calendar releases during migration.
+            latestVersion < currentVersion ||
+            (latestVersion == currentVersion && current.Length == 1))
         {
             return null;
         }

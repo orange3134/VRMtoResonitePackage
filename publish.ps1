@@ -3,13 +3,15 @@
 # Resonite DLLs are NOT bundled; they are loaded from the installed Resonite at runtime.
 param(
     [string]$ResonitePath = "",
-    [string]$Output = "$PSScriptRoot\publish"
+    [string]$Output = "$PSScriptRoot\publish",
+    [string]$Version = "0.0.0-dev"
 )
 
 $project = Join-Path $PSScriptRoot "src\VrmToResonitePackage\VrmToResonitePackage.csproj"
 
 $publishArgs = @(
     "publish", $project,
+    "-p:Version=$Version",
     "-c", "Release",
     "-r", "win-x64",
     "--self-contained", "false",

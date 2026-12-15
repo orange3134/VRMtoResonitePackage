@@ -18,7 +18,7 @@ Codex 用に [mdsmithaustin/pstack の固定版](https://github.com/mdsmithausti
 
 Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab のインスタンス化、GameObject の読み取りとメッシュ・マテリアル・アニメーションの取得を行う独立実装。拡張の配布対象はメニューと情報取得の C# スクリプト、共通型（`src/ResoPon.Contracts/` の `Avatar*.cs` と `ConversionMessage.cs` の計 5 本または `ResoPon.Contracts.dll`）、`ResoPonLogo.png`。Unity のサンプルコード、Editor DLL、検証用アバターは含めない。
 
-ロゴは YOUR さん制作。デスクトップ版の `Application/Desktop/Images/logo.svg`（導入コミット `9b9c155`）を白色・背景透過の PNG に加工し、Unity 拡張の `tools/unity/Editor/ResoPonLogo.png` として配布する。2026-12-14 にプロジェクト管理者が、作者表記を残して Unity 拡張向けに加工・公開再配布できることを確認した。作者表記は導入手順と [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) に残す。EXE に含める画像は従来の SVG で、PNG はソース配布に含める。
+ロゴは YOUR さん制作。デスクトップ版の `Application/Desktop/Images/logo.svg`（導入コミット `9b9c155`）を白色・背景透過の PNG に加工し、Unity 拡張の `tools/unity/Editor/ResoPonLogo.png` として配布する。2026-12-14 にプロジェクト管理者が、作者表記を残して Unity 拡張向けに加工・公開再配布できることを確認した。作者表記は導入手順と [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) に残す。EXE に含める画像は従来の SVG で、PNG はソース配布と VPM ZIP に含める。ZIP には LICENSE と THIRD-PARTY-NOTICES.md を同梱する。[VPM のカタログ仕様](https://vcc.docs.vrchat.com/vpm/repos/)は形式のみを参照し、生成処理と配布ページは独自に実装した。
 
 `ResoPon.Core` と `ResoPon.Contracts` は既存の変換処理と入力型を分割して単一 EXE に含める。AssetsTools.NET の参照先は Core に移した。共通入力型に外部依存はなく、分割による第三者コードの追加や通知対象の変更はない。
 
