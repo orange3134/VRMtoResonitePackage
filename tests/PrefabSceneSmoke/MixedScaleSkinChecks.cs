@@ -56,7 +56,7 @@ internal static class MixedScaleSkinChecks
                 vertex.BoneBinding = new BoneBinding { boneIndex0 = i, weight0 = 1 };
             }
             mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
-            var frame = mesh.AddBlendShape("Fit").AddFrame(1);
+            var frame = mesh.AddDenseBlendShape("Fit").AddFrame(1);
             frame.SetPositionDelta(0, new float3(0.03f, 0.02f, 0));
             var provider = root.AttachComponent<StaticMesh>();
             provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);

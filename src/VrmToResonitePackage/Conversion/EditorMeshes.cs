@@ -108,7 +108,7 @@ internal static class EditorMeshes
         long frameVertices = 0;
         for (int i = 0; i < shapes; i++)
         {
-            var shape = mesh.AddBlendShape(reader.ReadString());
+            var shape = mesh.AddDenseBlendShape(reader.ReadString());
             shape.HasNormals = mesh.HasNormals;
             shape.HasTangents = mesh.HasTangents;
             int frames = ReadCount(reader, 8);

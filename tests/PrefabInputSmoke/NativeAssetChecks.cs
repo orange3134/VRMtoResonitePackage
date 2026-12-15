@@ -31,9 +31,9 @@ internal static class NativeAssetChecks
             Check(mesh.RawBoneBindings[0].boneIndex0 == 1 && Math.Abs(mesh.RawBoneBindings[0].weight0 - (rigid ? 1 : .75f)) < .0001f, "original bone indices and implicit rigid weights");
             Check(mesh.GetBone(1).BindPose == new float4x4(1, 0, 0, -.5f, 0, 1, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1), "bind pose matrix layout");
             Check(mesh.BlendShapes.Single().Frames.Count() == 2 &&
-                mesh.BlendShapes.Single().Frames.First().RawPositions[2] == new float3(.1f, .2f, .3f), "sparse multi-frame blendshape deltas");
-            Check(mesh.BlendShapes.Single().Frames.First().RawNormals[2] == new float3(.4f, .5f, .6f) &&
-                mesh.BlendShapes.Single().Frames.Last().RawNormals[2] == float3.Zero, "per-frame normal flags exclude unused serialized deltas");
+                mesh.BlendShapes.Single().Frames.First().GetPositionDelta(2) == new float3(.1f, .2f, .3f), "sparse multi-frame blendshape deltas");
+            Check(mesh.BlendShapes.Single().Frames.First().GetNormalDelta(2) == new float3(.4f, .5f, .6f) &&
+                mesh.BlendShapes.Single().Frames.Last().GetNormalDelta(2) == float3.Zero, "per-frame normal flags exclude unused serialized deltas");
             var bad = MeshFixture(wide, rigid);
             bad["m_SubMeshes"].Items[0].Map["indexCount"] = S(9999);
             Reject(() => UnityNativeMesh.Decode(bad), "out of range index buffer");

@@ -56,8 +56,8 @@ internal static class EditorMeshChecks
             throw new Exception("Editor mesh attributes changed after saving.");
         var frames = mesh.GetBlendShape("笑顔").Frames.ToArray();
         if (frames.Length != 2 || frames[0].Weight != .5f || frames[1].Weight != 1 ||
-            frames[0].RawPositions[1] != float3.Zero || frames[1].RawPositions[2].y != .2f ||
-            frames[1].RawNormals[2].x != .3f || frames[1].RawTangents[2].z != .4f)
+            frames[0].GetPositionDelta(1) != float3.Zero || frames[1].GetPositionDelta(2).y != .2f ||
+            frames[1].GetNormalDelta(2).x != .3f || frames[1].GetTangentDelta(2).z != .4f)
             throw new Exception("Editor blendshape frames changed after saving.");
         input.Position = triangle;
         writer.Write(3);

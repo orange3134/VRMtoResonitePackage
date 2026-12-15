@@ -108,7 +108,7 @@ internal static class UnityNativeMesh
         var weights = shapes?["fullWeights"]?.Items ?? Array.Empty<YamlNode>();
         foreach (var channel in shapes?["channels"]?.Items ?? Array.Empty<YamlNode>())
         {
-            var shape = mesh.AddBlendShape(channel["name"].AsString());
+            var shape = mesh.AddDenseBlendShape(channel["name"].AsString());
             int first = channel["frameIndex"].AsInt(), frameCount = channel["frameCount"].AsInt();
             if (first < 0 || frameCount < 0 || (long)first + frameCount > Math.Min(frames.Count, weights.Count))
                 throw new InvalidDataException("Invalid Unity blendshape frame range.");

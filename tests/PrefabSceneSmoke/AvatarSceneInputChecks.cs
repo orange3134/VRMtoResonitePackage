@@ -19,7 +19,7 @@ internal static class AvatarSceneInputChecks
             vertex.BoneBinding = new BoneBinding { boneIndex0 = 0, weight0 = 1 };
         }
         mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
-        mesh.AddBlendShape("Fit").AddFrame(1).SetPositionDelta(0, new float3(0.03f, 0, 0));
+        mesh.AddDenseBlendShape("Fit").AddFrame(1).SetPositionDelta(0, new float3(0.03f, 0, 0));
         var asset = await AvatarMeshAsset.StoreAsync(root.Engine.LocalDB, "Shared", mesh);
         await default(ToWorld);
 

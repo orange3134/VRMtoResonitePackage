@@ -112,7 +112,8 @@ internal static partial class VrchatMaterialBuilder
                 BlendShapeFrame frame = shape[frameIndex];
                 if (!float.IsFinite(frame.Weight) ||
                     frameIndex > 0 && frame.Weight <= shape[frameIndex - 1].Weight ||
-                    frame.RawNormals is not { Length: var length } || length < mesh.VertexCount)
+                    frame is DenseBlendShapeFrame dense &&
+                    (dense.RawNormals is not { Length: var length } || length < mesh.VertexCount))
                     return null;
             }
             if (weight == 0 && shape[0].Weight >= 0) continue;

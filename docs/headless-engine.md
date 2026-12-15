@@ -29,6 +29,19 @@ FrooxEngineの公開プロパティや列挙型の戻り値型が変わると、
 安定したメソッド、件数、インデクサーなどを優先する。保存済みのデコンパイル結果は古い場合があるため、
 変更前に `ilspycmd` 等で実行対象の DLL のシグネチャを確認する。
 
+Resonite 2026.12.14.1415 の `Elements.Assets.dll` では、ブレンドシェイプに
+Dense と Sparse の 2 形式がある。Unity の頂点差分を書き込むときは
+`MeshX.AddDenseBlendShape` で作成し、読み込み済みメッシュの法線を書き換える前に
+`EnsureDenseBlendShapes()` を呼ぶ。読み取りには両形式で使える `GetNormalDelta` や
+`FillDensePositionBuffer` などを使う。旧 API を参照した EXE は再ビルドが必要になる。
+この対応ではインストール済み DLL の公開 API を参照し、外部コードや DLL の同梱は追加していない。
+
+同版で法線と接線を含む 128 頂点・2 フレームの合成データに
+`ConvertBlendShapesToSparseIfEfficient()` を適用すると、変換後に `HasNormals` と
+`HasTangents` が両方とも false になった。ResoPon の変換処理ではこの自動圧縮を使わない。
+`PrefabInputSmoke` の `CheckSparseRename` では両フラグを明示した Sparse 形式を作り、
+名前の修復前後でフレームの重み、位置・法線・接線の差分が保持されることを確認する。
+
 ## LocalDB
 
 Resonite本体とResoPon、または複数のResoPonプロセスでDataディレクトリを共有してはいけない。

@@ -66,7 +66,7 @@ internal static class OutlineExclusionSceneChecks
         }
         mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
         ((TriangleSubmesh)mesh.GetSubmesh(0)).AddTriangle(3, 4, 5);
-        mesh.AddBlendShape("Eye").AddFrame(1).RawPositions[0] = new float3(0, 0, 1);
+        mesh.AddDenseBlendShape("Eye").AddFrame(1).RawPositions[0] = new float3(0, 0, 1);
         var provider = assets.AddSlot("Shared mesh").AttachComponent<StaticMesh>();
         var engine = root.Engine;
         await default(ToBackground);
@@ -90,7 +90,7 @@ internal static class OutlineExclusionSceneChecks
             second.Materials[1] == plain && material.Outline.Value == XiexeToonMaterial.OutlineStyle.Lit,
             "outline-free material preserves surface properties and is reused without changing the original");
         Check(first.Mesh.Asset.Data.GetSubmesh(1).RawIndicies.Take(3).SequenceEqual(new[] { 0, 1, 2 }) &&
-            first.Mesh.Asset.Data.BlendShapes.Single().Frames.Single().RawPositions[0] == new float3(0, 0, 1),
+            first.Mesh.Asset.Data.BlendShapes.Single().Frames.Single().GetPositionDelta(0) == new float3(0, 0, 1),
             "outline mask sampling honors bottom-left UVs, main transform and repeat, with blendshapes preserved after asset reload");
         // No mask means shader white; width zero still discards the outline of the whole submesh.
         info.OutlineMaskGuid = null; info.OutlineWidth = 0;
@@ -125,7 +125,7 @@ internal static class OutlineExclusionSceneChecks
             mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(start, start + 1, start + 2);
         }
         mesh.RawNormals[3] = float3.Zero;
-        var shape = mesh.AddBlendShape("Turn normal");
+        var shape = mesh.AddDenseBlendShape("Turn normal");
         shape.HasNormals = true;
         var half = shape.AddFrame(0.5f);
         var full = shape.AddFrame(1f);

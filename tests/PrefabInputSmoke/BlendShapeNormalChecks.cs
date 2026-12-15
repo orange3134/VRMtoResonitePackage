@@ -21,16 +21,28 @@ internal static class BlendShapeNormalChecks
             for (int i = 4; i < 7; i++) mesh.RawNormals[i] = new float3(0, 1, 0); // authored custom normals
             var triangles = mesh.AddSubmesh<TriangleSubmesh>();
             triangles.AddTriangle(0, 1, 2); triangles.AddTriangle(0, 2, 3); triangles.AddTriangle(4, 5, 6);
-            var open = mesh.AddBlendShape("Open helper").AddFrame(1);
+            var open = mesh.AddDenseBlendShape("Open helper").AddFrame(1);
             open.RawPositions[1] = new float3(1, 0, 0);
             open.RawPositions[2] = new float3(1, 1, 0);
             open.RawPositions[3] = new float3(0, 1, 0);
-            var other = mesh.AddBlendShape("Unrelated expression"); other.HasNormals = true;
+            var other = mesh.AddDenseBlendShape("Unrelated expression"); other.HasNormals = true;
             var otherFrame = other.AddFrame(1); otherFrame.RawPositions[4] = new float3(0, 0, .1f);
-            var empty = mesh.AddBlendShape("Empty").AddFrame(1);
+            var empty = mesh.AddDenseBlendShape("Empty").AddFrame(1);
             var basePositions = mesh.RawPositions.Take(mesh.VertexCount).ToArray();
             var baseNormals = mesh.RawNormals.Take(mesh.VertexCount).ToArray();
             var deltas = open.RawPositions.Take(mesh.VertexCount).ToArray();
+            if (mode == 4)
+            {
+                var sparse = new MeshX(mesh);
+                for (int i = 0; i < 128; i++) sparse.AddVertex(float3.Zero);
+                sparse.ConvertBlendShapesToSparseIfEfficient();
+                Require(sparse.GetBlendShape(0) is SparseBlendShape, "fixture uses sparse morphs");
+                Require(VrchatBlendShapeNormals.Recalculate(sparse, mode) == 2, "sparse morphs processed");
+                var frame = sparse.GetBlendShape(0)[0];
+                Require(frame.GetPositionDelta(2) == deltas[2] &&
+                    (sparse.RawNormals[0] + frame.GetNormalDelta(0) - new float3(0, 0, 1)).Magnitude < 1e-5f,
+                    "sparse morphs retain positions and receive normal deltas");
+            }
             Require(VrchatBlendShapeNormals.Recalculate(mesh, mode) == 2, "only moving frames processed");
             for (int i = 0; i < 4; i++)
             {
@@ -47,8 +59,40 @@ internal static class BlendShapeNormalChecks
             VrchatBlendShapeNormals.Recalculate(mesh, mode);
             Require(normals.SequenceEqual(open.RawNormals.Take(mesh.VertexCount)), "recalculation is idempotent");
         }
+        CheckSparseRename();
         Console.WriteLine("PASS: Calculated blendshape normals restore collapsed helpers and preserve unrelated shapes");
     }
+
+    private static void CheckSparseRename()
+    {
+        var mesh = new MeshX { HasNormals = true, HasTangents = true };
+        for (int i = 0; i < 128; i++) mesh.AddVertex(float3.Zero);
+        var shape = mesh.AddDenseBlendShape("Source");
+        shape.HasNormals = shape.HasTangents = true;
+        foreach (float weight in new[] { .5f, 1f })
+        {
+            var frame = shape.AddFrame(weight);
+            frame.SetPositionDelta(10, new float3(weight, 0, 0));
+            frame.SetNormalDelta(10, new float3(0, weight, 0));
+            frame.SetTangentDelta(10, new float3(0, 0, weight));
+        }
+        // Automatic sparsification can drop normal and tangent channels. Build them explicitly.
+        var sparse = mesh.AddSparseBlendShape("Smile");
+        sparse.HasNormals = sparse.HasTangents = true;
+        foreach (var frame in shape.Frames) sparse.CreateSparseFrameFromDense(frame);
+        var aliases = new Dictionary<string, string> { ["Smile"] = "Face.Smile" };
+        Require(VrchatBlendShapeRepair.RestoreChannelNames(mesh, aliases) == 1, "sparse channel renamed");
+        var restored = mesh.GetBlendShape("Face.Smile");
+        Require(restored.Frames.Select(f => f.Weight).SequenceEqual(new[] { .5f, 1f }), "frame weights preserved");
+        foreach (var frame in restored.Frames)
+        {
+            Require(frame.GetPositionDelta(10) == new float3(frame.Weight, 0, 0) &&
+                frame.GetNormalDelta(10) == new float3(0, frame.Weight, 0) &&
+                frame.GetTangentDelta(10) == new float3(0, 0, frame.Weight) &&
+                frame.GetPositionDelta(11) == float3.Zero, "sparse deltas preserved after renaming");
+        }
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new Exception(message);

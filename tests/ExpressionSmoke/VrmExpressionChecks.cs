@@ -43,7 +43,7 @@ internal static class VrmExpressionChecks
                 var mesh = new MeshX();
                 mesh.AddVertex(new float3(0, 0, 0)); mesh.AddVertex(new float3(1, 0, 0)); mesh.AddVertex(new float3(0, 1, 0));
                 mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
-                foreach (string shape in Shapes) mesh.AddBlendShape(shape).AddFrame(1).SetPositionDelta(0, new float3(0, 0, 0.1f));
+                foreach (string shape in Shapes) mesh.AddDenseBlendShape(shape).AddFrame(1).SetPositionDelta(0, new float3(0, 0, 0.1f));
                 var provider = avatar.AttachComponent<StaticMesh>();
                 provider.URL.Value = await avatar.Engine.LocalDB.SaveAssetAsync(mesh); await default(ToWorld);
                 var face = avatar.AddSlot("Face").AttachComponent<SkinnedMeshRenderer>(); face.Mesh.Target = provider;
@@ -265,7 +265,7 @@ internal static class VrmExpressionChecks
             mesh.AddSubmesh<TriangleSubmesh>().AddTriangle(0, 1, 2);
             // ModelImporter removed the empty first channel.
             foreach (string name in new[] { "morph_1", "morph_2" })
-                mesh.AddBlendShape(name).AddFrame(1).SetPositionDelta(0, new float3(0, 0, .1f));
+                mesh.AddDenseBlendShape(name).AddFrame(1).SetPositionDelta(0, new float3(0, 0, .1f));
             var provider = root.AddSlot("Assets").AddSlot("Meshes").AddSlot("Mesh").AttachComponent<StaticMesh>();
             provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
             await default(ToWorld);
