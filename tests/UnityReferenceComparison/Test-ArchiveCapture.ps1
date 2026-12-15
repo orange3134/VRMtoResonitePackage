@@ -1,3 +1,4 @@
+param([Parameter(Mandatory)] [string]$Dump)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
 $work = (New-Item -ItemType Directory -Path "$repo/.tmp_verify/archive-$([guid]::NewGuid())").FullName
@@ -27,6 +28,8 @@ function Start-Process {
     if ($FilePath -ne 'mock-unity') { throw "Unexpected program: $FilePath" }
     $job = (Get-Content "$out/jobs.json" -Raw | ConvertFrom-Json).cases[0]
     if ($job.project -ne $copy) { throw "Selected the wrong project" }
+    if ($job.dependenciesVerified) { throw "Marked verified before Unity ran" }
+    Copy-Item "$out/jobs.json" "$out/pending.json"
     New-Item -ItemType Directory -Path $job.output | Out-Null
     Set-Content "$($job.output)/capture.json" '{"status":"captured"}'
     if ($scenario -eq 'during') { Set-Content "$copy/Assets/FX.controller" 'changed' }
@@ -40,10 +43,21 @@ foreach ($scenario in 'same', 'before', 'during') {
     try {
         & "$repo/scripts/capture-avatar-inputs.ps1" -Registry "$work/registry.json" -Projects $copy -Unity mock-unity -Output $out
         if ($scenario -ne 'same') { throw "Accepted dependency changed $scenario capture" }
+        if (!(Get-Content "$out/jobs.json" -Raw | ConvertFrom-Json).cases[0].dependenciesVerified) {
+            throw 'Missing verification after capture'
+        }
     } catch {
         if ($scenario -eq 'same' -or $_.Exception.Message -ne 'Capture incomplete: test') { throw }
         $job = (Get-Content "$out/jobs.json" -Raw | ConvertFrom-Json).cases[0]
-        if (!$job.error -or ($scenario -eq 'before' -and $job.project)) { throw 'Expected a rejected dependency' }
+        if ($job.error -notlike '*FX.controller*' -or $job.dependenciesVerified -or ($scenario -eq 'before' -and $job.project)) {
+            throw 'Expected a rejected dependency'
+        }
     }
     Write-Host "PASS: archive dependencies $scenario"
 }
+
+& dotnet $Dump --input-parity "$work/same/pending.json" "$work/replay"
+if ($LASTEXITCODE -ne 2) { throw 'Expected an unverified comparison' }
+$result = @(Get-Content "$work/replay/summary.json" -Raw | ConvertFrom-Json)[0]
+if ($result.status -ne 'unverified' -or $result.error -notlike '*Recapture*') { throw 'Expected a recapture request' }
+Write-Host 'PASS: interrupted archive capture cannot be reused'

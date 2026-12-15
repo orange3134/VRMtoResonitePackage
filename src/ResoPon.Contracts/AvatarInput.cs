@@ -61,6 +61,12 @@ namespace ResoPon.Contracts
     {
         public string Guid;
         public string Path;
+
+        public static bool IsSupportedExtension(string extension)
+        {
+            var ext = extension?.ToLowerInvariant();
+            return ext == ".controller" || ext == ".anim" || ext == ".asset" || ext == ".mask";
+        }
     }
 
     [Serializable]

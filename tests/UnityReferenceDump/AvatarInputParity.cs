@@ -8,7 +8,8 @@ internal static class AvatarInputParity
 {
     private sealed record Manifest(Job[] Cases);
     private sealed record Job(string Id, string Input, string[] Arguments, string Output, string InputHash,
-        string Path, string Guid, string Sha256, string SceneRoot, string Error, Dictionary<string, string> Files);
+        string Path, string Guid, string Sha256, string SceneRoot, string Error, Dictionary<string, string> Files,
+        bool DependenciesVerified);
     private sealed record Capture(string Id, string Status, string Path, string Guid, string Sha256, string After,
         string Mode, string Root, string Error);
     private sealed record Difference(string Path, JsonNode Unity, JsonNode Standalone);
@@ -56,6 +57,10 @@ internal static class AvatarInputParity
 
     private static Result Compare(Job job, string output, Action<UnityPackage, string> supplement)
     {
+        if (job.Input.EndsWith(".unitypackage", StringComparison.OrdinalIgnoreCase) &&
+            (!job.DependenciesVerified || job.Files is not { Count: > 0 }))
+            throw new InvalidDataException("Recapture the unitypackage to verify its imported dependencies.");
+
         void VerifyDependencies()
         {
             if (!job.Input.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return;

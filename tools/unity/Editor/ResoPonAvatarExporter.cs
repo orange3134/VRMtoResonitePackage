@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using ResoPon.Contracts;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -96,9 +97,21 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             if (component && component is not Transform) Remap(component);
         var copies = new HashSet<Object>(temporaryCopies.Values);
         foreach (var asset in EditorUtility.CollectDependencies(new Object[] { root }))
+        {
             if (Temporary(asset) && !copies.Contains(asset))
                 throw new InvalidOperationException(Local($"NDMF の実行前に未保存の {asset.GetType().Name}「{asset.name}」をアセットとして保存してください。",
                     $"Save the {asset.GetType().Name} '{asset.name}' as an asset before running NDMF."));
+            if (asset && EditorUtility.IsPersistent(asset)) RequireSavedAnimation(asset);
+        }
+    }
+
+    private void RequireSavedAnimation(Object asset)
+    {
+        if (asset is not (Motion or AvatarMask or RuntimeAnimatorController or StateMachineBehaviour or
+            AnimatorState or AnimatorStateMachine or AnimatorTransitionBase) || !EditorUtility.IsDirty(asset)) return;
+        var path = AssetDatabase.GetAssetPath(asset);
+        throw new InvalidOperationException(Local($"アニメーションに未保存の変更があります。保存してから再度変換してください。\n{path}",
+            $"Save the changes to this animation asset before converting again.\n{path}"));
     }
 
     // ManualProcessAvatar instantiates a second copy. A preview scene cannot be the
@@ -324,9 +337,13 @@ internal sealed class ResoPonAvatarExporter : IDisposable
             paths.Add(path);
         }
         if (paths.Count == 0) return descriptor;
-        foreach (var path in AssetDatabase.GetDependencies(paths.ToArray(), true))
+        var dependencies = AssetDatabase.GetDependencies(paths.ToArray(), true)
+            .Where(path => AnimationAsset.IsSupportedExtension(Path.GetExtension(path))).ToArray();
+        foreach (var path in dependencies)
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                if (asset) RequireSavedAnimation(asset);
+        foreach (var path in dependencies)
         {
-            if (Path.GetExtension(path).ToLowerInvariant() is not (".controller" or ".anim" or ".asset")) continue;
             string guid = AssetDatabase.AssetPathToGUID(path);
             string file = guid + Path.GetExtension(path);
             File.Copy(Path.GetFullPath(FileUtil.GetPhysicalPath(path)), Path.Combine(directory, file));

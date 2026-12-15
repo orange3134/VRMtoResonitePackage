@@ -7,7 +7,7 @@ public sealed partial class UnityPackage
     private string _nativeAssetDirectory;
 
     private static bool IsNativeContainer(UnityAsset asset) =>
-        asset?.Extension is ".asset" or ".mat" or ".anim" or ".controller" or ".prefab" or ".unity";
+        asset?.Extension is ".asset" or ".mat" or ".anim" or ".controller" or ".mask" or ".prefab" or ".unity";
 
     private UnitySerializedAssets SerializedFile(UnityAsset asset)
     {

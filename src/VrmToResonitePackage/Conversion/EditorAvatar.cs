@@ -99,8 +99,7 @@ internal static class EditorAvatar
         foreach (var item in descriptor.Animations)
         {
             string extension = Path.GetExtension(item.Path);
-            if (!Guid.TryParseExact(item.Guid, "N", out _) ||
-                extension.ToLowerInvariant() is not (".asset" or ".anim" or ".controller"))
+            if (!Guid.TryParseExact(item.Guid, "N", out _) || !AnimationAsset.IsSupportedExtension(extension))
                 throw new InvalidDataException("Unity のアニメーション参照が不正です。");
             string file = Path.Combine(directory, item.Guid + extension);
             if (!File.Exists(file)) throw new FileNotFoundException("Unity のアニメーションがありません。", file);

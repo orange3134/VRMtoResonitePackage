@@ -87,7 +87,7 @@ PhysBone の取得値と変換用モデルの揺れ物設定は、[入力比較]
 [EditorMeshes](../src/VrmToResonitePackage/Conversion/EditorMeshes.cs) はこれを MeshX に変換する。各 Renderer は同じメッシュを参照でき、ボーンと表情の初期値は個別に設定できる。
 
 [EditorAvatar.Read](../src/VrmToResonitePackage/Conversion/EditorAvatar.cs) が JSON の参照を検査する。`EditorMeshes.ReadAsync` はメッシュを一つずつ読み、MeshX の保存先と表情名を保持する。`EditorAvatar.Extract` はまぶたのブレンドシェイプ番号と表情名の一覧を渡す。`VrchatAvatarParser.ApplyDescriptor` が番号を検査し、瞬きに使う表情名を決める。
-この経路では `UnityScene` を復元せず、元の FBX も読み直さない。FX は保存済みの Controller を指定する。拡張が依存する `.controller`、`.anim`、`.asset` を作業フォルダへコピーし、ResoPon が単独実行と共通の処理で表情を解析する。
+この経路では `UnityScene` を復元せず、元の FBX も読み直さない。拡張は FX Controller と依存する `.controller`、`.anim`、`.mask`、`.asset` を作業フォルダへコピーする。サブアセットを含めて未保存の変更を検出すると、コピー前に変換を止める。ResoPon は単独実行と共通の処理で表情を解析し、まばたきの判定にレイヤーの Avatar Mask を使う。
 
 #### ResoPon 単独での変換
 

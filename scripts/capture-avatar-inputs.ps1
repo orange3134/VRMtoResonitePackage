@@ -16,21 +16,12 @@ function Save-Manifest($path, $entries) {
     [IO.File]::WriteAllText($path, $json)
 }
 
-function Test-ProjectFiles($files, $sourceRoot, $copyRoot) {
+function Find-ChangedFile($files, $sourceRoot, $copyRoot) {
     foreach ($file in $files.Keys) {
         $path = Join-Path $copyRoot $file.Substring($sourceRoot.Length)
         $actual = if ([IO.File]::Exists($path)) { Get-CaseHash $path } else { $null }
-        if ($actual -ne $files[$file]) { return $false }
+        if ($actual -ne $files[$file]) { return $path }
     }
-    return $true
-}
-
-function Test-FaceEmoTemplates($templates, $root) {
-    foreach ($template in $templates) {
-        $path = Join-Path $root ("Packages/jp.suzuryg.face-emo/Editor/Detail/AV3/Template/" + [IO.Path]::GetFileName($template.path))
-        if (![IO.File]::Exists($path) -or (Get-CaseHash $path) -ne $template.sha256) { return $false }
-    }
-    return $true
 }
 
 if (!$Registry) { $Registry = "$repo/.local/avatar-tests.json" }
@@ -83,41 +74,51 @@ foreach ($case in $registryCases) {
             $job.sha256 = $selection.inputSha256
             $job.guid = $selection.prefabGuid
             $job.sceneRoot = $selection.sceneRootPath
-            # Unity captures need the installed templates even when the converter embeds them.
-            $templates = @($selection.dependencyFiles | Where-Object {
-                $_.path -and $_.path.Replace('\', '/') -like '*/Packages/jp.suzuryg.face-emo/Editor/Detail/AV3/Template/*.prefab'
-            })
+            $relative = $job.path.Replace('/', '\')
+            $job.files = @{}
             if ($inputFile -like '*.prefab') {
                 $full = [IO.Path]::GetFullPath($inputFile)
-                $relative = $job.path.Replace('/', '\')
                 if (!$full.EndsWith("\$relative", [StringComparison]::OrdinalIgnoreCase)) { throw 'Prefab path mismatch' }
-                $job.sourceRoot = $full.Substring(0, $full.Length - $relative.Length)
-                $job.files = @{}
                 foreach ($group in $source[0].dependencyFiles, $source[0].projectFiles) {
                     if (!$group) { throw 'Missing prefab dependency records' }
                     foreach ($entry in $group.PSObject.Properties) {
-                        $file = [IO.Path]::GetFullPath($entry.Name)
-                        if (!$file.StartsWith($job.sourceRoot, [StringComparison]::OrdinalIgnoreCase)) {
-                            throw "Dependency outside project: $file"
-                        }
-                        $job.files[$file] = $entry.Value
+                        $job.files[[IO.Path]::GetFullPath($entry.Name)] = $entry.Value
                     }
                 }
-                if (!$job.files[$full] -or !$job.files["$full.meta"] -or
-                    !(Test-ProjectFiles $job.files $job.sourceRoot $job.sourceRoot)) {
-                    throw 'Source project dependencies changed'
+                if (!$job.files[$full] -or !$job.files["$full.meta"]) { throw 'Missing prefab or meta record' }
+            } else {
+                foreach ($entry in $selection.dependencyFiles) {
+                    $file = [IO.Path]::GetFullPath($entry.path)
+                    $digest = if ($entry.sha256) { $entry.sha256 } else { $null }
+                    $job.files.Add($file, $digest)
+                }
+                $prefabs = @($job.files.Keys | Where-Object { $_.EndsWith("\$relative", [StringComparison]::OrdinalIgnoreCase) })
+                if ($prefabs.Count -ne 1 -or $job.files[$prefabs[0]] -ne $job.sha256) {
+                    throw 'Missing or ambiguous imported prefab in dependency records'
+                }
+                $full = $prefabs[0]
+            }
+            $job.sourceRoot = $full.Substring(0, $full.Length - $relative.Length)
+            foreach ($file in $job.files.Keys) {
+                if (!$file.StartsWith($job.sourceRoot, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Dependency outside project: $file"
                 }
             }
+            if ($inputFile -like '*.prefab') {
+                $changed = Find-ChangedFile $job.files $job.sourceRoot $job.sourceRoot
+                if ($changed) { throw "Source project dependency changed: $changed" }
+            }
+            $changed = $null
             foreach ($root in $projectsByPath.Keys) {
                 $asset = Join-Path $root $job.path
                 if ($root -ne $VrmProject -and [IO.File]::Exists($asset) -and (Get-CaseHash $asset) -eq $job.sha256) {
-                    if (!(Test-FaceEmoTemplates $templates $root)) { continue }
-                    if ($job.files -and !(Test-ProjectFiles $job.files $job.sourceRoot $root)) { continue }
+                    $changed = Find-ChangedFile $job.files $job.sourceRoot $root
+                    if ($changed) { continue }
                     $job.project = $root
                     break
                 }
             }
-            if (!$job.project -and $templates.Count) { throw "No matching project with the registered FaceEmo templates: $($job.path)" }
+            if ($changed) { throw "Capture project dependency missing or changed: $changed" }
             if (!$job.project) { throw "No matching imported asset: $($job.path)" }
         }
         $projectsByPath[$job.project] += $job
@@ -151,8 +152,10 @@ foreach ($root in $projectsByPath.Keys) {
         '-resoponInputs',('"' + $manifest + '"'),'-logFile',('"' + $log + '"'))
     if ($proc.ExitCode) { Write-Warning "Unity exited $($proc.ExitCode). See $log" }
     foreach ($job in $jobs) {
-        if ($job.files -and !(Test-ProjectFiles $job.files $job.sourceRoot $root)) {
-            $job.error = 'Capture project dependencies changed'
+        if ($job.files) {
+            $changed = Find-ChangedFile $job.files $job.sourceRoot $root
+            if ($changed) { $job.error = "Capture project dependency changed: $changed" }
+            else { $job.dependenciesVerified = $true }
         }
     }
 }

@@ -1,6 +1,7 @@
 #if UNITY_EDITOR_WIN && VRC_SDK_VRCSDK3
 using System;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
@@ -67,7 +68,7 @@ public static class ResoPonDescriptorSmoke
             AssetDatabase.CreateAsset(clip, clipPath);
             var binding = EditorCurveBinding.FloatCurve("Face", typeof(SkinnedMeshRenderer), "blendShape.Smile");
             AnimationUtility.SetEditorCurve(clip, binding, AnimationCurve.Constant(0, 1, 25));
-            controller.AddMotion(clip);
+            var state = controller.AddMotion(clip);
             AssetDatabase.SaveAssetIfDirty(controller);
             AssetDatabase.SaveAssetIfDirty(clip);
             var replacement = new AnimatorOverrideController(controller);
@@ -86,22 +87,29 @@ public static class ResoPonDescriptorSmoke
             byte[] saved = File.ReadAllBytes(clipPath);
             AnimationUtility.SetEditorCurve(clip, binding, AnimationCurve.Constant(0, 1, 75));
             EditorUtility.SetDirty(clip);
-            try
+            void ExpectUnsaved(Action export, string path)
             {
-                exporter.ExportScene(root);
-                throw new Exception("Export accepted an unsaved FX clip.");
+                try { export(); }
+                catch (InvalidOperationException e) when (e.Message.Contains(path)) { return; }
+                throw new Exception("Export accepted unsaved changes to " + path);
             }
-            catch (InvalidOperationException e) when (e.Message.Contains(clipPath)) { }
-            if (!EditorUtility.IsDirty(clip) || !System.Linq.Enumerable.SequenceEqual(saved, File.ReadAllBytes(clipPath)))
+            ExpectUnsaved(() => exporter.ExportScene(root), clipPath);
+            if (ResoPonAvatarExporter.HasNdmf)
+                ExpectUnsaved(() => exporter.Export(null, root, _ => throw new Exception("Reached bake with unsaved FX.")), clipPath);
+            if (!EditorUtility.IsDirty(clip) || !saved.SequenceEqual(File.ReadAllBytes(clipPath)))
                 throw new Exception("Export saved the user's changes.");
             AssetDatabase.SaveAssetIfDirty(clip);
+            state.speed = 2;
+            EditorUtility.SetDirty(state);
+            ExpectUnsaved(() => exporter.ExportScene(root), folder + "/Base.controller");
+            AssetDatabase.SaveAssetIfDirty(state);
             var descriptor = exporter.ExportScene(root).Descriptor;
             foreach (string path in new[] { maskPath, clipPath })
             {
                 string id = AssetDatabase.AssetPathToGUID(path);
                 var copy = Path.Combine(output, id + Path.GetExtension(path));
                 if (!descriptor.Animations.Exists(a => a.Guid == id && a.Path == path) ||
-                    !System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(path), File.ReadAllBytes(copy)))
+                    !File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(copy)))
                     throw new Exception("Missing or stale FX dependency: " + path);
             }
             string guid = AssetDatabase.AssetPathToGUID(folder + "/Base.controller");

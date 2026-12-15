@@ -54,7 +54,9 @@ To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange
 
 Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
 
-In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. Save any custom FX Controller before conversion. ResoPon skips expressions from Animator Override Controllers. You can also right-click a saved Prefab in the Project window.
+In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. You can also right-click a saved Prefab in the Project window.
+
+If you use a custom FX Controller, save changes to the controller, animation clips, and Avatar Masks before conversion. If ResoPon reports unsaved changes, save the file it names and try again. ResoPon skips expressions from Animator Override Controllers.
 
 Check the **GameObject** field or drag in a different scene object or Prefab. Expand **変換オプション** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
 

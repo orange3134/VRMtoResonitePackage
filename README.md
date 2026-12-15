@@ -103,7 +103,9 @@ CLI では `ResoPon.exe --use-settings avatar.prefab` で保存済みのアバ�
 
 NDMF は処理中にプロジェクトの変更済みアセットを保存することがあります。シーンが参照する未保存の Mesh、Material、Texture2D は複製して処理します。安全に複製できない参照がある場合は、表示されたアセットを保存してから再実行してください。
 
-NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。未保存のメッシュとマテリアルも取得できます。参照するボーンは対象の階層内に置いてください。独自の FX Controller を使う場合は、事前にプロジェクトに保存してください。Animator Override Controller は未対応のため、警告を出してその Controller の表情をスキップします。
+NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。未保存のメッシュとマテリアルも取得できます。参照するボーンは対象の階層内に置いてください。
+
+独自の FX Controller を使う場合は、Controller、アニメーションクリップ、Avatar Mask の変更を保存してください。未保存の変更で変換が止まった場合は、表示されたファイルを保存してから再実行してください。Animator Override Controller は未対応のため、警告を出してその Controller の表情をスキップします。
 
 開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
 でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。

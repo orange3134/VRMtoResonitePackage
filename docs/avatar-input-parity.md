@@ -9,7 +9,9 @@ Unity はコピーしたプロジェクトでも Editor スクリプトや NDMF 
 - [登録手順](local-avatar-tests.md)に従い、`.local/avatar-tests.json` に入力と選択引数を登録する。VRChat では `unityResolvedCollection.coveragePath` と Unity 採取時の `unity/<ケースID>/result.json` を使う。`resultPath` の省略時は coverage 内の `expectedPath` と同じフォルダから読み込む。対応する選択は自動選択と `--avatar 名前`。シーンのアバターは親を含むパスを照合する。Prefab 内の子アバター指定は未対応。
 - Prefab は元プロジェクトと採取用コピーの参照ファイル・プロジェクト設定を登録済みの SHA-256 と照合する。比較時にも元プロジェクトを検査する。変更がある場合や、依存ファイルの記録を含まない古い採取結果は `unverified` になるため再採取する。
 - 対象のアセットと依存パッケージをインポートした Unity プロジェクトを閉じ、`Assets`（meta を含む）、`Packages`、`ProjectSettings` を `.tmp_verify` 以下の専用ディレクトリにコピーする。既存の ResoPon 拡張や Contracts DLL はコピーから除く。採取スクリプトは各コピーの `Assets/Editor/ResoPonInputTest` に現在のコードを書き込む。プロジェクト外を指すジャンクションは使わない。
-- VRChat 用のコピーを複数指定すると、登録時とパス・SHA-256 が一致した最初のコピーを使う。FaceEmo の標準 Prefab が採取時の依存一覧にある場合、同じテンプレートを `Packages/jp.suzuryg.face-emo` に導入したコピーを選ぶ。Unity で GUID も検査する。NDMF があれば通常の変換と同じ Manual Bake が走る。依存アセットやパッケージの版は結果に影響するため、再現時には同じコピーを使う。
+- `.unitypackage` は登録時の `result.json` の `dependencyFiles` を使う。選択した Prefab またはシーンの位置を基準に、依存ファイルと `.meta` の相対パス、SHA-256 を採取用コピーで照合する。FaceEmo のテンプレートも対象になる。`Library/PackageCache` 内に依存先がある場合は、事前にコピーを Unity で開いて同じ版のパッケージを復元し、閉じておく。
+- `.unitypackage` の古い採取結果や中断した結果は、`jobs.json` に依存ファイルの記録と採取後の照合完了を示す `dependenciesVerified` がそろわないため、比較時に `unverified` になる。該当ケースを再採取する。
+- VRChat 用のコピーを複数指定すると、登録時のファイルと一致した最初のコピーを使う。Unity で GUID も検査する。NDMF があれば通常の変換と同じ Manual Bake が走る。採取後に依存ファイルを再照合し、変更があればそのケースを未検証とする。
 - VRM 0.x 用には UniVRM を導入した別のコピーを用意する。検証環境は Unity 2022.3.22f1、UniVRM 0.128.1。Unity の場所は `-Unity` で変更できる。比較側は ResoPon の[ビルド環境](../README.md#ビルド方法)と Resonite のインストールを使う。
 
 ## 全件を実行する
