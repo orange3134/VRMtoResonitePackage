@@ -9,13 +9,14 @@ namespace VrmToResonitePackage;
 
 internal static class EditorMaterials
 {
-    internal static IReadOnlyDictionary<string, int> TransparentChoices(IReadOnlyList<AvatarMaterial> materials)
+    internal static IReadOnlyDictionary<string, int> TransparentChoices(string directory, IReadOnlyList<AvatarMaterial> materials)
     {
+        var sources = ReadMaterials(directory, materials);
         var choices = new Dictionary<string, int>();
         for (int i = 0; i < materials.Count; i++)
         {
             var material = materials[i];
-            if (!VrchatMaterialBuilder.IsAlphaMaterial(Parse(material))) continue;
+            if (!VrchatMaterialBuilder.IsAlphaMaterial(sources[i].Info)) continue;
             string path = string.IsNullOrEmpty(material.Path) ? "" : $" ({material.Path})";
             choices.Add($"{i + 1}. {material.Name}{path}", i);
         }
@@ -30,7 +31,7 @@ internal static class EditorMaterials
             throw new InvalidDataException("Unity のマテリアル参照が不正です。");
 
         var textures = ReadTextures(directory, materials);
-        var sources = materials.Select(m => new MaterialSource(m.Guid, m.Path, Parse(m))).ToArray();
+        var sources = ReadMaterials(directory, materials);
         var targets = bindings.Select((ids, i) => new MaterialBinding(renderers[i], ids.Length,
             ids.Select((id, index) => id < 0 ? MaterialSlot.Clear(index) : new MaterialSlot(index, id)).ToArray())).ToArray();
         return MaterialInput.FromEditor(sources, targets, textures);
@@ -59,7 +60,25 @@ internal static class EditorMaterials
         return assets;
     }
 
-    internal static LilToonInfo Parse(AvatarMaterial material)
+    internal static MaterialSource[] ReadMaterials(string directory, IReadOnlyList<AvatarMaterial> materials)
+    {
+        var shaders = new Dictionary<string, string>(StringComparer.Ordinal);
+        return materials.Select(material =>
+        {
+            string file = material.ShaderFile;
+            string source = null;
+            if (!string.IsNullOrEmpty(file) && !shaders.TryGetValue(file, out source))
+            {
+                if (!Regex.IsMatch(file, @"\Ashader-[0-9]+\.shader\z"))
+                    throw new InvalidDataException($"Unity のシェーダーファイル名が不正です: {file}");
+                source = File.ReadAllText(Path.Combine(directory, file));
+                shaders.Add(file, source);
+            }
+            return new MaterialSource(material.Guid, material.Path, Parse(material, source));
+        }).ToArray();
+    }
+
+    internal static LilToonInfo Parse(AvatarMaterial material, string shaderSource = null)
     {
         ArgumentNullException.ThrowIfNull(material.Keywords);
         var shaderName = string.IsNullOrEmpty(material.ShaderName)
@@ -74,6 +93,6 @@ internal static class EditorMaterials
                 new(p.ScaleX, p.ScaleY), new(p.OffsetX, p.OffsetY));
         var properties = new MaterialProperties(material.Name ?? "", material.ShaderGuid ?? "", material.ShaderFileId,
             material.RenderQueue, material.Keywords, numbers, numbers, colors, textures);
-        return VrchatMaterialBuilder.ParseMaterial(properties, shaderName);
+        return VrchatMaterialBuilder.ParseMaterial(properties, shaderName, shaderSource: shaderSource);
     }
 }

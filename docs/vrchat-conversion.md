@@ -76,7 +76,7 @@ Unity 2022.3 ではプレビューシーンをアクティブにできないた�
 | `Nodes` | 親を先に並べた階層。配列の添字がノード番号で、ルートの `Parent` は -1。名前、ローカル変換、アクティブ状態を含む。 |
 | `HumanBones` | Animator の Humanoid ボーンとノード番号の対応。 |
 | `Renderers` | ノードとメッシュの番号、ブレンドシェイプの初期ウェイト。`Bones` はノード番号、`Materials` はマテリアル番号を Unity の順に保持する。未設定の参照は -1。 |
-| `Materials` | シェーダーの識別情報、プロパティ、テクスチャの参照。元画像をコピーできる場合はそのファイルを使い、生成した Texture2D は PNG に書き出す。 |
+| `Materials` | シェーダーの識別情報、プロパティ、テクスチャの参照。`.shader` がある場合は作業フォルダに一度だけコピーし、`ShaderFile` にファイル名を記録する。半透明の選択候補と変換の両方で、単独実行と同じパーサーが ShaderLab の Blend、ZWrite、Cull を読む。元画像をコピーできる場合はそのファイルを使い、生成した Texture2D は PNG に書き出す。 |
 | `Descriptor` | 視点、目、口パク、瞬き、表情パラメーター、FX Controller の GUID と fileID、アニメーションの参照先。 |
 | `Physics` | VRChat SDK の `VRC_SDK_VRCSDK3` が有効な場合に取得する PhysBone とコライダーの設定。`Pull`、`Spring`、`Stiffness`、`Gravity`、`GravityFalloff`、`Immobile` は SDK の基準値を共通解析に渡す。 |
 

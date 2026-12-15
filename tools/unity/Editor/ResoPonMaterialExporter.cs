@@ -10,6 +10,7 @@ internal sealed class ResoPonMaterialExporter
 {
     private readonly string directory;
     private readonly Dictionary<Material, int> ids = new Dictionary<Material, int>();
+    private readonly Dictionary<Shader, string> shaders = new Dictionary<Shader, string>();
     private readonly Dictionary<Texture, AvatarTexture> images = new Dictionary<Texture, AvatarTexture>();
     internal List<AvatarMaterial> Materials { get; } = new List<AvatarMaterial>();
 
@@ -49,6 +50,17 @@ internal sealed class ResoPonMaterialExporter
     {
         result.ShaderName = shader.name;
         AssetDatabase.TryGetGUIDAndLocalFileIdentifier(shader, out result.ShaderGuid, out result.ShaderFileId);
+        string path = AssetDatabase.GetAssetPath(shader);
+        if (path.EndsWith(".shader", System.StringComparison.OrdinalIgnoreCase))
+        {
+            if (!shaders.TryGetValue(shader, out var file))
+            {
+                file = "shader-" + shaders.Count + ".shader";
+                File.Copy(FileUtil.GetPhysicalPath(path), Path.Combine(directory, file), true);
+                shaders.Add(shader, file);
+            }
+            result.ShaderFile = file;
+        }
         for (int i = 0; i < shader.GetPropertyCount(); i++)
         {
             string name = shader.GetPropertyName(i);

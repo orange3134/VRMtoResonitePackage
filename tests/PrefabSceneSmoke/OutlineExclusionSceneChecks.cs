@@ -2,6 +2,7 @@ using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
 using Renderite.Shared;
+using VrmToResonitePackage;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 
@@ -135,11 +136,11 @@ internal static class OutlineExclusionSceneChecks
             full.RawNormals[i] = float3.Forward - float3.Right;
         }
         var provider = assets.AttachComponent<StaticMesh>();
-        provider.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
+        provider.URL.Value = await MeshAssetWriter.SaveAsync(root.Engine.LocalDB, mesh);
         await default(ToWorld);
         half.Weight = -0.5f;
         var signedFrames = assets.AddSlot("Signed morph frames").AttachComponent<StaticMesh>();
-        signedFrames.URL.Value = await root.Engine.LocalDB.SaveAssetAsync(mesh);
+        signedFrames.URL.Value = await MeshAssetWriter.SaveAsync(root.Engine.LocalDB, mesh);
         await default(ToWorld);
         var placeholder = assets.AddSlot("Outline").AttachComponent<UnlitMaterial>();
         var sources = new Dictionary<Slot, string>();

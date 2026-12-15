@@ -382,7 +382,7 @@ internal static class TransparentMaterialChecks
             material.ShaderName = "Hidden/lilToonTransparent";
             material.Guid = material.Path = "";
         }
-        var choices = EditorMaterials.TransparentChoices(materials);
+        var choices = EditorMaterials.TransparentChoices(temp, materials);
         Check(choices.Values.SequenceEqual([1, 2]), "Only Alpha materials are offered, including baked namesakes");
         using var alpha = EditorMaterials.Project(temp, materials.ToList(), [[1, 2]], [first]);
         await VrchatMaterialBuilder.Apply(root, root.AddSlot("Alpha"), alpha,

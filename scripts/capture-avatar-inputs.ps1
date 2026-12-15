@@ -61,14 +61,22 @@ foreach ($case in $registryCases) {
         } else {
             $collection = $case.unityResolvedCollection
             $source = @((Read-JsonFile $collection.coveragePath).cases | Where-Object id -eq $id)
+            if ($source.Count -ne 1) { throw 'Missing or ambiguous coverage record' }
+            $record = $source[0]
             $result = $collection.resultPath
-            if (!$result) { $result = Join-Path (Split-Path -Parent $source[0].expectedPath) 'result.json' }
+            if (!$result) { $result = Join-Path (Split-Path -Parent $record.expectedPath) 'result.json' }
             $selection = Read-JsonFile $result
-            if ($source.Count -ne 1 -or $source[0].inputSha256 -ne $job.inputHash -or
-                ($source[0].conversionArguments -join "\0") -cne ($case.arguments -join "\0") -or
+            if ($record.status -ne 'captured' -or $record.inputSha256 -ne $job.inputHash -or
+                ($record.conversionArguments -join "\0") -cne ($case.arguments -join "\0") -or
                 $selection.id -ne $id -or $selection.status -ne 'captured' -or
-                $selection.prefabGuid -ne $source[0].prefabGuid -or $selection.prefabChildId) {
+                $selection.prefabGuid -ne $record.prefabGuid -or $selection.prefabChildId) {
                 throw 'Registered input or selection has changed or is not a root'
+            }
+            if ($record.expectedSha256 -notmatch '^[0-9a-f]{64}$' -or $selection.expectedSha256 -ne $record.expectedSha256 -or
+                (($record.prefabPath -or $inputFile -like '*.unitypackage') -and $selection.prefabPath -cne $record.prefabPath) -or
+                ($record.prefabSha256 -and $selection.inputSha256 -ne $record.prefabSha256) -or
+                ($inputFile -like '*.prefab' -and $selection.inputSha256 -ne $job.inputHash)) {
+                throw 'Unity result does not match registered coverage'
             }
             $job.path = $selection.prefabPath
             $job.sha256 = $selection.inputSha256
@@ -79,10 +87,10 @@ foreach ($case in $registryCases) {
             if ($inputFile -like '*.prefab') {
                 $full = [IO.Path]::GetFullPath($inputFile)
                 if (!$full.EndsWith("\$relative", [StringComparison]::OrdinalIgnoreCase)) { throw 'Prefab path mismatch' }
-                foreach ($group in $source[0].dependencyFiles, $source[0].projectFiles) {
+                foreach ($group in $record.dependencyFiles, $record.projectFiles) {
                     if (!$group) { throw 'Missing prefab dependency records' }
                     foreach ($entry in $group.PSObject.Properties) {
-                        $job.files[[IO.Path]::GetFullPath($entry.Name)] = $entry.Value
+                        $job.files[[IO.Path]::GetFullPath($entry.Name)] = if ($entry.Value) { $entry.Value } else { $null }
                     }
                 }
                 if (!$job.files[$full] -or !$job.files["$full.meta"]) { throw 'Missing prefab or meta record' }

@@ -192,7 +192,8 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 変換結果の `.resonitepackage` 出力と検査は従来どおり。
 
 - `modular_avatar/MeshNotLoaded=false` の公開中は対象 renderer を無効にし、代替表示を有効にする。
-  全 mesh の読み込み後は変数名を空にし、各 driver の既定値により表示を切り替える。
+  全 mesh の読み込み後は変数名を空にし、各 renderer の変換時の有効・無効を復元する。
+  一人称用の複製は元の renderer に表示を連動させたまま、読み込み状態だけを監視する。
   代替表示自身とシステムの音声範囲表示は監視対象に含めない。
 - `VirtualParent` は `modular_avatar/AvatarPoseNode.Head` を参照し、位置と回転だけを Drive する。
   オフセットは頭から上に約 0.05236、表示は Y180 度の両面・透過 `UnlitMaterial` の Quad。

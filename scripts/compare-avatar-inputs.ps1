@@ -34,23 +34,16 @@ $extra = @()
 $dependencies = Join-Path $Output 'dependencies'
 foreach ($row in $results) {
     if ($row.status -ne 'partial' -or $row.error -notlike 'MISSING_PREFAB_SOURCE:*') { continue }
-    $case = $cases | Where-Object id -eq $row.id
+    $job = $jobs | Where-Object id -ceq $row.id
     try {
-        $collection = $case.unityResolvedCollection
-        $resultPath = $collection.resultPath
-        if (!$resultPath) {
-            $source = (Read-JsonFile $collection.coveragePath).cases | Where-Object id -eq $row.id
-            $resultPath = Join-Path (Split-Path -Parent $source.expectedPath) 'result.json'
-        }
-        $selection = Read-JsonFile $resultPath
         $files = @{}
-        foreach ($file in $selection.dependencyFiles) {
-            if ($file.path -match '\.prefab(\.meta)?$') { $files[$file.path] = $file.sha256 }
+        foreach ($file in $job.files.PSObject.Properties) {
+            if ($file.Name -match '\.prefab(\.meta)?$') { $files[$file.Name] = [string]$file.Value }
         }
         if (!$files.Count) { continue }
         $folder = [IO.Directory]::CreateDirectory($dependencies)
         [IO.File]::WriteAllText((Join-Path $folder.FullName "$($row.id).json"), ($files | ConvertTo-Json))
-        $extra += $jobs | Where-Object id -eq $row.id
+        $extra += $job
     } catch { Write-Warning $_.Exception.Message }
 }
 if ($extra.Count) {

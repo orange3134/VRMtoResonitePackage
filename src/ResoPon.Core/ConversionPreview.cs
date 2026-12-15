@@ -39,5 +39,5 @@ public static class ConversionPreview
     }
 
     public static IReadOnlyDictionary<string, int> ListEditorTransparentMaterials(string path) =>
-        EditorMaterials.TransparentChoices(EditorAvatar.Read(path).Materials);
+        EditorMaterials.TransparentChoices(Path.GetDirectoryName(path), EditorAvatar.Read(path).Materials);
 }

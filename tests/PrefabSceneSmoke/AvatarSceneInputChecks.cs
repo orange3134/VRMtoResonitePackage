@@ -55,6 +55,16 @@ internal static class AvatarSceneInputChecks
             !imported.Renderers.Contains(copy) || body.BlendShapeWeights[0] != 0.5f || copy.BlendShapeWeights[0] != 0.75f ||
             assets.GetComponentsInChildren<StaticMesh>().Count() != 1 || root.GetComponentsInChildren<MeshRenderer>().Count() != 2)
             throw new Exception("Reusing import bindings duplicated assets or changed an unrelated renderer.");
+        var mirror = root.AddSlot("First person copy").AttachComponent<MeshRenderer>();
+        mirror.Mesh.Target = body.Mesh.Target;
+        mirror.EnabledField.DriveFrom(body.EnabledField);
+        await MeshLoadingSetup.Apply(root);
+        await default(ToWorld);
+        for (int i = 0; i < 10; i++) await default(NextUpdate);
+        if (!body.Enabled || copy.Enabled || !mirror.Enabled)
+            throw new Exception($"Mesh loading changed renderer visibility: body={body.Enabled}, copy={copy.Enabled}, mirror={mirror.Enabled}.");
+        if (mirror.Slot.GetComponent<DynamicValueVariableDriver<bool>>() != null)
+            throw new Exception("Mesh loading tried to drive an already linked first-person renderer.");
         root.Destroy();
         Console.WriteLine("PASS: Indexed scenes retain shared meshes, same-name joints and imported renderer identities");
     }

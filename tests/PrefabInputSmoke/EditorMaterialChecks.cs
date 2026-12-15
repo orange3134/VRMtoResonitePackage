@@ -48,6 +48,37 @@ internal static class EditorMaterialChecks
         var standard = EditorMaterials.Parse(source);
         if (!standard.IsBuiltInStandard || standard.Color != lil.Color || standard.MainTexOffset != lil.MainTexOffset)
             throw new Exception("Editor Standard lost the built-in shader reference, tint or offset.");
-        Console.WriteLine("PASS: Editor material properties for lilToon, Toon Standard, Toon Lit and Standard");
+        CheckShaderPass();
+        Console.WriteLine("PASS: Editor material properties for lilToon, Toon Standard, Toon Lit, Standard and ShaderLab");
+    }
+
+    private static void CheckShaderPass()
+    {
+        var directory = Directory.CreateTempSubdirectory("ResoPonShader-");
+        try
+        {
+            var material = new AvatarMaterial
+            {
+                Name = "Glitter", ShaderName = "ResoPonTest/Glitter", ShaderFile = "shader-0.shader",
+                ShaderFileId = 4800000, RenderQueue = 3000, Keywords = []
+            };
+            File.WriteAllText(Path.Combine(directory.FullName, material.ShaderFile), """
+                Shader "ResoPonTest/Glitter" {
+                    SubShader {
+                        Tags { "Queue"="Transparent" }
+                        Pass { Blend One One ZWrite Off Cull Off }
+                    }
+                }
+                """);
+            var input = EditorMaterials.ReadMaterials(directory.FullName, [material]);
+            if (input.Single().Info is not { AlphaMode: "additive", Cull: 0, ZWrite: false } ||
+                EditorMaterials.TransparentChoices(directory.FullName, [material]).Count != 0)
+                throw new Exception("The assigned shader must drive both conversion and Cutout choices.");
+            material.ShaderFile = "../shader-0.shader";
+            try { EditorMaterials.TransparentChoices(directory.FullName, [material]); }
+            catch (InvalidDataException) { return; }
+            throw new Exception("Accepted a shader path outside the export folder.");
+        }
+        finally { directory.Delete(true); }
     }
 }

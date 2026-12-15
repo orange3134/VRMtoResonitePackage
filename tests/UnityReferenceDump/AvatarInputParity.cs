@@ -57,14 +57,13 @@ internal static class AvatarInputParity
 
     private static Result Compare(Job job, string output, Action<UnityPackage, string> supplement)
     {
-        if (job.Input.EndsWith(".unitypackage", StringComparison.OrdinalIgnoreCase) &&
-            (!job.DependenciesVerified || job.Files is not { Count: > 0 }))
-            throw new InvalidDataException("Recapture the unitypackage to verify its imported dependencies.");
+        bool vrm = job.Input.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase);
+        if (!vrm && (!job.DependenciesVerified || job.Files is not { Count: > 0 }))
+            throw new InvalidDataException("Recapture the prefab or unitypackage to verify its dependencies.");
 
         void VerifyDependencies()
         {
             if (!job.Input.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return;
-            if (job.Files is not { Count: > 0 }) throw new InvalidDataException("Recapture prefab with dependency hashes.");
             foreach (var (path, digest) in job.Files)
                 if (!string.Equals(File.Exists(path) ? Hash(path) : null, digest, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Prefab dependency changed: {path}");
@@ -72,7 +71,6 @@ internal static class AvatarInputParity
         string Read(string file) => File.ReadAllText(Path.Combine(job.Output, file));
         var capture = JsonSerializer.Deserialize<Capture>(Read("capture.json"), Json);
         if (capture.Status != "captured") throw new InvalidDataException(capture.Error ?? "Capture failed");
-        bool vrm = job.Input.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase);
         if (capture.Id != job.Id || capture.Path != job.Path || capture.Sha256 != job.Sha256 ||
             capture.After != job.Sha256 || job.InputHash != Hash(job.Input) ||
             (vrm ? job.Sha256 != job.InputHash || capture.Mode != "UniVRM0" :

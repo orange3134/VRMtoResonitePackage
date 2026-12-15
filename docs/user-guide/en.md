@@ -58,21 +58,23 @@ In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. R
 
 If you use a custom FX Controller, save changes to the controller, animation clips, and Avatar Masks before conversion. If ResoPon reports unsaved changes, save the file it names and try again. ResoPon skips expressions from Animator Override Controllers.
 
-Check the **GameObject** field or drag in a different scene object or Prefab. Expand **変換オプション** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
+Check the **GameObject** field or drag in a different scene object or Prefab. Choose **English** or **日本語** from the menu on the right. Unity saves the language immediately. The standalone app uses it the next time you open it.
 
-Set **出力先** to choose an output folder. Leave it blank to save beside the Prefab or in `ResoPon/` at the project root for a scene object. Leave **Resonite フォルダ** blank for automatic detection. The mesh load timeout defaults to 300 seconds.
+Expand **Conversion Options** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
 
-To omit avatar protection, select **アバター保護を無効化**. To convert the model without avatar setup, protection, or expressions, select **アバターセットアップを省略**. Both switches reset each time you open the window.
+Set **Output folder** to choose where to save the package. Leave it blank to save beside the Prefab or in `ResoPon/` at the project root for a scene object. Leave **Resonite folder** blank for automatic detection. The mesh load timeout defaults to 300 seconds.
 
-Click **変換開始** to start. Select the matching version of `ResoPon.exe` when prompted. Unity saves the shared settings when conversion starts. Closing the window before starting discards your edits.
+To omit avatar protection, select **Disable avatar protection**. To convert the model without avatar setup, protection, or expressions, select **Skip avatar setup**. Both switches reset each time you open the window.
 
-Enable **半透明マテリアルの変換先を手動で選ぶ** to choose Alpha or Cutout for each eligible material. ResoPon opens the dialog only when it finds eligible materials. Enable **作業ファイルを残す** to keep the working files. After conversion, click **Unity 作業フォルダを開く** to find `avatar.json` and mesh data.
+Enable **Choose how to convert transparent materials** to select Alpha or Cutout for each eligible material. ResoPon opens the dialog only when it finds eligible materials. Enable **Keep working files** to inspect the exported data later.
+
+Click **Start Conversion**. Select the matching version of `ResoPon.exe` when prompted. Unity saves the shared conversion options when conversion starts. Closing the window before starting discards changes to those options.
 
 Run `ResoPon.exe --use-settings avatar.prefab` to load the saved avatar options, Resonite folder, and timeout. Specify the output folder and working file options separately.
 
 If NDMF is installed, both menus automatically run Manual Bake on a copy of the avatar and convert the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
 
-Select the matching ResoPon executable on first use. The **ResoPon 変換** window shows the current stage and elapsed time. If conversion fails and a log exists, click **ログを開く** to open it. When conversion finishes, click **エクスプローラーで表示** (Show in File Explorer) and drag the generated `.resonitepackage` into Resonite.
+The **ResoPon Conversion** window shows the current stage and elapsed time. If conversion fails and a log exists, click **Open log**. If you kept the working files, click **Open Unity working folder** to find `avatar.json` and the mesh data. When conversion finishes, click **Show in Explorer** and drag the generated `.resonitepackage` into Resonite.
 
 Your avatar shows up!
 

@@ -47,11 +47,12 @@ internal static class MeshLoadingSetup
 
         foreach (MeshRenderer renderer in renderers)
         {
+            loadStatus.Renderers.Add().Target = renderer;
+            if (renderer.EnabledField.IsDriven) continue;
             DynamicValueVariableDriver<bool> driver = renderer.Slot.AttachComponent<DynamicValueVariableDriver<bool>>();
             driver.VariableName.Value = MeshNotLoadedVariable;
-            driver.DefaultValue.Value = true;
+            driver.DefaultValue.Value = renderer.Enabled;
             driver.Target.Target = renderer.EnabledField;
-            loadStatus.Renderers.Add().Target = renderer;
         }
 
         DynamicValueVariableDriver<bool> standInDriver = loadingDisplay.AttachComponent<DynamicValueVariableDriver<bool>>();

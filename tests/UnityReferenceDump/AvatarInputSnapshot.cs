@@ -140,7 +140,7 @@ internal static class AvatarInputSnapshot
         var descriptor = input.Descriptor;
         return new()
         {
-            ["humanoid"] = model.HumanBones.ToDictionary(p => p.Key, p => model.GetNodeName(p.Value)),
+            ["humanoid"] = avatar.HumanBones,
             ["viewPosition"] = avatar.ViewPosition,
             ["eyes"] = new { left = descriptor.LeftEye?.Name, right = descriptor.RightEye?.Name },
             ["lipSync"] = descriptor.LipSync,

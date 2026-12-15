@@ -7,10 +7,11 @@
 Unity はコピーしたプロジェクトでも Editor スクリプトや NDMF プラグインを実行する。アバターと依存パッケージを含め、信頼できるプロジェクトだけを使う。
 
 - [登録手順](local-avatar-tests.md)に従い、`.local/avatar-tests.json` に入力と選択引数を登録する。VRChat では `unityResolvedCollection.coveragePath` と Unity 採取時の `unity/<ケースID>/result.json` を使う。`resultPath` の省略時は coverage 内の `expectedPath` と同じフォルダから読み込む。対応する選択は自動選択と `--avatar 名前`。シーンのアバターは親を含むパスを照合する。Prefab 内の子アバター指定は未対応。
-- Prefab は元プロジェクトと採取用コピーの参照ファイル・プロジェクト設定を登録済みの SHA-256 と照合する。比較時にも元プロジェクトを検査する。変更がある場合や、依存ファイルの記録を含まない古い採取結果は `unverified` になるため再採取する。
+- 採取前に coverage と `result.json` の `expectedSha256`、選択したアセットの GUID とパスを照合する。直接指定した Prefab は入力の SHA-256 を使い、`.unitypackage` は coverage に `prefabSha256` があれば取り込み後のアセットの SHA-256 と照合する。
+- Prefab は元プロジェクトと採取用コピーの参照ファイル・プロジェクト設定を登録済みの SHA-256 と照合する。比較時にも元プロジェクトを検査する。登録時になかった依存先の `.meta` が追加された場合も変更として扱う。
 - 対象のアセットと依存パッケージをインポートした Unity プロジェクトを閉じ、`Assets`（meta を含む）、`Packages`、`ProjectSettings` を `.tmp_verify` 以下の専用ディレクトリにコピーする。既存の ResoPon 拡張や Contracts DLL はコピーから除く。採取スクリプトは各コピーの `Assets/Editor/ResoPonInputTest` に現在のコードを書き込む。プロジェクト外を指すジャンクションは使わない。
 - `.unitypackage` は登録時の `result.json` の `dependencyFiles` を使う。選択した Prefab またはシーンの位置を基準に、依存ファイルと `.meta` の相対パス、SHA-256 を採取用コピーで照合する。FaceEmo のテンプレートも対象になる。`Library/PackageCache` 内に依存先がある場合は、事前にコピーを Unity で開いて同じ版のパッケージを復元し、閉じておく。
-- `.unitypackage` の古い採取結果や中断した結果は、`jobs.json` に依存ファイルの記録と採取後の照合完了を示す `dependenciesVerified` がそろわないため、比較時に `unverified` になる。該当ケースを再採取する。
+- Prefab と `.unitypackage` は、`jobs.json` に依存ファイルの記録と採取後の照合完了を示す `dependenciesVerified` がそろわないと、比較時に `unverified` になる。古い採取結果や中断したケースは再採取する。
 - VRChat 用のコピーを複数指定すると、登録時のファイルと一致した最初のコピーを使う。Unity で GUID も検査する。NDMF があれば通常の変換と同じ Manual Bake が走る。採取後に依存ファイルを再照合し、変更があればそのケースを未検証とする。
 - VRM 0.x 用には UniVRM を導入した別のコピーを用意する。検証環境は Unity 2022.3.22f1、UniVRM 0.128.1。Unity の場所は `-Unity` で変更できる。比較側は ResoPon の[ビルド環境](../README.md#ビルド方法)と Resonite のインストールを使う。
 
@@ -43,13 +44,13 @@ $LASTEXITCODE
 | partial | 一部の項目を取得できない。比較できた範囲の差は different 欄に残る |
 | unverified | 入力の取り違え、採取失敗、解析失敗などで判定できない |
 
-集計が完了した場合、終了コードは全件一致が 0、不一致ありが 1、部分比較または未検証ありが 2。表の `?` は未比較を表す。外部 Prefab 不足で階層を取得できない場合は、登録済みの Prefab と meta をハッシュ照合して階層の再解析を試みる。追加結果は `supplemented/summary.json` に分け、元の集計と終了コードを維持する。
+集計が完了した場合、終了コードは全件一致が 0、不一致ありが 1、部分比較または未検証ありが 2。表の `?` は未比較を表す。外部 Prefab 不足で階層を取得できない場合は、採取時の `jobs.json` に記録した Prefab と meta のハッシュを照合して階層の再解析を試みる。追加結果は `supplemented/summary.json` に分け、元の集計と終了コードを維持する。
 
 ## NDMF の影響を切り分ける
 
 NDMF のあるプロジェクトでは、テストがプレビュー用の複製から Manual Bake の直前に階層と Humanoid を `before-bake.json` に記録する。通常の右クリック変換では追加ファイルを作らない。比較には同じ実行の Bake 後の `avatar.json` と、スタンドアロンの解析結果を使う。以前の採取に Bake 前の記録がなければ、再採取するまで原因の判定は行わない。
 
-`report.md` の「NDMF hierarchy」から `<ID>/bake.json` を開く。`transforms` は階層アドレスごとの名前・有効状態・ローカル姿勢、`humanoid` は部位ごとの骨名を比較する。各項目に `before`（Bake 前）、`after`（Bake 後）、`standalone` と次の判定を記録する。
+`report.md` の「NDMF hierarchy」から `<ID>/bake.json` を開く。`transforms` は階層アドレスごとの名前・有効状態・ローカル姿勢、`humanoid` は Animator の部位ごとの骨名を比較する。Descriptor が指定する左右の目は `diff.json` の `eyes` で別に比較する。各項目に `before`（Bake 前）、`after`（Bake 後）、`standalone` と次の判定を記録する。
 
 | origin | 読み方 |
 |---|---|

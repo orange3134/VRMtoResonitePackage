@@ -11,6 +11,7 @@ namespace ResoPon.Contracts
         public string Path;
         public string ShaderName;
         public string ShaderGuid;
+        public string ShaderFile;
         public long ShaderFileId;
         public int RenderQueue;
         public string[] Keywords;

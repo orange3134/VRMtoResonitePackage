@@ -39,6 +39,9 @@ Dense と Sparse の 2 形式がある。Unity の頂点差分を書き込むと
 同版で法線と接線を含む 128 頂点・2 フレームの合成データに
 `ConvertBlendShapesToSparseIfEfficient()` を適用すると、変換後に `HasNormals` と
 `HasTangents` が両方とも false になった。ResoPon の変換処理ではこの自動圧縮を使わない。
+`PrefabSceneSmoke` でも、法線だけが変化するメッシュを `LocalDB.SaveAssetAsync(mesh)` で保存すると、
+再読込時に Sparse 形式になり、輪郭線の幅に法線差分が反映されなかった。
+このテストでは変換処理と同じ `MeshAssetWriter.SaveAsync` でメッシュを保存する。
 `PrefabInputSmoke` の `CheckSparseRename` では両フラグを明示した Sparse 形式を作り、
 名前の修復前後でフレームの重み、位置・法線・接線の差分が保持されることを確認する。
 

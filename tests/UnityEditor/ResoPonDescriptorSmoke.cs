@@ -41,6 +41,7 @@ public static class ResoPonDescriptorSmoke
                     throw new Exception($"Invalid expression mesh or eye tracking data with enableEyeLook={enabled}.");
             }
             CheckFx(data, root, exporter, directory.FullName);
+            CheckShader(directory.FullName);
             Debug.Log("ResoPon descriptor smoke passed.");
         }
         finally
@@ -48,6 +49,31 @@ public static class ResoPonDescriptorSmoke
             EditorSceneManager.ClosePreviewScene(scene);
             directory.Delete(true);
         }
+    }
+
+    private static void CheckShader(string output)
+    {
+        string path = AssetDatabase.GenerateUniqueAssetPath("Assets/ResoPonGlitter.shader");
+        const string source = "Shader \"ResoPonTest/Glitter\" { SubShader { Tags { \"Queue\"=\"Transparent\" } " +
+            "Pass { Blend One One ZWrite Off Cull Off } } }";
+        try
+        {
+            File.WriteAllText(path, source);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            var exporter = new ResoPonMaterialExporter(output);
+            for (int i = 0; i < 2; i++)
+            {
+                var material = new Material(shader);
+                try { exporter.Add(material); }
+                finally { UnityEngine.Object.DestroyImmediate(material); }
+            }
+            string file = exporter.Materials[0].ShaderFile;
+            if (string.IsNullOrEmpty(file) || exporter.Materials[1].ShaderFile != file ||
+                File.ReadAllText(Path.Combine(output, file)) != source)
+                throw new Exception("Materials must share the exported ShaderLab source.");
+        }
+        finally { AssetDatabase.DeleteAsset(path); }
     }
 
     private static void CheckFx(SerializedObject data, GameObject root, ResoPonAvatarExporter exporter, string output)
