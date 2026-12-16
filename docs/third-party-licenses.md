@@ -123,6 +123,12 @@ Unity のメッシュ取得と外部プロセスへの受け渡しの設計で�
 メッシュのバイナリ形式と MeshX の構築処理は ResoPon 独自の実装。PhysBone はプロジェクトに入っている VRChat SDK の型を使う。
 検証環境は Unity 2022.3.22f1、VRChat SDK 3.10.7。参照先のコードや SDK は同梱せず、配布物の通知対象は増えない。
 
+VPM での起動方法の比較には、同プロジェクトの配布版 `0.0.49`（MIT、Copyright (c) 2025 bd_）を参照した。
+[ResoniteBackendRunner.cs](https://github.com/bdunderscore/modular-avatar-resonite/blob/927ef650bf16def9e8561b7aa3a57ccf2711c60b/Editor/ResoniteBackendRunner.cs) は Unity の `PackageInfo.resolvedPath` を基準に、Windows では `ResoPuppet~/Launcher.exe` を別プロセスで起動する。
+[Launcher.cs](https://github.com/bdunderscore/modular-avatar-resonite/blob/927ef650bf16def9e8561b7aa3a57ccf2711c60b/Resonite~/ResoniteHook/Launcher/Launcher.cs) が `Puppeteer.dll` を読み込み、`RunBatch` を呼ぶ。
+VPM カタログの SHA-256 と照合した ZIP 内の `Launcher.exe` は Authenticode 未署名だった。Windows の警告の有無は未検証。
+この比較でソースやバイナリの取り込みはなく、既存の通知に変更はない。
+
 PhysBone の部位別係数、分岐骨の選択、深さ別の半径、カプセルの球配置は
 modular-avatar-resonite の `1ec58b5`（MIT、Copyright (c) 2025 bd_）の
 `Editor/SerializeAvatar/Dynamics.cs` と `Puppeteer/conversion/Dynamics.cs` を参照した。
