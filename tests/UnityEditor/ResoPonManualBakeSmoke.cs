@@ -41,7 +41,7 @@ public static class ResoPonManualBakeSmoke
         }
     }
 
-    [MenuItem("Tools/ResoPon/Tests/Manual Bake")]
+    [MenuItem("Tools/ResoPon Tests/Manual Bake")]
     public static void Run()
     {
         var source = Selection.activeGameObject;

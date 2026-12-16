@@ -17,8 +17,8 @@ using Debug = UnityEngine.Debug;
 
 public sealed class ResoPonPrefabConverter : EditorWindow
 {
-    private const string Menu = "Assets/ResoPonで変換";
-    private const string SceneMenu = "GameObject/ResoPonで変換";
+    private const string Menu = "Assets/ResoPon";
+    private const string SceneMenu = "GameObject/ResoPon";
     private const string PackageExe = "Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe";
     private const string ManualExe = "UserSettings/ResoPon/ResoPon.exe";
     private const string PlacementInitialized = "ResoPon.ConversionWindow.PlacementInitialized";
@@ -218,6 +218,13 @@ public sealed class ResoPonPrefabConverter : EditorWindow
 
     [MenuItem(SceneMenu, false, 49)]
     private static void ConvertScene(MenuCommand command) => Open(command.context as GameObject ?? Selection.activeGameObject);
+
+    [MenuItem("Tools/ResoPon")]
+    private static void OpenFromTools()
+    {
+        var selected = Selection.objects.Length == 1 ? Selection.activeGameObject : null;
+        Open(IsSceneObject(selected) || IsPrefab(selected) ? selected : null);
+    }
 
     private static void Open(GameObject selected)
     {

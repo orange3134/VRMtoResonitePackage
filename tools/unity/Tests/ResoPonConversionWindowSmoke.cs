@@ -21,10 +21,13 @@ public static class ResoPonConversionWindowSmoke
         try
         {
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
-            Check("Assets/ResoPonで変換", prefab, root);
-            Check("GameObject/ResoPonで変換", root, prefab);
+            Check("Assets/ResoPon", prefab, root);
+            Check("GameObject/ResoPon", root, prefab);
+            Check("Tools/ResoPon", prefab, root);
+            Check("Tools/ResoPon", root, prefab);
+            Check("Tools/ResoPon", null, root);
             CheckLanguage(root);
-            Debug.Log("PASS: ResoPon conversion window waits for explicit start for Prefab and GameObject");
+            Debug.Log("PASS: ResoPon conversion window waits for explicit start via Assets, GameObject and Tools");
         }
         finally
         {
@@ -224,8 +227,8 @@ public static class ResoPonConversionWindowSmoke
             var options = view.Q<ResoPonConversionOptions>();
             var start = view.Q<Button>(name: "start-conversion");
             if (field == null || field.value != selected || options == null || options.value ||
-                start == null || !start.enabledInHierarchy)
-                throw new Exception("Expected selection, collapsed options and enabled start button for " + menu);
+                start == null || start.enabledInHierarchy != (selected != null))
+                throw new Exception("Unexpected target, options or start button state for " + menu);
             options.value = true;
             if (view.Q<TextField>("converter-exe") != null)
                 throw new Exception("Executable selection must not be available");
@@ -242,7 +245,7 @@ public static class ResoPonConversionWindowSmoke
             var output = options.Q<TextField>("output-directory");
             string sceneHint = options.English ? "Project root/ResoPon" : "プロジェクト直下の ResoPon";
             string fileHint = options.English ? "Same folder as input" : "入力ファイルと同じフォルダ";
-            CheckPlaceholder(output, selected.scene.isLoaded ? sceneHint : fileHint);
+            CheckPlaceholder(output, selected && selected.scene.isLoaded ? sceneHint : fileHint);
             field.value = null;
             if (start.enabledInHierarchy) throw new Exception("Start requires an object");
             field.value = replacement;

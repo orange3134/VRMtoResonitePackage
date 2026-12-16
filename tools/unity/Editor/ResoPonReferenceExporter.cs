@@ -59,7 +59,7 @@ public static class ResoPonReferenceExporter
         public bool enabled, activeInHierarchy;
     }
 
-    [MenuItem("Tools/ResoPon/Export Unity Reference")]
+    [MenuItem("Tools/ResoPon Tests/Export Unity Reference")]
     public static void ExportFromMenu()
     {
         try { ExportFromEnvironment(); }

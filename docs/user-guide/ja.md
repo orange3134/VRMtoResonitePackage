@@ -17,7 +17,7 @@ VRChat向けアバターのUnitypackageとPrefab、またはVRMに対応！（VR
 [Booth](https://orange3134.booth.pm/items/8515694)または[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases)からResoPonをダウンロードしてください。
 
 Resoniteが自動検出されない場合は、ResoPonの歯車アイコンから「Resoniteフォルダ」を指定してください。
-Unity の右クリックメニューも保存した「Resoniteフォルダ」を使います。
+Unity 拡張も保存した「Resoniteフォルダ」を使います。
 
 ## 🔰使ってみる
 
@@ -48,11 +48,13 @@ Windows の Unity では、[ALCOM または VCC で ResoPon を追加](https://g
 
 VRChat SDK を導入し、Prefab でもシーンでも変換対象のルートに VRChat Avatar Descriptor を設定してください。
 
-シーンで編集中のアバターは Hierarchy で Avatar Descriptor が付いた GameObject を右クリックし、**ResoPonで変換** を選びます。Prefab を作成せずに変換できます。未保存のメッシュとマテリアルも反映されます。ボーンは選択した階層内に置いてください。
+Hierarchy でアバターのルートを右クリックし、**ResoPon** を選びます。保存済みの Prefab は Project で右クリックします。上部の **Tools → ResoPon** からは、対象を選択する前でも変換ウィンドウを開けます。
+
+シーンで編集中のアバターは Prefab を作成せずに変換できます。未保存のメッシュとマテリアルも反映されます。ボーンは選択した階層内に置いてください。
 
 独自の FX Controller を使う場合は、Controller、アニメーションクリップ、Avatar Mask の変更を保存してください。変換が止まった場合は、表示されたファイルを保存してから再実行してください。Animator Override Controller の表情はスキップされます。
 
-Project で保存済みの Prefab からも同じメニューを開けます。**GameObject** 欄で対象を変更できます。右側のメニューで **日本語** と **English** を切り替えられます。表示言語はその場で保存され、次回のスタンドアロン版の起動時にも反映されます。
+**GameObject** 欄に変換する GameObject または Prefab をドラッグして指定できます。右側のメニューで **日本語** と **English** を切り替えられます。表示言語はその場で保存され、次回のスタンドアロン版の起動時にも反映されます。
 
 **変換オプション** を展開して、保存した設定を確認します。**出力先** が空欄なら、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じ場所に出力します。**Resonite フォルダ** が空欄なら自動検出します。メッシュの読み込みタイムアウトは既定で 300 秒です。
 

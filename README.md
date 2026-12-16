@@ -74,7 +74,7 @@ VPM で Unity 拡張をインストール・更新すると、同じ版の `Reso
 3. **Projects** で対象のアバタープロジェクトの **Manage Project** を開きます。
 4. `ResoPon` を検索し、**＋** を押してプロジェクトに追加します。
 
-導入後は [Unity の右クリックメニューから変換](#unityの右クリックメニューから変換する)できます。
+導入後は [Unity の右クリックメニューや Tools から変換](#unityのメニューから変換する)できます。
 `1.0.0-alpha.1` には EXE が含まれていません。固定パスを使うには、ALCOM または VCC で EXE 同梱版に更新してください。
 
 ### Unityプロジェクト内のPrefabを変換する
@@ -113,12 +113,12 @@ Windows の Unity プロジェクトに `UserSettings/ResoPon/` を作成し、�
 - [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`、`ConversionMessage.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 5 本を置かずに DLL だけをコピーします。
 - [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)（ロゴ制作 YOUR さん）
 
-#### Unityの右クリックメニューから変換する
+#### Unityのメニューから変換する
 
 VRChat SDK を導入したプロジェクトに、Unity 拡張を [VPM](#unity-拡張を-vpm-でインストールする) または[手動](#unity-拡張を手動でインストールする)でインストールします。
 Prefab とシーンのどちらでも、変換するルートに VRChat Avatar Descriptor を設定してください。
 
-1. 変換するアバターを右クリックし、**ResoPonで変換** を選びます。
+1. 変換するアバターを右クリックし、**ResoPon** を選びます。上部の **Tools → ResoPon** からは、アバターを選択する前でも開けます。
    - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。
    - **Project** では、`Assets` 内の `.prefab` を選びます。
 2. **ResoPon 変換** ウィンドウの **GameObject** 欄で対象を確認します。別の GameObject や Prefab をドラッグして変更できます。

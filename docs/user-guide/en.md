@@ -17,7 +17,7 @@ Install [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japane
 Please download ResoPon from [Booth](https://orange3134.booth.pm/items/8515694) or the [GitHub releases](https://github.com/orange3134/VRMtoResonitePackage/releases).
 
 If Resonite isn't detected automatically, open the gear icon in ResoPon and set the "Resonite folder."
-The Unity context menu also uses the saved Resonite folder.
+The Unity extension also uses the saved Resonite folder.
 
 ## 🔰Getting Started
 
@@ -48,7 +48,9 @@ For a [manual installation](https://github.com/orange3134/VRMtoResonitePackage/b
 
 Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
 
-In the Hierarchy, right-click that GameObject and choose **ResoPonで変換**. ResoPon reads your current scene edits without creating a Prefab. ResoPon includes unsaved meshes and materials. Keep the referenced bones inside the selected hierarchy. You can also right-click a saved Prefab in the Project window.
+Right-click the root GameObject in the Hierarchy or a saved Prefab in the Project window and choose **ResoPon**. You can also choose **Tools → ResoPon** before you select an avatar.
+
+ResoPon reads your current scene edits, including unsaved meshes and materials, without creating a Prefab. Keep the referenced bones inside the selected hierarchy.
 
 If you use a custom FX Controller, save changes to the controller, animation clips, and Avatar Masks before conversion. If ResoPon reports unsaved changes, save the file it names and try again. ResoPon skips expressions from Animator Override Controllers.
 
