@@ -12,7 +12,24 @@ Prerequisites:
 
 ## SemVer and Unity distribution
 
-Use a clean checkout of the commit being released. Choose the tag once (examples below).
+Run from a clean checkout of the release commit with access to origin.
+Use `.\release.ps1 -CreateTag -PushTag` to choose a version interactively.
+The script reads both local and origin tags without modifying them. It ignores
+calendar tags and refuses a duplicate before building. Enter selects the first
+choice, 0 cancels, and Custom accepts a version with or without the leading v.
+Confirm with y or yes to build and publish. The default answer cancels.
+
+- First release: Stable (`v1.0.0`) is the default.
+- After a stable release: Patch is the default. Minor and Major reset the lower
+  components. Alpha, Beta and RC start at .1 on the next minor version.
+- During a prerelease: continue its stage by default or advance to Beta, RC
+  or Stable. Patch targets the last stable line when distinct from promotion.
+
+For unattended releases, use either `-Bump` or `-Tag`. Both skip the menu and
+confirmation. Only choices available in the current menu work with `-Bump`.
+Use `-Tag` for a different target version. The suffix automatically selects
+prerelease mode. The legacy `-Prerelease` switch is optional and requires a suffix.
+
 The script passes the same version to publish.ps1 and the local Unity packager.
 It checks the EXE product version, ZIP integrity and package manifest before creating
 or pushing a tag. Both assets go into one GitHub Release via `gh release create`.
@@ -20,10 +37,13 @@ Development builds default to `0.0.0-dev`. Keep the asset name `ResoPon.exe` for
 
 ```powershell
 .\release.ps1 -Tag v1.0.0 -CreateTag -PushTag
-.\release.ps1 -Tag v1.1.0-rc.1 -CreateTag -PushTag -Prerelease
+.\release.ps1 -CreateTag -PushTag -Bump Patch
+.\release.ps1 -CreateTag -PushTag -Bump Alpha
+.\release.ps1 -CreateTag -PushTag -Bump Stable
+.\release.ps1 -Tag v1.1.0-rc.1 -CreateTag -PushTag
 ```
 
-For an existing tag, check it out and omit both tag switches. Use a new version for
+For an existing tag, check it out and use only `-Tag vX.Y.Z`. Use a new version for
 changed code. Prereleases require a suffix and use `--latest=false`. The updater checks
 only stable releases, including the final version of an installed release candidate.
 Users moving from calendar versions must install the first SemVer build manually.

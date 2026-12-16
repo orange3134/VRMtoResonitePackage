@@ -1,13 +1,15 @@
 # Local release script.
 # Build and verify both assets locally before creating the GitHub Release.
 param(
-    [Parameter(Mandatory = $true)][string]$Tag,
+    [string]$Tag,
     [string]$ResonitePath = "",
     [string]$Output = "$PSScriptRoot\publish",
     [string]$AssetName = "ResoPon.exe",
     [switch]$CreateTag,
     [switch]$PushTag,
-    [switch]$Prerelease
+    [switch]$Prerelease,
+    [ValidateSet("Patch", "Minor", "Major", "Alpha", "Beta", "RC", "Stable")]
+    [string]$Bump
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,20 +27,62 @@ if (-not (Test-Path $publishScript)) {
     throw "publish.ps1 was not found: $publishScript"
 }
 
+if ($Tag -and $Bump) { throw "Specify either -Tag or -Bump." }
+if (-not $CreateTag -and -not $Tag) { throw "Specify -Tag or use -CreateTag." }
+Get-Command python -ErrorAction Stop | Out-Null
+$interactive = $CreateTag -and -not $Tag -and -not $Bump
+if ($CreateTag) {
+    $json = & python -B (Join-Path $PSScriptRoot "vpm\release_version.py")
+    if ($LASTEXITCODE -ne 0 -or -not $json) { throw "Could not read local and origin tags." }
+    $plan = $json | ConvertFrom-Json
+    if ($interactive) {
+        Write-Host "Latest stable: $($plan.stable)    Current: $($plan.current)"
+        $options = @($plan.choices.PSObject.Properties)
+        for ($i = 0; $i -lt $options.Count; $i++) {
+            Write-Host ("[{0}] {1,-8} {2}" -f ($i + 1), $options[$i].Name, $options[$i].Value)
+        }
+        Write-Host "[$($options.Count + 1)] Custom"
+        Write-Host "[0] Cancel"
+        $answer = Read-Host "Select [1]"
+        if ($answer -eq "") { $answer = "1" }
+        if ($answer -eq "0") { return }
+        if ($answer -notmatch '^[1-9][0-9]*$' -or [int]$answer -gt ($options.Count + 1)) {
+            throw "Invalid selection."
+        }
+        if ([int]$answer -eq $options.Count + 1) {
+            $Tag = (Read-Host "Custom tag (e.g. v1.2.3)").Trim()
+            if (-not $Tag) { return }
+            if ($Tag -cmatch '^[0-9]') { $Tag = "v$Tag" }
+        } else {
+            $Tag = $options[([int]$answer - 1)].Value
+        }
+    } elseif ($Bump) {
+        $Tag = $plan.choices.$Bump
+        if (-not $Tag) { throw "Bump $Bump unavailable. Choose: $($plan.choices.PSObject.Properties.Name -join ', ')" }
+    }
+    if ($plan.tags -ccontains $Tag) { throw "Tag $Tag already exists locally or on origin." }
+}
+
 $number = '(0|[1-9][0-9]*)'
 $identifier = "($number|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
 if ($Tag -cnotmatch "^v$number\.$number\.$number(-$identifier(\.$identifier)*)?\z") {
     throw "Expected vMAJOR.MINOR.PATCH with an optional prerelease suffix."
 }
 $version = $Tag.Substring(1)
-if ($version.Contains("-") -ne [bool]$Prerelease) {
-    throw "Use -Prerelease and a suffix such as -rc.1 together."
+$isPrerelease = $version.Contains("-")
+if ($Prerelease -and -not $isPrerelease) {
+    throw "-Prerelease requires a version suffix such as -rc.1."
 }
 if ($AssetName -cne "ResoPon.exe") {
     throw "The updater requires ResoPon.exe."
 }
+$kind = if ($isPrerelease) { "Prerelease" } else { "Stable" }
+Write-Host "Release: $Tag ($kind)"
+Write-Host "Create tag: $CreateTag    Push tag: $PushTag"
+Write-Host "Assets: $AssetName, ResoPon.Unity-$version.zip"
+if ($interactive -and (Read-Host "Continue? [y/N]") -notmatch '^(y|yes)$') { return }
+
 $packageScript = Join-Path $PSScriptRoot "vpm\package.py"
-Get-Command python -ErrorAction Stop | Out-Null
 & $publishScript -Version $version -ResonitePath $ResonitePath -Output $Output
 if ($LASTEXITCODE -ne 0) {
     throw "publish.ps1 failed with exit code $LASTEXITCODE."
@@ -83,7 +127,7 @@ $notes = "Use ResoPon.exe from this release with the matching Unity extension $v
     "https://github.com/orange3134/VRMtoResonitePackage/releases/download/$Tag/ResoPon.exe"
 $releaseArgs = @("release", "create", $Tag, $exePath, $zipPath, "--target", $head,
     "--title", $releaseTitle, "--notes", $notes)
-if ($Prerelease) {
+if ($isPrerelease) {
     $releaseArgs += @("--prerelease", "--latest=false")
 }
 gh @releaseArgs
