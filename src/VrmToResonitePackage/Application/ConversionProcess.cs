@@ -37,7 +37,9 @@ internal static class ConversionProcess
     {
         options.WorkingDirectory = Path.GetDirectoryName(options.BatchCheckpoint);
         options.PreviousOutputsFile = Environment.GetEnvironmentVariable(BatchFileVariable);
-        string logPath = WorkerOutput.NewLogPath(Path.Combine(AppContext.BaseDirectory, "Logs"), "convert");
+        string logDirectory = Environment.GetEnvironmentVariable(ConversionMessage.UnityLogDirectoryVariable)
+            ?? Path.Combine(AppContext.BaseDirectory, "Logs");
+        string logPath = WorkerOutput.NewLogPath(logDirectory, "convert");
         Console.WriteLine(ConversionMessage.LogPrefix + logPath);
         var result = await Converter.RunAsync(options, resonitePath, AppVersion.Display, logPath,
             output => Console.WriteLine(ConversionMessage.OutputPrefix + output)).ConfigureAwait(false);

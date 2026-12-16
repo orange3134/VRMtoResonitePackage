@@ -57,8 +57,15 @@ Users moving from calendar versions must install the first SemVer build manually
 
 The first command above produces `publish/ResoPon.exe` and
 `publish/ResoPon.Unity-1.0.0.zip`. Use `-Output` to change their directory.
-To preview just the ZIP without publishing, run `python vpm/package.py v1.0.0`
-(output under `.tmp_verify/vpm/`). Run `python -B -m unittest discover -s vpm -v`
+The ZIP includes the same executable at `Tools~/ResoPon.exe`. To preview the
+package locally, run both commands with the same version and output directory.
+
+```powershell
+.\publish.ps1 -Version 0.0.0-dev -Output .tmp_verify/vpm
+python vpm/package.py v0.0.0-dev --output .tmp_verify/vpm
+```
+
+Run `python -B -m unittest discover -s vpm -v`
 to test packaging and tag checks. The tests use a temporary local Git remote.
 
 If GitHub CLI fails during upload, check the release draft and its assets before

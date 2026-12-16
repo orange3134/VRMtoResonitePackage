@@ -56,7 +56,12 @@ def build(tag, output):
         if path in folders:
             meta += "folderAsset: yes\n"
         files[path + ".meta"] = meta.encode()
-    output.mkdir(parents=True, exist_ok=True)
+
+    # Unity ignores Tools~, so the executable needs no asset metadata.
+    executable = output / "ResoPon.exe"
+    if not executable.is_file() or not executable.stat().st_size:
+        raise ValueError(f"Publish ResoPon.exe {version} to {output} before packaging")
+    files["Tools~/ResoPon.exe"] = executable.read_bytes()
     archive = output / f"ResoPon.Unity-{version}.zip"
     with ZipFile(archive, "w") as package:
         for path, data in files.items():

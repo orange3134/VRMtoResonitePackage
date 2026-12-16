@@ -179,10 +179,14 @@ public static class ResoPonConversionWindowSmoke
                 start == null || !start.enabledInHierarchy)
                 throw new Exception("Expected selection, collapsed options and enabled start button for " + menu);
             options.value = true;
-            var executable = options.Q<TextField>("converter-exe");
-            if (executable == null || executable.value != EditorPrefs.GetString("ResoPon.ConverterExecutable") ||
-                executable.parent.Q<Button>() == null)
-                throw new Exception("The current executable must be visible and replaceable");
+            if (view.Q<TextField>("converter-exe") != null)
+                throw new Exception("Executable selection must not be available");
+            string script = AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(window));
+            string expected = script.StartsWith("Packages/", StringComparison.Ordinal)
+                ? "Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe"
+                : "UserSettings/ResoPon/ResoPon.exe";
+            if (window.ExecutablePath != Path.GetFullPath(expected))
+                throw new Exception($"Expected {expected} in this project, got {window.ExecutablePath}");
             var output = options.Q<TextField>("output-directory");
             string sceneHint = options.English ? "Project root/ResoPon" : "プロジェクト直下の ResoPon";
             string fileHint = options.English ? "Same folder as input" : "入力ファイルと同じフォルダ";

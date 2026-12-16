@@ -51,6 +51,17 @@ class DistributionTests(unittest.TestCase):
         folder = TemporaryDirectory(dir=vpm.ROOT / ".tmp_verify")
         self.addCleanup(folder.cleanup)
         self.output = Path(folder.name)
+        self.exe = self.output / "ResoPon.exe"
+        self.exe.write_bytes(b"test executable")
+
+    def test_requires_published_executable(self):
+        self.exe.unlink()
+        for missing in (True, False):
+            if not missing:
+                self.exe.touch()
+            with self.assertRaisesRegex(ValueError, "Publish ResoPon.exe"):
+                vpm.build("v1.2.3", self.output)
+            self.assertFalse(list(self.output.glob("*.zip")))
 
     def test_package(self):
         for tag in ("v2026.12.11.0151", "v1.02.3", "v1.2.3-01", "1.2.3", "v1.2"):
@@ -66,8 +77,10 @@ class DistributionTests(unittest.TestCase):
             self.assertTrue(all(entry.create_system == 3 for entry in package.infolist()))
             self.assertEqual(sum(name.endswith(".cs") for name in package.namelist()), 10)
             self.assertIn(b"YOUR", package.read("THIRD-PARTY-NOTICES.md"))
+            self.assertEqual(package.read("Tools~/ResoPon.exe"), self.exe.read_bytes())
+            self.assertNotIn("Tools~/ResoPon.exe.meta", package.namelist())
             for name in package.namelist():
-                if not name.endswith(".meta"):
+                if not name.endswith(".meta") and not name.startswith("Tools~/"):
                     self.assertIn(name + ".meta", package.namelist())
             guid = package.read("Editor/ResoPonLogo.png.meta")
         with ZipFile(vpm.build("v1.3.0-rc.1", self.output)) as package:
@@ -75,11 +88,14 @@ class DistributionTests(unittest.TestCase):
 
     def test_local_release_output(self):
         output = self.output / "release assets"
+        output.mkdir()
         for version in ("1.0.0", "1.1.0-alpha.1"):
+            (output / "ResoPon.exe").write_bytes(version.encode())
             subprocess.run([sys.executable, vpm.__file__, f"v{version}", "--output", output], check=True)
             archive = output / f"ResoPon.Unity-{version}.zip"
             with ZipFile(archive) as package:
                 self.assertEqual(json.loads(package.read("package.json"))["version"], version)
+                self.assertEqual(package.read("Tools~/ResoPon.exe"), version.encode())
 
 
 if __name__ == "__main__":

@@ -22,6 +22,8 @@ Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab �
 
 `ResoPon.Core` と `ResoPon.Contracts` は既存の変換処理と入力型を分割して単一 EXE に含める。AssetsTools.NET の参照先は Core に移した。共通入力型に外部依存はなく、分割による第三者コードの追加や通知対象の変更はない。
 
+VPM ZIP の `Tools~/ResoPon.exe` には同じリリースの単一 EXE をそのまま同梱する。配布経路が増えるため、EXE 内の埋め込み通知と ZIP 直下の `THIRD-PARTY-NOTICES.md` の両方を確認する。新たに取り込む外部コードや依存関係はない。
+
 変換ウィンドウの配置では、Unity がユーティリティウィンドウの位置を保存・復元する条件を UnityCsReference 2022.3 で確認した。参照範囲は [EditorWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/EditorWindow.cs) と [ContainerWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/ContainerWindow.cs)。コードの取り込みはなく、追加の配布通知はない。
 
 FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復元は、本リポジトリの解析結果と

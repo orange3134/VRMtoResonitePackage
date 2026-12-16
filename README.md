@@ -54,8 +54,8 @@ VRMアバターを **.resonitepackage** に変換するWindows用ツールです
 
 ### Unity 拡張を VPM でインストールする
 
-Unity から VRChat アバターを変換するには、**Unity 拡張と同じバージョンの `ResoPon.exe`** が必要です。
-VPM でインストール・更新できるのは Unity 拡張だけです。
+VPM で Unity 拡張をインストール・更新すると、同じ版の `ResoPon.exe` もプロジェクト内に配置されます。
+拡張は `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` を使います。以前に選んだ EXE の場所は参照しません。
 
 以前の拡張を手動で導入した場合は、先に `Assets/Editor/` から[手動でコピーしたファイル](#unity-拡張を手動でインストールする)を取り除いてください。
 
@@ -74,12 +74,8 @@ VPM でインストール・更新できるのは Unity 拡張だけです。
 3. **Projects** で対象のアバタープロジェクトの **Manage Project** を開きます。
 4. `ResoPon` を検索し、**＋** を押してプロジェクトに追加します。
 
-#### ResoPon.exe を用意する
-
-[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から、インストールした Unity 拡張と同じ版の `ResoPon.exe` をダウンロードします。
-たとえば拡張が `1.0.0-alpha.1` なら、[v1.0.0-alpha.1](https://github.com/orange3134/VRMtoResonitePackage/releases/tag/v1.0.0-alpha.1) の **Assets** にある `ResoPon.exe` を使います。
-Unity で[最初の変換](#unityの右クリックメニューから変換する)を開始するときに、このファイルを選びます。
-拡張を更新したときも、EXE を同じ版にそろえてください。
+導入後は [Unity の右クリックメニューから変換](#unityの右クリックメニューから変換する)できます。
+`1.0.0-alpha.1` には EXE が含まれていません。固定パスを使うには、ALCOM または VCC で EXE 同梱版に更新してください。
 
 ### Unityプロジェクト内のPrefabを変換する
 
@@ -106,7 +102,8 @@ FaceEmo で設定したアバターの `.unitypackage` は、FaceEmo がない�
 
 VPM に使いたい版がない場合は、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
 
-Windows の Unity プロジェクトに `Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
+Windows の Unity プロジェクトに `UserSettings/ResoPon/` を作成し、そこに `ResoPon.exe` を置きます。
+`Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
 
 - [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs)
 - [ResoPonAvatarExporter.cs](tools/unity/Editor/ResoPonAvatarExporter.cs)
@@ -127,7 +124,7 @@ Prefab とシーンのどちらでも、変換するルートに VRChat Avatar D
 2. **ResoPon 変換** ウィンドウの **GameObject** 欄で対象を確認します。別の GameObject や Prefab をドラッグして変更できます。
    - 欄の右側で **日本語** と **English** を切り替えられます。表示言語はその場で保存され、次にスタンドアロン版を起動したときにも反映されます。入力中の変換オプションはそのまま残ります。
 3. 必要に応じて **変換オプション** を展開します。スタンドアロン版で保存した出力先も初期値になります。出力先を空欄にすると、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じフォルダに出力します。
-4. **変換開始** を押します。初回は対応する `ResoPon.exe` を選びます。別の版に切り替える場合は、**変換オプション** の **ResoPon.exe** 欄から選び直せます。Unity は変換に成功した EXE の場所を記憶します。変換開始時に[共通の設定](docs/avatar-conversion.md#入力形式別のオプション対応)を保存し、工程と経過時間を表示します。半透明マテリアルの手動選択を有効にすると、対象がある場合に ResoPon の選択画面が開きます。
+4. **変換開始** を押します。変換開始時に[共通の設定](docs/avatar-conversion.md#入力形式別のオプション対応)を保存し、工程と経過時間を表示します。半透明マテリアルの手動選択を有効にすると、対象がある場合に ResoPon の選択画面が開きます。
 5. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。変換ログがある場合は **ログを開く** で確認できます。
 
 **アバター保護を無効化** と **アバターセットアップを省略** は今回限りです。セットアップを省略すると、アバター保護や表情も付きません。必須のヒューマノイドボーンが足りない場合も保護を設定できないため、完了画面に警告が出ます。**作業ファイルを残す** を有効にすると、終了後に **Unity 作業フォルダを開く** で `avatar.json` などを確認できます。
@@ -216,8 +213,8 @@ Resonite（FrooxEngine）のインポーターには特定のVRMでクラッシ�
 - `Data\` — エンジンのLocalDB（アセットキャッシュ）。破損時は自動でリセットされます
 - `Cache\` — エンジンのキャッシュ
 
-変換ログは `ResoPon.exe` と同じフォルダの `Logs/convert_*.log` に出力します。
-GUIでは設定画面下部、または変換失敗時の「ログフォルダを開く」ボタンから開けます。
+Unity 拡張の変換ログはプロジェクト内の `UserSettings/ResoPon/Logs/convert_*.log` に、スタンドアロン版は `ResoPon.exe` と同じフォルダの `Logs/convert_*.log` に出力します。
+Unity で変換に失敗した場合は **ログを開く** を押します。スタンドアロン版では設定画面下部か変換失敗画面の **ログフォルダを開く** を押します。
 
 **Resonite本体のデータフォルダには一切触れません**（プレイ環境に影響しません）。
 自動リセット処理にも、このフォルダ外では動作しないガードが入っています。
