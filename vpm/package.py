@@ -1,0 +1,79 @@
+"""Build the Unity package for the shared pipipigiken listing."""
+import argparse
+import json
+import re
+import uuid
+from pathlib import Path
+from zipfile import ZipFile, ZipInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+VPM = ROOT / "vpm"
+MANIFEST = json.loads((VPM / "package.json").read_text(encoding="utf-8"))
+NAME = MANIFEST["name"]
+NUMBER = r"(?:0|[1-9][0-9]*)"
+IDENTIFIER = rf"(?:{NUMBER}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-{IDENTIFIER}(?:\.{IDENTIFIER})*)?")
+SCRIPTS = ("AvatarExporter", "MaterialExporter", "MeshExporter", "PhysicsExporter", "PrefabConverter")
+CONTRACTS = ("AvatarInput", "AvatarMaterial", "AvatarMesh", "AvatarPhysics", "ConversionMessage")
+
+
+def encode(data):
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def source_bytes(source):
+    # Windows and Linux checkouts must produce byte-identical release assets.
+    return source.read_bytes().replace(b"\r\n", b"\n")
+
+
+def build(tag, output):
+    if not TAG.fullmatch(tag):
+        raise ValueError(f"Expected vMAJOR.MINOR.PATCH with optional prerelease: {tag}")
+    version = tag[1:]
+    editor = ROOT / "tools/unity/Editor"
+    contracts = ROOT / "src/ResoPon.Contracts"
+    files = {
+        "package.json": encode(dict(MANIFEST, version=version)),
+        "LICENSE.md": source_bytes(ROOT / "LICENSE"),
+        "THIRD-PARTY-NOTICES.md": source_bytes(ROOT / "THIRD-PARTY-NOTICES.md"),
+        "Editor/ResoPonLogo.png": (editor / "ResoPonLogo.png").read_bytes(),
+        "Editor/ResoPon.Editor.asmdef": encode({
+            "name": "ResoPon.Editor", "includePlatforms": ["Editor"]
+        }),
+    }
+    for script in SCRIPTS:
+        source = editor / f"ResoPon{script}.cs"
+        files[f"Editor/{source.name}"] = source_bytes(source)
+    for contract in CONTRACTS:
+        source = contracts / f"{contract}.cs"
+        files[f"Editor/Contracts/{source.name}"] = source_bytes(source)
+
+    # Keep Unity references stable across versions, including directory assets.
+    folders = ("Editor", "Editor/Contracts")
+    for path in [*files, *folders]:
+        guid = uuid.uuid5(uuid.NAMESPACE_URL, f"{NAME}/{path}").hex
+        meta = f"fileFormatVersion: 2\nguid: {guid}\n"
+        if path in folders:
+            meta += "folderAsset: yes\n"
+        files[path + ".meta"] = meta.encode()
+    output.mkdir(parents=True, exist_ok=True)
+    archive = output / f"ResoPon.Unity-{version}.zip"
+    with ZipFile(archive, "w") as package:
+        for path, data in files.items():
+            entry = ZipInfo(path)
+            entry.create_system = 3  # Stable ZIP headers on Windows and Linux.
+            entry.external_attr = 0o100644 << 16
+            package.writestr(entry, data)
+    with ZipFile(archive) as package:
+        manifest = json.loads(package.read("package.json"))
+        if manifest["name"] != NAME or manifest["version"] != version or package.testzip():
+            raise ValueError(f"Invalid Unity package for {tag}")
+    return archive
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("tag")
+    parser.add_argument("--output", type=Path, default=ROOT / ".tmp_verify/vpm")
+    args = parser.parse_args()
+    print(build(args.tag, args.output))

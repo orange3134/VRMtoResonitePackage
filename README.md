@@ -76,7 +76,11 @@ FaceEmo で設定したアバターの `.unitypackage` は、FaceEmo がない�
 
 Unity プロジェクトに VRChat SDK を導入し、Prefab とシーンのどちらでも、変換するルートに VRChat Avatar Descriptor を設定してください。
 
-[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
+旧日時版から初回の SemVer 版への切り替えは手動で行ってください。VPM に掲載されるのは正式版のみです。使いたい版が一覧にない場合は、下記の手動導入の手順を使ってください。
+
+**VPM で導入する場合**は[配布ページ](https://vpm.pipipigiken.jp/)の「VCCに追加」を押すか、`https://vpm.pipipigiken.jp/vpm.json` を ALCOM に登録します。手動導入済みの場合は、先に下記の拡張と共通型を取り除いてください。プロジェクトに ResoPon を追加すると、Unity 拡張が入ります。VPM で更新されるのは拡張だけです。[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から同じ版の `ResoPon.exe` を別途取得し、下記の手順2へ進みます。
+
+**手動導入の場合**は[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
 
 1. Windows の Unity プロジェクトに `Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
    - [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs)

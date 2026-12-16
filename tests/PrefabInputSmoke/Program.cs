@@ -41,6 +41,12 @@ catch (Exception error)
 [MethodImpl(MethodImplOptions.NoInlining)]
 static void Run()
 {
+    Check(AutoUpdater.IsNewerStableRelease("1.0.0", "v1.0.1"), "Offer a newer stable release");
+    Check(AutoUpdater.IsNewerStableRelease("1.1.0-rc.1", "v1.1.0"), "Offer the final release to RC users");
+    Check(!AutoUpdater.IsNewerStableRelease("1.1.0-rc.1", "v1.0.9"), "Do not downgrade an RC");
+    foreach (string tag in new[] { "v1.0.0", "v2026.12.11.0151", "v2.0", "v2.00.0", "v2.0.0-beta.1" })
+        Check(!AutoUpdater.IsNewerStableRelease("1.0.0", tag), $"Do not offer {tag} to stable users");
+
     HumanoidSkeletonNameChecks.Run();
     HumanoidSkeletonMappingChecks.Run();
     SkinBoneIndexChecks.Run();
