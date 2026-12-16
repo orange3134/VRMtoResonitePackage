@@ -10,6 +10,7 @@ using UnityEngine.UIElements;
 
 public static class ResoPonConversionWindowSmoke
 {
+    private const string ReloadWindowId = "ResoPonConversionWindowSmoke.ReloadWindowId";
     private static string ExpectedLogDirectory => Path.GetFullPath("UserSettings/ResoPon/Logs");
 
     public static void Run()
@@ -21,10 +22,14 @@ public static class ResoPonConversionWindowSmoke
         try
         {
             var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
-            Check("Assets/ResoPonで変換", prefab, root);
-            Check("GameObject/ResoPonで変換", root, prefab);
+            Check("Assets/ResoPon", prefab, root);
+            Check("GameObject/ResoPon", root, prefab);
+            Check("Tools/ResoPon", prefab, root);
+            Check("Tools/ResoPon", root, prefab);
+            Check("Tools/ResoPon", null, root);
+            CheckTabReuse(root, prefab);
             CheckLanguage(root);
-            Debug.Log("PASS: ResoPon conversion window waits for explicit start for Prefab and GameObject");
+            Debug.Log("PASS: ResoPon conversion window waits for explicit start via Assets, GameObject and Tools");
         }
         finally
         {
@@ -32,6 +37,47 @@ public static class ResoPonConversionWindowSmoke
             UnityEngine.Object.DestroyImmediate(root);
             AssetDatabase.DeleteAsset(path);
         }
+    }
+
+    public static void RunReload()
+    {
+        if (!Application.isBatchMode) throw new InvalidOperationException("RunReload requires batch mode");
+        Selection.activeObject = null;
+        if (!EditorApplication.ExecuteMenuItem("Tools/ResoPon")) throw new Exception("Cannot open ResoPon");
+        var window = Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single();
+        SessionState.SetInt(ReloadWindowId, window.GetInstanceID());
+        EditorUtility.RequestScriptReload();
+    }
+
+    [InitializeOnLoadMethod]
+    private static void CheckAfterReload()
+    {
+        int id = SessionState.GetInt(ReloadWindowId, 0);
+        if (id == 0) return;
+        SessionState.EraseInt(ReloadWindowId);
+        EditorApplication.delayCall += () =>
+        {
+            try
+            {
+                var root = new GameObject("After reload");
+                Selection.activeObject = root;
+                if (!EditorApplication.ExecuteMenuItem("GameObject/ResoPon")) throw new Exception("Cannot reopen ResoPon");
+                var window = Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single();
+                var view = window.rootVisualElement;
+                if (window.GetInstanceID() != id || view.Q<ObjectField>()?.value != root ||
+                    view.Q<Button>("start-conversion")?.enabledInHierarchy != true)
+                    throw new Exception("Expected the existing tab to accept a new target after script reload");
+                window.Close();
+                UnityEngine.Object.DestroyImmediate(root);
+                Debug.Log("PASS: ResoPon tab accepts a new target after script reload");
+                EditorApplication.Exit(0);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                EditorApplication.Exit(1);
+            }
+        };
     }
 
     public static void RunConversion()
@@ -165,6 +211,38 @@ public static class ResoPonConversionWindowSmoke
         }
     }
 
+    private static void CheckTabReuse(GameObject root, GameObject prefab)
+    {
+        Selection.activeObject = root;
+        if (!EditorApplication.ExecuteMenuItem("GameObject/ResoPon")) throw new Exception("Cannot open ResoPon");
+        var window = Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single();
+        try
+        {
+            var view = window.rootVisualElement;
+            var options = view.Q<ResoPonConversionOptions>();
+            options.value = true;
+            options.Q<TextField>("import-timeout").value = "123";
+            void Reopen(string menu, GameObject selection, GameObject expected)
+            {
+                Selection.activeObject = selection;
+                if (!EditorApplication.ExecuteMenuItem(menu) ||
+                    Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single() != window ||
+                    window.titleContent.text != "ResoPon" || view.Q<ObjectField>().value != expected ||
+                    !view.Q<ResoPonConversionOptions>().value || view.Q<TextField>("import-timeout").value != "123" ||
+                    !view.Q<Button>("start-conversion").enabledInHierarchy)
+                    throw new Exception("Expected the same ResoPon tab with pending edits via " + menu);
+            }
+            Reopen("Assets/ResoPon", prefab, prefab);
+            Reopen("Tools/ResoPon", null, prefab);
+            Reopen("Tools/ResoPon", root, root);
+            Debug.Log("PASS: ResoPon reuses one tab and preserves pending edits");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static void CheckLanguage(GameObject root)
     {
         string path = Path.Combine("Library", Guid.NewGuid().ToString("N") + ".json");
@@ -173,7 +251,7 @@ public static class ResoPonConversionWindowSmoke
         {
             File.WriteAllText(path, "{\"Language\":\"ja-JP\",\"ImportTimeoutSeconds\":120,\"CheckForUpdates\":false,\"FutureOption\":123}");
             window.SettingsPath = path;
-            window.ShowUtility();
+            window.Show();
             var view = window.rootVisualElement;
             var field = view.Q<ObjectField>();
             var language = view.Q<DropdownField>("language");
@@ -187,7 +265,7 @@ public static class ResoPonConversionWindowSmoke
             timeout.value = "invalid";
             language.value = "English";
             if (field.value != root || !options.value || timeout.value != "invalid" || start.enabledInHierarchy ||
-                window.titleContent.text != "ResoPon Conversion" || start.text != "Start Conversion" ||
+                window.titleContent.text != "ResoPon" || start.text != "Start Conversion" ||
                 options.text != "Conversion Options" || !view.Q<HelpBox>("validation-warning").text.Contains("timeout") ||
                 options.Q<TextField>("output-directory").Q<Label>("placeholder").text != "Project root/ResoPon")
                 throw new Exception("Switching language must refresh the form and keep the target and pending edits");
@@ -224,8 +302,8 @@ public static class ResoPonConversionWindowSmoke
             var options = view.Q<ResoPonConversionOptions>();
             var start = view.Q<Button>(name: "start-conversion");
             if (field == null || field.value != selected || options == null || options.value ||
-                start == null || !start.enabledInHierarchy)
-                throw new Exception("Expected selection, collapsed options and enabled start button for " + menu);
+                start == null || start.enabledInHierarchy != (selected != null))
+                throw new Exception("Unexpected target, options or start button state for " + menu);
             options.value = true;
             if (view.Q<TextField>("converter-exe") != null)
                 throw new Exception("Executable selection must not be available");
@@ -242,7 +320,7 @@ public static class ResoPonConversionWindowSmoke
             var output = options.Q<TextField>("output-directory");
             string sceneHint = options.English ? "Project root/ResoPon" : "プロジェクト直下の ResoPon";
             string fileHint = options.English ? "Same folder as input" : "入力ファイルと同じフォルダ";
-            CheckPlaceholder(output, selected.scene.isLoaded ? sceneHint : fileHint);
+            CheckPlaceholder(output, selected && selected.scene.isLoaded ? sceneHint : fileHint);
             field.value = null;
             if (start.enabledInHierarchy) throw new Exception("Start requires an object");
             field.value = replacement;

@@ -159,7 +159,7 @@ $process = Start-Process -FilePath $unity -ArgumentList '-batchmode', '-nographi
 if ($process.ExitCode -ne 0) { throw "Unity reference capture failed: $($process.ExitCode)" }
 ```
 
-同じ環境変数を継承したEditorの **Tools → ResoPon → Export Unity Reference** でも採取できる。
+同じ環境変数を継承したEditorの **Tools → ResoPon Tests → Export Unity Reference** でも採取できる。
 `RESOPON_REFERENCE_PROJECTION` の省略時も `resolved`。既存JSONは上書きしない。
 Missing script・階層外への参照・対応コンポーネントがゼロ件の場合は失敗する。
 Missing scriptを削除して採取を通さず、依存不足として記録する。
@@ -423,7 +423,7 @@ Resoniteのインストールが必要だが、UnityやFrooxEngineの起動は�
    プロジェクト内の `Assets/Editor/` にコピーする。
 2. Unityを起動するシェルで、対象Prefab（`Assets/` からの相対パス）と出力先を指定する。
    次を実行するか、同じ環境変数を継承してEditorを起動し、Edit Modeで
-   **Tools → ResoPon → Export Unity Reference** を選ぶ。出力は上書きしない。
+   **Tools → ResoPon Tests → Export Unity Reference** を選ぶ。出力は上書きしない。
 3. 同一の保存済みPrefabと依存アセットからResoPon側のスナップショットを作り、比較する。
    入力にはそのUnityプロジェクトの `.prefab`、または同じGUIDのPrefabを含む
    `.unitypackage` を指定できる。パッケージ入力時も期待値内のGUIDで対象を特定する。
