@@ -70,7 +70,7 @@ Click **Start Conversion**. Unity saves the shared conversion options when conve
 
 Run `ResoPon.exe --use-settings avatar.prefab` to load the saved avatar options, Resonite folder, and timeout. Specify the output folder and working file options separately.
 
-If NDMF is installed, both menus automatically run Manual Bake on a copy of the avatar and convert the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
+If NDMF is installed, the Unity extension runs Manual Bake on a copy of the avatar when you start conversion. It converts the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
 
 The **ResoPon** tab shows the current stage and elapsed time. If conversion fails and a log exists, click **Open log**. If you kept the working files, click **Open Unity working folder** to find `avatar.json` and the mesh data. When conversion finishes, click **Show in Explorer** and drag the generated `.resonitepackage` into Resonite. To start another conversion, click **Back to conversion settings**.
 

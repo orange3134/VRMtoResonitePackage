@@ -10,6 +10,7 @@ using UnityEngine.UIElements;
 
 public static class ResoPonConversionWindowSmoke
 {
+    private const string ReloadWindowId = "ResoPonConversionWindowSmoke.ReloadWindowId";
     private static string ExpectedLogDirectory => Path.GetFullPath("UserSettings/ResoPon/Logs");
 
     public static void Run()
@@ -36,6 +37,47 @@ public static class ResoPonConversionWindowSmoke
             UnityEngine.Object.DestroyImmediate(root);
             AssetDatabase.DeleteAsset(path);
         }
+    }
+
+    public static void RunReload()
+    {
+        if (!Application.isBatchMode) throw new InvalidOperationException("RunReload requires batch mode");
+        Selection.activeObject = null;
+        if (!EditorApplication.ExecuteMenuItem("Tools/ResoPon")) throw new Exception("Cannot open ResoPon");
+        var window = Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single();
+        SessionState.SetInt(ReloadWindowId, window.GetInstanceID());
+        EditorUtility.RequestScriptReload();
+    }
+
+    [InitializeOnLoadMethod]
+    private static void CheckAfterReload()
+    {
+        int id = SessionState.GetInt(ReloadWindowId, 0);
+        if (id == 0) return;
+        SessionState.EraseInt(ReloadWindowId);
+        EditorApplication.delayCall += () =>
+        {
+            try
+            {
+                var root = new GameObject("After reload");
+                Selection.activeObject = root;
+                if (!EditorApplication.ExecuteMenuItem("GameObject/ResoPon")) throw new Exception("Cannot reopen ResoPon");
+                var window = Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single();
+                var view = window.rootVisualElement;
+                if (window.GetInstanceID() != id || view.Q<ObjectField>()?.value != root ||
+                    view.Q<Button>("start-conversion")?.enabledInHierarchy != true)
+                    throw new Exception("Expected the existing tab to accept a new target after script reload");
+                window.Close();
+                UnityEngine.Object.DestroyImmediate(root);
+                Debug.Log("PASS: ResoPon tab accepts a new target after script reload");
+                EditorApplication.Exit(0);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                EditorApplication.Exit(1);
+            }
+        };
     }
 
     public static void RunConversion()

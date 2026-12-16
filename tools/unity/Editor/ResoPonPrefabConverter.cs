@@ -35,6 +35,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private bool setupSkipped;
     private double started;
     private double finished;
+    private bool IsConverting => started != 0 && finished == 0;
     private Vector2 scroll;
     private Texture2D logo;
     private bool english;
@@ -58,7 +59,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
 
     private void OnInspectorUpdate()
     {
-        if (stage != null && finished == 0) Repaint();
+        if (IsConverting) Repaint();
     }
 
     private void CreateGUI()
@@ -76,8 +77,11 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
         var progress = new IMGUIContainer(DrawProgress) { style = { flexGrow = 1 } };
         view.Add(progress);
-        if (finished != 0) AddBackButton();
-        if (stage != null) return;
+        if (started != 0)
+        {
+            if (finished != 0) AddBackButton();
+            return;
+        }
         progress.style.display = DisplayStyle.None;
 
         var form = new VisualElement { style = { flexGrow = 1 } };
@@ -145,7 +149,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         options.RegisterCallback<ChangeEvent<bool>>(e => Validate(out _));
         start.clicked += () =>
         {
-            if (stage != null || !Validate(out var arguments)) return;
+            if (IsConverting || !Validate(out var arguments)) return;
             if (!File.Exists(ExecutablePath))
             {
                 EditorUtility.DisplayDialog("ResoPon", Local(
@@ -176,7 +180,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     {
         stage = outputFile = failure = logFile = workingDirectory = settingsWarning = null;
         setupSkipped = false;
-        finished = 0;
+        started = finished = 0;
         scroll = Vector2.zero;
         rootVisualElement.Clear();
         CreateGUI();
@@ -260,7 +264,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             window.position = new Rect(center - size / 2, size);
             EditorPrefs.SetBool(PlacementInitialized, true);
         }
-        if (!selected || (window.stage != null && window.finished == 0)) return;
+        if (!selected || window.IsConverting) return;
         window.target = selected;
         if (window.finished != 0) window.ReturnToForm();
         else if (window.targetField != null) window.targetField.value = selected;
@@ -328,7 +332,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 Debug.Log(Local($"ResoPon で変換中: {path}", $"Converting in ResoPon: {path}"));
                 var progress = new Progress<ConversionStage>(step =>
                 {
-                    if (window && window.finished == 0) window.stage = step switch
+                    if (window && window.IsConverting) window.stage = step switch
                     {
                         ConversionStage.InitializingEngine => Local("Resonite を起動中…", "Starting Resonite…"),
                         ConversionStage.LoadingAvatar => Local("アバターを解析中…", "Reading avatar…"),

@@ -53,7 +53,8 @@ Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。下
 Unity 2022.3 の検証用プロジェクトで [ResoPonConversionWindowSmoke.cs](../tools/unity/Tests/ResoPonConversionWindowSmoke.cs) を `ResoPonPrefabConverter.cs` と同じフォルダーに置く。VPM 版は [配布用 ZIP](../RELEASE.md#vpm) を展開した `Packages/jp.pipipigiken.resopon/Editor/`、手動配置版は `Assets/Editor/` を使う。
 
 - `-batchmode -quit -executeMethod ResoPonConversionWindowSmoke.Run` で、変換ウインドウが EXE に渡す起動パスとログ保存先を確認する。終了コード 0 とログの `PASS: ResoPon conversion window waits for explicit start` を確認する。
-- Resonite をインストールした環境で `-executeMethod` の引数を `ResoPonConversionWindowSmoke.RunConversion` に替える。手動配置版では `UserSettings/ResoPon/ResoPon.exe` にも EXE を置く。立方体の変換でパッケージが生成され、`UserSettings/ResoPon/Logs/` にログが残ると、終了コード 0 とログの `converted the cube and wrote` で成功を確認できる。
+- `-batchmode -executeMethod ResoPonConversionWindowSmoke.RunReload` で、スクリプトの再読み込み後に同じタブで対象を選べるか確認する。再読み込み後にテストが Unity を終了するため、`-quit` は付けない。終了コード 0 とログの `PASS: ResoPon tab accepts a new target after script reload` を確認する。
+- Resonite をインストールした環境で `-batchmode -quit -executeMethod ResoPonConversionWindowSmoke.RunConversion` を使う。手動配置版では `UserSettings/ResoPon/ResoPon.exe` にも EXE を置く。立方体の変換でパッケージが生成され、`UserSettings/ResoPon/Logs/` にログが残ると、終了コード 0 とログの `converted the cube and wrote` で成功を確認できる。
 
 ### Unity 拡張の表情参照を検証する
 
