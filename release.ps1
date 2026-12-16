@@ -1,5 +1,3 @@
-# Local release script.
-# Build and verify both assets locally before creating the GitHub Release.
 param(
     [string]$Tag,
     [string]$ResonitePath = "",
@@ -30,9 +28,14 @@ if (-not (Test-Path $publishScript)) {
 if ($Tag -and $Bump) { throw "Specify either -Tag or -Bump." }
 if (-not $CreateTag -and -not $Tag) { throw "Specify -Tag or use -CreateTag." }
 Get-Command python -ErrorAction Stop | Out-Null
+$repo = git rev-parse --show-toplevel
+if ($LASTEXITCODE -ne 0 -or (Convert-Path -LiteralPath $repo) -ne $PSScriptRoot) {
+    throw "Run release.ps1 from its own checkout."
+}
+$versionScript = Join-Path $PSScriptRoot "vpm\release_version.py"
 $interactive = $CreateTag -and -not $Tag -and -not $Bump
-if ($CreateTag) {
-    $json = & python -B (Join-Path $PSScriptRoot "vpm\release_version.py")
+if (-not $Tag) {
+    $json = & python -B $versionScript
     if ($LASTEXITCODE -ne 0 -or -not $json) { throw "Could not read local and origin tags." }
     $plan = $json | ConvertFrom-Json
     if ($interactive) {
@@ -56,17 +59,17 @@ if ($CreateTag) {
         } else {
             $Tag = $options[([int]$answer - 1)].Value
         }
-    } elseif ($Bump) {
+    } else {
         $Tag = $plan.choices.$Bump
         if (-not $Tag) { throw "Bump $Bump unavailable. Choose: $($plan.choices.PSObject.Properties.Name -join ', ')" }
     }
-    if ($plan.tags -ccontains $Tag) { throw "Tag $Tag already exists locally or on origin." }
 }
 
-$number = '(0|[1-9][0-9]*)'
-$identifier = "($number|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
-if ($Tag -cnotmatch "^v$number\.$number\.$number(-$identifier(\.$identifier)*)?\z") {
-    throw "Expected vMAJOR.MINOR.PATCH with an optional prerelease suffix."
+$checkArgs = @("-B", $versionScript, "--check-tag=$Tag")
+if ($CreateTag) { $checkArgs += "--create" }
+$head = & python @checkArgs
+if ($LASTEXITCODE -ne 0 -or -not $head) {
+    throw "Could not verify the release commit for $Tag."
 }
 $version = $Tag.Substring(1)
 $isPrerelease = $version.Contains("-")
@@ -104,17 +107,17 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $zipPath -PathType Leaf
     throw "Failed to build and verify the VPM package for $Tag."
 }
 
-$head = git rev-parse HEAD
-if ($LASTEXITCODE -ne 0) { throw "Could not determine release commit." }
+git diff --quiet $head --
+if ($LASTEXITCODE -ne 0) { throw "Release sources changed during the build." }
 if ($CreateTag) {
-    git tag $Tag
+    git tag $Tag $head
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to create git tag: $Tag"
     }
 }
 
 if ($PushTag) {
-    git push origin $Tag
+    git push origin "refs/tags/$Tag"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to push git tag: $Tag"
     }

@@ -22,8 +22,11 @@ Confirm with y or yes to build and publish. The default answer cancels.
 - First release: Stable (`v1.0.0`) is the default.
 - After a stable release: Patch is the default. Minor and Major reset the lower
   components. Alpha, Beta and RC start at .1 on the next minor version.
-- During a prerelease: continue its stage by default or advance to Beta, RC
-  or Stable. Patch targets the last stable line when distinct from promotion.
+- For `alpha.N`, `beta.N`, or `rc.N`, the default increments the serial number.
+  You can also advance to a later stage or choose Stable. Patch targets the
+  last stable line when it differs from the final version of the prerelease.
+- For other suffixes, check the first choice before pressing Enter.
+  For example, after `v1.1.0-rc.preview` the default is the stable release `v1.1.0`.
 
 For unattended releases, use either `-Bump` or `-Tag`. Both skip the menu and
 confirmation. Only choices available in the current menu work with `-Bump`.
@@ -43,8 +46,10 @@ Development builds default to `0.0.0-dev`. Keep the asset name `ResoPon.exe` for
 .\release.ps1 -Tag v1.1.0-rc.1 -CreateTag -PushTag
 ```
 
-For an existing tag, check it out and use only `-Tag vX.Y.Z`. Use a new version for
-changed code. Prereleases require a suffix and use `--latest=false`. The updater checks
+For an existing tag, check it out and use only `-Tag vX.Y.Z`. The script stops before
+building if the checkout has pending changes or the tag points to a different commit
+locally or on origin. Use a new version for changed code.
+Prereleases require a suffix and use `--latest=false`. The updater checks
 only stable releases, including the final version of an installed release candidate.
 Users moving from calendar versions must install the first SemVer build manually.
 
@@ -53,11 +58,17 @@ Users moving from calendar versions must install the first SemVer build manually
 The first command above produces `publish/ResoPon.exe` and
 `publish/ResoPon.Unity-1.0.0.zip`. Use `-Output` to change their directory.
 To preview just the ZIP without publishing, run `python vpm/package.py v1.0.0`
-(output under `.tmp_verify/vpm/`). Run `python -B vpm/test_package.py -v` to test packaging.
+(output under `.tmp_verify/vpm/`). Run `python -B -m unittest discover -s vpm -v`
+to test packaging and tag checks. The tests use a temporary local Git remote.
 
 If GitHub CLI fails during upload, check the release draft and its assets before
 retrying. Only publish a draft with both matching files.
 
-The [shared listing](https://github.com/orange3134/vpm) polls registered repositories
-hourly and publishes `jp.pipipigiken.resopon` at https://vpm.pipipigiken.jp/vpm.json.
-For an immediate refresh, run Build Repo Listing in orange3134/vpm after upload.
+For the first stable release, follow the [shared listing instructions](https://github.com/orange3134/vpm#新しいツールを追加する).
+Add `orange3134/VRMtoResonitePackage` to `githubRepos` in that repository's `source.json`.
+Add the ResoPon link to its `Website/index.html`.
+
+The listing checks registered repositories about once an hour. It skips drafts and prereleases.
+For an immediate refresh, run **Build Repo Listing** in `orange3134/vpm` after upload.
+Check that `jp.pipipigiken.resopon` in [vpm.json](https://vpm.pipipigiken.jp/vpm.json)
+has the same version as the EXE.

@@ -84,8 +84,7 @@ internal static class AutoUpdater
 
     public static async Task<UpdateRelease> CheckAsync(CancellationToken cancellationToken = default)
     {
-        string[] current = AppVersion.Display.Split('-', 2);
-        if (!CanSelfUpdate || !Version.TryParse(current[0], out Version currentVersion))
+        if (!CanSelfUpdate)
         {
             return null;
         }
@@ -98,10 +97,7 @@ internal static class AutoUpdater
 
         JsonElement root = document.RootElement;
         string tag = root.GetProperty("tag_name").GetString();
-        if (!TryParseReleaseVersion(tag, out Version latestVersion) ||
-            latestVersion.Revision >= 0 || // Ignore legacy calendar releases during migration.
-            latestVersion < currentVersion ||
-            (latestVersion == currentVersion && current.Length == 1))
+        if (!IsNewerStableRelease(AppVersion.Display, tag))
         {
             return null;
         }
@@ -128,7 +124,7 @@ internal static class AutoUpdater
                 ? digestElement.GetString()
                 : null;
             ValidateDigest(digest);
-            return new UpdateRelease(tag, tag.Trim().TrimStart('v', 'V'), downloadUrl, size, digest);
+            return new UpdateRelease(tag, tag[1..], downloadUrl, size, digest);
         }
 
         throw new InvalidDataException($"The latest release does not contain {ReleaseAssetName}.");
@@ -245,8 +241,18 @@ internal static class AutoUpdater
         Process.Start(startInfo);
     }
 
-    internal static bool TryParseReleaseVersion(string tag, out Version version) =>
-        Version.TryParse(tag?.Trim().TrimStart('v', 'V'), out version);
+    internal static bool IsNewerStableRelease(string installed, string tag)
+    {
+        string[] current = installed.Split('-', 2);
+        if (!Version.TryParse(current[0], out Version version) ||
+            tag is not ['v', ..] || !Version.TryParse(tag.AsSpan(1), out Version latest) ||
+            latest.Build < 0 || latest.Revision >= 0 || tag != $"v{latest}")
+        {
+            return false;
+        }
+
+        return latest > version || (latest == version && current.Length == 2);
+    }
 
     private static int ApplyUpdate(
         string targetPath,

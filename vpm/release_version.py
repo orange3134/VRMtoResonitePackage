@@ -1,10 +1,33 @@
-"""Compute release choices without changing local or remote Git refs."""
+"""Plan and check releases without changing local or remote Git refs."""
+import argparse
 import json
 import subprocess
 
 from package import TAG
 
 STAGES = ("alpha", "beta", "rc")
+
+
+def release_commit(tag, create):
+    if not TAG.fullmatch(tag):
+        raise SystemExit("Expected vMAJOR.MINOR.PATCH with an optional prerelease suffix.")
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"]):
+        raise SystemExit("Commit or remove pending changes before releasing.")
+
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    ref = f"refs/tags/{tag}"
+    if subprocess.check_output(["git", "tag", "--list", tag]):
+        local = subprocess.check_output(["git", "rev-parse", ref + "^{commit}"], text=True).strip()
+        if create or local != head:
+            raise SystemExit(f"Tag {tag} already exists locally at {local}.")
+
+    peeled = ref + "^{}"
+    lines = subprocess.check_output(["git", "ls-remote", "--tags", "origin", ref, peeled], text=True)
+    refs = {name: sha for sha, name in (line.split("\t") for line in lines.splitlines())}
+    remote = refs.get(peeled, refs.get(ref))
+    if remote and (create or remote != head):
+        raise SystemExit(f"Tag {tag} already exists on origin at {remote}.")
+    return head
 
 
 def git_tags():
@@ -55,8 +78,15 @@ def release_plan(tags):
         choices["Stable"] = target
         if stable and patch_tag != target:
             choices["Patch"] = patch_tag
-    return {"current": current, "stable": stable, "choices": choices, "tags": sorted(tags)}
+    return {"current": current, "stable": stable, "choices": choices}
 
 
 if __name__ == "__main__":
-    print(json.dumps(release_plan(git_tags())))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check-tag")
+    parser.add_argument("--create", action="store_true")
+    args = parser.parse_args()
+    if args.check_tag is not None:
+        print(release_commit(args.check_tag, args.create))
+    else:
+        print(json.dumps(release_plan(git_tags())))
