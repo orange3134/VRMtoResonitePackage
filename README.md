@@ -27,6 +27,7 @@ VRMアバターを **.resonitepackage** に変換するWindows用ツールです
 - Windows x64 + .NET 11 Desktop Runtime（x64）
 - .NET 11 対応版の Resonite（2026.11.25.87 で動作確認）
 
+日付形式の旧バージョンから移行するときは、初回のみ手動で `ResoPon.exe` を更新してください。
 配布版は起動時に GitHub Releases の最新版を確認します。更新がある場合は確認画面から
 ダウンロード、実行ファイルの差し替え、再起動まで行えます。起動時の確認は設定画面で無効にできます。
 
@@ -51,6 +52,35 @@ VRMアバターを **.resonitepackage** に変換するWindows用ツールです
 3. 環境変数 `RESONITE_PATH`
 4. exeと同じフォルダに `resonite-path.txt` を置いてパスを1行書く
 
+### Unity 拡張を VPM でインストールする
+
+Unity から VRChat アバターを変換するには、**Unity 拡張と同じバージョンの `ResoPon.exe`** が必要です。
+VPM でインストール・更新できるのは Unity 拡張だけです。
+
+以前の拡張を手動で導入した場合は、先に `Assets/Editor/` から[手動でコピーしたファイル](#unity-拡張を手動でインストールする)を取り除いてください。
+
+#### ALCOM を使う場合
+
+1. α 版などのプレリリースを使う場合は、**設定** の **VPMパッケージ** で **プレリリース版のパッケージを表示する** をオンにします。
+2. **パッケージ＆テンプレート** → **VPMリポジトリを追加** を開き、`https://vpm.pipipigiken.jp/vpm.json` を入力して **VPMリポジトリを追加** を押します。
+3. 確認画面で **pipipigiken Packages** の一覧に **ResoPon** があることを確認し、**VPMリポジトリを追加** を押します。
+4. **プロジェクト** で対象のアバタープロジェクトの **管理** を開きます。
+5. `ResoPon` を検索し、**＋** を押して **適用** を選びます。
+
+#### VRChat Creator Companion（VCC）を使う場合
+
+1. α 版などのプレリリースを使う場合は、**Settings** → **Packages** で **Show Pre-Release Packages** をオンにします。
+2. [ピピピ技研の VPM 配布ページ](https://vpm.pipipigiken.jp/)で **VCCに追加する** を押し、VCC でリポジトリの追加を承認します。
+3. **Projects** で対象のアバタープロジェクトの **Manage Project** を開きます。
+4. `ResoPon` を検索し、**＋** を押してプロジェクトに追加します。
+
+#### ResoPon.exe を用意する
+
+[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から、インストールした Unity 拡張と同じ版の `ResoPon.exe` をダウンロードします。
+たとえば拡張が `1.0.0-alpha.1` なら、[v1.0.0-alpha.1](https://github.com/orange3134/VRMtoResonitePackage/releases/tag/v1.0.0-alpha.1) の **Assets** にある `ResoPon.exe` を使います。
+Unity で[最初の変換](#unityの右クリックメニューから変換する)を開始するときに、このファイルを選びます。
+拡張を更新したときも、EXE を同じ版にそろえてください。
+
 ### Unityプロジェクト内のPrefabを変換する
 
 Unityプロジェクト内のVRChatアバターの `.prefab` をResoPonへドロップすると、
@@ -72,32 +102,33 @@ FaceEmo で設定したアバターの `.unitypackage` は、FaceEmo がない�
 パッケージにない[標準 Prefab 3点](docs/vrchat-expression-import.md#faceemo-の標準-prefab)は ResoPon が補います。
 アバター固有の表情データや生成済み FX Controller はパッケージに含めてください。
 
+#### Unity 拡張を手動でインストールする
+
+VPM に使いたい版がない場合は、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
+
+Windows の Unity プロジェクトに `Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
+
+- [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs)
+- [ResoPonAvatarExporter.cs](tools/unity/Editor/ResoPonAvatarExporter.cs)
+- [ResoPonMeshExporter.cs](tools/unity/Editor/ResoPonMeshExporter.cs)
+- [ResoPonMaterialExporter.cs](tools/unity/Editor/ResoPonMaterialExporter.cs)
+- [ResoPonPhysicsExporter.cs](tools/unity/Editor/ResoPonPhysicsExporter.cs)
+- [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`、`ConversionMessage.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 5 本を置かずに DLL だけをコピーします。
+- [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)（ロゴ制作 YOUR さん）
+
 #### Unityの右クリックメニューから変換する
 
-Unity プロジェクトに VRChat SDK を導入し、Prefab とシーンのどちらでも、変換するルートに VRChat Avatar Descriptor を設定してください。
+VRChat SDK を導入したプロジェクトに、Unity 拡張を [VPM](#unity-拡張を-vpm-でインストールする) または[手動](#unity-拡張を手動でインストールする)でインストールします。
+Prefab とシーンのどちらでも、変換するルートに VRChat Avatar Descriptor を設定してください。
 
-旧日時版から初回の SemVer 版への切り替えは手動で行ってください。VPM に掲載されるのは正式版のみです。使いたい版が一覧にない場合は、下記の手動導入の手順を使ってください。
-
-**VPM で導入する場合**は[配布ページ](https://vpm.pipipigiken.jp/)の「VCCに追加」を押すか、`https://vpm.pipipigiken.jp/vpm.json` を ALCOM に登録します。手動導入済みの場合は、先に下記の拡張と共通型を取り除いてください。プロジェクトに ResoPon を追加すると、Unity 拡張が入ります。VPM で更新されるのは拡張だけです。[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から同じ版の `ResoPon.exe` を別途取得し、下記の手順2へ進みます。
-
-**手動導入の場合**は[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
-
-1. Windows の Unity プロジェクトに `Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
-   - [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs)
-   - [ResoPonAvatarExporter.cs](tools/unity/Editor/ResoPonAvatarExporter.cs)
-   - [ResoPonMeshExporter.cs](tools/unity/Editor/ResoPonMeshExporter.cs)
-   - [ResoPonMaterialExporter.cs](tools/unity/Editor/ResoPonMaterialExporter.cs)
-   - [ResoPonPhysicsExporter.cs](tools/unity/Editor/ResoPonPhysicsExporter.cs)
-   - [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`、`ConversionMessage.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 5 本を置かずに DLL だけをコピーします。
-   - [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)（ロゴ制作 YOUR さん）
-2. 変換するアバターを右クリックし、**ResoPonで変換** を選びます。
+1. 変換するアバターを右クリックし、**ResoPonで変換** を選びます。
    - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。
    - **Project** では、`Assets` 内の `.prefab` を選びます。
-3. **ResoPon 変換** ウィンドウの **GameObject** 欄で対象を確認します。別の GameObject や Prefab をドラッグして変更できます。
+2. **ResoPon 変換** ウィンドウの **GameObject** 欄で対象を確認します。別の GameObject や Prefab をドラッグして変更できます。
    - 欄の右側で **日本語** と **English** を切り替えられます。表示言語はその場で保存され、次にスタンドアロン版を起動したときにも反映されます。入力中の変換オプションはそのまま残ります。
-4. 必要に応じて **変換オプション** を展開します。スタンドアロン版で保存した出力先も初期値になります。出力先を空欄にすると、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じフォルダに出力します。
-5. **変換開始** を押します。初回は対応する `ResoPon.exe` を選びます。別の版に切り替える場合は、**変換オプション** の **ResoPon.exe** 欄から選び直せます。Unity は変換に成功した EXE の場所を記憶します。変換開始時に[共通の設定](docs/avatar-conversion.md#入力形式別のオプション対応)を保存し、工程と経過時間を表示します。半透明マテリアルの手動選択を有効にすると、対象がある場合に ResoPon の選択画面が開きます。
-6. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。変換ログがある場合は **ログを開く** で確認できます。
+3. 必要に応じて **変換オプション** を展開します。スタンドアロン版で保存した出力先も初期値になります。出力先を空欄にすると、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じフォルダに出力します。
+4. **変換開始** を押します。初回は対応する `ResoPon.exe` を選びます。別の版に切り替える場合は、**変換オプション** の **ResoPon.exe** 欄から選び直せます。Unity は変換に成功した EXE の場所を記憶します。変換開始時に[共通の設定](docs/avatar-conversion.md#入力形式別のオプション対応)を保存し、工程と経過時間を表示します。半透明マテリアルの手動選択を有効にすると、対象がある場合に ResoPon の選択画面が開きます。
+5. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。変換ログがある場合は **ログを開く** で確認できます。
 
 **アバター保護を無効化** と **アバターセットアップを省略** は今回限りです。セットアップを省略すると、アバター保護や表情も付きません。必須のヒューマノイドボーンが足りない場合も保護を設定できないため、完了画面に警告が出ます。**作業ファイルを残す** を有効にすると、終了後に **Unity 作業フォルダを開く** で `avatar.json` などを確認できます。
 

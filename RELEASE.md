@@ -64,11 +64,8 @@ to test packaging and tag checks. The tests use a temporary local Git remote.
 If GitHub CLI fails during upload, check the release draft and its assets before
 retrying. Only publish a draft with both matching files.
 
-For the first stable release, follow the [shared listing instructions](https://github.com/orange3134/vpm#新しいツールを追加する).
-Add `orange3134/VRMtoResonitePackage` to `githubRepos` in that repository's `source.json`.
-Add the ResoPon link to its `Website/index.html`.
-
-The listing checks registered repositories about once an hour. It skips drafts and prereleases.
+The [shared listing](https://github.com/orange3134/vpm) checks for new releases about once an hour.
+It includes stable releases and prereleases and skips drafts.
 For an immediate refresh, run **Build Repo Listing** in `orange3134/vpm` after upload.
 Check that `jp.pipipigiken.resopon` in [vpm.json](https://vpm.pipipigiken.jp/vpm.json)
 has the same version as the EXE.
