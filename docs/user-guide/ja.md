@@ -42,7 +42,9 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 
 ![image.png](assets/import-to-resonite.png)
 
-Windows の Unity では、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) から `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開します。自分でビルドした場合は、そのときのソースを使います。[右クリックメニューの導入手順](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unityの右クリックメニューから変換する)にあるスクリプト 5 本、ロゴ、共通型（`ConversionMessage.cs` を含む C# ファイル 5 本または `ResoPon.Contracts.dll`）を `Assets/Editor/` にコピーし、更新時も EXE と版をそろえてください。
+Windows の Unity では、[ALCOM または VCC で ResoPon を追加](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を-vpm-でインストールする)します。旧版で EXE を選択していた場合は、EXE 同梱版に更新してください。拡張はプロジェクト内の `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` を使います。
+
+[手動で導入する場合](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を手動でインストールする)は、拡張を `Assets/Editor/` に、同じ版の EXE を `UserSettings/ResoPon/ResoPon.exe` に置きます。
 
 VRChat SDK を導入し、Prefab でもシーンでも変換対象のルートに VRChat Avatar Descriptor を設定してください。
 
@@ -58,7 +60,7 @@ Project で保存済みの Prefab からも同じメニューを開けます。*
 
 保護を付けずに出力する場合は **アバター保護を無効化** にチェックを入れます。モデルのみを変換する場合は **アバターセットアップを省略** を選びます。保護や表情も付きません。この 2 項目はウィンドウを開くたびにオフに戻ります。
 
-**変換開始** を押します。初回は拡張と同じ版の `ResoPon.exe` を選びます。Unity は変換開始時にスタンドアロン版と共通の変換オプションを保存します。開始前に閉じると、変換オプションの変更は破棄されます。
+**変換開始** を押します。Unity は変換開始時にスタンドアロン版と共通の変換オプションを保存します。開始前に閉じると、変換オプションの変更は破棄されます。
 
 NDMF を導入したプロジェクトでは、変換開始時にアバターの複製に Manual Bake を自動実行し、Modular Avatar などの処理結果を変換します。Bake に失敗した場合は、NDMF のエラーレポートと Unity Console を確認してください。NDMF がない場合はそのまま変換します。
 
@@ -161,9 +163,10 @@ Cutoutを選べば、光らなくなります。（代わりに透明度は透�
 
 - 変換しようとしたアバター
 - どこがうまく動いていないか
-- ログファイル（ResoPonと同じフォルダにある `Logs` 内にあります）
+- ログファイル（Unity 拡張はプロジェクト内の `UserSettings/ResoPon/Logs/`、スタンドアロン版は EXE と同じフォルダの `Logs/` にあります）
 
-設定画面の下部、または変換失敗画面の「ログフォルダを開く」からログを確認できます。
+Unity で変換に失敗し、ログがある場合は **ログを開く** を押します。
+スタンドアロン版では設定画面下部か変換失敗画面の **ログフォルダを開く** を押します。
 複数の入力の一部だけが失敗した場合も、出力できたパッケージはアイコンからResoniteへドラッグできます。
 
 ### フェイストラッキング対応アバターをアップロードするには？

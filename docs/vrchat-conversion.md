@@ -71,6 +71,8 @@ Unity 2022.3 ではプレビューシーンをアクティブにできないた�
 
 拡張と EXE は共通型の現行形式だけを扱う。JSON にバージョン番号はなく、旧形式の `SceneObjects` は読み込めない。更新時は拡張、共通型、EXE を同じ版にそろえる。
 
+旧版では全プロジェクト共通の `EditorPrefs` に保存した別プロジェクトの EXE が起動し、`AvatarMaterial.ShaderFile` などの追加項目を読めないことがあった。VPM 版はプロジェクト内の `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe`、`Assets` に手動導入した版は `UserSettings/ResoPon/ResoPon.exe` だけを使う。EXE がなければ設定の保存とアバターの取得前に停止する。パッケージ更新後もログが残るように、拡張は `RESOPON_UNITY_LOG_DIRECTORY` でプロジェクトの `UserSettings/ResoPon/Logs` をワーカーに渡す。
+
 | avatar.json の項目 | Unity が取得する内容 |
 |---|---|
 | `Nodes` | 親を先に並べた階層。配列の添字がノード番号で、ルートの `Parent` は -1。名前、ローカル変換、アクティブ状態を含む。 |

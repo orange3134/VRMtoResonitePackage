@@ -1,7 +1,7 @@
 {
   "name": "jp.pipipigiken.resopon",
   "displayName": "ResoPon",
-  "description": "Convert VRChat avatars to Resonite packages using the matching ResoPon.exe on Windows.",
+  "description": "Convert VRChat avatars to Resonite packages on Windows. Includes ResoPon.exe.",
   "unity": "2022.3",
   "author": { "name": "orange3134" },
   "license": "MIT",

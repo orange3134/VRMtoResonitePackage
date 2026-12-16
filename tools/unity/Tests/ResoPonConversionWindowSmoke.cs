@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using ResoPon.Contracts;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
@@ -9,6 +10,8 @@ using UnityEngine.UIElements;
 
 public static class ResoPonConversionWindowSmoke
 {
+    private static string ExpectedLogDirectory => Path.GetFullPath("UserSettings/ResoPon/Logs");
+
     public static void Run()
     {
         CheckOptions();
@@ -28,6 +31,51 @@ public static class ResoPonConversionWindowSmoke
             Selection.activeObject = original;
             UnityEngine.Object.DestroyImmediate(root);
             AssetDatabase.DeleteAsset(path);
+        }
+    }
+
+    public static void RunConversion()
+    {
+        Run();
+        var work = Directory.CreateDirectory(Path.Combine("Library", "ResoPon", Guid.NewGuid().ToString("N")));
+        var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        var window = ScriptableObject.CreateInstance<ResoPonPrefabConverter>();
+        try
+        {
+            string input = Path.Combine(work.FullName, "avatar.json");
+            using (var exporter = new ResoPonAvatarExporter(work.FullName))
+            {
+                var avatar = exporter.ExportScene(cube, includeDescriptor: false);
+                avatar.Descriptor = new AvatarDescriptor { ViewPosition = new float[3], Visemes = Array.Empty<string>() };
+                File.WriteAllText(input, JsonUtility.ToJson(avatar));
+            }
+
+            var start = window.CreateConverterStartInfo(input, work.FullName, new[] { "--no-avatar" });
+            using var process = System.Diagnostics.Process.Start(start);
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(120000))
+            {
+                process.Kill();
+                throw new TimeoutException("ResoPon did not finish the cube conversion");
+            }
+            if (process.ExitCode != 0) throw new Exception($"ResoPon exited with {process.ExitCode}: {stderr.Result}");
+            var lines = stdout.Result.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            string ReportedPath(string prefix) =>
+                lines.Single(line => line.StartsWith(prefix, StringComparison.Ordinal)).Substring(prefix.Length);
+            string log = ReportedPath(ConversionMessage.LogPrefix);
+            string package = ReportedPath(ConversionMessage.OutputPrefix);
+            if (!File.Exists(log) || Path.GetDirectoryName(log) != ExpectedLogDirectory)
+                throw new Exception($"Expected a conversion log in {ExpectedLogDirectory}, got {log}");
+            if (!File.Exists(package) || Path.GetDirectoryName(package) != work.FullName)
+                throw new Exception($"Expected a package in {work.FullName}, got {package}");
+            Debug.Log($"PASS: {start.FileName} converted the cube and wrote {log}");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(window);
+            UnityEngine.Object.DestroyImmediate(cube);
+            work.Delete(true);
         }
     }
 
@@ -179,10 +227,18 @@ public static class ResoPonConversionWindowSmoke
                 start == null || !start.enabledInHierarchy)
                 throw new Exception("Expected selection, collapsed options and enabled start button for " + menu);
             options.value = true;
-            var executable = options.Q<TextField>("converter-exe");
-            if (executable == null || executable.value != EditorPrefs.GetString("ResoPon.ConverterExecutable") ||
-                executable.parent.Q<Button>() == null)
-                throw new Exception("The current executable must be visible and replaceable");
+            if (view.Q<TextField>("converter-exe") != null)
+                throw new Exception("Executable selection must not be available");
+            string script = AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(window));
+            string expected = script.StartsWith("Packages/", StringComparison.Ordinal)
+                ? "Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe"
+                : "UserSettings/ResoPon/ResoPon.exe";
+            var launch = window.CreateConverterStartInfo("avatar.json", "output", Array.Empty<string>());
+            if (launch.FileName != Path.GetFullPath(expected))
+                throw new Exception($"Expected {expected} in this project, got {launch.FileName}");
+            string logs = launch.EnvironmentVariables["RESOPON_UNITY_LOG_DIRECTORY"];
+            if (logs != ExpectedLogDirectory)
+                throw new Exception($"Expected logs in {ExpectedLogDirectory}, got {logs}");
             var output = options.Q<TextField>("output-directory");
             string sceneHint = options.English ? "Project root/ResoPon" : "プロジェクト直下の ResoPon";
             string fileHint = options.English ? "Same folder as input" : "入力ファイルと同じフォルダ";

@@ -42,15 +42,9 @@ Once conversion finishes, launch Resonite, enter a world, and drag the icon on s
 
 ![image.png](assets/import-to-resonite.png)
 
-To convert in Unity on Windows, open [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) and extract **Source code (zip)** for your version of `ResoPon.exe`. If you built it yourself, use the same source checkout. Copy the following files into `Assets/Editor/`. When upgrading, update all extension files and `ResoPon.exe` together.
+To convert in Unity on Windows, [add ResoPon with ALCOM or VCC](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を-vpm-でインストールする). If your extension asks you to select an EXE, update to a version that includes it. The extension runs `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` in your project.
 
-- `tools/unity/Editor/ResoPonPrefabConverter.cs`
-- `tools/unity/Editor/ResoPonAvatarExporter.cs`
-- `tools/unity/Editor/ResoPonMeshExporter.cs`
-- `tools/unity/Editor/ResoPonMaterialExporter.cs`
-- `tools/unity/Editor/ResoPonPhysicsExporter.cs`
-- In `src/ResoPon.Contracts/`, copy `AvatarInput.cs`, `AvatarMesh.cs`, `AvatarMaterial.cs`, `AvatarPhysics.cs`, and `ConversionMessage.cs`. If you have the compiled `ResoPon.Contracts.dll`, copy it instead of these five files.
-- `tools/unity/Editor/ResoPonLogo.png` (logo by YOUR)
+For a [manual installation](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を手動でインストールする), put the extension in `Assets/Editor/` and the matching EXE at `UserSettings/ResoPon/ResoPon.exe`.
 
 Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
 
@@ -68,7 +62,7 @@ To omit avatar protection, select **Disable avatar protection**. To convert the 
 
 Enable **Choose how to convert transparent materials** to select Alpha or Cutout for each eligible material. ResoPon opens the dialog only when it finds eligible materials. Enable **Keep working files** to inspect the exported data later.
 
-Click **Start Conversion**. Select the matching version of `ResoPon.exe` when prompted. Unity saves the shared conversion options when conversion starts. Closing the window before starting discards changes to those options.
+Click **Start Conversion**. Unity saves the shared conversion options when conversion starts. Closing the window before starting discards changes to those options.
 
 Run `ResoPon.exe --use-settings avatar.prefab` to load the saved avatar options, Resonite folder, and timeout. Specify the output folder and working file options separately.
 
@@ -169,9 +163,10 @@ Please post the following in the [ResoPon thread](https://discord.com/channels/1
 
 - The avatar you tried to convert
 - What isn't working
-- The log file (in the log folder next to ResoPon)
+- The log file (in `UserSettings/ResoPon/Logs/` in your Unity project or in `Logs/` next to the standalone EXE)
 
-Use "Open log folder" at the bottom of Settings or on the conversion failure screen to find the log.
+If conversion fails in Unity and a log is available, click **Open log**.
+In the standalone app, click **Open log folder** at the bottom of Settings or on the conversion failure screen.
 If some inputs failed, you can still drag the icon into Resonite to import the packages that were saved.
 
 ### How do I upload a face-tracking-compatible avatar?

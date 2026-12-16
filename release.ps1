@@ -125,8 +125,7 @@ if ($PushTag) {
 
 $releaseTitle = "ResoPon $Tag"
 
-$notes = "Use ResoPon.exe from this release with the matching Unity extension $version. " +
-    "VPM only updates the extension. " +
+$notes = "The VPM package includes ResoPon.exe $version. For standalone use, download " +
     "https://github.com/orange3134/VRMtoResonitePackage/releases/download/$Tag/ResoPon.exe"
 $releaseArgs = @("release", "create", $Tag, $exePath, $zipPath, "--target", $head,
     "--title", $releaseTitle, "--notes", $notes)

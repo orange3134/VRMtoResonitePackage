@@ -19,7 +19,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
 {
     private const string Menu = "Assets/ResoPonで変換";
     private const string SceneMenu = "GameObject/ResoPonで変換";
-    private const string ExePreference = "ResoPon.ConverterExecutable";
+    private const string PackageExe = "Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe";
+    private const string ManualExe = "UserSettings/ResoPon/ResoPon.exe";
     private const string PlacementInitialized = "ResoPon.ConversionWindow.PlacementInitialized";
 
     [SerializeField] private GameObject target;
@@ -36,6 +37,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private Vector2 scroll;
     private Texture2D logo;
     private bool english;
+    internal string ExecutablePath { get; private set; }
     internal string SettingsPath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ResoPon", "settings.json");
 
@@ -44,6 +46,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private void OnEnable()
     {
         string scriptPath = AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(this));
+        string relativeExe = scriptPath.StartsWith("Assets/", StringComparison.Ordinal) ? ManualExe : PackageExe;
+        ExecutablePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", relativeExe));
         string folder = Path.GetDirectoryName(scriptPath);
         if (!string.IsNullOrEmpty(folder))
             logo = AssetDatabase.LoadAssetAtPath<Texture2D>(folder.Replace('\\', '/') + "/ResoPonLogo.png");
@@ -94,10 +98,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         scrollView.style.flexGrow = 1;
         form.Add(scrollView);
         options.SetSceneTarget(IsSceneObject(target));
-        string savedExe = EditorPrefs.GetString(ExePreference);
-        var executable = new TextField("ResoPon.exe") { name = "converter-exe", value = savedExe, isReadOnly = true };
-        options.AddPathPicker(executable, path => EditorUtility.OpenFilePanel(Local("ResoPon.exe を選択", "Select ResoPon.exe"),
-            File.Exists(path) ? Path.GetDirectoryName(path) : "", "exe"));
         options.style.marginTop = 6;
         scrollView.Add(options);
 
@@ -143,16 +143,17 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         start.clicked += () =>
         {
             if (stage != null || !Validate(out var arguments)) return;
-            string exe = executable.value;
-            if (!File.Exists(exe))
+            if (!File.Exists(ExecutablePath))
             {
-                exe = EditorUtility.OpenFilePanel(Local("ResoPon.exe を選択", "Select ResoPon.exe"), "", "exe");
-                if (string.IsNullOrEmpty(exe)) return;
+                EditorUtility.DisplayDialog("ResoPon", Local(
+                    "ResoPon.exe が見つかりません。拡張を再インストールしてください。",
+                    "ResoPon.exe was not found. Reinstall the extension.") + "\n" + ExecutablePath, "OK");
+                return;
             }
             if (!options.TrySave(out settingsWarning)) Debug.LogWarning(settingsWarning);
             form.RemoveFromHierarchy();
             progress.style.display = DisplayStyle.Flex;
-            StartConversion(exe, exe != savedExe, arguments, options.OutputDirectory, options.KeepWorkingFiles);
+            StartConversion(arguments, options.OutputDirectory, options.KeepWorkingFiles);
         };
         ApplyLanguage();
     }
@@ -234,7 +235,28 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
     }
 
-    private async void StartConversion(string exe, bool chooseExecutable, List<string> arguments,
+    internal ProcessStartInfo CreateConverterStartInfo(string input, string output, IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo(ExecutablePath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            RedirectStandardError = true,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        start.ArgumentList.Add(input);
+        start.ArgumentList.Add("-o");
+        start.ArgumentList.Add(output);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        start.EnvironmentVariables["RESOPON_NOPAUSE"] = "1";
+        start.EnvironmentVariables[ConversionMessage.UnityLogDirectoryVariable] =
+            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "UserSettings/ResoPon/Logs"));
+        return start;
+    }
+
+    private async void StartConversion(List<string> arguments,
         string output, bool keepWorkingFiles)
     {
         bool fromScene = IsSceneObject(target);
@@ -270,21 +292,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 ? Local("ResoPon で半透明マテリアルを確認中…", "Checking transparent materials in ResoPon…")
                 : Local("ResoPon を起動中…", "Starting ResoPon…");
             output ??= fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
-            var start = new ProcessStartInfo(exe)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                StandardOutputEncoding = System.Text.Encoding.UTF8,
-                RedirectStandardError = true,
-                StandardErrorEncoding = System.Text.Encoding.UTF8,
-            };
-            start.ArgumentList.Add(input);
-            start.ArgumentList.Add("-o");
-            start.ArgumentList.Add(output);
-            foreach (var argument in arguments) start.ArgumentList.Add(argument);
-            start.EnvironmentVariables["RESOPON_NOPAUSE"] = "1";
-            using (var process = Process.Start(start))
+            using (var process = Process.Start(CreateConverterStartInfo(input, output, arguments)))
             {
                 Debug.Log(Local($"ResoPon で変換中: {path}", $"Converting in ResoPon: {path}"));
                 var progress = new Progress<ConversionStage>(step =>
@@ -317,7 +325,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                         $"ResoPon exited with code {process.ExitCode}") + "\n" + error);
                 if (!File.Exists(package))
                     throw new IOException((Local("ResoPon の出力ファイルを確認できません。\n", "Could not find the ResoPon output file.\n") + error).TrimEnd());
-                if (chooseExecutable) EditorPrefs.SetString(ExePreference, exe);
                 if (Path.GetFullPath(package).StartsWith(Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar,
                     StringComparison.OrdinalIgnoreCase)) AssetDatabase.Refresh();
                 if (window) window.outputFile = Path.GetFullPath(package);
@@ -535,10 +542,7 @@ internal sealed class ResoPonConversionOptions : Foldout
         return hint;
     }
 
-    private void AddFolder(TextField field) =>
-        AddPathPicker(field, path => EditorUtility.OpenFolderPanel(field.label, path, ""));
-
-    internal void AddPathPicker(TextField field, Func<string, string> choose)
+    private void AddFolder(TextField field)
     {
         var row = new VisualElement { style = { flexDirection = FlexDirection.Row } };
         field.labelElement.style.minWidth = 116;
@@ -547,7 +551,7 @@ internal sealed class ResoPonConversionOptions : Foldout
         row.Add(field);
         var browse = new Button(() =>
         {
-            string path = choose(field.value);
+            string path = EditorUtility.OpenFolderPanel(field.label, field.value, "");
             if (!string.IsNullOrEmpty(path)) field.value = path;
         }) { text = Local("参照…", "Browse…") };
         browseButtons.Add(browse);

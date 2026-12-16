@@ -57,18 +57,25 @@ Users moving from calendar versions must install the first SemVer build manually
 
 The first command above produces `publish/ResoPon.exe` and
 `publish/ResoPon.Unity-1.0.0.zip`. Use `-Output` to change their directory.
-To preview just the ZIP without publishing, run `python vpm/package.py v1.0.0`
-(output under `.tmp_verify/vpm/`). Run `python -B -m unittest discover -s vpm -v`
+The ZIP includes the same executable at `Tools~/ResoPon.exe`. Before writing the
+ZIP, `vpm/package.py` checks that the EXE's `ProductVersion` matches the tag
+without the leading `v`, including any prerelease suffix. If the version is
+missing or differs, publish the EXE again. To preview the package locally,
+run both commands with the same version and output directory.
+
+```powershell
+.\publish.ps1 -Version 0.0.0-dev -Output .tmp_verify/vpm
+python vpm/package.py v0.0.0-dev --output .tmp_verify/vpm
+```
+
+Run `python -B -m unittest discover -s vpm -v`
 to test packaging and tag checks. The tests use a temporary local Git remote.
 
 If GitHub CLI fails during upload, check the release draft and its assets before
 retrying. Only publish a draft with both matching files.
 
-For the first stable release, follow the [shared listing instructions](https://github.com/orange3134/vpm#新しいツールを追加する).
-Add `orange3134/VRMtoResonitePackage` to `githubRepos` in that repository's `source.json`.
-Add the ResoPon link to its `Website/index.html`.
-
-The listing checks registered repositories about once an hour. It skips drafts and prereleases.
+The [shared listing](https://github.com/orange3134/vpm) checks for new releases about once an hour.
+It includes stable releases and prereleases and skips drafts.
 For an immediate refresh, run **Build Repo Listing** in `orange3134/vpm` after upload.
 Check that `jp.pipipigiken.resopon` in [vpm.json](https://vpm.pipipigiken.jp/vpm.json)
 has the same version as the EXE.

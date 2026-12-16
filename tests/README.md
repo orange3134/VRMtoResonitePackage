@@ -48,6 +48,13 @@ Windows x64、.NET 11 SDK、インストール済みの Resonite を使う。下
 
 `PrefabInputSmoke` は `avatar.json` のノード参照と `meshes.bin` の読み込みを検証する。MeshX の再読込と、不正な頂点番号の拒否も確認する。
 
+### Unity 拡張の起動先とログを検証する
+
+Unity 2022.3 の検証用プロジェクトで [ResoPonConversionWindowSmoke.cs](../tools/unity/Tests/ResoPonConversionWindowSmoke.cs) を `ResoPonPrefabConverter.cs` と同じフォルダーに置く。VPM 版は [配布用 ZIP](../RELEASE.md#vpm) を展開した `Packages/jp.pipipigiken.resopon/Editor/`、手動配置版は `Assets/Editor/` を使う。
+
+- `-batchmode -quit -executeMethod ResoPonConversionWindowSmoke.Run` で、変換ウインドウが EXE に渡す起動パスとログ保存先を確認する。終了コード 0 とログの `PASS: ResoPon conversion window waits for explicit start` を確認する。
+- Resonite をインストールした環境で `-executeMethod` の引数を `ResoPonConversionWindowSmoke.RunConversion` に替える。手動配置版では `UserSettings/ResoPon/ResoPon.exe` にも EXE を置く。立方体の変換でパッケージが生成され、`UserSettings/ResoPon/Logs/` にログが残ると、終了コード 0 とログの `converted the cube and wrote` で成功を確認できる。
+
 ### Unity 拡張の表情参照を検証する
 
 Unity 2022.3 と VRChat SDK を導入した検証用プロジェクトで、右クリック拡張と同じ `Assets/Editor/` に [ResoPonDescriptorSmoke.cs](UnityEditor/ResoPonDescriptorSmoke.cs) を置く。Unity を `-batchmode -quit -executeMethod ResoPonDescriptorSmoke.Run` で起動し、終了コード 0 とログの `ResoPon descriptor smoke passed.` を確認する。視線追従の有無による目とまぶたの参照、通常の FX Controller と未対応の Override Controller が混在した場合の採取を検証する。
