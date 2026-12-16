@@ -2,7 +2,6 @@
 import argparse
 import json
 import re
-import subprocess
 import uuid
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
@@ -65,40 +64,16 @@ def build(tag, output):
             entry.create_system = 3  # Stable ZIP headers on Windows and Linux.
             entry.external_attr = 0o100644 << 16
             package.writestr(entry, data)
+    with ZipFile(archive) as package:
+        manifest = json.loads(package.read("package.json"))
+        if manifest["name"] != NAME or manifest["version"] != version or package.testzip():
+            raise ValueError(f"Invalid Unity package for {tag}")
     return archive
-
-
-def gh(*args):
-    return subprocess.check_output(["gh", *args])
-
-
-def assets(release):
-    return {asset["name"]: asset for asset in release["assets"]
-            if asset["state"] == "uploaded" and asset["size"] > 0}
-
-
-def publish(tag, archive):
-    release = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/releases/tags/{tag}"))
-    existing = assets(release)
-    if release["draft"] or "ResoPon.exe" not in existing:
-        raise ValueError(f"{tag} needs a published ResoPon.exe")
-    if release["prerelease"] != ("-" in tag):
-        raise ValueError("Prerelease status and tag suffix must match")
-    if archive.name in existing:
-        url = existing[archive.name]["url"]
-        if gh("api", "-H", "Accept: application/octet-stream", url) != archive.read_bytes():
-            raise ValueError(f"Conflicting asset for {tag}")
-    else:
-        gh("release", "upload", tag, str(archive))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("tag")
-    parser.add_argument("--upload", action="store_true")
+    parser.add_argument("--output", type=Path, default=ROOT / ".tmp_verify/vpm")
     args = parser.parse_args()
-    output = ROOT / ".tmp_verify/vpm"
-    archive = build(args.tag, output)
-    print(archive)
-    if args.upload:
-        publish(args.tag, archive)
+    print(build(args.tag, args.output))

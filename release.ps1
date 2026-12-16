@@ -1,5 +1,5 @@
 # Local release script.
-# Builds with publish.ps1 and uploads only the EXE to a GitHub Release.
+# Build and verify both assets locally before creating the GitHub Release.
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [string]$ResonitePath = "",
@@ -37,6 +37,8 @@ if ($version.Contains("-") -ne [bool]$Prerelease) {
 if ($AssetName -cne "ResoPon.exe") {
     throw "The updater requires ResoPon.exe."
 }
+$packageScript = Join-Path $PSScriptRoot "vpm\package.py"
+Get-Command python -ErrorAction Stop | Out-Null
 & $publishScript -Version $version -ResonitePath $ResonitePath -Output $Output
 if ($LASTEXITCODE -ne 0) {
     throw "publish.ps1 failed with exit code $LASTEXITCODE."
@@ -50,6 +52,12 @@ if (-not (Test-Path $exePath)) {
 $actual = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $exePath)).ProductVersion
 if ($actual -cne $version) {
     throw "Expected ResoPon.exe $version but found $actual."
+}
+
+$zipPath = Join-Path $Output "ResoPon.Unity-$version.zip"
+& python $packageScript $Tag --output $Output
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+    throw "Failed to build and verify the VPM package for $Tag."
 }
 
 $head = git rev-parse HEAD
@@ -73,7 +81,7 @@ $releaseTitle = "ResoPon $Tag"
 $notes = "Use ResoPon.exe from this release with the matching Unity extension $version. " +
     "VPM only updates the extension. " +
     "https://github.com/orange3134/VRMtoResonitePackage/releases/download/$Tag/ResoPon.exe"
-$releaseArgs = @("release", "create", $Tag, $exePath, "--target", $head,
+$releaseArgs = @("release", "create", $Tag, $exePath, $zipPath, "--target", $head,
     "--title", $releaseTitle, "--notes", $notes)
 if ($Prerelease) {
     $releaseArgs += @("--prerelease", "--latest=false")
@@ -81,8 +89,9 @@ if ($Prerelease) {
 gh @releaseArgs
 
 if ($LASTEXITCODE -ne 0) {
-    throw "Failed to upload GitHub Release asset."
+    throw "Release creation failed. Check GitHub for a draft and verify both assets before retrying."
 }
 
 Write-Host ""
 Write-Host "Uploaded: $exePath"
+Write-Host "Uploaded: $zipPath"

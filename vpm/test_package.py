@@ -1,8 +1,9 @@
 import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 from zipfile import ZipFile
 import package as vpm
 
@@ -35,20 +36,13 @@ class DistributionTests(unittest.TestCase):
         with ZipFile(vpm.build("v1.3.0-rc.1", self.output)) as package:
             self.assertEqual(guid, package.read("Editor/ResoPonLogo.png.meta"))
 
-    def test_upload_and_retry(self):
-        tag = "v1.0.0-alpha.1"
-        archive = vpm.build(tag, self.output)
-        assets = [dict(name="ResoPon.exe", state="uploaded", size=1)]
-        release = dict(draft=False, prerelease=True, assets=assets)
-        with patch.object(vpm, "gh", side_effect=[json.dumps(release), b""]) as gh:
-            vpm.publish(tag, archive)
-            gh.assert_called_with("release", "upload", tag, str(archive))
-        assets.append(dict(name=archive.name, state="uploaded", size=1, url="test"))
-        with patch.object(vpm, "gh", side_effect=[json.dumps(release), archive.read_bytes()]):
-            vpm.publish(tag, archive)
-        with patch.object(vpm, "gh", side_effect=[json.dumps(release), b"changed"]):
-            with self.assertRaisesRegex(ValueError, "Conflicting asset"):
-                vpm.publish(tag, archive)
+    def test_local_release_output(self):
+        output = self.output / "release assets"
+        for version in ("1.0.0", "1.1.0-alpha.1"):
+            subprocess.run([sys.executable, vpm.__file__, f"v{version}", "--output", output], check=True)
+            archive = output / f"ResoPon.Unity-{version}.zip"
+            with ZipFile(archive) as package:
+                self.assertEqual(json.loads(package.read("package.json"))["version"], version)
 
 
 if __name__ == "__main__":
