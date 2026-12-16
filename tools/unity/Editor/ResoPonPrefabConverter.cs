@@ -24,6 +24,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
     private const string PlacementInitialized = "ResoPon.ConversionWindow.PlacementInitialized";
 
     [SerializeField] private GameObject target;
+    private ObjectField targetField;
     private string targetName;
     private string stage;
     private string outputFile;
@@ -45,6 +46,8 @@ public sealed class ResoPonPrefabConverter : EditorWindow
 
     private void OnEnable()
     {
+        titleContent = new GUIContent("ResoPon");
+        minSize = new Vector2(380, 250);
         string scriptPath = AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(this));
         string relativeExe = scriptPath.StartsWith("Assets/", StringComparison.Ordinal) ? ManualExe : PackageExe;
         ExecutablePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", relativeExe));
@@ -73,12 +76,13 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
         var progress = new IMGUIContainer(DrawProgress) { style = { flexGrow = 1 } };
         view.Add(progress);
+        if (finished != 0) AddBackButton();
         if (stage != null) return;
         progress.style.display = DisplayStyle.None;
 
         var form = new VisualElement { style = { flexGrow = 1 } };
         view.Add(form);
-        var field = new ObjectField("GameObject") { objectType = typeof(GameObject), allowSceneObjects = true, value = target };
+        targetField = new ObjectField("GameObject") { objectType = typeof(GameObject), allowSceneObjects = true, value = target };
         var options = new ResoPonConversionOptions(SettingsPath);
         var language = new DropdownField(new List<string> { "日本語", "English" }, options.English ? 1 : 0)
         {
@@ -87,10 +91,10 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             style = { width = 96 }
         };
         var row = new VisualElement { style = { flexDirection = FlexDirection.Row } };
-        field.style.flexGrow = 1;
-        field.style.flexBasis = 0;
-        field.labelElement.style.minWidth = 78;
-        row.Add(field);
+        targetField.style.flexGrow = 1;
+        targetField.style.flexBasis = 0;
+        targetField.labelElement.style.minWidth = 78;
+        row.Add(targetField);
         row.Add(language);
         form.Add(row);
         var scrollView = new ScrollView();
@@ -122,7 +126,6 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         void ApplyLanguage()
         {
             english = options.English;
-            titleContent = new GUIContent(Local("ResoPon 変換", "ResoPon Conversion"));
             start.text = Local("変換開始", "Start Conversion");
             Validate(out _);
         }
@@ -132,7 +135,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             ApplyLanguage();
             if (!saved) EditorUtility.DisplayDialog("ResoPon", error, "OK");
         });
-        field.RegisterValueChangedCallback(e =>
+        targetField.RegisterValueChangedCallback(e =>
         {
             target = e.newValue as GameObject;
             options.SetSceneTarget(IsSceneObject(target));
@@ -152,10 +155,31 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             }
             if (!options.TrySave(out settingsWarning)) Debug.LogWarning(settingsWarning);
             form.RemoveFromHierarchy();
+            targetField = null;
             progress.style.display = DisplayStyle.Flex;
             StartConversion(arguments, options.OutputDirectory, options.KeepWorkingFiles);
         };
         ApplyLanguage();
+    }
+
+    private void AddBackButton()
+    {
+        rootVisualElement.Add(new Button(ReturnToForm)
+        {
+            name = "back-to-form",
+            text = Local("変換設定に戻る", "Back to conversion settings"),
+            style = { height = 30, marginTop = 6 }
+        });
+    }
+
+    private void ReturnToForm()
+    {
+        stage = outputFile = failure = logFile = workingDirectory = settingsWarning = null;
+        setupSkipped = false;
+        finished = 0;
+        scroll = Vector2.zero;
+        rootVisualElement.Clear();
+        CreateGUI();
     }
 
     private void DrawProgress()
@@ -228,18 +252,18 @@ public sealed class ResoPonPrefabConverter : EditorWindow
 
     private static void Open(GameObject selected)
     {
-        var window = CreateInstance<ResoPonPrefabConverter>();
-        window.target = selected;
-        window.minSize = new Vector2(380, 250);
-        window.ShowUtility();
-        // Unity restores utility windows itself. Replace the old top-left placement once.
-        if (!EditorPrefs.GetBool(PlacementInitialized))
+        var window = GetWindow<ResoPonPrefabConverter>();
+        if (!window.docked && !EditorPrefs.GetBool(PlacementInitialized))
         {
             var size = new Vector2(600, 300);
             var center = EditorGUIUtility.GetMainWindowPosition().center;
             window.position = new Rect(center - size / 2, size);
             EditorPrefs.SetBool(PlacementInitialized, true);
         }
+        if (!selected || (window.stage != null && window.finished == 0)) return;
+        window.target = selected;
+        if (window.finished != 0) window.ReturnToForm();
+        else if (window.targetField != null) window.targetField.value = selected;
     }
 
     internal ProcessStartInfo CreateConverterStartInfo(string input, string output, IEnumerable<string> arguments)
@@ -348,6 +372,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
             if (window)
             {
                 window.finished = EditorApplication.timeSinceStartup;
+                window.AddBackButton();
                 window.Repaint();
             }
             EditorApplication.UnlockReloadAssemblies();

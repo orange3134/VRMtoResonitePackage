@@ -26,6 +26,7 @@ public static class ResoPonConversionWindowSmoke
             Check("Tools/ResoPon", prefab, root);
             Check("Tools/ResoPon", root, prefab);
             Check("Tools/ResoPon", null, root);
+            CheckTabReuse(root, prefab);
             CheckLanguage(root);
             Debug.Log("PASS: ResoPon conversion window waits for explicit start via Assets, GameObject and Tools");
         }
@@ -168,6 +169,38 @@ public static class ResoPonConversionWindowSmoke
         }
     }
 
+    private static void CheckTabReuse(GameObject root, GameObject prefab)
+    {
+        Selection.activeObject = root;
+        if (!EditorApplication.ExecuteMenuItem("GameObject/ResoPon")) throw new Exception("Cannot open ResoPon");
+        var window = Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single();
+        try
+        {
+            var view = window.rootVisualElement;
+            var options = view.Q<ResoPonConversionOptions>();
+            options.value = true;
+            options.Q<TextField>("import-timeout").value = "123";
+            void Reopen(string menu, GameObject selection, GameObject expected)
+            {
+                Selection.activeObject = selection;
+                if (!EditorApplication.ExecuteMenuItem(menu) ||
+                    Resources.FindObjectsOfTypeAll<ResoPonPrefabConverter>().Single() != window ||
+                    window.titleContent.text != "ResoPon" || view.Q<ObjectField>().value != expected ||
+                    !view.Q<ResoPonConversionOptions>().value || view.Q<TextField>("import-timeout").value != "123" ||
+                    !view.Q<Button>("start-conversion").enabledInHierarchy)
+                    throw new Exception("Expected the same ResoPon tab with pending edits via " + menu);
+            }
+            Reopen("Assets/ResoPon", prefab, prefab);
+            Reopen("Tools/ResoPon", null, prefab);
+            Reopen("Tools/ResoPon", root, root);
+            Debug.Log("PASS: ResoPon reuses one tab and preserves pending edits");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static void CheckLanguage(GameObject root)
     {
         string path = Path.Combine("Library", Guid.NewGuid().ToString("N") + ".json");
@@ -176,7 +209,7 @@ public static class ResoPonConversionWindowSmoke
         {
             File.WriteAllText(path, "{\"Language\":\"ja-JP\",\"ImportTimeoutSeconds\":120,\"CheckForUpdates\":false,\"FutureOption\":123}");
             window.SettingsPath = path;
-            window.ShowUtility();
+            window.Show();
             var view = window.rootVisualElement;
             var field = view.Q<ObjectField>();
             var language = view.Q<DropdownField>("language");
@@ -190,7 +223,7 @@ public static class ResoPonConversionWindowSmoke
             timeout.value = "invalid";
             language.value = "English";
             if (field.value != root || !options.value || timeout.value != "invalid" || start.enabledInHierarchy ||
-                window.titleContent.text != "ResoPon Conversion" || start.text != "Start Conversion" ||
+                window.titleContent.text != "ResoPon" || start.text != "Start Conversion" ||
                 options.text != "Conversion Options" || !view.Q<HelpBox>("validation-warning").text.Contains("timeout") ||
                 options.Q<TextField>("output-directory").Q<Label>("placeholder").text != "Project root/ResoPon")
                 throw new Exception("Switching language must refresh the form and keep the target and pending edits");
