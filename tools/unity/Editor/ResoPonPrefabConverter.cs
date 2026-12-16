@@ -235,6 +235,27 @@ public sealed class ResoPonPrefabConverter : EditorWindow
         }
     }
 
+    internal ProcessStartInfo CreateConverterStartInfo(string input, string output, IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo(ExecutablePath)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            RedirectStandardError = true,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        start.ArgumentList.Add(input);
+        start.ArgumentList.Add("-o");
+        start.ArgumentList.Add(output);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        start.EnvironmentVariables["RESOPON_NOPAUSE"] = "1";
+        start.EnvironmentVariables[ConversionMessage.UnityLogDirectoryVariable] =
+            Path.GetFullPath(Path.Combine(Application.dataPath, "..", "UserSettings/ResoPon/Logs"));
+        return start;
+    }
+
     private async void StartConversion(List<string> arguments,
         string output, bool keepWorkingFiles)
     {
@@ -271,23 +292,7 @@ public sealed class ResoPonPrefabConverter : EditorWindow
                 ? Local("ResoPon で半透明マテリアルを確認中…", "Checking transparent materials in ResoPon…")
                 : Local("ResoPon を起動中…", "Starting ResoPon…");
             output ??= fromScene ? Path.GetFullPath("ResoPon") : Path.GetDirectoryName(Path.GetFullPath(path));
-            var start = new ProcessStartInfo(ExecutablePath)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                StandardOutputEncoding = System.Text.Encoding.UTF8,
-                RedirectStandardError = true,
-                StandardErrorEncoding = System.Text.Encoding.UTF8,
-            };
-            start.ArgumentList.Add(input);
-            start.ArgumentList.Add("-o");
-            start.ArgumentList.Add(output);
-            foreach (var argument in arguments) start.ArgumentList.Add(argument);
-            start.EnvironmentVariables["RESOPON_NOPAUSE"] = "1";
-            start.EnvironmentVariables[ConversionMessage.UnityLogDirectoryVariable] =
-                Path.GetFullPath(Path.Combine(Application.dataPath, "..", "UserSettings/ResoPon/Logs"));
-            using (var process = Process.Start(start))
+            using (var process = Process.Start(CreateConverterStartInfo(input, output, arguments)))
             {
                 Debug.Log(Local($"ResoPon で変換中: {path}", $"Converting in ResoPon: {path}"));
                 var progress = new Progress<ConversionStage>(step =>

@@ -24,6 +24,8 @@ Unity の右クリック変換は Unity Editor 2022.3 の公開 API で Prefab �
 
 VPM ZIP の `Tools~/ResoPon.exe` には同じリリースの単一 EXE をそのまま同梱する。配布経路が増えるため、EXE 内の埋め込み通知と ZIP 直下の `THIRD-PARTY-NOTICES.md` の両方を確認する。新たに取り込む外部コードや依存関係はない。
 
+同梱前の `ProductVersion` 検査とテスト用データの生成では、Microsoft の [PE 形式](https://learn.microsoft.com/windows/win32/debug/pe-format) と [VS_VERSIONINFO](https://learn.microsoft.com/windows/win32/menurc/vs-versioninfo)、[String](https://learn.microsoft.com/windows/win32/menurc/string-str) の構造を参照した。Python 標準ライブラリで独自に実装し、外部のコードや実行ファイルをテストに取り込んでいないため、追加の配布通知はない。
+
 変換ウィンドウの配置では、Unity がユーティリティウィンドウの位置を保存・復元する条件を UnityCsReference 2022.3 で確認した。参照範囲は [EditorWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/EditorWindow.cs) と [ContainerWindow.cs](https://github.com/Unity-Technologies/UnityCsReference/blob/2022.3/Editor/Mono/ContainerWindow.cs)。コードの取り込みはなく、追加の配布通知はない。
 
 FBX・VRMの表情順と独立したPrefab Rendererの初期ウェイトの復元は、本リポジトリの解析結果と
