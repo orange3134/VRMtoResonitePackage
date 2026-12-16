@@ -12,7 +12,6 @@ Prerequisites:
 
 ## SemVer and Unity distribution
 
-Set Pages → Build and deployment → Source to GitHub Actions before the first release.
 Use a clean checkout of the commit being released. Choose the tag once (examples below).
 The script passes its version to publish.ps1 and checks the EXE product version before upload.
 Development builds default to `0.0.0-dev`. Keep the asset name `ResoPon.exe` for the updater.
@@ -34,7 +33,8 @@ Run `python vpm/package.py v1.2.3` from the tag to preview the ZIP under
 the matching EXE built with `.\publish.ps1 -Version 1.2.3` to the draft before
 publishing. Include a link to the matching EXE in the release notes.
 
-Publishing a release triggers the VPM workflow. It verifies or uploads the ZIP,
-reads all published SemVer packages and deploys the listing and download page.
-Retry a failed workflow from Actions after fixing missing assets or Pages settings.
-A conflicting ZIP stops deployment. Never reuse a version for different contents.
+The release workflow checks ResoPon.exe and attaches the matching Unity ZIP.
+Retries verify existing ZIP bytes and reject conflicts. Never reuse a version.
+The [shared listing](https://github.com/orange3134/vpm) polls registered repositories
+hourly and publishes `jp.pipipigiken.resopon` at https://vpm.pipipigiken.jp/vpm.json.
+For an immediate refresh, run Build Repo Listing in orange3134/vpm after upload.

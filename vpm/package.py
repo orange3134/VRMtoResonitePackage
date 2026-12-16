@@ -1,14 +1,10 @@
-"""Build the Unity package and regenerate Pages from published release assets."""
+"""Build the Unity package for the shared pipipigiken listing."""
 import argparse
-import hashlib
 import json
 import re
 import subprocess
 import uuid
-from html import escape
-from io import BytesIO
 from pathlib import Path
-from urllib.parse import quote
 from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,68 +84,21 @@ def publish(tag, archive):
         raise ValueError(f"{tag} needs a published ResoPon.exe")
     if release["prerelease"] != ("-" in tag):
         raise ValueError("Prerelease status and tag suffix must match")
-    if archive.name not in existing:
-        gh("release", "upload", tag, str(archive))
-
-
-def releases():
-    pages = json.loads(gh("api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases?per_page=100"))
-    return [item for page in pages for item in page]
-
-
-def release_order(version):
-    core, _, suffix = version.partition("-")
-    return not suffix, tuple(map(int, core.split(".")))
-
-
-def catalog(releases, archive, site, base_url):
-    versions = {}
-    downloads = {}
-    for release in releases:
-        tag = release["tag_name"]
-        if release["draft"] or not TAG.fullmatch(tag):
-            continue
-        version = tag[1:]
-        available = assets(release)
-        asset = available.get(f"ResoPon.Unity-{version}.zip")
-        if not asset or "ResoPon.exe" not in available:
-            continue
-        data = gh("api", "-H", "Accept: application/octet-stream", asset["url"])
-        if asset["name"] == archive.name and data != archive.read_bytes():
+    if archive.name in existing:
+        url = existing[archive.name]["url"]
+        if gh("api", "-H", "Accept: application/octet-stream", url) != archive.read_bytes():
             raise ValueError(f"Conflicting asset for {tag}")
-        with ZipFile(BytesIO(data)) as package:
-            manifest = json.loads(package.read("package.json"))
-        if manifest["name"] != NAME or manifest["version"] != version:
-            raise ValueError(f"Invalid manifest for {tag}")
-        versions[version] = dict(manifest, url=asset["browser_download_url"],
-                                 zipSHA256=hashlib.sha256(data).hexdigest())
-        downloads[version] = available["ResoPon.exe"]["browser_download_url"]
-    if archive.stem.removeprefix("ResoPon.Unity-") not in versions:
-        raise ValueError("Current release missing from catalog")
-    url = base_url.rstrip("/") + "/index.json"
-    listing = {"name": "ResoPon", "id": NAME, "author": "orange3134",
-               "url": url, "packages": {NAME: {"versions": versions}}}
-    site.mkdir(parents=True, exist_ok=True)
-    (site / "index.json").write_bytes(encode(listing))
-    template = (VPM / "index.html").read_text(encoding="utf-8")
-    html = template.replace("@URL@", url).replace("@ENCODED@", quote(url, safe=""))
-    # Prefer the newest stable release even when an RC was published later.
-    ordered = sorted(downloads, key=release_order, reverse=True)
-    html = html.replace("@EXE@", escape(downloads[ordered[0]]))
-    links = "".join(f'<option value="{escape(downloads[v])}">{v}</option>' for v in ordered)
-    (site / "index.html").write_text(html.replace("@VERSIONS@", links), encoding="utf-8")
+    else:
+        gh("release", "upload", tag, str(archive))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("tag")
     parser.add_argument("--upload", action="store_true")
-    parser.add_argument("--pages", metavar="PAGES_URL")
     args = parser.parse_args()
     output = ROOT / ".tmp_verify/vpm"
     archive = build(args.tag, output)
     print(archive)
     if args.upload:
         publish(args.tag, archive)
-    if args.pages:
-        catalog(releases(), archive, output / "site", args.pages)

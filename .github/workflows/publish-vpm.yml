@@ -21,40 +21,10 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         shell: pwsh
         run: |
-          python vpm/package.py "$env:TAG"
+          python -B vpm/test_package.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh release download "$env:TAG" -p ResoPon.exe -D .tmp_verify
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $version = (Get-Item .tmp_verify/ResoPon.exe).VersionInfo.ProductVersion
           if ("v$version" -cne $env:TAG) { throw "EXE does not match tag" }
           python vpm/package.py "$env:TAG" --upload
-
-  pages:
-    needs: package
-    runs-on: ubuntu-latest
-    concurrency: resopon-pages
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/configure-pages@v5
-        id: config
-      - name: Rebuild listing from published packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-          BASE_URL: ${{ steps.config.outputs.base_url }}
-        run: python vpm/package.py "$TAG" --pages "$BASE_URL"
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: .tmp_verify/vpm/site
-      - uses: actions/deploy-pages@v4
-        id: deploy
