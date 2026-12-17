@@ -23,15 +23,16 @@ ResoPon は VRM（0.x / 1.0）と VRChat アバターを Resonite 用の `.reson
 
 ## ビルド方法
 
-Windows x64 用の .NET 11 SDK で、リポジトリ直下から実行します。
+Windows x64 用の .NET 11 SDK をインストールし、リポジトリ直下で PowerShell から実行します。
 
 ```powershell
-dotnet build src/ResoPon -c Release
+.\publish.ps1
 ```
 
-Resonite が Steam の標準フォルダ以外にある場合は、環境変数 `RESONITE_PATH` にインストール先を指定します。
+配布用の単一ファイル EXE が `publish\ResoPon.exe` に生成されます。
+Resonite が Steam の標準フォルダ以外にある場合は、`.\publish.ps1 -ResonitePath "D:\Games\Resonite"` のようにインストール先を指定します。
 
-[ビルド設定と開発資料](docs/README.md#ビルドと-ui-の翻訳) ・ [配布手順](RELEASE.md)
+[開発用ビルド](docs/README.md#ビルドと-ui-の翻訳) ・ [配布手順](RELEASE.md)
 
 ## ライセンス
 

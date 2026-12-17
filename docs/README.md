@@ -7,14 +7,20 @@
 
 ## ビルドと UI の翻訳
 
-[通常のビルド](../README.md#ビルド方法)では、Steam の標準フォルダか環境変数 `RESONITE_PATH` で指定した場所から Resonite の DLL を参照する。
+開発用にビルドするには、Windows x64 用の .NET 11 SDK を使い、リポジトリ直下から実行する。
+
+```powershell
+dotnet build src/ResoPon -c Release
+```
+
+Steam の標準フォルダか環境変数 `RESONITE_PATH` で指定した場所から Resonite の DLL を参照する。
 ビルドごとに参照先を変える場合は、次のパスをインストール先に置き換える。
 
 ```powershell
 dotnet build src/ResoPon -c Release -p:ResonitePath="D:\Games\Resonite"
 ```
 
-配布用の単一ファイル EXE はリポジトリ直下で `.\publish.ps1` を実行して作る。[リリース手順](../RELEASE.md)も参照。
+配布用の単一ファイル EXE は[README のビルド方法](../README.md#ビルド方法)に従って作る。公開の手順は[リリース手順](../RELEASE.md)を参照。
 
 UI の言語を追加するには、[Locales](../src/ResoPon/Application/Desktop/Locales) の `en.json` を同じフォルダにコピーする。
 `fr.json` や `pt-BR.json` のようにファイル名を決め、`code` に一意の BCP 47 言語タグ、`name` にその言語での表示名、`strings` に翻訳を記入する。
