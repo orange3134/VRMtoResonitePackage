@@ -3,19 +3,41 @@
 ResoPon は VRM（0.x / 1.0）と VRChat アバターを Resonite 用の `.resonitepackage` に変換する Windows アプリです。
 リグ、視点、まばたき、口パク、揺れものを自動で設定します。
 
-[ダウンロード](https://github.com/orange3134/VRMtoResonitePackage/releases) ・ [画像付きガイド](docs/user-guide/ja.md) ・ [English guide](docs/user-guide/en.md)
+[アプリ版をダウンロード](https://github.com/orange3134/VRMtoResonitePackage/releases) ・ [Unity 拡張版の導入](docs/unity-extension.md) ・ [画像付きガイド](docs/user-guide/ja.md) ・ [English guide](docs/user-guide/en.md)
 
 ## 必要環境
 
 - Windows x64 と .NET 11 Desktop Runtime（x64）
-- .NET 11 対応版の Resonite（2026.11.25.87 で動作確認）
+- .NET 11 対応版の [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japanese)（2026.11.25.87 で動作確認）
 
 ## 使い方
 
-1. [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japanese) をインストールして一度起動します。
-2. `ResoPon.exe` を起動し、`.vrm`、`.unitypackage`、または Unity プロジェクト内の `.prefab` を画面にドロップします。
-3. Resonite でワールドに入り、生成された `.resonitepackage` を Resonite の画面にドラッグします。既定の出力先は入力ファイルと同じフォルダです。
+初めて変換する前に、Resonite を一度起動してください。
 
-ファイルの変換に Unity Editor は不要です。シーン上のアバターを変換する場合や、Modular Avatar の処理を反映する場合は、[Unity 拡張](docs/unity-extension.md)を使います。
+### アプリ版
+
+Unity Editor は不要です。既定の出力先は入力ファイルと同じフォルダです。
+
+1. `ResoPon.exe` を起動し、`.vrm`、`.unitypackage`、または Unity プロジェクト内の `.prefab` を画面にドロップします。
+2. `.unitypackage` に複数のアバターがある場合は、変換するアバターを選びます。
+
+### Unity 拡張版
+
+シーン上の VRChat アバターや Prefab を変換できます。NDMF を導入している場合は、Modular Avatar などの処理も反映されます。
+
+1. VRChat SDK を導入したプロジェクトに、[ALCOM または VCC で ResoPon を追加](docs/unity-extension.md#unity-拡張を-vpm-でインストールする)します。変換対象のルートに VRChat Avatar Descriptor を設定します。
+2. Unity の **Hierarchy** でアバターのルート、または **Project** で Prefab を右クリックし、**ResoPon** を選びます。
+3. **GameObject** 欄で対象を確認し、**変換開始** を押します。完了後に **エクスプローラーで表示** を押すと、出力先が開きます。
+
+### Resonite に取り込む（両版共通）
+
+Resonite でワールドに入り、生成された `.resonitepackage` を Resonite の画面にドラッグします。
 
 [変換の設定と注意点](docs/standalone.md) ・ [表情の操作](docs/expression-system.md#操作)
+
+## 開発環境
+
+- アプリ版（C#、WPF）のビルドには Windows x64 用の .NET 11 SDK と Resonite の DLL を使います。Resonite が Steam の標準フォルダ以外にある場合は、環境変数 `RESONITE_PATH` にインストール先を指定します。
+- Unity 拡張版の動作確認には、Unity 2022.3 と VRChat SDK を導入したプロジェクトを使います。
+
+[ビルド方法](docs/README.md#ビルド方法) ・ [テスト手順](tests/README.md)
