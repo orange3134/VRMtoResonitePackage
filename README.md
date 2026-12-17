@@ -48,3 +48,8 @@ Resonite でワールドを開き、生成された `.resonitepackage` を Reson
 | [Unity 拡張の動作確認](tests/README.md#unity-拡張の入力を検証する) | Unity 2022.3、VRChat SDK - Avatars 3.0.0 以上 |
 | [変換処理のテスト](tests/README.md#resonite-の-dll-を使って変換処理を検証する) | アプリのビルド環境に加えて Git、PowerShell |
 | [比較ツールのテスト](tests/README.md#合成データで比較ツールを検証する) | Python 3.11 以上 |
+
+## ライセンス
+
+本アプリは [MIT License](LICENSE) で公開しています。
+外部由来の処理・素材の著作権表示と許諾文は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) を参照してください。
