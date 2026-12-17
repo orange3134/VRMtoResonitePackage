@@ -37,7 +37,9 @@ Resonite でワールドに入り、生成された `.resonitepackage` を Reson
 
 ## 開発環境
 
-- アプリ版（C#、WPF）のビルドには Windows x64 用の .NET 11 SDK と Resonite の DLL を使います。Resonite が Steam の標準フォルダ以外にある場合は、環境変数 `RESONITE_PATH` にインストール先を指定します。
-- Unity 拡張版の動作確認には、Unity 2022.3 と VRChat SDK を導入したプロジェクトを使います。
-
-[ビルド方法](docs/README.md#ビルド方法) ・ [テスト手順](tests/README.md)
+| 作業 | 必要な環境 |
+|---|---|
+| [アプリのビルド](docs/README.md#ビルド方法)（C#・WPF） | Windows x64、.NET 11 SDK、.NET 11 対応版の Resonite |
+| [Unity 拡張の動作確認](tests/README.md#unity-拡張の入力を検証する) | Unity 2022.3、VRChat SDK - Avatars 3.0.0 以上 |
+| [変換処理のテスト](tests/README.md#resonite-の-dll-を使って変換処理を検証する) | アプリのビルド環境に加えて Git、PowerShell |
+| [比較ツールのテスト](tests/README.md#合成データで比較ツールを検証する) | Python 3.11 以上 |
