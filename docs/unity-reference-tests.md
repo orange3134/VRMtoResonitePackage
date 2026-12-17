@@ -126,12 +126,15 @@ python scripts/test-unity-resolved.py .local/prefab-reference/<run>/coverage.jso
 
 ### シーン内アバターの採取
 
-Prefabではなく `.unity` に選択対象がある場合は、バッチmanifestの `prefabPath` にシーンを、
-`sceneRootPath` に対象のルートからの名前パスを指定する（例: `yuzuki`）。
-個別採取では `RESOPON_REFERENCE_SCENE_ROOT` が同じ指定になる。
-`resolved`・batch mode専用で、既に開いているシーン、存在しないパス、同名による曖昧なパスは拒否する。
-シーンを加算で開き、指定した部分木だけを採取して保存せず閉じる。
-シーン自身のオブジェクトのsource参照は空、ネストPrefab由来のsource参照はPrefabを指す。
+`resolved` と `viewpoint` は、対象の `.unity` シーンを閉じた状態でバッチ採取する。
+対象はシーン最上位の GameObject からの正確な名前パスで指定する（例 `yuzuki`、`Avatars/yuzuki`）。
+存在しないパスや、同じ階層の同名オブジェクトに複数一致するパスは採取に失敗する。
+
+- 一括採取では manifest の `prefabPath` にシーンのパス、`sceneRootPath` に対象の名前パスを指定し、`prefabChildId` は省く。視点も採取する場合は環境変数 `RESOPON_REFERENCE_VIEWPOINTS` に `1` を設定する。
+- [個別採取](#unityから個別に採取する)では `RESOPON_REFERENCE_PREFAB` にシーンのパス、`RESOPON_REFERENCE_SCENE_ROOT` に対象の名前パスを指定する。`RESOPON_REFERENCE_PREFAB_CHILD_ID` は未設定にする。
+
+Unity はシーンを加算で開き、指定した部分木を採取して保存せず閉じる。
+`resolved` の source 参照はシーン自身のオブジェクトでは空になり、ネストPrefab由来のオブジェクトではそのPrefabを指す。
 
 再比較の入力は元の `.unitypackage` とし、coverageの `conversionArguments` に登録済みの
 `--avatar` 指定を保持する。診断側は `--verify-selection` を必須とし、本番と共通の候補選択・
@@ -144,10 +147,12 @@ Prefabではなく `.unity` に選択対象がある場合は、バッチmanifes
 ### Unityから個別に採取する
 
 アバターと同梱依存物の利用条件を確認し、VRChat SDK・シェーダー等を揃えた信頼できる
-プロジェクトを使う。導入済みの依存物を旧版で上書きしない。
-[tools/unity/Editor](../tools/unity/Editor/) 内の `ResoPon*Reference*.cs` 4 本を `Assets/Editor/` にコピーする。
+プロジェクトを使う。`.unitypackage` が入力の場合は Unity にインポートする。
+導入済みの依存物を旧版で上書きしない。[tools/unity/Editor](../tools/unity/Editor/) 内の
+`ResoPon*Reference*.cs` 4 本を `Assets/Editor/` にコピーする。
 
-同じプロジェクトを別のEditorで開いていない状態で実行する。
+次の例では Prefab Variant を `resolved` で採取する。Editor とプロジェクトのパス、`Assets/` から始まる
+入力パス、新しい出力 JSON のパスを指定し、対象プロジェクトを別の Editor で開いていない状態で実行する。
 
 ```powershell
 $unity = 'C:\Program Files\Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe'
@@ -159,11 +164,15 @@ $process = Start-Process -FilePath $unity -ArgumentList '-batchmode', '-nographi
 if ($process.ExitCode -ne 0) { throw "Unity reference capture failed: $($process.ExitCode)" }
 ```
 
-同じ環境変数を継承したEditorの **Tools → ResoPon Tests → Export Unity Reference** でも採取できる。
-`RESOPON_REFERENCE_PROJECTION` の省略時も `resolved`。既存JSONは上書きしない。
-Missing script・階層外への参照・対応コンポーネントがゼロ件の場合は失敗する。
-Missing scriptを削除して採取を通さず、依存不足として記録する。
-Scene・VRMはこのPrefab採取の入力対象外。Variantというだけで採取対象から除外しない。
+Prefab は、同じ環境変数を継承した Unity Editor の Edit Mode で
+**Tools → ResoPon Tests → Export Unity Reference** を選んでも採取できる。
+シーンには[シーン内アバターの採取](#シーン内アバターの採取)の設定を使う。
+`RESOPON_REFERENCE_PROJECTION` の既定値は `resolved`。v1 は `authored`、視点だけなら `viewpoint` を指定する。
+VRM の採取は[登録時の手順](local-avatar-tests.md#テストアバターを追加する)を参照。
+
+既存の JSON を指定すると採取に失敗する。`resolved` と `authored` は Missing script、
+採取対象の階層外への参照、対応コンポーネントがゼロ件の場合も失敗する。
+Missing script は依存不足として記録し、対象のコンポーネントを維持する。
 
 ### 一括採取と再現性の確認
 
@@ -410,35 +419,20 @@ Unityとの解析値比較、実クライアントの外観・動作確認は別
 
 ## 従来のResoPon解析との照合（v1）
 
-Unity EditorがPrefabを実体化したときの状態を期待値として採取し、
-ResoPonが同じ入力のUnity YAMLを解決した結果と照合する。Unityが必要なのは
-期待値を新規採取・更新するときだけ。配布版ResoPonや通常の変換にUnityは不要で、
-診断ツールも配布EXEには含めない。採取後のJSON比較だけならPython 3で実行できる。
-ResoPon側のJSONを生成し直すには、通常の開発ビルドと同じWindows、.NET 11、
-Resoniteのインストールが必要だが、UnityやFrooxEngineの起動は不要。
+Unity Editorが通常Prefabを実体化したときの状態を期待値として採取し、
+ResoPonが同じ入力のUnity YAMLを解決した結果と照合する。採取後のJSON比較はPython 3で実行できる。
+ResoPon側のJSONを生成するには、開発ビルドと同じWindows、.NET 11、Resoniteのインストールが必要。
+Unity Editorを使うのは期待値の採取時。ResoPon側のJSON生成はFrooxEngineの起動を伴わない。採取・比較ツールは開発用。
 
-1. 依存関係（VRChat SDK、必要なシェーダー・アセット等）を揃えた信頼できる
-   Unityプロジェクトに、対象の `.unitypackage` をインポートする。
-   `tools/unity/Editor/` の `ResoPon*Reference*.cs` 4 本を
-   プロジェクト内の `Assets/Editor/` にコピーする。
-2. Unityを起動するシェルで、対象Prefab（`Assets/` からの相対パス）と出力先を指定する。
-   次を実行するか、同じ環境変数を継承してEditorを起動し、Edit Modeで
-   **Tools → ResoPon Tests → Export Unity Reference** を選ぶ。出力は上書きしない。
-3. 同一の保存済みPrefabと依存アセットからResoPon側のスナップショットを作り、比較する。
-   入力にはそのUnityプロジェクトの `.prefab`、または同じGUIDのPrefabを含む
-   `.unitypackage` を指定できる。パッケージ入力時も期待値内のGUIDで対象を特定する。
+[個別採取の PowerShell 例](#unityから個別に採取する)で `RESOPON_REFERENCE_PROJECTION` を `authored` にし、
+`RESOPON_REFERENCE_PREFAB` に通常Prefab（例 `Assets/Example/Avatar.prefab`）を指定する。
+`authored` はシーンとPrefab Variantを拒否する。期待値は `unity-expected.json` など新しいファイル名に保存する。
 
-PowerShell例（パスは手元の環境に合わせて変更。Unityプロジェクトを別のEditorで開いていない状態で実行する）:
+採取後、同じ PowerShell で期待値の環境変数を引き継ぎ、リポジトリ直下から比較する。
+入力は同一の保存済み `.prefab` とその依存アセット、または同じGUIDのPrefabを含む `.unitypackage`。
+パッケージ入力時も期待値内のGUIDから対象を選ぶ。
 
 ```powershell
-$unity = 'C:\Program Files\Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe'
-$project = 'C:\work\trusted-avatar-project'
-$env:RESOPON_REFERENCE_PROJECTION = 'authored'
-$env:RESOPON_REFERENCE_PREFAB = 'Assets/Example/Avatar.prefab'
-$env:RESOPON_REFERENCE_OUT = 'C:\work\private-tests\unity-expected.json'
-$process = Start-Process -FilePath $unity -ArgumentList '-batchmode', '-projectPath', ('"' + $project + '"'), '-executeMethod', 'ResoPonReferenceExporter.Run', '-logFile', '-' -WindowStyle Hidden -Wait -PassThru
-if ($process.ExitCode -ne 0) { throw "Unity reference capture failed: $($process.ExitCode)" }
-
 $env:RESONITE_PATH = 'C:\Program Files (x86)\Steam\steamapps\common\Resonite'
 $actual = 'C:\work\private-tests\resopon-actual.json'
 dotnet run --project tests/UnityReferenceDump -c Release -- 'C:\work\Example.unitypackage' $env:RESOPON_REFERENCE_OUT $actual
@@ -446,10 +440,10 @@ if ($LASTEXITCODE -ne 0) { throw "ResoPon snapshot failed: $LASTEXITCODE" }
 python scripts/compare-unity-reference.py $env:RESOPON_REFERENCE_OUT $actual
 ```
 
+比較の終了コードは一致で0、差分ありで1、入力エラーで2。
 入力に `.prefab` を使う場合は、Unityプロジェクト内の保存済みファイルを指定する。
-期待値の採取後にUnity上でPrefabの上書きや依存の更新をした場合は、古いパッケージ
-と比較せず、期待値と入力が同じ状態になるように揃える。出力JSONはどちらも
-新しいファイル名を指定し、市販・非公開アバターのパッケージやJSONはコミットしない。
+期待値の採取後にUnity上でPrefabの上書きや依存の更新をした場合は、期待値と入力を同じ状態に揃える。
+ResoPon側のJSONも新しいファイル名を指定し、市販・非公開アバターのパッケージやJSONはコミットしない。
 
 ### 登録済みの実アバターから選んで検証する
 

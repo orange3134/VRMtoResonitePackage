@@ -1,241 +1,53 @@
 # ResoPon
 
-VRMアバターを **.resonitepackage** に変換するWindows用ツールです。
-変換した resonitepackage は、Resonite のファイルブラウザやインベントリへの
-ドラッグ＆ドロップでそのままインポートできます。
-
-## 特徴
-
-- **VRM をexeにドラッグ＆ドロップするだけ**で変換完了
-- VRM 0.x / VRM 1.0 の両方に対応
-- Resonite本体（FrooxEngine）のインポーターをヘッドレスで動かしているので、
-  Resonite内で手動インポートしたときと同じ品質のモデルが得られる
-- さらにVRMの正確なメタデータを使って、ゲーム内の手動セットアップを超える自動化:
-  - **ヒューマノイドリグ**: VRMのhumanoidボーンマップから正確にBipedRigを構築（名前推測に頼らない）
-  - **視線・まばたき**: VRMのexpression（blink/blinkLeft/blinkRight）から目のセットアップ
-    EyeRotationDriverのMaxSwingを自動調整
-  - **視点位置**: VRMは左右の目ボーンの中点を基準に前方・上方へ配置。両目が揃わない場合は頭ボーンを使う。VRChatはDescriptorの視点を優先
-  - **アバター保護**: SimpleAvatarProtectionを既定で付与。「アバター保護を付けない」は保存されないため、保護を外す場合はEXE起動ごとに選択してください。
-  - **AvatarRenderSettings**: 前髪が一人称視点を遮る問題を回避
-  - **手の向き**: ボーン位置から決定論的に計算（+Z=中指方向、+Y=手の甲）
-  - **リップシンク**: VRMのExpressionを元に設定。
-  - **揺れもの**: VRMスプリングボーン → DynamicBoneChain変換（コライダー込み）
-  - **マテリアル**: MToonのマテリアル設定を極力忠実にXiexeToonに反映。
+ResoPon は VRM と VRChat アバターを Resonite 用の `.resonitepackage` に変換する Windows アプリです。
 
 ## 必要環境
 
-- Windows x64 + .NET 11 Desktop Runtime（x64）
-- .NET 11 対応版の Resonite（2026.11.25.87 で動作確認）
-
-日付形式の旧バージョンから移行するときは、初回のみ手動で `ResoPon.exe` を更新してください。
-配布版は起動時に GitHub Releases の最新版を確認します。更新がある場合は確認画面から
-ダウンロード、実行ファイルの差し替え、再起動まで行えます。起動時の確認は設定画面で無効にできます。
+- [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japanese)
+- .NET 11 Desktop Runtime（x64）
 
 ## 使い方
 
-画像付きの使い方は[日本語ガイド](docs/user-guide/ja.md) / [English guide](docs/user-guide/en.md)を参照してください。
-原稿はGitHubで管理し、Notionで公開します。[編集・公開の運用](docs/user-guide/README.md)はこちらです。
+[画像付きガイド](docs/user-guide/ja.md) ・ [English guide](docs/user-guide/en.md)
 
-アプリ右上の設定ボタンの左隣にある「？」から、日英の使い方、配布先、Resonite、
-不具合報告先、外部ソース・素材のライセンス表記へのリンクを開けます。
+初めて変換する前に、Resonite を一度起動してください。
 
-### ドラッグ＆ドロップ
+### アプリ版
 
-`ResoPon.exe` を起動して `.vrm` をドロップしてください。
+[アプリ版をダウンロード](https://github.com/orange3134/VRMtoResonitePackage/releases)
 
-### Resoniteのパス指定
+Unity Editor は不要です。
 
-自動検出できない場合は、次のいずれかで指定できます。
+1. `ResoPon.exe` を起動し、`.vrm` または `.unitypackage` を画面にドロップします。
+2. `.unitypackage` に複数のアバターがある場合は、変換するアバターを選びます。
+3. 既定では、入力ファイルと同じフォルダに `.resonitepackage` が出力されます。
 
-1. ResoPon の設定画面で「Resoniteフォルダ」を指定。Unity 拡張と `--use-settings` でも使います。
-2. CLI で `--resonite-path "D:\Games\Resonite"` を指定。保存したパスより優先します。
-3. 環境変数 `RESONITE_PATH`
-4. exeと同じフォルダに `resonite-path.txt` を置いてパスを1行書く
+### Unity 拡張版
 
-### Unity 拡張を VPM でインストールする
+[Unity 拡張版の導入](docs/unity-extension.md)
 
-VPM で Unity 拡張をインストール・更新すると、同じ版の `ResoPon.exe` もプロジェクト内に配置されます。
-拡張は `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` を使います。以前に選んだ EXE の場所は参照しません。
+シーン上の VRChat アバターや Prefab を変換できます。NDMF を導入している場合は、Modular Avatar などの処理も反映されます。
 
-以前の拡張を手動で導入した場合は、先に `Assets/Editor/` から[手動でコピーしたファイル](#unity-拡張を手動でインストールする)を取り除いてください。
+1. [ピピピ技研の VPM 配布ページ](https://vpm.pipipigiken.jp/)を開き、[ALCOM または VCC](docs/unity-extension.md#unity-拡張を-vpm-でインストールする) でプロジェクトに ResoPon を追加します。
+2. Unity でアバターを右クリックし、**ResoPon** を選びます。
+3. **GameObject** 欄で対象を確認し、**変換開始** を押します。
+4. 完了後に **エクスプローラーで表示** を押すと、 `.resonitepackage` のある出力先が開きます。
 
-#### ALCOM を使う場合
+### Resonite に取り込む
 
-1. α 版などのプレリリースを使う場合は、**設定** の **VPMパッケージ** で **プレリリース版のパッケージを表示する** をオンにします。
-2. **パッケージ＆テンプレート** → **VPMリポジトリを追加** を開き、`https://vpm.pipipigiken.jp/vpm.json` を入力して **VPMリポジトリを追加** を押します。
-3. 確認画面で **pipipigiken Packages** の一覧に **ResoPon** があることを確認し、**VPMリポジトリを追加** を押します。
-4. **プロジェクト** で対象のアバタープロジェクトの **管理** を開きます。
-5. `ResoPon` を検索し、**＋** を押して **適用** を選びます。
+Resonite でワールドを開き、生成された `.resonitepackage` を Resonite の画面にドラッグします。
 
-#### VRChat Creator Companion（VCC）を使う場合
+[変換の設定と注意点](docs/standalone.md) ・ [表情の操作](docs/expression-system.md#操作)
 
-1. α 版などのプレリリースを使う場合は、**Settings** → **Packages** で **Show Pre-Release Packages** をオンにします。
-2. [ピピピ技研の VPM 配布ページ](https://vpm.pipipigiken.jp/)で **VCCに追加する** を押し、VCC でリポジトリの追加を承認します。
-3. **Projects** で対象のアバタープロジェクトの **Manage Project** を開きます。
-4. `ResoPon` を検索し、**＋** を押してプロジェクトに追加します。
+## 開発環境
 
-導入後は [Unity の右クリックメニューや Tools から変換](#unityのメニューから変換する)できます。
-`1.0.0-alpha.1` には EXE が含まれていません。固定パスを使うには、ALCOM または VCC で EXE 同梱版に更新してください。
-
-### Unityプロジェクト内のPrefabを変換する
-
-Unityプロジェクト内のVRChatアバターの `.prefab` をResoPonへドロップすると、
-`.unitypackage` に書き出さずに `.resonitepackage` へ変換できます。CLIでも指定できます。
-
-```powershell
-ResoPon.exe "D:\MyUnityProject\Assets\Avatar\Avatar.prefab" -o "D:\ConvertedAvatars"
-```
-
-所属プロジェクトの `Assets`、`Packages`、`Library/PackageCache` の `.meta` を使って
-関連アセットを解決します。Prefabだけをプロジェクト外へコピーしたものは使用できません。
-キャッシュは `Packages/packages-lock.json` の使用バージョンに絞ります。
-ロックファイルがない場合は `PackageCache` を読み込まず、`Assets` と埋め込み `Packages` のみを使用します。
-一致するキャッシュがない、または複数候補から特定できない場合は、Unityでパッケージを解決してください。
-外部フォルダのローカルパッケージやシンボリックリンク先は走査対象外です。
-入力アセットは変更せず、出力先の既定値はPrefabと同じフォルダです。
-ResoPon 単独で `.unitypackage` や `.prefab` を変換する場合、Unity Editor のインストールは不要です。
-FaceEmo で設定したアバターの `.unitypackage` は、FaceEmo がない環境でも変換できます。
-パッケージにない[標準 Prefab 3点](docs/vrchat-expression-import.md#faceemo-の標準-prefab)は ResoPon が補います。
-アバター固有の表情データや生成済み FX Controller はパッケージに含めてください。
-
-#### Unity 拡張を手動でインストールする
-
-VPM に使いたい版がない場合は、[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) でお使いの `ResoPon.exe` と同じバージョンの **Source code (zip)** を展開してください。自分でビルドした場合は、そのときのソースを使います。
-
-Windows の Unity プロジェクトに `UserSettings/ResoPon/` を作成し、そこに `ResoPon.exe` を置きます。
-`Assets/Editor/` を作成し、以下をコピーします。更新時は拡張と共通型をすべて `ResoPon.exe` と同じ版にそろえてください。
-
-- [ResoPonPrefabConverter.cs](tools/unity/Editor/ResoPonPrefabConverter.cs)
-- [ResoPonAvatarExporter.cs](tools/unity/Editor/ResoPonAvatarExporter.cs)
-- [ResoPonMeshExporter.cs](tools/unity/Editor/ResoPonMeshExporter.cs)
-- [ResoPonMaterialExporter.cs](tools/unity/Editor/ResoPonMaterialExporter.cs)
-- [ResoPonPhysicsExporter.cs](tools/unity/Editor/ResoPonPhysicsExporter.cs)
-- [共通型](src/ResoPon.Contracts)の `AvatarInput.cs`、`AvatarMesh.cs`、`AvatarMaterial.cs`、`AvatarPhysics.cs`、`ConversionMessage.cs`。ビルド済みの `ResoPon.Contracts.dll` を使う場合は、この 5 本を置かずに DLL だけをコピーします。
-- [ResoPonLogo.png](tools/unity/Editor/ResoPonLogo.png)（ロゴ制作 YOUR さん）
-
-#### Unityのメニューから変換する
-
-VRChat SDK を導入したプロジェクトに、Unity 拡張を [VPM](#unity-拡張を-vpm-でインストールする) または[手動](#unity-拡張を手動でインストールする)でインストールします。
-Prefab とシーンのどちらでも、変換するルートに VRChat Avatar Descriptor を設定してください。
-
-1. 変換するアバターを右クリックし、**ResoPon** を選びます。上部の **Tools → ResoPon** からは、アバターを選択する前でも開けます。
-   - **Hierarchy** では、シーン上の Avatar Descriptor が付いた GameObject を選びます。保存前の変更も反映されます。
-   - **Project** では、`Assets` 内の `.prefab` を選びます。
-2. **ResoPon** タブの **GameObject** 欄で対象を確認します。別の GameObject や Prefab をドラッグして変更できます。
-   - タブを Unity の他のタブの横にドラッグしてドッキングできます。設定中に別のアバターを右クリックして **ResoPon** を選ぶと、入力した設定を保ったまま対象が切り替わります。
-   - 欄の右側で **日本語** と **English** を切り替えられます。表示言語はその場で保存され、次にスタンドアロン版を起動したときにも反映されます。入力中の変換オプションはそのまま残ります。
-3. 必要に応じて **変換オプション** を展開します。スタンドアロン版で保存した出力先も初期値になります。出力先を空欄にすると、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じフォルダに出力します。
-4. **変換開始** を押します。変換開始時に[共通の設定](docs/avatar-conversion.md#入力形式別のオプション対応)を保存し、工程と経過時間を表示します。半透明マテリアルの手動選択を有効にすると、対象がある場合に ResoPon の選択画面が開きます。
-5. 「変換が完了しました」と表示されたら、**クリップボードにコピー** で生成された `.resonitepackage` のフルパスをコピーできます。**エクスプローラーで表示** でファイルの場所を開けます。失敗した場合は同じウィンドウに理由が表示されます。変換ログがある場合は **ログを開く** で確認できます。
-6. 続けて変換するには、同じタブで **変換設定に戻る** を押します。
-
-**アバター保護を無効化** と **アバターセットアップを省略** は今回限りです。セットアップを省略すると、アバター保護や表情も付きません。必須のヒューマノイドボーンが足りない場合も保護を設定できないため、完了画面に警告が出ます。**作業ファイルを残す** を有効にすると、終了後に **Unity 作業フォルダを開く** で `avatar.json` などを確認できます。
-
-CLI では `ResoPon.exe --use-settings avatar.prefab` で保存済みのアバター設定、Resonite フォルダ、タイムアウトを読み込めます。出力先や作業ファイルの保持は個別に指定します。
-
-**NDMF が入っている場合**は、どちらのメニューでも変換用の複製に Manual Bake を自動実行し、Modular Avatar などの処理後の状態を ResoPon に渡します。事前の手動 Bake は不要です。Bake に失敗した場合は変換を中止します。NDMF のエラーレポートと Unity Console を確認してください。
-
-NDMF は処理中にプロジェクトの変更済みアセットを保存することがあります。シーンが参照する未保存の Mesh、Material、Texture2D は複製して処理します。安全に複製できない参照がある場合は、表示されたアセットを保存してから再実行してください。
-
-NDMF がない場合は、保存済み Prefab または編集中の GameObject から直接読み取ります。どちらの場合も一時 Prefab を作成しません。未保存のメッシュとマテリアルも取得できます。参照するボーンは対象の階層内に置いてください。
-
-独自の FX Controller を使う場合は、Controller、アニメーションクリップ、Avatar Mask の変更を保存してください。未保存の変更で変換が止まった場合は、表示されたファイルを保存してから再実行してください。Animator Override Controller は未対応のため、警告を出してその Controller の表情をスキップします。
-
-開発・回帰検証では、`python scripts/check-prefab-unity.py "D:\MyUnityProject\Assets\Avatar\Avatar.prefab"`
-でUnityが解決した情報の採取とResoPon解析との比較を一括実行できます。
-テストアバター一覧のPrefabをまとめて検証する場合は、同じコマンドに
-`--registry .local/avatar-tests.json` を渡します。結果一覧と再比較用の `coverage.json` を保存します。
-必要環境・保存先は[PrefabからのUnity参照採取](docs/unity-reference-tests.md#プロジェクト内prefabから採取と比較を一括実行する)を参照してください。
-
-NDMFのManual Bakeなどで保存された生成Meshと、`.asset` 内の材質・テクスチャ・Animatorの
-サブアセットも読み込みます。生成アセットを含むプロジェクトまたはunitypackageを指定してください。
-対応形式と制限は[生成Unityアセット](docs/vrchat-conversion.md#unityで生成したネイティブアセット)を参照してください。
-ResoPon 単独での変換では Modular Avatar / NDMF のビルド処理は実行しません。
-アバター変換時は頭部ボーンのウェイトを使って一人称表示を生成し、
-装着者の視界から頭部を隠します（`--no-avatar` 指定時を除く）。
-
-## ビルド方法
-
-Windows x64 用の .NET 11 SDK を使用します。
-
-```
-dotnet build src/ResoPon -c Release
-```
-
-配布用:
-
-```
-.\publish.ps1
-```
-
-Resonite DLLの参照解決には、ビルド時に `ResonitePath` プロパティ
-（または環境変数 `RESONITE_PATH`）を使います。標準のSteamパス以外に
-インストールしている場合:
-
-```
-dotnet build src/ResoPon -c Release -p:ResonitePath="D:\Games\Resonite"
-```
-
-### UIの言語を追加する
-
-UIの翻訳は `src/ResoPon/Application/Desktop/Locales/` に言語ごとのJSONファイルとして分離されています。
-新しい言語を追加するには、`en.json` をコピーして一意なBCP 47言語コード（例: `fr`、`pt-BR`）、
-その言語での表示名、各文字列の翻訳を記述してください。追加したファイルはビルド時に自動で埋め込まれ、
-設定画面の言語一覧に表示されます。翻訳がないキーは英語で表示されます。
-
-## 互換性ワークアラウンド
-
-Resonite（FrooxEngine）のインポーターには特定のVRMでクラッシュする既知の問題があり、
-変換前にGLBを自動修正して回避しています：
-
-- **モーフターゲット名の欠落**（旧UniVRM/UniGLTF-1.28等）: ターゲット名がprimitive側の
-  extrasにしかないとAssimpが読めず全シェイプ名が空になり、FrooxEngineの重複名チェックが
-  空名を素通しして「BlendShape with given key already exists」でクラッシュ
-  → mesh.extras.targetNamesへ昇格・補完
-- **プリミティブ間のモーフ属性不一致**（メッシュ結合ツール使用モデル等）: 同一メッシュ内の
-  プリミティブ間でモーフターゲットのNORMAL有無が混在するとマージ処理が範囲外アクセスで
-  クラッシュ → 不一致ターゲットからNORMAL/TANGENTを除去して整合させる
-- **インポートのハング**: インポートコルーチンが例外で死ぬと完了通知が来ないため、
-  タイムアウト（`--import-timeout`、既定300秒）で検出して次のファイルへ進む
-
-## 仕組み
-
-1. VRM（= glTFバイナリ）のJSONチャンクを自前でパースし、humanoid/expressions/
-   springBones/MToonなどのVRM固有データを抽出
-2. FrooxEngineを `StandaloneFrooxEngineRunner` でヘッドレス起動し、一時ワールドを作成
-3. `.vrm` を `.glb` としてResonite標準の `ModelImporter`（XiexeToonプリセット）でインポート
-4. VRMデータを使ってアバターセットアップ（ゲーム内AvatarCreatorの処理をヘッドレスで再現）
-5. `Slot.SaveObject` + `PackageCreator.BuildPackage` で `.resonitepackage` を出力
-
-## データの保存場所
-
-このツールはエンジン起動時に`-DataPath`/`-CachePath`相当の指定を行い、
-エンジンのデータを専用フォルダ `%LOCALAPPDATA%\ResoPon\` 配下に生成します：
-
-- `Data\` — エンジンのLocalDB（アセットキャッシュ）。破損時は自動でリセットされます
-- `Cache\` — エンジンのキャッシュ
-
-Unity 拡張の変換ログはプロジェクト内の `UserSettings/ResoPon/Logs/convert_*.log` に、スタンドアロン版は `ResoPon.exe` と同じフォルダの `Logs/convert_*.log` に出力します。
-Unity で変換に失敗した場合は **ログを開く** を押します。スタンドアロン版では設定画面下部か変換失敗画面の **ログフォルダを開く** を押します。
-
-**Resonite本体のデータフォルダには一切触れません**（プレイ環境に影響しません）。
-自動リセット処理にも、このフォルダ外では動作しないガードが入っています。
-ツールの動作がおかしくなった場合は`%LOCALAPPDATA%\ResoPon`を
-丸ごと削除しても安全です。
-
-## 制限事項
-
-表情メニュー、機種別ジェスチャー、キーボード、外部 Dynamic Impulse の設定方法は
-[表情システム](docs/expression-system.md)を参照してください。対応する VRChat Animator の範囲と、
-自動変換できない設定の手動割り当て方法も記載しています。
-
-「表情メニューを生成しない」（CLI: `--no-expression-menu`）は、VRM・unitypackage共通で
-表情メニューだけを省略します。ハンドサイン・キーボード・外部APIによる表情操作や、口パク・瞬きは引き続き利用できます。
-
-- MToon/liltoonの完全再現はできません（ResoniteのXiexeToonへの近似マッピング）
-- VRMの表情（happy/angry等）のフェイストラッキング連動は`--face-tracking`指定時のみ、
-  かつ名前ヒューリスティクスによる割り当てです
-- VRM 1.0のコンストレイント（VRMC_node_constraint）は未対応
+| 作業 | 必要な環境 |
+|---|---|
+| [アプリのビルド](docs/README.md#ビルド方法)（C#・WPF） | Windows x64、.NET 11 SDK、.NET 11 対応版の Resonite |
+| [Unity 拡張の動作確認](tests/README.md#unity-拡張の入力を検証する) | Unity 2022.3、VRChat SDK - Avatars 3.0.0 以上 |
+| [変換処理のテスト](tests/README.md#resonite-の-dll-を使って変換処理を検証する) | アプリのビルド環境に加えて Git、PowerShell |
+| [比較ツールのテスト](tests/README.md#合成データで比較ツールを検証する) | Python 3.11 以上 |
 
 ## ライセンス
 

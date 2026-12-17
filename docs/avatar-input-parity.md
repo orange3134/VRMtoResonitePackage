@@ -13,7 +13,7 @@ Unity はコピーしたプロジェクトでも Editor スクリプトや NDMF 
 - `.unitypackage` は登録時の `result.json` の `dependencyFiles` を使う。選択した Prefab またはシーンの位置を基準に、依存ファイルと `.meta` の相対パス、SHA-256 を採取用コピーで照合する。FaceEmo のテンプレートも対象になる。`Library/PackageCache` 内に依存先がある場合は、事前にコピーを Unity で開いて同じ版のパッケージを復元し、閉じておく。
 - Prefab と `.unitypackage` は、`jobs.json` に依存ファイルの記録と採取後の照合完了を示す `dependenciesVerified` がそろわないと、比較時に `unverified` になる。古い採取結果や中断したケースは再採取する。
 - VRChat 用のコピーを複数指定すると、登録時のファイルと一致した最初のコピーを使う。Unity で GUID も検査する。NDMF があれば通常の変換と同じ Manual Bake が走る。採取後に依存ファイルを再照合し、変更があればそのケースを未検証とする。
-- VRM 0.x 用には UniVRM を導入した別のコピーを用意する。検証環境は Unity 2022.3.22f1、UniVRM 0.128.1。Unity の場所は `-Unity` で変更できる。比較側は ResoPon の[ビルド環境](../README.md#ビルド方法)と Resonite のインストールを使う。
+- VRM 0.x 用には UniVRM を導入した別のコピーを用意する。検証環境は Unity 2022.3.22f1、UniVRM 0.128.1。Unity の場所は `-Unity` で変更できる。比較側は ResoPon の[ビルド環境](README.md#ビルド方法)と Resonite のインストールを使う。
 
 ## 全件を実行する
 

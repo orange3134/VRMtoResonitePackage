@@ -1,7 +1,7 @@
 # ユーザーガイドの原稿管理
 
 使い方の原稿と画像をGitHubで管理し、利用者向けの最終版はNotionで公開する。
-実装資料は[docsの索引](../README.md)、開発・CLIの概要は[プロジェクトREADME](../../README.md)を参照。
+実装資料は[docsの索引](../README.md)、コマンドの使い方は[CLI で変換する](../standalone.md#cli-で変換する)を参照。
 
 | 原稿 | 内容 |
 |---|---|
@@ -16,10 +16,6 @@
 
 - 日本語: `ResoPon アバターを一発でResoniteにアップロード！`（ページID: `3816b3a1e27f80738667f9c661105173`）
 - 英語: `ResoPon — Upload Your Avatar to Resonite in One Shot!`（ページID: `39f6b3a1e27f809381e9d15456e46b00`）
-
-初回取り込みでは本文を保持し、ファイル名・画像の相対パス・日本語版から英語版へのリンクのみ整理した。
-初回は各12枚の画像のうち10枚が同一内容のため共有し、計14枚をバイト単位で変更せず保存した。
-初期原稿はGit履歴から参照する。現行仕様への更新は別コミットで行う。
 
 ## 編集方針
 
@@ -42,26 +38,21 @@ Notionへのインポート・公開は原稿の更新とは別に行う。
 
 3. Notionの作業用ページで `/zip` の「Convert Zip to pages」、または設定のインポートからZIPを取り込む。
    Markdown・ZIPの対応範囲は[Notion公式のインポート手順](https://www.notion.com/help/import-data-into-notion)を参照。
-4. 日本語・英語の2ページ、各12枚の画像、見出し、箇条書き、外部リンクを確認する。
+4. 日本語・英語の両ページで原稿と照合し、画像、見出し、箇条書き、外部リンクを確認する。
    相対リンクの自動変換を前提にせず、言語切り替えリンクを取り込んだNotionページへのリンクに直す。
    画像が取り込まれなかった箇所はZIP内の対応画像をアップロードする。
 5. 公開前にプレビューし、既存の公開ページへ本文を反映する。新規公開の場合は公開URLを確認する。
    再インポートによる既存ページの自動更新は前提にしない。既存の公開URLを維持する場合はページを置き換えず、本文を更新する。
-6. 公開URLと反映したコミットをPRまたはリリース記録へ残す。正式な公開URLが決まったらプロジェクトREADMEに案内を追加する。
-
-ZIP生成はローカルで完結する。Notionへのアップロード・公開は行わない。
-Notion側で画像やリンクがどう取り込まれるかは、実際のインポート後に確認する。
+6. 公開URLと反映したコミットをPRまたはリリース記録へ残す。
 
 ## 現行仕様との照合先
 
 本文を更新するときは次を確認する。API・内部構造の詳細は利用者向けページへ転載しない。
 
 - 画面項目: `src/ResoPon/Application/Desktop/Locales/ja.json` / `en.json` と [メイン画面](../../src/ResoPon/Application/Desktop/MainWindow.cs)・[設定画面](../../src/ResoPon/Application/Desktop/SettingsWindow.cs)
-- アプリの「？」から開く公開リンク: `src/ResoPon/Application/Desktop/HelpWindow.cs`。
-  [Issue #51](https://github.com/orange3134/VRMtoResonitePackage/issues/51)の6件を掲載し、
-  日英のガイドはUI言語にかかわらず両方表示する。公開先を変更した場合はここも更新する。
+- 公開リンクを変更するときは[プロジェクト README](../../README.md) と [HelpWindow.cs](../../src/ResoPon/Application/Desktop/HelpWindow.cs) も更新する。日英のガイドは UI 言語にかかわらず両方表示する。
 - 必要環境: `src/ResoPon/VrmToResonitePackage.csproj`
-- 入力・Prefabの条件: [プロジェクトREADME](../../README.md)、[VRChat変換](../vrchat-conversion.md)
+- 入力・Prefabの条件: [スタンドアロン版の設定と変換](../standalone.md#vrchat-アバターを変換する)、[VRChat変換](../vrchat-conversion.md)
 - 表情の対応範囲・メニュー・入力: [表情システム](../expression-system.md)
 - ログの場所: `GuiApp.OpenLogFolder` と `Logs/convert_*.log` の出力処理
 

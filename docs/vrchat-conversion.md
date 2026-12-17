@@ -73,9 +73,13 @@ Unity 2022.3 でスクリプトを再読み込みすると、変換前の進捗�
 
 半透明材質の手動選択を有効にすると、拡張は `--prompt-editor-materials` を渡す。ResoPon は `avatar.json` の材質を変換時と同じ規則で判定し、Alpha の候補がある場合に選択画面を開く。同名の材質やパスのない材質を区別するため、選択した項目を材質配列のインデックスで変換ワーカーに渡す。キャンセル時はワーカーを起動せず、終了コード 4 を返す。
 
-拡張と EXE は共通型の現行形式だけを扱う。JSON にバージョン番号はなく、旧形式の `SceneObjects` は読み込めない。更新時は拡張、共通型、EXE を同じ版にそろえる。
+拡張、共通型、EXE は同じ版にそろえる。`avatar.json` にバージョン番号はなく、旧形式の `SceneObjects` は読み込めない。
+拡張は[導入方法](unity-extension.md)に応じて、プロジェクト内の次の EXE だけを起動する。
 
-旧版では全プロジェクト共通の `EditorPrefs` に保存した別プロジェクトの EXE が起動し、`AvatarMaterial.ShaderFile` などの追加項目を読めないことがあった。VPM 版はプロジェクト内の `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe`、`Assets` に手動導入した版は `UserSettings/ResoPon/ResoPon.exe` だけを使う。EXE がなければ設定の保存とアバターの取得前に停止する。パッケージ更新後もログが残るように、拡張は `RESOPON_UNITY_LOG_DIRECTORY` でプロジェクトの `UserSettings/ResoPon/Logs` をワーカーに渡す。
+- VPM 版は `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe`
+- 手動導入版は `UserSettings/ResoPon/ResoPon.exe`
+
+EXE がなければ設定の保存とアバターの取得前に停止する。更新後もログが残るよう、`RESOPON_UNITY_LOG_DIRECTORY` で `UserSettings/ResoPon/Logs` をワーカーに渡す。
 
 | avatar.json の項目 | Unity が取得する内容 |
 |---|---|
