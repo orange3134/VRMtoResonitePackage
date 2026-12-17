@@ -26,7 +26,7 @@ Codex で pstack を使うときは `$poteto-mode`、使い方は `$poteto-help`
 
 ## ビルドと検証
 
-通常の [ビルド方法](README.md#ビルド方法) と [配布手順](RELEASE.md) を参照する。
+通常の [ビルド方法](docs/README.md#ビルド方法) と [配布手順](RELEASE.md) を参照する。
 配布物は `SelfContained=false` の単一ファイル EXE で、Resonite DLL は実行環境から読み込む。
 Resonite API の最終確認は実行対象のインストール済み DLL で行う。更新後の再ビルドと実 DLL の調べ方は [DLL 互換性](docs/headless-engine.md#resonite-apiのバイナリ互換性) にある。
 

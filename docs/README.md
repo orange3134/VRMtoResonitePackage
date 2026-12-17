@@ -5,22 +5,39 @@
 
 ガイドの更新は[原稿の編集・公開手順](user-guide/README.md)、PR のレビューと指摘への対応は[作業規約](../AGENTS.md#pr-とレビュー)に従う。
 
-## ビルドと UI の翻訳
+## ビルド方法
 
-開発用にビルドするには、Windows x64 用の .NET 11 SDK を使い、リポジトリ直下から実行する。
+Windows x64 用の .NET 11 SDK を使い、リポジトリ直下で PowerShell から実行する。
+
+### 配布用ビルド
+
+```powershell
+.\publish.ps1
+```
+
+配布用の単一ファイル EXE が `publish\ResoPon.exe` に生成される。
+Resonite が Steam の標準フォルダ以外にある場合は、`-ResonitePath` でインストール先を指定する。
+
+```powershell
+.\publish.ps1 -ResonitePath "D:\Games\Resonite"
+```
+
+公開の手順は[リリース手順](../RELEASE.md)を参照。
+
+### 開発用ビルド
 
 ```powershell
 dotnet build src/ResoPon -c Release
 ```
 
 Steam の標準フォルダか環境変数 `RESONITE_PATH` で指定した場所から Resonite の DLL を参照する。
-ビルドごとに参照先を変える場合は、次のパスをインストール先に置き換える。
+ビルドごとに参照先を変える場合は、`ResonitePath` にインストール先を指定する。
 
 ```powershell
 dotnet build src/ResoPon -c Release -p:ResonitePath="D:\Games\Resonite"
 ```
 
-配布用の単一ファイル EXE は[README のビルド方法](../README.md#ビルド方法)に従って作る。公開の手順は[リリース手順](../RELEASE.md)を参照。
+## UI の言語を追加する
 
 UI の言語を追加するには、[Locales](../src/ResoPon/Application/Desktop/Locales) の `en.json` を同じフォルダにコピーする。
 `fr.json` や `pt-BR.json` のようにファイル名を決め、`code` に一意の BCP 47 言語タグ、`name` にその言語での表示名、`strings` に翻訳を記入する。
@@ -81,6 +98,10 @@ VRChat アバターの単独変換では、ResoPon の [Formats/Unity](../src/Re
 | 揺れものの骨やコライダーが違う | [SpringBoneSetup.cs](../src/ResoPon/Conversion/Avatar/SpringBoneSetup.cs) | [SpringBone](vrm-conversion.md#springbone)／[PhysBone](vrchat-prefab-hierarchy.md#physbone)の入力と[共通出力](avatar-conversion.md#揺れものの共通出力)を追い、[シーンの回帰例](../tests/PrefabSceneSmoke/SpringBoneChecks.cs)で対象骨・半径・配置を確認する |
 | 材質の透明度や色が違う | VRM は [MaterialTuner.cs](../src/ResoPon/Formats/Vrm/MaterialTuner.cs)、VRChat は [VrchatMaterialBuilder.cs](../src/ResoPon/Formats/Vrchat/Materials/VrchatMaterialBuilder.cs) | [MToon の変換](vrm-conversion.md#mtoonからxiexetoon)または[VRChat の材質変換と回帰確認](vrchat-materials.md)で期待する保存値と外観を確認する |
 | 変換が遅い | [ConversionProfile.cs](../src/ResoPon/Conversion/ConversionProfile.cs) | [同じケースを工程別に計測](conversion-performance.md)し、保存・再読込の成否も確認する |
+
+## ライセンス
+
+[MIT License](../LICENSE) ・ [外部コード・素材の著作権表示と許諾文](../THIRD-PARTY-NOTICES.md)
 
 外部コード・素材・依存関係を扱う場合は[出典・許諾・配布通知の記録](third-party-licenses.md)を参照する。
 
