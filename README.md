@@ -3,8 +3,6 @@
 ResoPon は VRM（0.x / 1.0）と VRChat アバターを Resonite 用の `.resonitepackage` に変換する Windows アプリです。
 リグ、視点、まばたき、口パク、揺れものを自動で設定します。
 
-[アプリ版をダウンロード](https://github.com/orange3134/VRMtoResonitePackage/releases) ・ [Unity 拡張版の導入](docs/unity-extension.md) ・ [画像付きガイド](docs/user-guide/ja.md) ・ [English guide](docs/user-guide/en.md)
-
 ## 必要環境
 
 - Windows x64 と .NET 11 Desktop Runtime（x64）
@@ -12,9 +10,13 @@ ResoPon は VRM（0.x / 1.0）と VRChat アバターを Resonite 用の `.reson
 
 ## 使い方
 
+[画像付きガイド](docs/user-guide/ja.md) ・ [English guide](docs/user-guide/en.md)
+
 初めて変換する前に、Resonite を一度起動してください。
 
 ### アプリ版
+
+[アプリ版をダウンロード](https://github.com/orange3134/VRMtoResonitePackage/releases)
 
 Unity Editor は不要です。既定の出力先は入力ファイルと同じフォルダです。
 
@@ -22,6 +24,8 @@ Unity Editor は不要です。既定の出力先は入力ファイルと同じ�
 2. `.unitypackage` に複数のアバターがある場合は、変換するアバターを選びます。
 
 ### Unity 拡張版
+
+[Unity 拡張版の導入](docs/unity-extension.md)
 
 シーン上の VRChat アバターや Prefab を変換できます。NDMF を導入している場合は、Modular Avatar などの処理も反映されます。
 
