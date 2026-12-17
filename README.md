@@ -25,7 +25,7 @@ Unity Editor は不要です。既定の出力先は入力ファイルと同じ�
 
 シーン上の VRChat アバターや Prefab を変換できます。NDMF を導入している場合は、Modular Avatar などの処理も反映されます。
 
-1. VRChat SDK を導入したプロジェクトに、[ALCOM または VCC で ResoPon を追加](docs/unity-extension.md#unity-拡張を-vpm-でインストールする)します。変換対象のルートに VRChat Avatar Descriptor を設定します。
+1. [ピピピ技研の VPM 配布ページ](https://vpm.pipipigiken.jp/)を開き、[ALCOM または VCC](docs/unity-extension.md#unity-拡張を-vpm-でインストールする) で VRChat SDK 導入済みのプロジェクトに ResoPon を追加します。変換対象のルートに VRChat Avatar Descriptor を設定します。
 2. Unity の **Hierarchy** でアバターのルート、または **Project** で Prefab を右クリックし、**ResoPon** を選びます。
 3. **GameObject** 欄で対象を確認し、**変換開始** を押します。完了後に **エクスプローラーで表示** を押すと、出力先が開きます。
 
