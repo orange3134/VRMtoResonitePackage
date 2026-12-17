@@ -7,7 +7,7 @@ param(
     [string]$Version = "0.0.0-dev"
 )
 
-$project = Join-Path $PSScriptRoot "src\VrmToResonitePackage\VrmToResonitePackage.csproj"
+$project = Join-Path $PSScriptRoot "src\ResoPon\VrmToResonitePackage.csproj"
 
 $publishArgs = @(
     "publish", $project,

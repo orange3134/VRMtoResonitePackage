@@ -73,7 +73,7 @@ function Open-AgentBuild {
             }
         } else {
             [IO.File]::Delete($stamp)
-            $source = if ($Project -eq 'ResoPon') { 'src/VrmToResonitePackage' } else { "tests/$Project" }
+            $source = if ($Project -eq 'ResoPon') { 'src/ResoPon' } else { "tests/$Project" }
             # Rebuild with the previous MSBuild file list even after a worktree
             # switch. Each executable owns its project-reference intermediates.
             $artifacts = "$dir-artifacts"

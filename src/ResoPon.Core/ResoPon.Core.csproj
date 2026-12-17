@@ -13,10 +13,10 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <ProjectReference Include="../ResoPon.Contracts/ResoPon.Contracts.csproj" />
-    <Compile Include="../VrmToResonitePackage/Conversion/**/*.cs" LinkBase="Conversion" />
-    <Compile Include="../VrmToResonitePackage/Formats/**/*.cs" LinkBase="Formats" />
-    <Compile Include="../VrmToResonitePackage/AssemblyInfo.cs" />
-    <EmbeddedResource Include="../VrmToResonitePackage/Conversion/Avatar/LoadingFallback.png"
+    <Compile Include="../ResoPon/Conversion/**/*.cs" LinkBase="Conversion" />
+    <Compile Include="../ResoPon/Formats/**/*.cs" LinkBase="Formats" />
+    <Compile Include="../ResoPon/AssemblyInfo.cs" />
+    <EmbeddedResource Include="../ResoPon/Conversion/Avatar/LoadingFallback.png"
                       LogicalName="VrmToResonitePackage.Resources.LoadingFallback.png" />
     <EmbeddedResource Include="Resources/FaceEmo/*.prefab" LogicalName="ResoPon.FaceEmo.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Resources/FaceEmo/LICENSE.md" LogicalName="ResoPon.FaceEmo.LICENSE.md" />

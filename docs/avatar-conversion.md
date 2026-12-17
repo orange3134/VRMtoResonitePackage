@@ -1,14 +1,14 @@
 # アバター変換の共通実装
 
 リグや揺れものを構築する順序は、VRM では `Converter.Vrm.cs`、VRChat では
-[VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) で確認できる。
-VRChat では単独起動と Unity 拡張の両方で [Converter.ConvertVrchat](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) がこのビルダーを呼び、パッケージを保存する。
+[VrchatAvatarBuilder](../src/ResoPon/Conversion/Avatar/VrchatAvatarBuilder.cs) で確認できる。
+VRChat では単独起動と Unity 拡張の両方で [Converter.ConvertVrchat](../src/ResoPon/Conversion/Converter.Vrchat.cs) がこのビルダーを呼び、パッケージを保存する。
 入力形式ごとの解析・前処理・マテリアル変換は
 [VRM変換](vrm-conversion.md)と[VRChat変換](vrchat-conversion.md)を参照する。
 
 ## 共通モデルと処理の責務
 
-すべての入力形式で、Resonite のコンポーネントを構築するために [AvatarModel](../src/VrmToResonitePackage/Conversion/Avatar/AvatarModel.cs) を使う。
+すべての入力形式で、Resonite のコンポーネントを構築するために [AvatarModel](../src/ResoPon/Conversion/Avatar/AvatarModel.cs) を使う。
 VRM では `VrmParser.Parse` が、VRChat では単独変換と Unity 拡張のどちらでも `VrchatModelAdapter.ToAvatarModel` がこのモデルを生成する。
 各入力経路で骨・表情・揺れものの参照を解決する。座標変換などで入力形式を区別するときは `AvatarModel.Source` を参照する。
 
@@ -18,7 +18,7 @@ VRM では `VrmParser.Parse` が、VRChat では単独変換と Unity 拡張の�
 - `SpringBoneSetup` が共通モデルの揺れものを構築する。
 - 表情を取り込んで初期値を反映した後、VRM では `VrmExpressionAdapter.BuildAsync`、
   VRChat では `VrchatAvatarBuilder.BuildAsync` が共通の `ExpressionSystemSetup.BuildAsync` を呼ぶ。
-- [Converter.ExportPackage](../src/VrmToResonitePackage/Conversion/Converter.cs) は `MeshLoadingSetup.Apply` の後に 30 回の更新を待ち、ルート名を確定する。
+- [Converter.ExportPackage](../src/ResoPon/Conversion/Converter.cs) は `MeshLoadingSetup.Apply` の後に 30 回の更新を待ち、ルート名を確定する。
   単独の VRChat 変換だけがこの時点で Prefab の並び順と FBX 階層を整理する。続いて全経路でアセットを整理し、パッケージを保存する。
 
 VRM・VRChat とも、モデル取り込み時に作った `Assets` スロットを一人称設定でも共有する。
@@ -39,7 +39,7 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 
 ## 入力形式別のオプション対応
 
-GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/VrmToResonitePackage/Application/Desktop/GuiSettings.cs) で保存設定を適用する。CLI で保存値を上書きするには `--no-face-tracking`、`--expression-menu`、`--no-default-user-scale` も使える。
+GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/ResoPon/Application/Desktop/GuiSettings.cs) で保存設定を適用する。CLI で保存値を上書きするには `--no-face-tracking`、`--expression-menu`、`--no-default-user-scale` も使える。
 Unity 拡張は変換ウィンドウを開くときに `%APPDATA%\ResoPon\settings.json` を読み、各項目の初期値にする。変換開始時には画面の値から引数を組み立てる。視点のオフセットと Near Clip は空欄なら引数を省略し、0 を入力した場合は 0 を渡す。**アバター保護を無効化** は毎回オフで、オンにした場合だけ `--no-protection` を渡す。
 
 入力と EXE の確認後、Unity はアバターの取得前に次の表の共通設定を保存する。ファイルがなければ新規作成する。保存直前のファイルから他の設定を引き継ぎ、`NoProtection` は削除する。保存に失敗しても警告を表示して画面の値で変換を続ける。変換が失敗した場合や材質選択でキャンセルした場合も、保存済みの設定は残る。
