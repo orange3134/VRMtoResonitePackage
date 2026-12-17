@@ -42,9 +42,9 @@ Once conversion finishes, launch Resonite, enter a world, and drag the icon on s
 
 ![image.png](assets/import-to-resonite.png)
 
-To convert in Unity on Windows, [add ResoPon with ALCOM or VCC](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を-vpm-でインストールする). If your extension asks you to select an EXE, update to a version that includes it. The extension runs `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` in your project.
+To convert in Unity on Windows, [add ResoPon with ALCOM or VCC](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を-vpm-でインストールする). If your extension asks you to select an EXE, update to a version that includes it. The extension runs `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` in your project.
 
-For a [manual installation](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を手動でインストールする), put the extension in `Assets/Editor/` and the matching EXE at `UserSettings/ResoPon/ResoPon.exe`.
+For a [manual installation](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を手動でインストールする), put the extension in `Assets/Editor/` and the matching EXE at `UserSettings/ResoPon/ResoPon.exe`.
 
 Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
 

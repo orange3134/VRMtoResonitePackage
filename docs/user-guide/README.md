@@ -1,7 +1,7 @@
 # ユーザーガイドの原稿管理
 
 使い方の原稿と画像をGitHubで管理し、利用者向けの最終版はNotionで公開する。
-実装資料は[docsの索引](../README.md)、開発・CLIの概要は[プロジェクトREADME](../../README.md)を参照。
+実装資料は[docsの索引](../README.md)、コマンドの使い方は[CLI で変換する](../standalone.md#cli-で変換する)を参照。
 
 | 原稿 | 内容 |
 |---|---|
@@ -61,7 +61,7 @@ Notion側で画像やリンクがどう取り込まれるかは、実際のイ�
   [Issue #51](https://github.com/orange3134/VRMtoResonitePackage/issues/51)の6件を掲載し、
   日英のガイドはUI言語にかかわらず両方表示する。公開先を変更した場合はここも更新する。
 - 必要環境: `src/ResoPon/VrmToResonitePackage.csproj`
-- 入力・Prefabの条件: [プロジェクトREADME](../../README.md)、[VRChat変換](../vrchat-conversion.md)
+- 入力・Prefabの条件: [スタンドアロン版の設定と変換](../standalone.md#vrchat-アバターを変換する)、[VRChat変換](../vrchat-conversion.md)
 - 表情の対応範囲・メニュー・入力: [表情システム](../expression-system.md)
 - ログの場所: `GuiApp.OpenLogFolder` と `Logs/convert_*.log` の出力処理
 

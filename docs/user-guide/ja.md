@@ -42,9 +42,9 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 
 ![image.png](assets/import-to-resonite.png)
 
-Windows の Unity では、[ALCOM または VCC で ResoPon を追加](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を-vpm-でインストールする)します。旧版で EXE を選択していた場合は、EXE 同梱版に更新してください。拡張はプロジェクト内の `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` を使います。
+Windows の Unity では、[ALCOM または VCC で ResoPon を追加](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を-vpm-でインストールする)します。旧版で EXE を選択していた場合は、EXE 同梱版に更新してください。拡張はプロジェクト内の `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` を使います。
 
-[手動で導入する場合](https://github.com/orange3134/VRMtoResonitePackage/blob/main/README.md#unity-拡張を手動でインストールする)は、拡張を `Assets/Editor/` に、同じ版の EXE を `UserSettings/ResoPon/ResoPon.exe` に置きます。
+[手動で導入する場合](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を手動でインストールする)は、拡張を `Assets/Editor/` に、同じ版の EXE を `UserSettings/ResoPon/ResoPon.exe` に置きます。
 
 VRChat SDK を導入し、Prefab でもシーンでも変換対象のルートに VRChat Avatar Descriptor を設定してください。
 

@@ -1,12 +1,30 @@
 # 実装・検証資料
 
-利用者向けの操作は[ユーザーガイド](user-guide/README.md)、対応形式と必要環境は[プロジェクトREADME](../README.md)、配布手順は[リリース手順](../RELEASE.md)にある。PR のレビュー範囲・指摘修正後の検証・スレッド解決の順序は[作業規約](../AGENTS.md#pr-とレビュー)に従う。
+[プロジェクト README](../README.md) に対応形式と必要環境をまとめている。
+操作手順は[画像付きガイド](user-guide/ja.md)、[スタンドアロン版の設定と変換](standalone.md)、[Unity 拡張](unity-extension.md)を参照。
+
+ガイドの更新は[原稿の編集・公開手順](user-guide/README.md)、PR のレビューと指摘への対応は[作業規約](../AGENTS.md#pr-とレビュー)に従う。
+
+## ビルドと UI の翻訳
+
+[通常のビルド](../README.md#ビルド方法)では、Steam の標準フォルダか環境変数 `RESONITE_PATH` で指定した場所から Resonite の DLL を参照する。
+ビルドごとに参照先を変える場合は、次のパスをインストール先に置き換える。
+
+```powershell
+dotnet build src/ResoPon -c Release -p:ResonitePath="D:\Games\Resonite"
+```
+
+配布用の単一ファイル EXE はリポジトリ直下で `.\publish.ps1` を実行して作る。[リリース手順](../RELEASE.md)も参照。
+
+UI の言語を追加するには、[Locales](../src/ResoPon/Application/Desktop/Locales) の `en.json` を同じフォルダにコピーする。
+`fr.json` や `pt-BR.json` のようにファイル名を決め、`code` に一意の BCP 47 言語タグ、`name` にその言語での表示名、`strings` に翻訳を記入する。
+ビルド時に JSON が埋め込まれ、設定画面の言語一覧に加わる。翻訳がないキーは英語で表示する。
 
 ## ソースの配置
 
 ビルド時の参照は `ResoPon.exe → ResoPon.Core → ResoPon.Contracts` の一方向。配布用の単一 EXE には両ライブラリが含まれる。
 
-- [ResoPon.Contracts](../src/ResoPon.Contracts) は Unity と変換処理が共有する入力型と[進捗・出力通知](../src/ResoPon.Contracts/ConversionMessage.cs)を定義する。リポジトリ直下で `dotnet build src/ResoPon.Contracts -c Release` を実行すると、`src/ResoPon.Contracts/bin/Release/netstandard2.1/ResoPon.Contracts.dll` ができる。Unity への配置は[導入手順](../README.md#unity-拡張を手動でインストールする)を参照。
+- [ResoPon.Contracts](../src/ResoPon.Contracts) は Unity と変換処理が共有する入力型と[進捗・出力通知](../src/ResoPon.Contracts/ConversionMessage.cs)を定義する。リポジトリ直下で `dotnet build src/ResoPon.Contracts -c Release` を実行すると、`src/ResoPon.Contracts/bin/Release/netstandard2.1/ResoPon.Contracts.dll` ができる。Unity への配置は[導入手順](unity-extension.md#unity-拡張を手動でインストールする)を参照。
 - [ResoPon.Core](../src/ResoPon.Core) は `ConversionOptions` を受け取る `Converter.RunAsync`、候補の取得、診断処理を提供する。下表の `Formats/` と `Conversion/` もこのライブラリにコンパイルする。画像処理には WPF を使う。
 - [ResoPon.exe](../src/ResoPon) は GUI・CLI とワーカープロセスを管理する。ワーカーが Resonite の DLL 解決を設定してから変換処理を呼ぶ。Unity 拡張は同じ EXE を別プロセスで起動する。
 
@@ -28,6 +46,7 @@
 |---|---|
 | 変更に合う回帰ケース・比較方法を選ぶ | [ResoPon のアバター回帰検証スキル](../.agents/skills/resopon-avatar-regression/SKILL.md) |
 | テストアバターを登録する | [同じ入力・選択アバターの Unity 基準を採取し、ケースに記録する](local-avatar-tests.md#テストアバターを追加する) |
+| Prefab の解析結果を Unity と比較する | [単体または登録済み Prefab の一括検証](unity-reference-tests.md#プロジェクト内prefabから採取と比較を一括実行する) |
 | 全件変換して集約する | [登録ケースの引数を使って一括変換する](local-avatar-tests.md#登録アバターをすべて変換して一か所へ集約する) |
 | Unity Editor で基準値を採取し、解析と照合する | [Prefab・unitypackage の解決済みデータ](unity-reference-tests.md)・[VRM の登録と UniVRM による採取](local-avatar-tests.md#テストアバターを追加する) |
 | 保存後の階層・骨順・衣装の大きさ・口形をUnityと照合する | [変換後の階層比較](converted-structure-tests.md) |

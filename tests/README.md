@@ -62,7 +62,7 @@ Unity 2022.3 と VRChat SDK を導入した検証用プロジェクトで、右�
 
 ### Manual Bake を検証する
 
-Unity 2022.3、VRChat SDK、NDMF 1.15.1 を導入した検証用プロジェクトで、[Unity 拡張](../README.md#unityのメニューから変換する)と同じ `Assets/Editor/` に [ResoPonManualBakeSmoke.cs](UnityEditor/ResoPonManualBakeSmoke.cs) を配置する。Hierarchy で Bake 可能なアバターのルートを選択し、**Tools → ResoPon Tests → Manual Bake** を実行する。
+Unity 2022.3、VRChat SDK、NDMF 1.15.1 を導入した検証用プロジェクトで、[Unity 拡張](../docs/unity-extension.md#unity-拡張を手動でインストールする)と同じ `Assets/Editor/` に [ResoPonManualBakeSmoke.cs](UnityEditor/ResoPonManualBakeSmoke.cs) を配置する。Hierarchy で Bake 可能なアバターのルートを選択し、**Tools → ResoPon Tests → Manual Bake** を実行する。
 
 Bake の完了時にだけ追加した子が取得結果に含まれることと、成功時・意図的に失敗させたときの両方で元の階層、シーンの変更状態、生成フォルダの後片付けを確認する。成功時は Unity Console に `ResoPon Manual Bake smoke passed.` と表示する。テスト用スクリプトは NDMF に直接依存するため、NDMF 未導入の確認時は取り外す。
 
