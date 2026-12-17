@@ -273,7 +273,7 @@ Windows の GUI EXE を PowerShell から検証するときは `Start-Process -W
 アバターと検証結果は引き続き `.tmp_verify/` に置く。
 
 単一ファイル publish は、出力先に以前からある DLL を更新しない。
-DLL を直接実行・参照する環境では、同じ publish ビルドの `src/VrmToResonitePackage/bin/Release/win-x64/` から
+DLL を直接実行・参照する環境では、同じ publish ビルドの `src/ResoPon/bin/Release/win-x64/` から
 `ResoPon.dll`、`ResoPon.Core.dll`、`ResoPon.Contracts.dll` をそろえる。
 EXE の実変換ログのバージョンと、参照する DLL のバージョン・SHA-256を確認する。
 

@@ -15,7 +15,7 @@
 
 ## 全体設計
 
-[Converter.ConvertVrchat](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) は入力ごとに参照を解決し、共通の型をメモリ上で組み立てる。`avatar.json` は Unity 拡張が ResoPon.exe に情報を渡すときだけ使う。
+[Converter.ConvertVrchat](../src/ResoPon/Conversion/Converter.Vrchat.cs) は入力ごとに参照を解決し、共通の型をメモリ上で組み立てる。`avatar.json` は Unity 拡張が ResoPon.exe に情報を渡すときだけ使う。
 
 ```mermaid
 flowchart TD
@@ -36,16 +36,16 @@ flowchart TD
     C --> O["ExportPackage → .resonitepackage"]
 ```
 
-[VrchatAvatarInput](../src/VrmToResonitePackage/Formats/Vrchat/VrchatAvatarInput.cs) は Humanoid、Avatar Descriptor、FX、PhysBone の入力と、参照先のアセットを保持する。単独起動では Prefab の配置と fileID、または FBX とモデル内のパスから参照先を求める。Unity 拡張ではノード番号が同名の兄弟を区別する。
-`VrchatAvatarParser.Parse` がこれらの情報を解釈する。[VrchatModelAdapter.ToAvatarModel](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) は骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `AvatarModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `AvatarModel` を作る。
+[VrchatAvatarInput](../src/ResoPon/Formats/Vrchat/VrchatAvatarInput.cs) は Humanoid、Avatar Descriptor、FX、PhysBone の入力と、参照先のアセットを保持する。単独起動では Prefab の配置と fileID、または FBX とモデル内のパスから参照先を求める。Unity 拡張ではノード番号が同名の兄弟を区別する。
+`VrchatAvatarParser.Parse` がこれらの情報を解釈する。[VrchatModelAdapter.ToAvatarModel](../src/ResoPon/Formats/Vrchat/VrchatModelAdapter.cs) は骨、口パク、瞬き、FX 表情と初期値、揺れもの、コライダーを `AvatarModel` にまとめる。VRM 単独変換では `VrmParser` が直接 `AvatarModel` を作る。
 
-[AvatarSceneInput](../src/VrmToResonitePackage/Conversion/Avatar/AvatarSceneInput.cs) は階層、レンダラー、スキンのボーンを番号で関連付ける。単独起動では [PrefabImport](../src/VrmToResonitePackage/Conversion/Converter.PrefabImport.cs) が FBX を読み込み、配置やブレンドシェイプを補正する。`Build` は既存のスロットとメッシュを再利用する。Unity 拡張では `Build` が階層を作り、保存済みの MeshX を各レンダラーに割り当てる。
+[AvatarSceneInput](../src/ResoPon/Conversion/Avatar/AvatarSceneInput.cs) は階層、レンダラー、スキンのボーンを番号で関連付ける。単独起動では [PrefabImport](../src/ResoPon/Conversion/Converter.PrefabImport.cs) が FBX を読み込み、配置やブレンドシェイプを補正する。`Build` は既存のスロットとメッシュを再利用する。Unity 拡張では `Build` が階層を作り、保存済みの MeshX を各レンダラーに割り当てる。
 
 FX コントローラーがあり、Avatar Descriptor で瞬きが決まらなかった場合に、表情パラメーターの初期値を使って瞬きを探す。
 
-単独起動では [VrchatModularAvatarPlan](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModularAvatarPlan.cs) がノード番号を使って Merge Armature の統合先と Bone Proxy の移動先を決める。`VrchatSceneSetup.ApplyModularAvatar` がスキンと物理用のボーン参照を更新し、スロットを移動する。Unity 拡張でベイクした階層にはこの処理を繰り返さない。
+単独起動では [VrchatModularAvatarPlan](../src/ResoPon/Formats/Vrchat/VrchatModularAvatarPlan.cs) がノード番号を使って Merge Armature の統合先と Bone Proxy の移動先を決める。`VrchatSceneSetup.ApplyModularAvatar` がスキンと物理用のボーン参照を更新し、スロットを移動する。Unity 拡張でベイクした階層にはこの処理を繰り返さない。
 
-[VrchatAvatarBuilder.BuildAsync](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) は揺れものの準備、リグ、マテリアル、一人称表示、シーンの状態、揺れものの接続、表情の順で処理する。単独起動では保存前に不要なテンプレートを除去し、兄弟順とラッパーを整理する。
+[VrchatAvatarBuilder.BuildAsync](../src/ResoPon/Conversion/Avatar/VrchatAvatarBuilder.cs) は揺れものの準備、リグ、マテリアル、一人称表示、シーンの状態、揺れものの接続、表情の順で処理する。単独起動では保存前に不要なテンプレートを除去し、兄弟順とラッパーを整理する。
 
 ### Prefab解決と変換の責務
 
@@ -90,9 +90,9 @@ PhysBone の取得値と変換用モデルの揺れ物設定は、[入力比較]
 
 [ResoPonMeshExporter](../tools/unity/Editor/ResoPonMeshExporter.cs) は同じ `sharedMesh` を一度だけ `meshes.bin` に書き出す。
 頂点、法線、接線、頂点色、UV0～7、サブメッシュごとの三角形、バインドポーズ、頂点ごとに最大 4 個のボーンウェイト、ブレンドシェイプの差分を扱う。
-[EditorMeshes](../src/VrmToResonitePackage/Conversion/EditorMeshes.cs) はこれを MeshX に変換する。各 Renderer は同じメッシュを参照でき、ボーンと表情の初期値は個別に設定できる。
+[EditorMeshes](../src/ResoPon/Conversion/EditorMeshes.cs) はこれを MeshX に変換する。各 Renderer は同じメッシュを参照でき、ボーンと表情の初期値は個別に設定できる。
 
-[EditorAvatar.Read](../src/VrmToResonitePackage/Conversion/EditorAvatar.cs) が JSON の参照を検査する。`EditorMeshes.ReadAsync` はメッシュを一つずつ読み、MeshX の保存先と表情名を保持する。`EditorAvatar.Extract` はまぶたのブレンドシェイプ番号と表情名の一覧を渡す。`VrchatAvatarParser.ApplyDescriptor` が番号を検査し、瞬きに使う表情名を決める。
+[EditorAvatar.Read](../src/ResoPon/Conversion/EditorAvatar.cs) が JSON の参照を検査する。`EditorMeshes.ReadAsync` はメッシュを一つずつ読み、MeshX の保存先と表情名を保持する。`EditorAvatar.Extract` はまぶたのブレンドシェイプ番号と表情名の一覧を渡す。`VrchatAvatarParser.ApplyDescriptor` が番号を検査し、瞬きに使う表情名を決める。
 この経路では `UnityScene` を復元せず、元の FBX も読み直さない。拡張は FX Controller と依存する `.controller`、`.anim`、`.mask`、`.asset` を作業フォルダへコピーする。サブアセットを含めて未保存の変更を検出すると、コピー前に変換を止める。ResoPon は単独実行と共通の処理で表情を解析し、まばたきの判定にレイヤーの Avatar Mask を使う。
 
 #### ResoPon 単独での変換

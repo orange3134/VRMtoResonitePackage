@@ -8,15 +8,15 @@
 
 - [ResoPon.Contracts](../src/ResoPon.Contracts) は Unity と変換処理が共有する入力型と[進捗・出力通知](../src/ResoPon.Contracts/ConversionMessage.cs)を定義する。リポジトリ直下で `dotnet build src/ResoPon.Contracts -c Release` を実行すると、`src/ResoPon.Contracts/bin/Release/netstandard2.1/ResoPon.Contracts.dll` ができる。Unity への配置は[導入手順](../README.md#unity-拡張を手動でインストールする)を参照。
 - [ResoPon.Core](../src/ResoPon.Core) は `ConversionOptions` を受け取る `Converter.RunAsync`、候補の取得、診断処理を提供する。下表の `Formats/` と `Conversion/` もこのライブラリにコンパイルする。画像処理には WPF を使う。
-- [ResoPon.exe](../src/VrmToResonitePackage) は GUI・CLI とワーカープロセスを管理する。ワーカーが Resonite の DLL 解決を設定してから変換処理を呼ぶ。Unity 拡張は同じ EXE を別プロセスで起動する。
+- [ResoPon.exe](../src/ResoPon) は GUI・CLI とワーカープロセスを管理する。ワーカーが Resonite の DLL 解決を設定してから変換処理を呼ぶ。Unity 拡張は同じ EXE を別プロセスで起動する。
 
-`src/VrmToResonitePackage/` のソースは次の場所にある。
+`src/ResoPon/` のソースは次の場所にある。
 
 | フォルダ | 担当すること | 主な配置 |
 |---|---|---|
-| [Application](../src/VrmToResonitePackage/Application) | アプリの起動、操作、設定、更新 | `Program.cs` が起動方法を選ぶ。`Cli/` は引数の解析、`Desktop/` は WPF の画面とその翻訳・画像・テーマを持つ。診断レポートは [Core の Diagnostics](../src/ResoPon.Core/Diagnostics) で作る。 |
-| [Formats](../src/VrmToResonitePackage/Formats) | 元のアバター形式に固有のデータを読み、変換に反映する | `Vrm/` は GLB 前処理と VRM の材質・表情・メタデータ、`Unity/` はアセット・Prefab・FBX の読み取りと参照解決、`Vrchat/` はその上で Descriptor・PhysBone・材質・FX を解釈する。 |
-| [Conversion](../src/VrmToResonitePackage/Conversion) | 変換の実行順を決め、Resonite のアバターを組み立ててパッケージを保存・検査する | `Converter*.cs` は形式ごとの工程をつなぐ。`Runtime/` は DLL の検出と LocalDB の管理、`Avatar/` はリグ・描画・揺れもの、`Expressions/` は共通の表情モデルと再生処理を持つ。 |
+| [Application](../src/ResoPon/Application) | アプリの起動、操作、設定、更新 | `Program.cs` が起動方法を選ぶ。`Cli/` は引数の解析、`Desktop/` は WPF の画面とその翻訳・画像・テーマを持つ。診断レポートは [Core の Diagnostics](../src/ResoPon.Core/Diagnostics) で作る。 |
+| [Formats](../src/ResoPon/Formats) | 元のアバター形式に固有のデータを読み、変換に反映する | `Vrm/` は GLB 前処理と VRM の材質・表情・メタデータ、`Unity/` はアセット・Prefab・FBX の読み取りと参照解決、`Vrchat/` はその上で Descriptor・PhysBone・材質・FX を解釈する。 |
+| [Conversion](../src/ResoPon/Conversion) | 変換の実行順を決め、Resonite のアバターを組み立ててパッケージを保存・検査する | `Converter*.cs` は形式ごとの工程をつなぐ。`Runtime/` は DLL の検出と LocalDB の管理、`Avatar/` はリグ・描画・揺れもの、`Expressions/` は共通の表情モデルと再生処理を持つ。 |
 
 たとえば、VRChat の FX から取り込む表情を変えるなら `Formats/Vrchat/Expressions/`、VRM と VRChat の両方で使う再生方法を変えるなら `Conversion/Expressions/` を開く。画像も使う側に置く。画面に表示するロゴは `Application/Desktop/Images/`、変換後のアバターが読み込み中に表示する代替画像は `Conversion/Avatar/` にある。
 
@@ -39,29 +39,29 @@
 
 ## 変換処理を調べる
 
-[Program.cs](../src/VrmToResonitePackage/Application/Program.cs) は起動引数に応じて CLI と GUI を切り替える。引数の解析は [CliOptions.cs](../src/VrmToResonitePackage/Application/Cli/CliOptions.cs)、画面の操作と設定は [Desktop](../src/VrmToResonitePackage/Application/Desktop) の各ウィンドウにある。
+[Program.cs](../src/ResoPon/Application/Program.cs) は起動引数に応じて CLI と GUI を切り替える。引数の解析は [CliOptions.cs](../src/ResoPon/Application/Cli/CliOptions.cs)、画面の操作と設定は [Desktop](../src/ResoPon/Application/Desktop) の各ウィンドウにある。
 
-[Converter.cs](../src/VrmToResonitePackage/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrm.cs)または [VRChat の変換](../src/VrmToResonitePackage/Conversion/Converter.Vrchat.cs) を呼ぶ。
-各経路は [Avatar](../src/VrmToResonitePackage/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/VrmToResonitePackage/Conversion/PackageInspector.cs) が保存結果を再読込する。
+[Converter.cs](../src/ResoPon/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/ResoPon/Conversion/Converter.Vrm.cs)または [VRChat の変換](../src/ResoPon/Conversion/Converter.Vrchat.cs) を呼ぶ。
+各経路は [Avatar](../src/ResoPon/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/ResoPon/Conversion/PackageInspector.cs) が保存結果を再読込する。
 
-VRChat アバターの単独変換では、ResoPon の [Formats/Unity](../src/VrmToResonitePackage/Formats/Unity) が Prefab の参照を解決する。Unity 拡張を使う場合は、ResoPon.exe が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson) を読む。両経路とも [VrchatAvatarInput](../src/VrmToResonitePackage/Formats/Vrchat/VrchatAvatarInput.cs) を `VrchatAvatarParser.Parse` に渡して `VrchatAvatar` を生成し、[VrchatModelAdapter](../src/VrmToResonitePackage/Formats/Vrchat/VrchatModelAdapter.cs) で [AvatarModel](../src/VrmToResonitePackage/Conversion/Avatar/AvatarModel.cs) に変換する。[VrchatAvatarBuilder](../src/VrmToResonitePackage/Conversion/Avatar/VrchatAvatarBuilder.cs) がそのモデルを使ってリグ、揺れもの、表情を設定する。
+VRChat アバターの単独変換では、ResoPon の [Formats/Unity](../src/ResoPon/Formats/Unity) が Prefab の参照を解決する。Unity 拡張を使う場合は、ResoPon.exe が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson) を読む。両経路とも [VrchatAvatarInput](../src/ResoPon/Formats/Vrchat/VrchatAvatarInput.cs) を `VrchatAvatarParser.Parse` に渡して `VrchatAvatar` を生成し、[VrchatModelAdapter](../src/ResoPon/Formats/Vrchat/VrchatModelAdapter.cs) で [AvatarModel](../src/ResoPon/Conversion/Avatar/AvatarModel.cs) に変換する。[VrchatAvatarBuilder](../src/ResoPon/Conversion/Avatar/VrchatAvatarBuilder.cs) がそのモデルを使ってリグ、揺れもの、表情を設定する。
 
 | 依頼・症状 | 最初に読む実装 | 確認する結果・手順 |
 |---|---|---|
-| Resonite 更新後に起動しない | [ResoniteLocator.cs](../src/VrmToResonitePackage/Conversion/Runtime/ResoniteLocator.cs)・[LocalDbMaintenance.cs](../src/VrmToResonitePackage/Conversion/Runtime/LocalDbMaintenance.cs) | [検出したインストール先](resonite-setup.md)と[ログの DLL 指紋・再ビルド先](headless-engine.md#resonite-apiのバイナリ互換性)を照合する |
-| VRM の向きやモーフが変わる | [VrmParser.cs](../src/VrmToResonitePackage/Formats/Vrm/VrmParser.cs)・[GlbPreprocessor.cs](../src/VrmToResonitePackage/Formats/Vrm/GlbPreprocessor.cs) | [VRM 0.x と 1.0 の回帰確認](vrm-conversion.md#回帰確認)で向き・左右・動く頂点・保存後の構成を確認する |
-| 違う Prefab が選ばれる、衣装の骨が増える | [UnityPrefabInstances.cs](../src/VrmToResonitePackage/Formats/Unity/Prefabs/UnityPrefabInstances.cs)・[VrchatAvatarParser.cs](../src/VrmToResonitePackage/Formats/Vrchat/VrchatAvatarParser.cs) | [選択と合成の責務](vrchat-conversion.md#prefab解決と変換の責務)と[Prefab 階層・骨格](vrchat-prefab-hierarchy.md)を読み、[Unity・変換前・保存後の階層](converted-structure-tests.md)を照合する |
-| VRChat の視点がずれる | [VrchatViewpoint.cs](../src/VrmToResonitePackage/Formats/Vrchat/VrchatViewpoint.cs)・[AvatarSetup.cs](../src/VrmToResonitePackage/Conversion/Avatar/AvatarSetup.cs) | [視点の判定基準](avatar-viewpoint-tests.md#判定と限界)に沿って、Unity の Descriptor 設定、保存後の Head Proxy と Head Target を各々の期待位置と比較する |
-| FirstPerson や顔の追跡がおかしい | [AvatarSetup.cs](../src/VrmToResonitePackage/Conversion/Avatar/AvatarSetup.cs) | [共通のリグ・描画設定](avatar-conversion.md)、[VRM の FirstPerson](vrm-conversion.md#vrm-firstperson)、[VRChat のブレンドシェイプ・顔の追跡](vrchat-blendshapes.md)から対象を選ぶ |
-| 揺れものの骨やコライダーが違う | [SpringBoneSetup.cs](../src/VrmToResonitePackage/Conversion/Avatar/SpringBoneSetup.cs) | [SpringBone](vrm-conversion.md#springbone)／[PhysBone](vrchat-prefab-hierarchy.md#physbone)の入力と[共通出力](avatar-conversion.md#揺れものの共通出力)を追い、[シーンの回帰例](../tests/PrefabSceneSmoke/SpringBoneChecks.cs)で対象骨・半径・配置を確認する |
-| 材質の透明度や色が違う | VRM は [MaterialTuner.cs](../src/VrmToResonitePackage/Formats/Vrm/MaterialTuner.cs)、VRChat は [VrchatMaterialBuilder.cs](../src/VrmToResonitePackage/Formats/Vrchat/Materials/VrchatMaterialBuilder.cs) | [MToon の変換](vrm-conversion.md#mtoonからxiexetoon)または[VRChat の材質変換と回帰確認](vrchat-materials.md)で期待する保存値と外観を確認する |
-| 変換が遅い | [ConversionProfile.cs](../src/VrmToResonitePackage/Conversion/ConversionProfile.cs) | [同じケースを工程別に計測](conversion-performance.md)し、保存・再読込の成否も確認する |
+| Resonite 更新後に起動しない | [ResoniteLocator.cs](../src/ResoPon/Conversion/Runtime/ResoniteLocator.cs)・[LocalDbMaintenance.cs](../src/ResoPon/Conversion/Runtime/LocalDbMaintenance.cs) | [検出したインストール先](resonite-setup.md)と[ログの DLL 指紋・再ビルド先](headless-engine.md#resonite-apiのバイナリ互換性)を照合する |
+| VRM の向きやモーフが変わる | [VrmParser.cs](../src/ResoPon/Formats/Vrm/VrmParser.cs)・[GlbPreprocessor.cs](../src/ResoPon/Formats/Vrm/GlbPreprocessor.cs) | [VRM 0.x と 1.0 の回帰確認](vrm-conversion.md#回帰確認)で向き・左右・動く頂点・保存後の構成を確認する |
+| 違う Prefab が選ばれる、衣装の骨が増える | [UnityPrefabInstances.cs](../src/ResoPon/Formats/Unity/Prefabs/UnityPrefabInstances.cs)・[VrchatAvatarParser.cs](../src/ResoPon/Formats/Vrchat/VrchatAvatarParser.cs) | [選択と合成の責務](vrchat-conversion.md#prefab解決と変換の責務)と[Prefab 階層・骨格](vrchat-prefab-hierarchy.md)を読み、[Unity・変換前・保存後の階層](converted-structure-tests.md)を照合する |
+| VRChat の視点がずれる | [VrchatViewpoint.cs](../src/ResoPon/Formats/Vrchat/VrchatViewpoint.cs)・[AvatarSetup.cs](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) | [視点の判定基準](avatar-viewpoint-tests.md#判定と限界)に沿って、Unity の Descriptor 設定、保存後の Head Proxy と Head Target を各々の期待位置と比較する |
+| FirstPerson や顔の追跡がおかしい | [AvatarSetup.cs](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) | [共通のリグ・描画設定](avatar-conversion.md)、[VRM の FirstPerson](vrm-conversion.md#vrm-firstperson)、[VRChat のブレンドシェイプ・顔の追跡](vrchat-blendshapes.md)から対象を選ぶ |
+| 揺れものの骨やコライダーが違う | [SpringBoneSetup.cs](../src/ResoPon/Conversion/Avatar/SpringBoneSetup.cs) | [SpringBone](vrm-conversion.md#springbone)／[PhysBone](vrchat-prefab-hierarchy.md#physbone)の入力と[共通出力](avatar-conversion.md#揺れものの共通出力)を追い、[シーンの回帰例](../tests/PrefabSceneSmoke/SpringBoneChecks.cs)で対象骨・半径・配置を確認する |
+| 材質の透明度や色が違う | VRM は [MaterialTuner.cs](../src/ResoPon/Formats/Vrm/MaterialTuner.cs)、VRChat は [VrchatMaterialBuilder.cs](../src/ResoPon/Formats/Vrchat/Materials/VrchatMaterialBuilder.cs) | [MToon の変換](vrm-conversion.md#mtoonからxiexetoon)または[VRChat の材質変換と回帰確認](vrchat-materials.md)で期待する保存値と外観を確認する |
+| 変換が遅い | [ConversionProfile.cs](../src/ResoPon/Conversion/ConversionProfile.cs) | [同じケースを工程別に計測](conversion-performance.md)し、保存・再読込の成否も確認する |
 
 外部コード・素材・依存関係を扱う場合は[出典・許諾・配布通知の記録](third-party-licenses.md)を参照する。
 
 ## 表情システムを変更する
 
-表情が再生されないときは、[VRChat の入力解析](../src/VrmToResonitePackage/Formats/Vrchat/Expressions/VrchatExpressionParser.cs)または[VRM の表情取り込み](../src/VrmToResonitePackage/Formats/Vrm/VrmExpressionAdapter.cs)で対象の表情が得られたかを確認し、[共通の再生処理](../src/VrmToResonitePackage/Conversion/Expressions/ExpressionSystemSetup.Playback.cs)を追う。[ExpressionSmoke](../tests/ExpressionSmoke/README.md) で入力・再生・保存を検査できる。
+表情が再生されないときは、[VRChat の入力解析](../src/ResoPon/Formats/Vrchat/Expressions/VrchatExpressionParser.cs)または[VRM の表情取り込み](../src/ResoPon/Formats/Vrm/VrmExpressionAdapter.cs)で対象の表情が得られたかを確認し、[共通の再生処理](../src/ResoPon/Conversion/Expressions/ExpressionSystemSetup.Playback.cs)を追う。[ExpressionSmoke](../tests/ExpressionSmoke/README.md) で入力・再生・保存を検査できる。
 
 | 対象 | 資料 |
 |---|---|

@@ -115,7 +115,7 @@ $fixtureScripts = [IO.Directory]::CreateDirectory((Join-Path $linked 'scripts'))
 foreach ($script in 'run-agent-build.ps1', 'agent-build.ps1') {
     Copy-Item -LiteralPath (Join-Path $repo "scripts/$script") -Destination $fixtureScripts
 }
-$app = [IO.Directory]::CreateDirectory((Join-Path $linked 'src/VrmToResonitePackage')).FullName
+$app = [IO.Directory]::CreateDirectory((Join-Path $linked 'src/ResoPon')).FullName
 Copy-Item -LiteralPath (Join-Path $linkedSource 'PrefabInputSmoke.csproj') -Destination (Join-Path $app 'ResoPon.csproj')
 Set-Content -LiteralPath (Join-Path $app 'Program.cs') -Encoding ASCII -Value @'
 System.Console.OutputEncoding = System.Text.Encoding.UTF8;

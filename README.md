@@ -159,7 +159,7 @@ ResoPon 単独での変換では Modular Avatar / NDMF のビルド処理は実�
 Windows x64 用の .NET 11 SDK を使用します。
 
 ```
-dotnet build src/VrmToResonitePackage -c Release
+dotnet build src/ResoPon -c Release
 ```
 
 配布用:
@@ -173,12 +173,12 @@ Resonite DLLの参照解決には、ビルド時に `ResonitePath` プロパテ�
 インストールしている場合:
 
 ```
-dotnet build src/VrmToResonitePackage -c Release -p:ResonitePath="D:\Games\Resonite"
+dotnet build src/ResoPon -c Release -p:ResonitePath="D:\Games\Resonite"
 ```
 
 ### UIの言語を追加する
 
-UIの翻訳は `src/VrmToResonitePackage/Application/Desktop/Locales/` に言語ごとのJSONファイルとして分離されています。
+UIの翻訳は `src/ResoPon/Application/Desktop/Locales/` に言語ごとのJSONファイルとして分離されています。
 新しい言語を追加するには、`en.json` をコピーして一意なBCP 47言語コード（例: `fr`、`pt-BR`）、
 その言語での表示名、各文字列の翻訳を記述してください。追加したファイルはビルド時に自動で埋め込まれ、
 設定画面の言語一覧に表示されます。翻訳がないキーは英語で表示されます。
