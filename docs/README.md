@@ -51,17 +51,13 @@ UI の言語を追加するには、[Locales](../src/ResoPon/Application/Desktop
 - [ResoPon.Core](../src/ResoPon.Core) は `ConversionOptions` を受け取る `Converter.RunAsync`、候補の取得、診断処理を提供する。下表の `Formats/` と `Conversion/` もこのライブラリにコンパイルする。画像処理には WPF を使う。
 - [ResoPon.exe](../src/ResoPon) は GUI・CLI とワーカープロセスを管理する。ワーカーが Resonite の DLL 解決を設定してから変換処理を呼ぶ。Unity 拡張は同じ EXE を別プロセスで起動する。
 
-`src/ResoPon/` のソースは次の場所にある。
-
 | フォルダ | 担当すること | 主な配置 |
 |---|---|---|
-| [Application](../src/ResoPon/Application) | アプリの起動、操作、設定、更新 | `Program.cs` が起動方法を選ぶ。`Cli/` は引数の解析、`Desktop/` は WPF の画面とその翻訳・画像・テーマを持つ。診断レポートは [Core の Diagnostics](../src/ResoPon.Core/Diagnostics) で作る。 |
-| [Formats](../src/ResoPon/Formats) | 元のアバター形式に固有のデータを読み、変換に反映する | `Vrm/` は GLB 前処理と VRM の材質・表情・メタデータ、`Unity/` はアセット・Prefab・FBX の読み取りと参照解決、`Vrchat/` はその上で Descriptor・PhysBone・材質・FX を解釈する。 |
-| [Conversion](../src/ResoPon/Conversion) | 変換の実行順を決め、Resonite のアバターを組み立ててパッケージを保存・検査する | `Converter*.cs` は形式ごとの工程をつなぐ。`Runtime/` は DLL の検出と LocalDB の管理、`Avatar/` はリグ・描画・揺れもの、`Expressions/` は共通の表情モデルと再生処理を持つ。 |
+| [Application](../src/ResoPon/Application) | 起動、操作、設定、更新 | [Program.cs](../src/ResoPon/Application/Program.cs) が起動方法を選ぶ。引数は [CliOptions.cs](../src/ResoPon/Application/Cli/CliOptions.cs)、WPF の画面と翻訳は [Desktop](../src/ResoPon/Application/Desktop)、診断レポートは [Core の Diagnostics](../src/ResoPon.Core/Diagnostics) にある。 |
+| [Formats](../src/ResoPon/Formats) | 入力形式ごとの解析 | `Vrm/` は GLB と VRM、`Unity/` はアセット・Prefab・FBX、`Vrchat/` は Descriptor・PhysBone・材質・FX を扱う。 |
+| [Conversion](../src/ResoPon/Conversion) | アバターの組み立てとパッケージの保存・検査 | `Converter*.cs` が処理を進める。`Runtime/` は DLL の検出と LocalDB、`Avatar/` はリグ・描画・揺れもの、`Expressions/` は表情の再生を扱う。 |
 
-たとえば、VRChat の FX から取り込む表情を変えるなら `Formats/Vrchat/Expressions/`、VRM と VRChat の両方で使う再生方法を変えるなら `Conversion/Expressions/` を開く。画像も使う側に置く。画面に表示するロゴは `Application/Desktop/Images/`、変換後のアバターが読み込み中に表示する代替画像は `Conversion/Avatar/` にある。
-
-プロジェクト直下の `AssemblyInfo.cs` はテスト用アセンブリに内部型へのアクセスを許可し、`GlobalUsings.cs` は共通の using を定義する。ビルド時に作られる `bin/` は実行ファイルなどの出力先、`obj/` は中間生成物の保存先。
+画面用の画像は `Application/Desktop/Images/`、アバターの読み込み中に表示する代替画像は `Conversion/Avatar/` に置く。
 
 ## アバターを検証する
 
@@ -81,12 +77,10 @@ UI の言語を追加するには、[Locales](../src/ResoPon/Application/Desktop
 
 ## 変換処理を調べる
 
-[Program.cs](../src/ResoPon/Application/Program.cs) は起動引数に応じて CLI と GUI を切り替える。引数の解析は [CliOptions.cs](../src/ResoPon/Application/Cli/CliOptions.cs)、画面の操作と設定は [Desktop](../src/ResoPon/Application/Desktop) の各ウィンドウにある。
-
 [Converter.cs](../src/ResoPon/Conversion/Converter.cs) がエンジンを起動し、[VRM の変換](../src/ResoPon/Conversion/Converter.Vrm.cs)または [VRChat の変換](../src/ResoPon/Conversion/Converter.Vrchat.cs) を呼ぶ。
 各経路は [Avatar](../src/ResoPon/Conversion/Avatar) のリグ・描画設定を使い、`PackageCreator.BuildPackage` で保存する。[PackageInspector.cs](../src/ResoPon/Conversion/PackageInspector.cs) が保存結果を再読込する。
 
-VRChat アバターの単独変換では、ResoPon の [Formats/Unity](../src/ResoPon/Formats/Unity) が Prefab の参照を解決する。Unity 拡張を使う場合は、ResoPon.exe が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson) を読む。両経路とも [VrchatAvatarInput](../src/ResoPon/Formats/Vrchat/VrchatAvatarInput.cs) を `VrchatAvatarParser.Parse` に渡して `VrchatAvatar` を生成し、[VrchatModelAdapter](../src/ResoPon/Formats/Vrchat/VrchatModelAdapter.cs) で [AvatarModel](../src/ResoPon/Conversion/Avatar/AvatarModel.cs) に変換する。[VrchatAvatarBuilder](../src/ResoPon/Conversion/Avatar/VrchatAvatarBuilder.cs) がそのモデルを使ってリグ、揺れもの、表情を設定する。
+VRChat アバターの単独変換では [Formats/Unity](../src/ResoPon/Formats/Unity) が Prefab の参照を解決する。Unity 拡張からの変換では ResoPon が [avatar.json とメッシュ](vrchat-conversion.md#unity-拡張の受け渡し形式-avatarjson)を読み込む。両経路の合流点は [VRChat 変換の処理図](vrchat-conversion.md#全体設計)を参照。
 
 | 依頼・症状 | 最初に読む実装 | 確認する結果・手順 |
 |---|---|---|

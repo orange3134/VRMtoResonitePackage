@@ -14,14 +14,16 @@ VRChat向けアバターのUnitypackageとPrefab、またはVRMに対応！（VR
 
 [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japanese)をインストールし、一度は起動しておいてください。
 
-[Booth](https://orange3134.booth.pm/items/8515694)または[GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases)からResoPonをダウンロードしてください。
+アプリ版は [Booth](https://orange3134.booth.pm/items/8515694) または [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases) からダウンロードします。Unity 拡張版を VPM で導入する場合はアプリも付属します。
 
 Resoniteが自動検出されない場合は、ResoPonの歯車アイコンから「Resoniteフォルダ」を指定してください。
 Unity 拡張も保存した「Resoniteフォルダ」を使います。
 
 ## 🔰使ってみる
 
-ResoPon.exeを起動してください。
+### アプリ版
+
+`ResoPon.exe` を起動します。
 
 ![image.png](assets/start.png)
 
@@ -42,39 +44,21 @@ ResoPonの画面にアップロードしたいアバターファイル（Unitypa
 
 ![image.png](assets/import-to-resonite.png)
 
-Windows の Unity では、[ALCOM または VCC で ResoPon を追加](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を-vpm-でインストールする)します。旧版で EXE を選択していた場合は、EXE 同梱版に更新してください。拡張はプロジェクト内の `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` を使います。
+### Unity 拡張版
 
-[手動で導入する場合](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を手動でインストールする)は、拡張を `Assets/Editor/` に、同じ版の EXE を `UserSettings/ResoPon/ResoPon.exe` に置きます。
+VRChat SDK を導入したプロジェクトに [ALCOM または VCC で ResoPon を追加](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を-vpm-でインストールする)します。[手動で導入する場合](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を手動でインストールする)は、拡張と EXE の版をそろえてください。
 
-VRChat SDK を導入し、Prefab でもシーンでも変換対象のルートに VRChat Avatar Descriptor を設定してください。
+変換対象のルートに VRChat Avatar Descriptor を設定します。シーン上のアバターは Prefab にする必要がありません。未保存のメッシュとマテリアルも反映されます。
+独自の FX Controller を使う場合は、Controller、クリップ、Avatar Mask の変更を保存してください。NDMF は変換中に変更済みのアセットを保存することがあります。
 
-Hierarchy でアバターのルートを右クリックし、**ResoPon** を選びます。保存済みの Prefab は Project で右クリックします。上部の **Tools → ResoPon** からは、対象を選択する前でも変換ウィンドウを開けます。
+**変換開始** を押すとアプリ版と共通の設定が保存されます。**アバター保護を無効化** と **アバターセットアップを省略** は今回限りです。セットアップを省略すると、保護や表情は付きません。
 
-**ResoPon** タブを Unity の他のタブの横にドラッグすると、そこにドッキングできます。設定中に別のアバターを右クリックして **ResoPon** を選ぶと、同じタブで入力中の設定を保ったまま対象が切り替わります。
+1. **Hierarchy** でアバターのルート、または **Project** で Prefab を右クリックし、**ResoPon** を選びます。**Tools → ResoPon** から開いた場合は、**GameObject** 欄に対象をドラッグします。
+2. 必要に応じて **変換オプション** を開きます。**出力先** が空欄なら、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じフォルダに保存します。
+3. **変換開始** を押します。NDMF があればアバターの複製に Manual Bake を実行し、Modular Avatar などの処理結果を反映します。
+4. 完了後に **エクスプローラーで表示** を押します。Resonite でワールドに入り、生成された `.resonitepackage` を Resonite の画面にドラッグします。
 
-シーンで編集中のアバターは Prefab を作成せずに変換できます。未保存のメッシュとマテリアルも反映されます。ボーンは選択した階層内に置いてください。
-
-独自の FX Controller を使う場合は、Controller、アニメーションクリップ、Avatar Mask の変更を保存してください。変換が止まった場合は、表示されたファイルを保存してから再実行してください。Animator Override Controller の表情はスキップされます。
-
-**GameObject** 欄に変換する GameObject または Prefab をドラッグして指定できます。右側のメニューで **日本語** と **English** を切り替えられます。表示言語はその場で保存され、次回のスタンドアロン版の起動時にも反映されます。
-
-**変換オプション** を展開して、保存した設定を確認します。**出力先** が空欄なら、シーンの場合はプロジェクト直下の `ResoPon/`、Prefab の場合は Prefab と同じ場所に出力します。**Resonite フォルダ** が空欄なら自動検出します。メッシュの読み込みタイムアウトは既定で 300 秒です。
-
-フェイストラッキング、表情メニュー、原寸維持、視点の前後・上下、Near Clip も変更できます。視点の欄を空にすると自動調整します。Near Clip の既定値は 0.075 m で、0 にすると無効になります。
-
-保護を付けずに出力する場合は **アバター保護を無効化** にチェックを入れます。モデルのみを変換する場合は **アバターセットアップを省略** を選びます。保護や表情も付きません。この 2 項目は今回の変換にだけ適用されます。
-
-**変換開始** を押します。Unity は変換開始時にスタンドアロン版と共通の変換オプションを保存します。開始前に閉じると、変換オプションの変更は破棄されます。
-
-NDMF を導入したプロジェクトでは、変換開始時にアバターの複製に Manual Bake を自動実行し、Modular Avatar などの処理結果を変換します。Bake に失敗した場合は、NDMF のエラーレポートと Unity Console を確認してください。NDMF がない場合はそのまま変換します。
-
-**半透明マテリアルの変換先を手動で選ぶ** を有効にすると、対象がある場合に ResoPon が選択画面を開きます。マテリアルごとに Alpha または Cutout を選び、**変換** を押します。
-
-**作業ファイルを残す** を有効にすると、終了後に **Unity 作業フォルダを開く** で `avatar.json` やメッシュを確認できます。不要になった作業フォルダは削除してください。
-
-**ResoPon** タブで工程と経過時間を確認できます。失敗時に変換ログがある場合は **ログを開く** で確認できます。完了したら **エクスプローラーで表示** を押し、生成された `.resonitepackage` を Resonite にドラッグします。続けて変換するには **変換設定に戻る** を押します。
-
-アバターが出てきました！
+### アバターを着て保存する
 
 ![image.png](assets/imported-avatar.png)
 

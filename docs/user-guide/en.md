@@ -14,14 +14,16 @@ This guide describes the current workflow. The expression screenshots show Tolas
 
 Install [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japanese) and launch it at least once.
 
-Please download ResoPon from [Booth](https://orange3134.booth.pm/items/8515694) or the [GitHub releases](https://github.com/orange3134/VRMtoResonitePackage/releases).
+Download the standalone app from [Booth](https://orange3134.booth.pm/items/8515694) or [GitHub Releases](https://github.com/orange3134/VRMtoResonitePackage/releases). The Unity extension includes the app when installed through VPM.
 
 If Resonite isn't detected automatically, open the gear icon in ResoPon and set the "Resonite folder."
 The Unity extension also uses the saved Resonite folder.
 
 ## 🔰Getting Started
 
-Launch ResoPon.exe.
+### Standalone app
+
+Launch `ResoPon.exe`.
 
 (On first launch, you may be asked to allow network access because ResoPon starts Resonite's engine during conversion.)
 
@@ -42,39 +44,21 @@ Once conversion finishes, launch Resonite, enter a world, and drag the icon on s
 
 ![image.png](assets/import-to-resonite.png)
 
-To convert in Unity on Windows, [add ResoPon with ALCOM or VCC](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を-vpm-でインストールする). If your extension asks you to select an EXE, update to a version that includes it. The extension runs `Packages/jp.pipipigiken.resopon/Tools~/ResoPon.exe` in your project.
+### Unity extension
 
-For a [manual installation](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を手動でインストールする), put the extension in `Assets/Editor/` and the matching EXE at `UserSettings/ResoPon/ResoPon.exe`.
+In a project with the VRChat SDK, [add ResoPon with ALCOM or VCC](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を-vpm-でインストールする). For a [manual installation](https://github.com/orange3134/VRMtoResonitePackage/blob/main/docs/unity-extension.md#unity-拡張を手動でインストールする), use matching versions of the extension and EXE.
 
-Install the VRChat SDK and add a VRChat Avatar Descriptor to the root of the Prefab or scene GameObject you want to convert.
+Add a VRChat Avatar Descriptor to the avatar root. You can convert a scene object directly, including unsaved meshes and materials.
+Save any changes to custom FX Controllers, clips, and Avatar Masks before converting. NDMF may save modified assets during conversion.
 
-Right-click the root GameObject in the Hierarchy or a saved Prefab in the Project window and choose **ResoPon**. You can also choose **Tools → ResoPon** before you select an avatar.
+**Start Conversion** saves the settings shared with the standalone app. **Disable avatar protection** and **Skip avatar setup** apply only to this conversion. Skipping setup also omits protection and expressions.
 
-Drag the **ResoPon** tab next to another Unity tab to dock it. To switch avatars while editing settings, right-click another avatar and choose **ResoPon**. The same tab keeps your edits.
+1. Right-click the avatar root in **Hierarchy** or a Prefab in **Project** and choose **ResoPon**. If you open **Tools → ResoPon** instead, drag the avatar into the **GameObject** field.
+2. Open **Conversion Options** to change the settings. If you leave **Output folder** blank, ResoPon saves the package beside the Prefab or in `ResoPon/` at the project root for a scene object.
+3. Click **Start Conversion**. If NDMF is installed, it runs Manual Bake on a copy of the avatar so the conversion includes changes made by Modular Avatar and other plugins.
+4. When conversion finishes, click **Show in Explorer**. Enter a world in Resonite and drag the generated `.resonitepackage` into the Resonite window.
 
-ResoPon reads your current scene edits, including unsaved meshes and materials, without creating a Prefab. Keep the referenced bones inside the selected hierarchy.
-
-If you use a custom FX Controller, save changes to the controller, animation clips, and Avatar Masks before conversion. If ResoPon reports unsaved changes, save the file it names and try again. ResoPon skips expressions from Animator Override Controllers.
-
-Check the **GameObject** field or drag in a different scene object or Prefab. Choose **English** or **日本語** from the menu on the right. Unity saves the language immediately. The standalone app uses it the next time you open it.
-
-Expand **Conversion Options** to review face tracking, the expression menu, original scale, viewpoint offsets, and Near Clip. The window loads saved values when it opens. Leave viewpoint offsets blank for automatic adjustment. Near Clip defaults to 0.075 m. Enter 0 to disable it.
-
-Set **Output folder** to choose where to save the package. Leave it blank to save beside the Prefab or in `ResoPon/` at the project root for a scene object. Leave **Resonite folder** blank for automatic detection. The mesh load timeout defaults to 300 seconds.
-
-To omit avatar protection, select **Disable avatar protection**. To convert the model without avatar setup, protection, or expressions, select **Skip avatar setup**. Both switches apply only to the current conversion.
-
-Enable **Choose how to convert transparent materials** to select Alpha or Cutout for each eligible material. ResoPon opens the dialog only when it finds eligible materials. Enable **Keep working files** to inspect the exported data later.
-
-Click **Start Conversion**. Unity saves the shared conversion options when conversion starts. Closing the window before starting discards changes to those options.
-
-Run `ResoPon.exe --use-settings avatar.prefab` to load the saved avatar options, Resonite folder, and timeout. Specify the output folder and working file options separately.
-
-If NDMF is installed, the Unity extension runs Manual Bake on a copy of the avatar when you start conversion. It converts the result, including changes made by Modular Avatar. If baking fails, check the NDMF error report and Unity Console. Without NDMF, the extension reads the avatar directly.
-
-The **ResoPon** tab shows the current stage and elapsed time. If conversion fails and a log exists, click **Open log**. If you kept the working files, click **Open Unity working folder** to find `avatar.json` and the mesh data. When conversion finishes, click **Show in Explorer** and drag the generated `.resonitepackage` into Resonite. To start another conversion, click **Back to conversion settings**.
-
-Your avatar shows up!
+### Equip and save your avatar
 
 ![image.png](assets/imported-avatar.png)
 
