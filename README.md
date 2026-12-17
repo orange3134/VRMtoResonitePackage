@@ -5,7 +5,7 @@ ResoPon は VRM と VRChat アバターを Resonite 用の `.resonitepackage` �
 ## 必要環境
 
 - [Resonite](https://store.steampowered.com/app/2519830/Resonite/?l=japanese)
-- .NET 11 Runtime
+- .NET 11 Desktop Runtime（x64）
 
 ## 使い方
 
@@ -21,7 +21,7 @@ Unity Editor は不要です。
 
 1. `ResoPon.exe` を起動し、`.vrm` または `.unitypackage` を画面にドロップします。
 2. `.unitypackage` に複数のアバターがある場合は、変換するアバターを選びます。
-3. 入力ファイルと同じフォルダに `.resonitepackage` が出力されます。
+3. 既定では、入力ファイルと同じフォルダに `.resonitepackage` が出力されます。
 
 ### Unity 拡張版
 
