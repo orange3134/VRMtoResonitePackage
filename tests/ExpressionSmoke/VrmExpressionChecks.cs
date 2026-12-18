@@ -90,7 +90,9 @@ internal static class VrmExpressionChecks
                 eye.OpenCloseTarget.Target = face.GetBlendShape("Blink");
                 if (sparse)
                 {
-                    var original = avatar.AttachComponent<AI_GeneratedContent>().UsageDetails.Add();
+                    var existing = avatar.AttachComponent<AI_GeneratedContent>();
+                    existing.Source.Value = "Original source";
+                    var original = existing.UsageDetails.Add();
                     original.ToolName.Value = "Original tool";
                     original.ImageUsage.HighestUsageLevel.Value = AI_UsageLevel.Modifications;
                 }
@@ -120,20 +122,24 @@ internal static class VrmExpressionChecks
     private static void CheckDisclosure(Slot avatar, bool hasOriginal)
     {
         var expressions = avatar.FindExpressionRoot();
-        var tags = avatar.GetComponentsInChildren<AI_GeneratedContent>();
-        Check(tags.Count == (hasOriginal ? 2 : 1), "package retains one disclosure per source");
+        var tag = avatar.GetComponentsInChildren<AI_GeneratedContent>().Single();
+        Check(tag.Slot == avatar && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+            expressions.GetComponentsInChildren<ProtoFluxNode>().Count > 0,
+            "one root disclosure covers the avatar and its expression graph");
+        Check(tag.UsageDetails.Count == (hasOriginal ? 2 : 1), "package retains one detail per source");
         if (hasOriginal)
         {
-            var original = avatar.GetComponent<AI_GeneratedContent>().UsageDetails.Single();
-            Check(original.ToolName.Value == "Original tool" &&
+            var original = tag.UsageDetails.Single(d => d.ToolName.Value == "Original tool");
+            Check(tag.Source.Value == "Original source" &&
                 original.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.Modifications,
                 "the source disclosure survives expression setup and reload");
         }
-        var tag = tags.Single(t => t.Slot == avatar.AvatarSystem());
-        Check(tag.TagScope.Value == AI_GeneratedContent.Scope.Global &&
-            expressions.GetComponentsInChildren<ProtoFluxNode>().Count > 0,
-            "the disclosure covers the expression graph and the added hierarchy");
-        var detail = tag.UsageDetails.Single();
+        else
+        {
+            Check(tag.Source.Value == "ResoPon: AI-designed avatar hierarchy, AI-generated ProtoFlux, AI-edited ProtoFlux, AI-generated menu labels",
+                "the root source summarizes the generated and edited content");
+        }
+        var detail = tag.UsageDetails.Single(d => d.ToolName.Value == "ResoPon");
         Check(detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
             detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
             detail.TextUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
@@ -141,8 +147,7 @@ internal static class VrmExpressionChecks
             detail.ModelUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&
             detail.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.None,
             "ResoPon discloses its own hierarchy and code separately from source assets");
-        Check(detail.ToolName.Value == "ResoPon" &&
-            detail.Description.Value == "AI designed the avatar hierarchy added by ResoPon. AI generated the expression control ProtoFlux. " +
+        Check(detail.Description.Value == "AI designed the avatar hierarchy added by ResoPon. AI generated the expression control ProtoFlux. " +
                 "AI wrote the fixed expression menu labels. AI modified parts of the wearer detection ProtoFlux.\n" +
                 "ResoPon が追加したアバター階層は生成 AI が設計しました。表情制御の ProtoFlux は生成 AI が作成しました。" +
                 "表情メニューの固定文言は生成 AI が作成しました。装着者判定の ProtoFlux は生成 AI が一部修正しました。",

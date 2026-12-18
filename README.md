@@ -39,6 +39,7 @@ Unity Editor は不要です。
 Resonite でワールドを開き、生成された `.resonitepackage` を Resonite の画面にドラッグします。
 
 ResoPon が追加するアバター階層、ProtoFlux、表情メニューの固定文言について、生成 AI の利用内容を[AI タグ](docs/avatar-conversion.md#変換結果の生成-ai-タグ)に記録します。
+Resonite のインスペクターでアバタールートの `AI_GeneratedContent` を開くと、`Source` に要約、`UsageDetails` に分類と英語・日本語の説明があります。
 入力モデルや画像の制作経緯は自動判定しません。Resonite の公式チャンネルに公開する前に、入力素材についても分かっている AI 利用を開示してください。
 
 [変換の設定と注意点](docs/standalone.md) ・ [表情の操作](docs/expression-system.md#操作)

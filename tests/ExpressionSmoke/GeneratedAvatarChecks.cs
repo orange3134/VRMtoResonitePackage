@@ -18,12 +18,29 @@ internal static class GeneratedAvatarChecks
             AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly).AddSlot("Eye Swing");
             await Frames(30);
             Converter.SaveAvatar(settingsOnly);
-            var detail = settingsOnly.GetComponentsInChildren<AI_GeneratedContent>().Single().UsageDetails.Single();
+            Converter.SaveAvatar(settingsOnly);
+            var tag = settingsOnly.GetComponentsInChildren<AI_GeneratedContent>().Single();
+            Check(tag.Slot == settingsOnly && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+                tag.Source.Value == "ResoPon: AI-designed avatar hierarchy", "saving twice keeps a single root disclosure");
+            var detail = tag.UsageDetails.Single();
             Check(detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
                 detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&
                 !detail.Description.Value.Contains("ProtoFlux"), "settings alone disclose only the added hierarchy");
         }
         finally { settingsOnly.Destroy(); }
+
+        var generic = parent.AddSlot("Existing general disclosure");
+        try
+        {
+            var existing = generic.AttachComponent<AI_GeneratedContent>();
+            existing.Source.Value = "Original source";
+            AvatarSetup.EnsureAvatarRootIdentification(generic);
+            Converter.SaveAvatar(generic);
+            var tag = generic.GetComponentsInChildren<AI_GeneratedContent>().Single();
+            Check(tag.Source.Value == "Original source" && tag.UsageDetails.Count == 0,
+                "adding details would hide the original general disclosure");
+        }
+        finally { generic.Destroy(); }
 
         foreach (var (source, expectedSwing) in new[]
             { (ModelSource.Vrm0, 4f), (ModelSource.Vrm1, 4f), (ModelSource.VrchatFbx, 10f) })
@@ -111,7 +128,8 @@ internal static class GeneratedAvatarChecks
             await Frames(120);
             var tag = restored.GetComponentsInChildren<AI_GeneratedContent>().Single();
             var detail = tag.UsageDetails.Single();
-            Check(tag.TagScope.Value == AI_GeneratedContent.Scope.Global &&
+            Check(tag.Slot == restored && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+                tag.Source.Value == "ResoPon: AI-designed avatar hierarchy, AI-edited ProtoFlux" &&
                 detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
                 detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Modifications &&
                 detail.TextUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&

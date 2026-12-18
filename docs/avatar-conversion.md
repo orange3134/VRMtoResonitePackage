@@ -68,10 +68,12 @@ ResoPon の設計・実装のほぼ全てに生成 AI を使っている。こ�
 保存階層内の一般タグ一つで開示できる。詳細を記す場合は、把握している全用途を含める。
 
 [Converter.SaveAvatar](../src/ResoPon/Conversion/Converter.cs) は VRM・VRChat 共通の保存処理で、ResoPon が追加した構成を調べる。
-`ResoPon/AvatarSystem` タグで識別した `Avatar System` に、なければ `modular_avatar/AvatarSettingsRoot` が自身を参照する設定スロットに、開示を一つ追加する。
-どちらもない場合は追加しない。既存の開示は保持する。
+`ResoPon/AvatarSystem` タグの付いた `Avatar System` か、`modular_avatar/AvatarSettingsRoot` が自身を参照する設定スロットがあれば、アバタールートに `AI_GeneratedContent` を一つ置く。
+どちらもなければ開示を追加しない。
 
-- アバター階層の設計は表情グラフの外にも及ぶため、`TagScope = Global` とする。これはアバター全体の AI 生成を意味しない。`Global` が一つでもあると Resonite は階層の割合を算出しない。割合を使うには全対象のルートを `ChildHierarchy` で覆い、保存範囲内に `Global` がないことが必要になる。
+- `TagScope = ChildHierarchy` でルートと配下の全対象を覆う。Resonite がこのアバター単体の階層割合を計算すると、対象範囲は100%になる。これは入力モデルや画像の生成割合を示す値ではない。ワールド保存時はアバターを含む保存範囲で計算する。ほかに `Global` があると割合は算出されない。
+- `Source` はインスペクターで読める英語の要約で、上限は128文字。標準変換の例は `ResoPon: AI-designed avatar hierarchy, AI-generated ProtoFlux, AI-edited ProtoFlux, AI-generated menu labels`。出力にない用途は省く。
+- Resonite 2026.12.17.1160 の `FrooxEngine.dll` では、`UsageDetails` が空なら `Source`、詳細があれば各項目の `ToolName` を `ai_source:` タグに使う。同じスロットに同種のコンポーネントは一つだけなので、ルートの既存タグは再利用し、記入済みの `Source` を保持する。既存の詳細には ResoPon の項目を追加する。既存の一般タグは、元の用途を隠さないよう詳細を空のままにする。
 - `UsageDetails` の一つの項目に用途をまとめ、分類ごとに最も高い `HighestUsageLevel` を記録する。対象なしは `None`、AI の案を基に人が制作した場合は `Concepts`、人の作品を AI が部分修正した場合は `Modifications`、AI が生成した要素が残る場合は人が後で修正しても `Generation` とする。
 - `ToolName` に `ResoPon`、`Description` に英語と日本語の説明を入れる。言語と順序は ResoPon の規約。例えば、セットアップを省略し、追加した階層と読み込み表示だけが対象の場合は次の2行になる。
 
@@ -83,7 +85,7 @@ ResoPon が追加したアバター階層は生成 AI が設計しました。�
 ### 保存結果の確認
 
 Resonite 2026.12.17.1160 で CactusBoy を変換し、`--inspect` と保存データで次の結果を確認した。
-いずれも `Global` のタグが1件あり、`SceneUsage` は `Generation` だった。
+いずれもアバタールートに `ChildHierarchy` のタグが1件あり、`Source` は出力内容に一致し、`SceneUsage` は `Generation` だった。
 
 | 条件 | 保存した ProtoFlux の用途 | `CodeUsage` | `TextUsage` |
 |---|---|---|---|
