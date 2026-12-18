@@ -37,6 +37,18 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 エンジン起動・アセット待機・パッケージ出力は[ヘッドレスエンジン](headless-engine.md)、
 工程別の計測は[変換性能の診断](conversion-performance.md)を参照する。
 
+## 表情制御の生成 AI タグ
+
+ResoPon が追加する表情制御 ProtoFlux には、生成 AI で作成し、人が修正したロジックが含まれる。
+`ExpressionSystemSetup.BuildAsync` はグラフを生成したときに `Expressions` へ `AI_GeneratedContent` を追加する。
+`TagScope` は `ChildHierarchy` とし、英語と日本語の説明を `UsageDetails` に保存する。アバター上の既存の開示は保持する。
+この処理には Resonite 2026.12.17.1160 で確認した `FrooxEngine.dll` の詳細タグ API が必要になる。
+
+2026-12-18 に確認した [Resonite のユーザーコンテンツ向けポリシー](https://policies.resonite.com/UserContentAI_Policy) と
+[詳細タグの仕様](https://policies.resonite.com/GranularUserContentAI_Policy) に従い、
+生成したロジックが残るため `CodeUsage` を `Generation` とする。グラフの配置用スロットは `SceneUsage` に含めない。
+`--no-expression-menu` でも表情制御は残る。`--no-avatar` の指定時や、変換対象の表情がなくグラフを生成しない場合は、このタグを追加しない。
+
 ## 入力形式別のオプション対応
 
 GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/ResoPon/Application/Desktop/GuiSettings.cs) で保存設定を適用する。CLI で保存値を上書きするには `--no-face-tracking`、`--expression-menu`、`--no-default-user-scale` も使える。

@@ -88,6 +88,12 @@ internal static class VrmExpressionChecks
                 var driver = avatar.AttachComponent<EyeLinearDriver>(); driver.EyeManager.Target = eyes;
                 var eye = driver.Eyes.Add(); eye.Side.Value = EyeSide.Left;
                 eye.OpenCloseTarget.Target = face.GetBlendShape("Blink");
+                if (sparse)
+                {
+                    var original = avatar.AttachComponent<AI_GeneratedContent>().UsageDetails.Add();
+                    original.ToolName.Value = "Original tool";
+                    original.ImageUsage.HighestUsageLevel.Value = AI_UsageLevel.Modifications;
+                }
                 var root = await VrmExpressionAdapter.BuildAsync(avatar, vrm, resolver, menu: true);
                 await Frames(30);
                 await Verify(avatar, vrm, version, sparse);
@@ -101,6 +107,7 @@ internal static class VrmExpressionChecks
                 await default(ToWorld);
                 restored = parent.AddSlot(name + " restored");
                 await PackageImporter.ImportPackage(package, restored); await default(ToWorld); await Frames(120);
+                CheckDisclosure(restored, sparse);
                 await Verify(restored, vrm, version, sparse);
                 Check(snapshot == ExpressionPackageSnapshot.Capture(restored.FindExpressionRoot(), Path.Combine(artifacts, name + "-after")),
                     "VRM catalog, poses, outputs and all 64 mappings survive package reload");
@@ -108,6 +115,32 @@ internal static class VrmExpressionChecks
             finally { restored?.Destroy(); avatar.Destroy(); }
         }
         Console.WriteLine("VRM EXPRESSIONS: VRM0/1 presets, missing/custom presets, all 64 cells, outputs, blink, menus and package reload passed");
+    }
+
+    private static void CheckDisclosure(Slot avatar, bool hasOriginal)
+    {
+        var expressions = avatar.FindExpressionRoot();
+        var tags = avatar.GetComponentsInChildren<AI_GeneratedContent>();
+        Check(tags.Count == (hasOriginal ? 2 : 1), "package retains one disclosure per source");
+        if (hasOriginal)
+        {
+            var original = avatar.GetComponent<AI_GeneratedContent>().UsageDetails.Single();
+            Check(original.ToolName.Value == "Original tool" &&
+                original.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.Modifications,
+                "the source disclosure survives expression setup and reload");
+        }
+        var tag = tags.Single(t => t.Slot == expressions);
+        Check(tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+            expressions.GetComponentsInChildren<ProtoFluxNode>().Count > 0,
+            "the disclosure covers the expression graph");
+        var detail = tag.UsageDetails.Single();
+        Check(detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+            detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.None,
+            "expression ProtoFlux discloses generated code without classifying the slot hierarchy");
+        Check(detail.ToolName.Value == "ResoPon (AI-assisted development)" &&
+            detail.Description.Value == "The expression-control ProtoFlux added by ResoPon includes AI-generated logic that was revised by hand.\n" +
+                "ResoPon が追加する表情制御 ProtoFlux には、生成 AI で作成し、人が修正したロジックが含まれる。",
+            "the saved disclosure describes the generated logic in English and Japanese");
     }
 
     private static async Task Verify(Slot avatar, AvatarModel source, int version, bool sparse)
