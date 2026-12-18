@@ -65,8 +65,18 @@ internal static class GeneratedAvatarChecks
             await Frames(30);
             Check(face.GetBlendShape("A").IsDriven && face.GetBlendShape("I").IsDriven == !shared,
                 "the two phonemes drive the expected mouth shapes");
-            Check(avatar.GetComponentsInChildren<ProtoFluxNode>().Any() == shared,
-                "only shared visemes need a mixing graph");
+            var nodes = avatar.GetComponentsInChildren<ProtoFluxNode>();
+            Check(nodes.Count == (shared ? 4 : 0), "only shared visemes need two inputs, a maximum and a drive");
+            if (shared)
+            {
+                var mixer = AvatarSetup.EnsureAvatarSystemRoot(avatar).FindChild("Visemes aa ih");
+                Check(mixer != null && nodes.All(n => n.Slot.Parent == mixer) &&
+                    nodes.Select(n => n.Slot).Distinct().Count() == nodes.Count,
+                    "each viseme node has its own child slot under the mixer");
+                Check(nodes.Select(n => n.Slot.LocalPosition).Distinct().Count() == nodes.Count &&
+                    nodes.Any(n => n.Slot.Name.EndsWith(" : aa")) && nodes.Any(n => n.Slot.Name.EndsWith(" : ih")),
+                    "viseme nodes have separate positions and identify each input phoneme");
+            }
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             Converter.SaveAvatar(avatar);
             var tag = avatar.GetComponentsInChildren<AI_GeneratedContent>().Single();

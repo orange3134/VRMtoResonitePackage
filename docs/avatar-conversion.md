@@ -31,6 +31,8 @@ VRM・VRChat とも、モデル取り込み時に作った `Assets` スロット
 表情の `Expressions`、装着者判定の `Avatar Root Identification`、メッシュの読み込み判定 `Mesh loaded check` と
 代替表示、VRM の `VRM Metadata`、複数の口形を合成する `Visemes …` は、必要な場合に
 `Avatar System` の子として生成する。入力モデルの同名スロットとは `ResoPon/AvatarSystem` タグで区別する。
+`Visemes …` の直下には ProtoFlux ノードごとに子スロットを作り、左から音素別の入力、最大値、出力の順に配置する。
+たとえば `Visemes PP nn ih` には音素名を付けた入力が3つ、最大値と出力が1つずつある。
 Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き、
 骨に追従する目のピボット、コライダー、一人称用レンダラーも対象の骨・メッシュの下に置く。
 

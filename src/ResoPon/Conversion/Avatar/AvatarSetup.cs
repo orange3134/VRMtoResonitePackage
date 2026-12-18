@@ -788,16 +788,18 @@ internal static class AvatarSetup
                 // A field can have only one writer. Keep each phoneme live and
                 // drive the shared mouth shape with the strongest current weight.
                 var mixer = EnsureAvatarSystemRoot(root).AddSlot("Visemes " + string.Join(" ", phonemes));
-                var max = mixer.AttachComponent<FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.Math.ValueMaxMulti<float>>();
+                var graph = new ExpressionFlux(mixer);
+                var max = graph.Node<FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.Math.ValueMaxMulti<float>>();
                 foreach (var phoneme in phonemes)
                 {
-                    var input = mixer.AttachComponent<FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.ValueInput<float>>();
+                    var input = graph.Node<FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.ValueInput<float>>(phoneme.ToString());
                     driver[phoneme].ForceLink(input.Value);
                     max.Operands.Add(input);
                 }
-                var output = mixer.AttachComponent<FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<float>>();
+                var output = graph.Node<FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<float>>();
                 output.Value.Target = max;
                 output.GetRootProxy(addIfMissing: true).Drive.Target = target.Key;
+                ExpressionFlux.Arrange(mixer);
             }
         }
         UniLog.Log($"表情からビセームを設定しました ({bindings.Select(b => b.Skin).Distinct().Count()} ドライバー)。");
