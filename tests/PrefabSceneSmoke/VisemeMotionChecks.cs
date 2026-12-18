@@ -24,8 +24,6 @@ internal static class VisemeMotionChecks
         var weights = Enumerable.Range(0, skin.MeshBlendshapeCount)
             .ToDictionary(skin.BlendShapeName, i => skin.BlendShapeWeights.GetElement(i));
 
-        // Replace only the analyzer signal in this in-memory instance. Leave
-        // the saved driver, source influences and mesh targets connected.
         var connected = direct != null
             ? Enum.GetValues<Viseme>().Where(v => direct[v]?.Target != null)
             : dynamicDriver.Drivers.SelectMany(d => d.Sources.Select(s => s.Viseme.Value));
