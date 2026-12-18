@@ -121,9 +121,6 @@ internal sealed class ExpressionFlux
         return null;
     }
 
-    public T Node<T>(string detail = null) where T : ProtoFluxNode, new() =>
-        NodeSlot(typeof(T), detail).AttachComponent<T>();
-
     public Component Node(string name, Type generic = null, params (string Port, IWorldElement Value)[] inputs)
     {
         _types ??= new[] { typeof(Component).Assembly, typeof(Nodes.Sequence).Assembly }

@@ -188,9 +188,13 @@ Voice=1 で1秒評価したとき、その音素だけで100になる shape を�
   保存後のドライバーの接続先をセットで確認する。
 - アイザラ、Omaneko、Tolass は複数の音素に同じ shape を指定する。期待値は
   Renderer・音素・shape の組で数える。ユニークな shape 数だけを比較すると欠落を見逃す。
-  保存データでは `field` が音素の直結先、`weightField` が最大値を合成した後のメッシュの接続先。
+  `DynamicVisemeDriver` では `Drivers` の各 `Target` に対して `Sources` の音素を一つずつ記録する。
+  `field` と `weightField` は同じウェイトを指す。旧版の ProtoFlux 合成では前者が音素の直結先、
+  後者が最大値を合成した後のメッシュの接続先。
   `PrefabSceneSmoke --viseme-package <package> <expectations.json>` はヘッドレスエンジンに
-  パッケージを読み戻し、ドライバー出力に個別・同時入力・ゼロを与えて各 shape の応答を確認する。
+  パッケージを読み戻し、音声解析を止めて Analyzer の出力にテスト信号を与える。
+  単独のヘッドレスワールドでもドライバーが更新されるよう `ForceFullUpdateCycle` を有効にする。
+  個別入力、同時入力（動的ドライバーは加算、旧版は最大値）、ゼロ、無音復帰で各 shape の応答を確認する。
   期待値は Unity 等から得た音素名と shape 名の JSON オブジェクトで指定する。
 - Ricorine は Descriptor の宣言配列が空でも FX を評価すると15音素が得られる。
   Bel Albino は `MouthMode=2`、`CN_MOUTH_MORPH_CANCEL_ENABLE=true`、`Voice=1` で

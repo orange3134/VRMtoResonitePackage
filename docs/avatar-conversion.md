@@ -29,10 +29,8 @@ VRM・VRChat とも、モデル取り込み時に作った `Assets` スロット
 `Assets`、`Avatar Settings`、`Avatar System` はアバタールート直下に置く。
 設定とシステムのスロット名は `<color=#00ffff>…</color>` でシアン表示する。
 表情の `Expressions`、装着者判定の `Avatar Root Identification`、メッシュの読み込み判定 `Mesh loaded check` と
-代替表示、VRM の `VRM Metadata`、複数の口形を合成する `Visemes …` は、必要な場合に
+代替表示、VRM の `VRM Metadata` は、必要な場合に
 `Avatar System` の子として生成する。入力モデルの同名スロットとは `ResoPon/AvatarSystem` タグで区別する。
-`Visemes …` の直下には ProtoFlux ノードごとに子スロットを作り、左から音素別の入力、最大値、出力の順に配置する。
-たとえば `Visemes PP nn ih` には音素名を付けた入力が3つ、最大値と出力が1つずつある。
 Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き、
 骨に追従する目のピボット、コライダー、一人称用レンダラーも対象の骨・メッシュの下に置く。
 
@@ -41,7 +39,7 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 
 ## 変換結果の生成 AI タグ
 
-2026-12-18 に Resonite の[生成 AI ポリシー](https://policies.resonite.com/GenerativeAI)と[ユーザーコンテンツ向けポリシー](https://policies.resonite.com/UserContentAI_Policy)を確認した。
+2026-12-19 に Resonite の[生成 AI ポリシー](https://policies.resonite.com/GenerativeAI)、[ユーザーコンテンツ向けポリシー](https://policies.resonite.com/UserContentAI_Policy)、[詳細タグの仕様](https://policies.resonite.com/GranularUserContentAI_Policy)を確認した。
 公式チャンネルへの一般公開では、生成 AI の利用が明らかなコンテンツに `AI_GeneratedContent` を付けて保存する。
 私的利用や外部だけでのパッケージ配布では任意だが、後から公式チャンネルに掲載できるよう、ResoPon は変換時に開示する。
 
@@ -56,7 +54,7 @@ ResoPon の設計・実装のほぼ全てに生成 AI を使っている。こ�
 | `Avatar System` や `Avatar Settings` を含む独自の構成 | 生成 AI が設計した階層を組み込むため `SceneUsage = Generation`。アセットや ProtoFlux の配置に必要なだけのスロットは数えない。 |
 | `Expressions` | 生成 AI が作成した表情制御の ProtoFlux は `CodeUsage = Generation`。`--no-expression-menu` でも入力・再生のグラフが残る。 |
 | `Expressions/Inputs/ContextMenu` | [表情メニュー](../src/ResoPon/Conversion/Expressions/ExpressionSystemSetup.Input.cs)の `Select expression` などの固定文言は生成 AI が作成したため `TextUsage = Generation`。メニューを省略した場合は対象外。 |
-| `Visemes …` | 複数の音素が同じ口形を駆動するときに [AvatarSetup](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) が最大値を選ぶ。生成 AI が作成したグラフなので `CodeUsage = Generation`。単一音素の直接接続は対象外。 |
+| 口形の割り当て | [AvatarSetup](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) が入力の対応を標準の `DirectVisemeDriver` または `DynamicVisemeDriver` に設定する。口形合成のコードを保存しないため、これだけでは `CodeUsage` を追加しない。 |
 | `Avatar Root Identification` と `Avatar Loading Display` | 装着者判定と読み込み表示は、人が作ったグラフを生成 AI が一部修正したため `CodeUsage = Modifications`。[再利用した画像](third-party-licenses.md#使用範囲)にこの分類を適用しない。 |
 | 入力由来のモデル・画像・表情名 | 形式変換、座標補正、材質の変換だけを理由に AI 利用とは扱わない。入力素材の由来は自動判定しない。提供元が AI 利用を明示している場合は公開前にその分も開示する。 |
 
@@ -86,13 +84,13 @@ ResoPon が追加したアバター階層は生成 AI が設計しました。�
 
 ### 保存結果の確認
 
-Resonite 2026.12.17.1160 で CactusBoy を変換し、`--inspect` と保存データで次の結果を確認した。
+Resonite 2026.12.17.1160 でおまねこ v1.1 を変換し、`--inspect` と保存データで次の結果を確認した。
 いずれもアバタールートに `ChildHierarchy` のタグが1件あり、`Source` は出力内容に一致し、`SceneUsage` は `Generation` だった。
 
 | 条件 | 保存した ProtoFlux の用途 | `CodeUsage` | `TextUsage` |
 |---|---|---|---|
-| 標準 | 表情制御、口形合成、装着者判定、読み込み表示 | `Generation` | `Generation` |
-| `--no-expression-menu` | 表情制御、口形合成、装着者判定、読み込み表示 | `Generation` | `None` |
+| 標準 | 表情制御、装着者判定、読み込み表示 | `Generation` | `Generation` |
+| `--no-expression-menu` | 表情制御、装着者判定、読み込み表示 | `Generation` | `None` |
 | `--no-avatar` | [読み込み表示](../src/ResoPon/Conversion/Avatar/MeshLoadingSetup.cs) | `Modifications` | `None` |
 
 ## 入力形式別のオプション対応

@@ -185,8 +185,9 @@ vrctomのコード、依存物、アバター素材、取得済みの期待値�
 `.tmp_verify/` に保持する。検証専用にPython公式のembeddable packageを展開する場合も、
 同梱の `LICENSE.txt`（PSF Licenseと内包コードの通知）を残し、版と入手元をローカルに記録する。
 これらを製品・リポジトリへ取り込まない検証では、配布用の第三者通知の追加対象にはしない。
-共有口形の合成は実行環境の `DirectVisemeDriver`、`ValueInput`、`ValueMaxMulti`、
-`ValueFieldDrive` の公開フィールドを接続する独立実装。FX の回帰テストは自作 YAML を使い、
+口形は実行環境の `DirectVisemeDriver` と `DynamicVisemeDriver` の公開フィールドに割り当てる独立実装。
+ローカルの reso-decompile（5b2c91380）と FrooxEngine 2026.12.17.1160 で接続と加算の仕様を確認した。
+FX の回帰テストは自作 YAML を使い、
 実アバターのコントローラーやクリップ、Resonite のコンポーネント実装は配布物に取り込まない。
 規約PDFのローカル確認に使うpypdf等の補助ツールも同様に、取得版・出典・ハッシュと
 同梱ライセンスをローカルに保持する。再検査スクリプトはPython標準ライブラリだけを使い、

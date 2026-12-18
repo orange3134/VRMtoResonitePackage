@@ -78,6 +78,7 @@ internal static class StructureSnapshot
                             analyzers.Add(Scalar(data.TryGetNode("ID")), id);
                             break;
                         case "[FrooxEngine]FrooxEngine.DirectVisemeDriver":
+                        case "[FrooxEngine]FrooxEngine.DynamicVisemeDriver":
                             drivers.Add((id, data));
                             break;
                         case "[FrooxEngine]FrooxEngine.SkinnedMeshRenderer":
@@ -105,13 +106,32 @@ internal static class StructureSnapshot
                     ? meshInfo.GetValueOrDefault(url).Shapes : null;
             }
             string[] phonemes = { "Silence", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "ih", "oh", "ou" };
+            IEnumerable<(string Phoneme, string Field)> Connections(DataTreeDictionary data)
+            {
+                if (data.TryGetNode("Drivers") is { } targets)
+                {
+                    foreach (var target in Array(targets).Cast<DataTreeDictionary>())
+                    {
+                        string field = Scalar(target.TryGetNode("Target"));
+                        foreach (var input in Array(target.TryGetNode("Sources")).Cast<DataTreeDictionary>())
+                        {
+                            string value = Scalar(input.TryGetNode("Viseme"));
+                            yield return (int.TryParse(value, out int i) && (uint)i < phonemes.Length ? phonemes[i] : value, field);
+                        }
+                    }
+                    yield break;
+                }
+                foreach (string phoneme in phonemes)
+                    if (Scalar(data.TryGetNode(phoneme)) is string field)
+                        yield return (phoneme, field);
+            }
+
             return drivers.Select(d =>
             {
                 string source = Scalar(d.Data.TryGetNode("Source"));
                 var bindings = new List<object>();
-                foreach (string phoneme in phonemes)
+                foreach (var (phoneme, field) in Connections(d.Data))
                 {
-                    string field = Scalar(d.Data.TryGetNode(phoneme));
                     if (field == null) continue;
                     string[] mixed = mixedTargets.GetValueOrDefault(field);
                     string weightField = mixed is { Length: 1 } ? mixed[0] : field;
