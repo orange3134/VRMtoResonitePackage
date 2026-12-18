@@ -38,6 +38,9 @@ Unity Editor は不要です。
 
 Resonite でワールドを開き、生成された `.resonitepackage` を Resonite の画面にドラッグします。
 
+ResoPon が追加した部分の AI 利用は、アバタールートの[AI タグ](docs/avatar-conversion.md#変換結果の生成-ai-タグ)で確認できます。
+公式チャンネルで公開する前に、元の素材の AI 利用も分かる範囲で開示してください。
+
 [変換の設定と注意点](docs/standalone.md) ・ [表情の操作](docs/expression-system.md#操作)
 
 ## 開発環境

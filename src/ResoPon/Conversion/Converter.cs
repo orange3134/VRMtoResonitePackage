@@ -337,7 +337,7 @@ public static partial class Converter
             .FirstOrDefault(v => v.VariableName.Value == "modular_avatar/AvatarRoot");
         if (avatarRootVariable != null)
             UniLog.Log($"Export AvatarRoot reference: linked={avatarRootVariable.Reference.Target == root}");
-        SavedGraph graph = root.SaveObject(DependencyHandling.CollectAssets);
+        SavedGraph graph = SaveAvatar(root);
         string ownerId = world.LocalUser.UserID ?? world.LocalUser.MachineID;
         SkyFrost.Base.Record record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(root.Name, ownerId, null);
         await default(ToBackground);
@@ -345,6 +345,66 @@ public static partial class Converter
             PackageCreator.BuildPackage(world.Engine, record, graph, stream, includeVariants: false));
         await default(ToWorld);
         return savedPath;
+    }
+
+    internal static SavedGraph SaveAvatar(Slot root)
+    {
+        AddAiDisclosure(root);
+        return root.SaveObject(DependencyHandling.CollectAssets);
+    }
+
+    private static void AddAiDisclosure(Slot root)
+    {
+        Slot system = root.Children.FirstOrDefault(slot => slot.Tag == AvatarSetup.AvatarSystemTag);
+        if (system == null && !root.Children.Any(slot =>
+            slot.GetComponents<DynamicReferenceVariable<Slot>>().Any(v =>
+                v.VariableName.Value == "modular_avatar/AvatarSettingsRoot" && v.Reference.Target == slot)))
+            return;
+
+        Slot expressions = system?.FindChild("Expressions");
+        bool visemes = system != null && system.Children.Any(slot => slot.Name.StartsWith("Visemes ", StringComparison.Ordinal));
+        bool wearer = system?.FindChild("Avatar Root Identification") != null;
+        bool loading = system?.FindChild("Avatar Loading Display") != null;
+        bool menu = expressions?.GetComponentInChildren<RootContextMenuItem>() != null;
+        bool generatedCode = expressions != null || visemes;
+        bool editedCode = wearer || loading;
+
+        var disclosure = root.GetComponent<AI_GeneratedContent>();
+        bool keepGeneral = disclosure != null && disclosure.UsageDetails.Count == 0;
+        disclosure ??= root.AttachComponent<AI_GeneratedContent>();
+        disclosure.TagScope.Value = AI_GeneratedContent.Scope.ChildHierarchy;
+        if (string.IsNullOrWhiteSpace(disclosure.Source.Value))
+            disclosure.Source.Value = "ResoPon: AI-designed avatar hierarchy" +
+                (generatedCode ? ", AI-generated ProtoFlux" : "") +
+                (editedCode ? ", AI-edited ProtoFlux" : "") +
+                (menu ? ", AI-generated menu labels" : "");
+        if (keepGeneral) return;
+
+        var descriptions = new List<(string English, string Japanese)>
+        {
+            ("AI designed the avatar hierarchy added by ResoPon.", "ResoPon が追加したアバター階層は生成 AI が設計しました。")
+        };
+        if (expressions != null)
+            descriptions.Add(("AI generated the expression control ProtoFlux.", "表情制御の ProtoFlux は生成 AI が作成しました。"));
+        if (menu)
+            descriptions.Add(("AI wrote the fixed expression menu labels.", "表情メニューの固定文言は生成 AI が作成しました。"));
+        if (visemes)
+            descriptions.Add(("AI generated the viseme mixing ProtoFlux.", "口形合成の ProtoFlux は生成 AI が作成しました。"));
+        if (wearer)
+            descriptions.Add(("AI modified parts of the wearer detection ProtoFlux.", "装着者判定の ProtoFlux は生成 AI が一部修正しました。"));
+        if (loading)
+            descriptions.Add(("AI modified parts of the loading display ProtoFlux.", "読み込み表示の ProtoFlux は生成 AI が一部修正しました。"));
+        string description = string.Join(" ", descriptions.Select(d => d.English)) + "\n" +
+            string.Concat(descriptions.Select(d => d.Japanese));
+        if (disclosure.UsageDetails.Any(d => d.ToolName.Value == "ResoPon" && d.Description.Value == description)) return;
+
+        var detail = disclosure.UsageDetails.Add();
+        detail.ToolName.Value = "ResoPon";
+        detail.Description.Value = description;
+        detail.SceneUsage.HighestUsageLevel.Value = AI_UsageLevel.Generation;
+        detail.TextUsage.HighestUsageLevel.Value = menu ? AI_UsageLevel.Generation : AI_UsageLevel.None;
+        detail.CodeUsage.HighestUsageLevel.Value = generatedCode ? AI_UsageLevel.Generation :
+            editedCode ? AI_UsageLevel.Modifications : AI_UsageLevel.None;
     }
 
     private static string SanitizeFileName(string name)

@@ -88,11 +88,19 @@ internal static class VrmExpressionChecks
                 var driver = avatar.AttachComponent<EyeLinearDriver>(); driver.EyeManager.Target = eyes;
                 var eye = driver.Eyes.Add(); eye.Side.Value = EyeSide.Left;
                 eye.OpenCloseTarget.Target = face.GetBlendShape("Blink");
+                if (sparse)
+                {
+                    var existing = avatar.AttachComponent<AI_GeneratedContent>();
+                    existing.Source.Value = "Original source";
+                    var original = existing.UsageDetails.Add();
+                    original.ToolName.Value = "Original tool";
+                    original.ImageUsage.HighestUsageLevel.Value = AI_UsageLevel.Modifications;
+                }
                 var root = await VrmExpressionAdapter.BuildAsync(avatar, vrm, resolver, menu: true);
                 await Frames(30);
                 await Verify(avatar, vrm, version, sparse);
                 string snapshot = ExpressionPackageSnapshot.Capture(root, Path.Combine(artifacts, name + "-before"));
-                var graph = avatar.SaveObject(DependencyHandling.CollectAssets);
+                var graph = Converter.SaveAvatar(avatar);
                 var record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(avatar.Name, avatar.World.LocalUser.MachineID, null);
                 string package = Path.Combine(artifacts, name + ".resonitepackage");
                 await default(ToBackground);
@@ -101,6 +109,7 @@ internal static class VrmExpressionChecks
                 await default(ToWorld);
                 restored = parent.AddSlot(name + " restored");
                 await PackageImporter.ImportPackage(package, restored); await default(ToWorld); await Frames(120);
+                CheckDisclosure(restored, sparse);
                 await Verify(restored, vrm, version, sparse);
                 Check(snapshot == ExpressionPackageSnapshot.Capture(restored.FindExpressionRoot(), Path.Combine(artifacts, name + "-after")),
                     "VRM catalog, poses, outputs and all 64 mappings survive package reload");
@@ -108,6 +117,41 @@ internal static class VrmExpressionChecks
             finally { restored?.Destroy(); avatar.Destroy(); }
         }
         Console.WriteLine("VRM EXPRESSIONS: VRM0/1 presets, missing/custom presets, all 64 cells, outputs, blink, menus and package reload passed");
+    }
+
+    private static void CheckDisclosure(Slot avatar, bool hasOriginal)
+    {
+        var expressions = avatar.FindExpressionRoot();
+        var tag = avatar.GetComponentsInChildren<AI_GeneratedContent>().Single();
+        Check(tag.Slot == avatar && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+            expressions.GetComponentsInChildren<ProtoFluxNode>().Count > 0,
+            "one root disclosure covers the avatar and its expression graph");
+        Check(tag.UsageDetails.Count == (hasOriginal ? 2 : 1), "package retains one detail per source");
+        if (hasOriginal)
+        {
+            var original = tag.UsageDetails.Single(d => d.ToolName.Value == "Original tool");
+            Check(tag.Source.Value == "Original source" &&
+                original.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.Modifications,
+                "the source disclosure survives expression setup and reload");
+        }
+        else
+        {
+            Check(tag.Source.Value == "ResoPon: AI-designed avatar hierarchy, AI-generated ProtoFlux, AI-edited ProtoFlux, AI-generated menu labels",
+                "the root source summarizes the generated and edited content");
+        }
+        var detail = tag.UsageDetails.Single(d => d.ToolName.Value == "ResoPon");
+        Check(detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+            detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+            detail.TextUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+            !detail.Translation.Value && !detail.LiveInteraction.Value &&
+            detail.ModelUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&
+            detail.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.None,
+            "ResoPon discloses its own hierarchy and code separately from source assets");
+        Check(detail.Description.Value == "AI designed the avatar hierarchy added by ResoPon. AI generated the expression control ProtoFlux. " +
+                "AI wrote the fixed expression menu labels. AI modified parts of the wearer detection ProtoFlux.\n" +
+                "ResoPon が追加したアバター階層は生成 AI が設計しました。表情制御の ProtoFlux は生成 AI が作成しました。" +
+                "表情メニューの固定文言は生成 AI が作成しました。装着者判定の ProtoFlux は生成 AI が一部修正しました。",
+            "the disclosure distinguishes generated logic from partial edits in English and Japanese");
     }
 
     private static async Task Verify(Slot avatar, AvatarModel source, int version, bool sparse)

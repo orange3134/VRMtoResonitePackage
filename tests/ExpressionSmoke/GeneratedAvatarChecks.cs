@@ -6,15 +6,79 @@ using FrooxEngine.Store;
 using Renderite.Shared;
 using SkyFrost.Base;
 using VrmToResonitePackage;
+using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
 
 internal static class GeneratedAvatarChecks
 {
     public static async Task Run(Slot parent, string artifacts)
     {
+        var settingsOnly = parent.AddSlot("Settings only");
+        try
+        {
+            AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly).AddSlot("Eye Swing");
+            await Frames(30);
+            Converter.SaveAvatar(settingsOnly);
+            Converter.SaveAvatar(settingsOnly);
+            var tag = settingsOnly.GetComponentsInChildren<AI_GeneratedContent>().Single();
+            Check(tag.Slot == settingsOnly && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+                tag.Source.Value == "ResoPon: AI-designed avatar hierarchy", "saving twice keeps a single root disclosure");
+            var detail = tag.UsageDetails.Single();
+            Check(detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+                detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&
+                !detail.Description.Value.Contains("ProtoFlux"), "settings alone disclose only the added hierarchy");
+        }
+        finally { settingsOnly.Destroy(); }
+
+        var generic = parent.AddSlot("Existing general disclosure");
+        try
+        {
+            var existing = generic.AttachComponent<AI_GeneratedContent>();
+            existing.Source.Value = "Original source";
+            AvatarSetup.EnsureAvatarRootIdentification(generic);
+            Converter.SaveAvatar(generic);
+            var tag = generic.GetComponentsInChildren<AI_GeneratedContent>().Single();
+            Check(tag.Source.Value == "Original source" && tag.UsageDetails.Count == 0,
+                "adding details would hide the original general disclosure");
+        }
+        finally { generic.Destroy(); }
+
+        await CheckVisemeDisclosure(parent, shared: false);
+        await CheckVisemeDisclosure(parent, shared: true);
+
         foreach (var (source, expectedSwing) in new[]
             { (ModelSource.Vrm0, 4f), (ModelSource.Vrm1, 4f), (ModelSource.VrchatFbx, 10f) })
             await RunCase(parent, artifacts, source, expectedSwing);
+    }
+
+    private static async Task CheckVisemeDisclosure(Slot parent, bool shared)
+    {
+        var avatar = parent.AddSlot("Visemes without expressions");
+        try
+        {
+            var face = await ExpressionMeshDriverChecks.Mesh(avatar, ["A", "I"]);
+            var source = new VrchatAvatar();
+            source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "aa", BlendShapeName = "A" });
+            source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "ih", BlendShapeName = shared ? "A" : "I" });
+            var model = VrchatModelAdapter.ToAvatarModel(source);
+            AvatarSetup.SetupVisemesFromVrm(avatar, model, new BlendshapeResolver(avatar, model));
+            await Frames(30);
+            Check(face.GetBlendShape("A").IsDriven && face.GetBlendShape("I").IsDriven == !shared,
+                "the two phonemes drive the expected mouth shapes");
+            Check(avatar.GetComponentsInChildren<ProtoFluxNode>().Any() == shared,
+                "only shared visemes need a mixing graph");
+            AvatarSetup.EnsureAvatarRootIdentification(avatar);
+            Converter.SaveAvatar(avatar);
+            var tag = avatar.GetComponentsInChildren<AI_GeneratedContent>().Single();
+            var detail = tag.UsageDetails.Single();
+            Check(tag.Slot == avatar && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+                detail.CodeUsage.HighestUsageLevel.Value == (shared ? AI_UsageLevel.Generation : AI_UsageLevel.Modifications) &&
+                tag.Source.Value.Contains("AI-generated ProtoFlux") == shared &&
+                detail.Description.Value.Contains("viseme mixing") == shared &&
+                detail.Description.Value.Contains("口形合成") == shared,
+                $"viseme disclosure without expressions matches the saved mixer (shared={shared})");
+        }
+        finally { avatar.Destroy(); }
     }
 
     private static async Task RunCase(Slot parent, string artifacts, ModelSource source, float expectedSwing)
@@ -27,9 +91,14 @@ internal static class GeneratedAvatarChecks
                 "converter embeds no avatar helper packages");
             const string systemName = "<color=#00ffff>Avatar System</color>";
             var authored = avatar.AddSlot(systemName);
+            authored.AddSlot("Expressions");
+            authored.AddSlot("Avatar Loading Display");
+            Converter.SaveAvatar(avatar);
+            Check(avatar.GetComponentsInChildren<AI_GeneratedContent>().Count == 0,
+                "authored objects with matching names do not imply AI usage");
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
-            Check(avatar.AvatarSystem().Name == systemName && authored.ChildrenCount == 0,
+            Check(avatar.AvatarSystem().Name == systemName && authored.ChildrenCount == 2,
                 "generated system has its own folder alongside a same-named authored object");
             Check(avatar.AvatarSystem().Children.Count(s => s.Name == "Avatar Root Identification") == 1, "identification is idempotent");
             AvatarSetup.SetupEyeSwing(avatar, avatar.AddSlot("Eye Manager").AttachComponent<EyeRotationDriver>(), source);
@@ -78,7 +147,7 @@ internal static class GeneratedAvatarChecks
             Check(renderer.Enabled && !standIn.ActiveSelf, "loaded mesh hides stand-in and enables avatar renderer");
 
             // Save while dequipped: no synthetic wearer references should escape into the package.
-            var graph = avatar.SaveObject(DependencyHandling.CollectAssets);
+            var graph = Converter.SaveAvatar(avatar);
             var record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(avatar.Name, avatar.World.LocalUser.MachineID, null);
             string package = Path.Combine(artifacts, $"GeneratedAvatar-{source}.resonitepackage");
             var engine = avatar.Engine;
@@ -91,6 +160,20 @@ internal static class GeneratedAvatarChecks
             await PackageImporter.ImportPackage(package, restored);
             await default(ToWorld);
             await Frames(120);
+            var tag = restored.GetComponentsInChildren<AI_GeneratedContent>().Single();
+            var detail = tag.UsageDetails.Single();
+            Check(tag.Slot == restored && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+                tag.Source.Value == "ResoPon: AI-designed avatar hierarchy, AI-edited ProtoFlux" &&
+                detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+                detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Modifications &&
+                detail.TextUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&
+                detail.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.None,
+                "helpers alone disclose partial edits to human-authored code and the generated hierarchy");
+            Check(detail.Description.Value.Contains("AI modified parts of the wearer detection ProtoFlux.") &&
+                detail.Description.Value.Contains("AI modified parts of the loading display ProtoFlux.") &&
+                detail.Description.Value.Contains("装着者判定") && detail.Description.Value.Contains("読み込み表示") &&
+                !detail.Description.Value.Contains("表情制御"),
+                "helper descriptions cover both modified graphs without claiming expression generation");
             var restoredStandIn = restored.AvatarSystem()
                 .FindChild("Avatar Loading Display").FindChild("LoadingStandin");
             // Exercise the hidden thumbnail graph as if a fresh client was still loading meshes.

@@ -37,6 +37,62 @@ Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き
 エンジン起動・アセット待機・パッケージ出力は[ヘッドレスエンジン](headless-engine.md)、
 工程別の計測は[変換性能の診断](conversion-performance.md)を参照する。
 
+## 変換結果の生成 AI タグ
+
+2026-12-18 に Resonite の[生成 AI ポリシー](https://policies.resonite.com/GenerativeAI)と[ユーザーコンテンツ向けポリシー](https://policies.resonite.com/UserContentAI_Policy)を確認した。
+公式チャンネルへの一般公開では、生成 AI の利用が明らかなコンテンツに `AI_GeneratedContent` を付けて保存する。
+私的利用や外部だけでのパッケージ配布では任意だが、後から公式チャンネルに掲載できるよう、ResoPon は変換時に開示する。
+
+### 出力別の判定
+
+ResoPon の設計・実装のほぼ全てに生成 AI を使っている。これはプロジェクトの開発経緯を表す。
+[既存ツールの例外](https://policies.resonite.com/UserContentAI_Policy)は、特定の作品を作るために用意したものではないツールを、生成 AI 機能を使わずに利用する場合に適用される。
+一方、ツールに含まれる AI 生成のグラフや設計を変換物に組み込む場合は、その部分を開示する。以下はこの区別を ResoPon の出力に当てはめた判断である。
+
+| 保存物 | ResoPon が記録する分類と根拠 |
+|---|---|
+| `Avatar System` や `Avatar Settings` を含む独自の構成 | 生成 AI が設計した階層を組み込むため `SceneUsage = Generation`。アセットや ProtoFlux の配置に必要なだけのスロットは数えない。 |
+| `Expressions` | 生成 AI が作成した表情制御の ProtoFlux は `CodeUsage = Generation`。`--no-expression-menu` でも入力・再生のグラフが残る。 |
+| `Expressions/Inputs/ContextMenu` | [表情メニュー](../src/ResoPon/Conversion/Expressions/ExpressionSystemSetup.Input.cs)の `Select expression` などの固定文言は生成 AI が作成したため `TextUsage = Generation`。メニューを省略した場合は対象外。 |
+| `Visemes …` | 複数の音素が同じ口形を駆動するときに [AvatarSetup](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) が最大値を選ぶ。生成 AI が作成したグラフなので `CodeUsage = Generation`。単一音素の直接接続は対象外。 |
+| `Avatar Root Identification` と `Avatar Loading Display` | 装着者判定と読み込み表示は、人が作ったグラフを生成 AI が一部修正したため `CodeUsage = Modifications`。[再利用した画像](third-party-licenses.md#使用範囲)にこの分類を適用しない。 |
+| 入力由来のモデル・画像・表情名 | 形式変換、座標補正、材質の変換だけを理由に AI 利用とは扱わない。入力素材の由来は自動判定しない。提供元が AI 利用を明示している場合は公開前にその分も開示する。 |
+
+制作経緯は開発者の申告に基づく。保存済みの構造から分かるのは配置と内容までである。
+利用者が読む文言の生成は `TextUsage`、生成 AI による翻訳は `Translation`、生成 AI 機能との直接のやり取りは `LiveInteraction` に記す。
+固定文言の作成は翻訳や実行時の AI 連携に含めない。
+
+### タグの範囲と説明
+
+[詳細タグの仕様](https://policies.resonite.com/GranularUserContentAI_Policy)では階層の指定と利用内容の詳細はそれぞれ任意。
+保存階層内の一般タグ一つで開示できる。詳細を記す場合は、把握している全用途を含める。
+
+[Converter.SaveAvatar](../src/ResoPon/Conversion/Converter.cs) は VRM・VRChat 共通の保存処理で、ResoPon が追加した構成を調べる。
+`ResoPon/AvatarSystem` タグの付いた `Avatar System` か、`modular_avatar/AvatarSettingsRoot` が自身を参照する設定スロットがあれば、アバタールートに `AI_GeneratedContent` を一つ置く。
+どちらもなければ開示を追加しない。
+
+- `TagScope = ChildHierarchy` でルートと配下の全対象を覆う。Resonite がこのアバター単体の階層割合を計算すると、対象範囲は100%になる。これは入力モデルや画像の生成割合を示す値ではない。ワールド保存時はアバターを含む保存範囲で計算する。ほかに `Global` があると割合は算出されない。
+- `Source` はインスペクターで読める英語の要約で、上限は128文字。標準変換の例は `ResoPon: AI-designed avatar hierarchy, AI-generated ProtoFlux, AI-edited ProtoFlux, AI-generated menu labels`。出力にない用途は省く。
+- Resonite 2026.12.17.1160 の `FrooxEngine.dll` では、`UsageDetails` が空なら `Source`、詳細があれば各項目の `ToolName` を `ai_source:` タグに使う。同じスロットに同種のコンポーネントは一つだけなので、ルートの既存タグは再利用し、記入済みの `Source` を保持する。既存の詳細には ResoPon の項目を追加する。既存の一般タグは、元の用途を隠さないよう詳細を空のままにする。
+- `UsageDetails` の一つの項目に用途をまとめ、分類ごとに最も高い `HighestUsageLevel` を記録する。対象なしは `None`、AI の案を基に人が制作した場合は `Concepts`、人の作品を AI が部分修正した場合は `Modifications`、AI が生成した要素が残る場合は人が後で修正しても `Generation` とする。
+- `ToolName` に `ResoPon`、`Description` に英語と日本語の説明を入れる。言語と順序は ResoPon の規約。例えば、セットアップを省略し、追加した階層と読み込み表示だけが対象の場合は次の2行になる。
+
+```text
+AI designed the avatar hierarchy added by ResoPon. AI modified parts of the loading display ProtoFlux.
+ResoPon が追加したアバター階層は生成 AI が設計しました。読み込み表示の ProtoFlux は生成 AI が一部修正しました。
+```
+
+### 保存結果の確認
+
+Resonite 2026.12.17.1160 で CactusBoy を変換し、`--inspect` と保存データで次の結果を確認した。
+いずれもアバタールートに `ChildHierarchy` のタグが1件あり、`Source` は出力内容に一致し、`SceneUsage` は `Generation` だった。
+
+| 条件 | 保存した ProtoFlux の用途 | `CodeUsage` | `TextUsage` |
+|---|---|---|---|
+| 標準 | 表情制御、口形合成、装着者判定、読み込み表示 | `Generation` | `Generation` |
+| `--no-expression-menu` | 表情制御、口形合成、装着者判定、読み込み表示 | `Generation` | `None` |
+| `--no-avatar` | [読み込み表示](../src/ResoPon/Conversion/Avatar/MeshLoadingSetup.cs) | `Modifications` | `None` |
+
 ## 入力形式別のオプション対応
 
 GUI と `--use-settings` を指定した CLI は [GuiSettings.ApplyConversionDefaults](../src/ResoPon/Application/Desktop/GuiSettings.cs) で保存設定を適用する。CLI で保存値を上書きするには `--no-face-tracking`、`--expression-menu`、`--no-default-user-scale` も使える。
