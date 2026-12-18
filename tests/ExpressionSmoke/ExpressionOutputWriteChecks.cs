@@ -38,6 +38,11 @@ internal static class ExpressionOutputWriteChecks
             b.Value = 0.123f;
             await Frames(90);
             Near(b.Value, 0.123f, "unworn startup does not write static Base even on the host");
+            VrmToResonitePackage.Converter.SaveAvatar(avatar);
+            var detail = avatar.GetComponentsInChildren<AI_GeneratedContent>().Single().UsageDetails.Single();
+            Check(detail.TextUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&
+                detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+                !detail.Description.Value.Contains("表情メニュー"), "expressions without a menu disclose code but no menu labels");
             var core = expressions.FindChild("API").FindChild("Internal"); var catalog = expressions.FindChild("Clips");
             var table = expressions.FindChild("DV").FindChild("GestureTable"); var outputs = expressions.FindChild("Outputs");
             var outputA = outputs.FindChild("A"); var outputB = outputs.FindChild("B");

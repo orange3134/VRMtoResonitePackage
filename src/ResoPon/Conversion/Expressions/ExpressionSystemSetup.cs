@@ -82,13 +82,6 @@ internal sealed partial class ExpressionSystemSetup
         setup.BuildPlayback();
         setup.BuildResetState();
         setup.BuildLifecycle();
-        var disclosure = setup._root.AttachComponent<AI_GeneratedContent>();
-        disclosure.TagScope.Value = AI_GeneratedContent.Scope.ChildHierarchy;
-        var detail = disclosure.UsageDetails.Add();
-        detail.CodeUsage.HighestUsageLevel.Value = AI_UsageLevel.Generation;
-        detail.ToolName.Value = "ResoPon (AI-assisted development)";
-        detail.Description.Value = "The expression-control ProtoFlux added by ResoPon includes AI-generated logic that was revised by hand.\n" +
-            "ResoPon が追加する表情制御 ProtoFlux には、生成 AI で作成し、人が修正したロジックが含まれる。";
         ExpressionFlux.BindSlotReferences(setup._root);
         ExpressionFlux.Arrange(setup._root);
         setup.ArrangeSlots();

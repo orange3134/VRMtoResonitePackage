@@ -337,7 +337,7 @@ public static partial class Converter
             .FirstOrDefault(v => v.VariableName.Value == "modular_avatar/AvatarRoot");
         if (avatarRootVariable != null)
             UniLog.Log($"Export AvatarRoot reference: linked={avatarRootVariable.Reference.Target == root}");
-        SavedGraph graph = root.SaveObject(DependencyHandling.CollectAssets);
+        SavedGraph graph = SaveAvatar(root);
         string ownerId = world.LocalUser.UserID ?? world.LocalUser.MachineID;
         SkyFrost.Base.Record record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(root.Name, ownerId, null);
         await default(ToBackground);
@@ -345,6 +345,47 @@ public static partial class Converter
             PackageCreator.BuildPackage(world.Engine, record, graph, stream, includeVariants: false));
         await default(ToWorld);
         return savedPath;
+    }
+
+    internal static SavedGraph SaveAvatar(Slot root)
+    {
+        Slot system = root.Children.FirstOrDefault(slot => slot.Tag == AvatarSetup.AvatarSystemTag);
+        Slot target = system ?? root.Children.FirstOrDefault(slot =>
+            slot.GetComponents<DynamicReferenceVariable<Slot>>().Any(v =>
+                v.VariableName.Value == "modular_avatar/AvatarSettingsRoot" && v.Reference.Target == slot));
+        if (target == null) return root.SaveObject(DependencyHandling.CollectAssets);
+
+        var disclosure = target.AttachComponent<AI_GeneratedContent>();
+        disclosure.TagScope.Value = AI_GeneratedContent.Scope.Global;
+        var detail = disclosure.UsageDetails.Add();
+        detail.ToolName.Value = "ResoPon";
+        detail.SceneUsage.HighestUsageLevel.Value = AI_UsageLevel.Generation;
+        var descriptions = new List<(string English, string Japanese)>
+        {
+            ("AI designed the avatar hierarchy added by ResoPon.", "ResoPon が追加したアバター階層は生成 AI が設計しました。")
+        };
+        Slot expressions = system?.FindChild("Expressions");
+        bool visemes = system != null && system.Children.Any(slot => slot.Name.StartsWith("Visemes ", StringComparison.Ordinal));
+        bool wearer = system?.FindChild("Avatar Root Identification") != null;
+        bool loading = system?.FindChild("Avatar Loading Display") != null;
+        if (expressions != null)
+            descriptions.Add(("AI generated the expression control ProtoFlux.", "表情制御の ProtoFlux は生成 AI が作成しました。"));
+        if (expressions?.GetComponentInChildren<RootContextMenuItem>() != null)
+        {
+            detail.TextUsage.HighestUsageLevel.Value = AI_UsageLevel.Generation;
+            descriptions.Add(("AI wrote the fixed expression menu labels.", "表情メニューの固定文言は生成 AI が作成しました。"));
+        }
+        if (visemes)
+            descriptions.Add(("AI generated the viseme mixing ProtoFlux.", "口形合成の ProtoFlux は生成 AI が作成しました。"));
+        if (wearer)
+            descriptions.Add(("AI modified parts of the wearer detection ProtoFlux.", "装着者判定の ProtoFlux は生成 AI が一部修正しました。"));
+        if (loading)
+            descriptions.Add(("AI modified parts of the loading display ProtoFlux.", "読み込み表示の ProtoFlux は生成 AI が一部修正しました。"));
+        detail.CodeUsage.HighestUsageLevel.Value = expressions != null || visemes ? AI_UsageLevel.Generation :
+            wearer || loading ? AI_UsageLevel.Modifications : AI_UsageLevel.None;
+        detail.Description.Value = string.Join(" ", descriptions.Select(d => d.English)) + "\n" +
+            string.Concat(descriptions.Select(d => d.Japanese));
+        return root.SaveObject(DependencyHandling.CollectAssets);
     }
 
     private static string SanitizeFileName(string name)

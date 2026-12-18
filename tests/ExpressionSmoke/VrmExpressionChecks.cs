@@ -98,7 +98,7 @@ internal static class VrmExpressionChecks
                 await Frames(30);
                 await Verify(avatar, vrm, version, sparse);
                 string snapshot = ExpressionPackageSnapshot.Capture(root, Path.Combine(artifacts, name + "-before"));
-                var graph = avatar.SaveObject(DependencyHandling.CollectAssets);
+                var graph = Converter.SaveAvatar(avatar);
                 var record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(avatar.Name, avatar.World.LocalUser.MachineID, null);
                 string package = Path.Combine(artifacts, name + ".resonitepackage");
                 await default(ToBackground);
@@ -129,18 +129,24 @@ internal static class VrmExpressionChecks
                 original.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.Modifications,
                 "the source disclosure survives expression setup and reload");
         }
-        var tag = tags.Single(t => t.Slot == expressions);
-        Check(tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+        var tag = tags.Single(t => t.Slot == avatar.AvatarSystem());
+        Check(tag.TagScope.Value == AI_GeneratedContent.Scope.Global &&
             expressions.GetComponentsInChildren<ProtoFluxNode>().Count > 0,
-            "the disclosure covers the expression graph");
+            "the disclosure covers the expression graph and the added hierarchy");
         var detail = tag.UsageDetails.Single();
         Check(detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
-            detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.None,
-            "expression ProtoFlux discloses generated code without classifying the slot hierarchy");
-        Check(detail.ToolName.Value == "ResoPon (AI-assisted development)" &&
-            detail.Description.Value == "The expression-control ProtoFlux added by ResoPon includes AI-generated logic that was revised by hand.\n" +
-                "ResoPon が追加する表情制御 ProtoFlux には、生成 AI で作成し、人が修正したロジックが含まれる。",
-            "the saved disclosure describes the generated logic in English and Japanese");
+            detail.SceneUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+            detail.TextUsage.HighestUsageLevel.Value == AI_UsageLevel.Generation &&
+            !detail.Translation.Value && !detail.LiveInteraction.Value &&
+            detail.ModelUsage.HighestUsageLevel.Value == AI_UsageLevel.None &&
+            detail.ImageUsage.HighestUsageLevel.Value == AI_UsageLevel.None,
+            "ResoPon discloses its own hierarchy and code separately from source assets");
+        Check(detail.ToolName.Value == "ResoPon" &&
+            detail.Description.Value == "AI designed the avatar hierarchy added by ResoPon. AI generated the expression control ProtoFlux. " +
+                "AI wrote the fixed expression menu labels. AI modified parts of the wearer detection ProtoFlux.\n" +
+                "ResoPon が追加したアバター階層は生成 AI が設計しました。表情制御の ProtoFlux は生成 AI が作成しました。" +
+                "表情メニューの固定文言は生成 AI が作成しました。装着者判定の ProtoFlux は生成 AI が一部修正しました。",
+            "the disclosure distinguishes generated logic from partial edits in English and Japanese");
     }
 
     private static async Task Verify(Slot avatar, AvatarModel source, int version, bool sparse)

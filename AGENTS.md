@@ -37,15 +37,14 @@ Resonite API の最終確認は実行対象のインストール済み DLL で�
 
 ## Resonite の生成 AI タグ
 
-- タグ付けに影響する変換・出力を実装または変更する前に、[Resonite の生成 AI ポリシー](https://policies.resonite.com/GenerativeAI)、[ユーザーコンテンツ向けポリシー](https://policies.resonite.com/UserContentAI_Policy)、[詳細タグの仕様](https://policies.resonite.com/GranularUserContentAI_Policy) の最新版を確認する。この節や過去の判断より現行ポリシーを優先し、変更時は確認日・適用した分類・判断根拠を PR に記録する。
-- ResoPon 本体の開発・配布と、変換物の由来を区別する。生成 AI で開発した汎用コンバーターを実行しただけで、変換物全体に `Modifications` などを付けない。一方、外部配布のパッケージも後から公式チャンネルに掲載されうるため、出力に残る AI 由来のコード・素材・構造は、現行ポリシーに従って変換時に開示する。
-- 現行方針では、AI が生成したロジックを含む表情制御 ProtoFlux を出力した場合は `AI_GeneratedContent` の `CodeUsage: Generation` として扱う。人が修正・リファクタしても、生成ロジックが残る限り分類は変えない。AI の提案を参考に人が実装した場合は `Concepts`、既存の人製コードを AI で部分修正した場合は `Modifications` と区別する。タグの要否は実際の出力で判断し、メニューの有無だけで判定しない。
-- `SceneUsage` は AI 利用が階層・構造そのものに及ぶ場合に分類し、ProtoFlux や素材を配置するためだけのスロットを重複計上しない。詳細タグは確認できる利用を漏れなく表し、該当する各分類の最も高い段階を設定する。分類が確定しないが開示が必要な場合は、推測で詳細を付けず一般タグを使用する。
-- `ToolName` は英語で記載する（例: `ResoPon (AI-assisted development)`）。AI ツール名を明記する場合は、実際に使用したと確認できるものだけを記載する。
-- `Description` は英語、日本語の順で同じ欄に記載する。何を生成 AI で作成し、出力のどこに使ったかを具体的に述べる。他の部分での AI 利用の有無を推測したり、使っていないと主張したりしない。確認できている別の利用は、必要に応じて別の一文や `UsageDetails` に記録する。
-  - EN: The expression-control ProtoFlux added by ResoPon includes AI-generated logic that was revised by hand.
-  - JA: ResoPon が追加する表情制御 ProtoFlux には、生成 AI で作成し、人が修正したロジックが含まれる。
-- 元のコンテンツの開示を消さない。`ChildHierarchy` を使うときは、該当する出力がすべてタグ付きの範囲内にあることを確認する。実装時は標準変換、表情メニューなし、セットアップ省略、既存タグありを保存済みパッケージの再読込で確認する。
+- タグ付けに影響する変更の前に、Resonite の[生成 AI ポリシー](https://policies.resonite.com/GenerativeAI)、[ユーザーコンテンツ向けポリシー](https://policies.resonite.com/UserContentAI_Policy)、[詳細タグの仕様](https://policies.resonite.com/GranularUserContentAI_Policy)の最新版を確認する。現行ポリシーを優先し、確認日・分類・判断根拠・未確認事項を PR に記録する。
+- ResoPon の設計・実装のほぼ全てに生成 AI を使っている。この割合を変換物の生成割合に転用しない。既存の汎用ツールを生成 AI 機能を使わずに利用するだけなら開示対象外。特定の作品のために作った専用ツールにはこの例外を適用しない。
+- 公式チャンネルへの一般公開に備え、AI が作成・修正した要素や設計を組み込む場合は `AI_GeneratedContent` を変換時に保存する。既存タグは保持する。入力モデルやテクスチャの形式変換だけで AI 利用を推定しない。
+- [出力別の判定](docs/avatar-conversion.md#変換結果の生成-ai-タグ)に従い、実際に残る全用途を説明し、分類ごとに最高段階を記す。独自の表情制御・口形合成は `CodeUsage = Generation`、人が作ったグラフを AI が一部修正した装着者判定・読み込み表示は `Modifications`。前者と後者が混在すれば `Generation`。
+- 表情メニューの固定文言は生成 AI が作成した。メニューを出力した場合だけ `TextUsage = Generation` を記録する。入力由来の表情名と区別し、`--no-expression-menu` でも残るコードの開示は維持する。
+- AI が設計した独自のアバター階層は `SceneUsage = Generation`。コードや素材を置くためだけのスロットは除く。複数の階層に及ぶため `TagScope = Global` を使う。`ChildHierarchy` に変更するなら、すべての対象をタグ配下に収める。開示が必要でも詳細を確定できない場合は一般タグを使う。
+- `UsageDetails` の `ToolName` は英語で記載する（現行は `ResoPon`）。`Description` には生成 AI で何を作成・修正しどこに使ったかを、同じ欄に英語、日本語の順で書く。未確認のモデル名や人手での修正、他の部分での AI 不使用を断定しない。
+- 標準、表情メニューなし、表情なし、セットアップ省略、既存タグありの保存結果を再読込し、対象の有無・タグの範囲・分類・説明・既存の開示を照合する。
 
 ## 外部コード・素材・依存関係のライセンス
 
