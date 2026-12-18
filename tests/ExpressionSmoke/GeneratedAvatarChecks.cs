@@ -6,6 +6,7 @@ using FrooxEngine.Store;
 using Renderite.Shared;
 using SkyFrost.Base;
 using VrmToResonitePackage;
+using VrmToResonitePackage.Vrchat;
 using VrmToResonitePackage.Vrm;
 
 internal static class GeneratedAvatarChecks
@@ -42,9 +43,42 @@ internal static class GeneratedAvatarChecks
         }
         finally { generic.Destroy(); }
 
+        await CheckVisemeDisclosure(parent, shared: false);
+        await CheckVisemeDisclosure(parent, shared: true);
+
         foreach (var (source, expectedSwing) in new[]
             { (ModelSource.Vrm0, 4f), (ModelSource.Vrm1, 4f), (ModelSource.VrchatFbx, 10f) })
             await RunCase(parent, artifacts, source, expectedSwing);
+    }
+
+    private static async Task CheckVisemeDisclosure(Slot parent, bool shared)
+    {
+        var avatar = parent.AddSlot("Visemes without expressions");
+        try
+        {
+            var face = await ExpressionMeshDriverChecks.Mesh(avatar, ["A", "I"]);
+            var source = new VrchatAvatar();
+            source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "aa", BlendShapeName = "A" });
+            source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "ih", BlendShapeName = shared ? "A" : "I" });
+            var model = VrchatModelAdapter.ToAvatarModel(source);
+            AvatarSetup.SetupVisemesFromVrm(avatar, model, new BlendshapeResolver(avatar, model));
+            await Frames(30);
+            Check(face.GetBlendShape("A").IsDriven && face.GetBlendShape("I").IsDriven == !shared,
+                "the two phonemes drive the expected mouth shapes");
+            Check(avatar.GetComponentsInChildren<ProtoFluxNode>().Any() == shared,
+                "only shared visemes need a mixing graph");
+            AvatarSetup.EnsureAvatarRootIdentification(avatar);
+            Converter.SaveAvatar(avatar);
+            var tag = avatar.GetComponentsInChildren<AI_GeneratedContent>().Single();
+            var detail = tag.UsageDetails.Single();
+            Check(tag.Slot == avatar && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
+                detail.CodeUsage.HighestUsageLevel.Value == (shared ? AI_UsageLevel.Generation : AI_UsageLevel.Modifications) &&
+                tag.Source.Value.Contains("AI-generated ProtoFlux") == shared &&
+                detail.Description.Value.Contains("viseme mixing") == shared &&
+                detail.Description.Value.Contains("口形合成") == shared,
+                $"viseme disclosure without expressions matches the saved mixer (shared={shared})");
+        }
+        finally { avatar.Destroy(); }
     }
 
     private static async Task RunCase(Slot parent, string artifacts, ModelSource source, float expectedSwing)

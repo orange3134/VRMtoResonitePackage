@@ -731,7 +731,7 @@ internal static class AvatarSetup
     /// auto-assignment is bypassed entirely, so only blendshapes the source explicitly declares get
     /// linked. VRM provides the five vowels; VRChat provides up to all 15 visemes.
     /// </summary>
-    private static void SetupVisemesFromVrm(Slot root, AvatarModel vrm, BlendshapeResolver resolver)
+    internal static void SetupVisemesFromVrm(Slot root, AvatarModel vrm, BlendshapeResolver resolver)
     {
         var bindings = new List<(Viseme Viseme, SkinnedMeshRenderer Skin, IField<float> Weight)>();
 
