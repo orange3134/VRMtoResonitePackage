@@ -298,7 +298,7 @@ Tolassの `Hands` レイヤーは `Idle L / Idle R` のどちらも `exp_Niko` �
   必ず成立する値について後続transitionを辿らない。exit time付きの先行transitionは遮断と見なさない。
   Viseme以外の条件を持つlayerは、toggleの初期値に関係なく保守的に推論対象から除く。
   この判定も実際に到達可能な遷移だけを対象にし、未接続stateの条件では口パクを除外しない。
-  永続的なDirectVisemeDriverでは条件付きの有効化・無効化を保持できないため。
+  常時有効な口形ドライバーでは条件付きの有効化・無効化を保持できないため。
   同じ Viseme 値のまま遷移先 state から離脱できる場合も、その phoneme の推論を除外する。
   無条件・exit time 付きの離脱と silence fallback にも適用し、Mute/Solo と Viseme 条件を尊重する。
   所属 state machine と祖先の Any State 遷移も離脱判定に含める。
@@ -329,5 +329,15 @@ Tolassの `Hands` レイヤーは `Idle L / Idle R` のどちらも `exp_Niko` �
   残りは指定 Renderer に実在する宣言名を使い、ウェイトがゼロでも接続を保存する。
 
   FBX 取り込みで省略された無変形の口形は、その Renderer の元 FBX にある名前を照合して
-  空のチャンネルを復元する。複数の音素が同じ口形を使う場合は、それぞれを独立した入力に
-  接続し、最大値で一つのウェイトを駆動する。通常の一対一の口形は直接接続する。
+  空のチャンネルを復元する。
+
+### 複数の音素で同じ口形を使う場合
+
+無音と母音の重複を除いてから、Renderer ごとにドライバーを選ぶ。すべて一対一なら
+`DirectVisemeDriver` を使う。共有する口形が一つでもあれば、単独の口形も含めて
+その Renderer の全割り当てを一つの `DynamicVisemeDriver` にまとめる。
+各ウェイトに対して `Drivers` の要素を一つ作り、対応する音素を `Sources` に `Influence = 1` で登録する。
+
+おまねこ v1.1 の「い」は `PP`、`nn`、`ih` を共有する。旧版の `Visemes …` は ProtoFlux で
+最大値を選んだ。標準ドライバーは入力を加算し、合計を1に制限しない。
+Resonite 2026.12.17.1160 の保存パッケージで、0.625 と 0.75 の同時入力に対するウェイトは 1.375 だった。

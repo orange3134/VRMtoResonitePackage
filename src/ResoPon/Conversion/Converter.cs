@@ -362,11 +362,10 @@ public static partial class Converter
             return;
 
         Slot expressions = system?.FindChild("Expressions");
-        bool visemes = system != null && system.Children.Any(slot => slot.Name.StartsWith("Visemes ", StringComparison.Ordinal));
         bool wearer = system?.FindChild("Avatar Root Identification") != null;
         bool loading = system?.FindChild("Avatar Loading Display") != null;
         bool menu = expressions?.GetComponentInChildren<RootContextMenuItem>() != null;
-        bool generatedCode = expressions != null || visemes;
+        bool generatedCode = expressions != null;
         bool editedCode = wearer || loading;
 
         var disclosure = root.GetComponent<AI_GeneratedContent>();
@@ -388,8 +387,6 @@ public static partial class Converter
             descriptions.Add(("AI generated the expression control ProtoFlux.", "表情制御の ProtoFlux は生成 AI が作成しました。"));
         if (menu)
             descriptions.Add(("AI wrote the fixed expression menu labels.", "表情メニューの固定文言は生成 AI が作成しました。"));
-        if (visemes)
-            descriptions.Add(("AI generated the viseme mixing ProtoFlux.", "口形合成の ProtoFlux は生成 AI が作成しました。"));
         if (wearer)
             descriptions.Add(("AI modified parts of the wearer detection ProtoFlux.", "装着者判定の ProtoFlux は生成 AI が一部修正しました。"));
         if (loading)

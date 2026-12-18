@@ -767,12 +767,7 @@ internal static class AvatarSetup
         }
         foreach (var skin in bindings.GroupBy(b => b.Skin))
         {
-            var driver = skin.Key.Slot.GetComponentOrAttach<DirectVisemeDriver>();
-            if (driver.Source.Target == null)
-            {
-                driver.Source.Target = analyzer;
-            }
-            foreach (var target in skin.GroupBy(b => b.Weight))
+            var targets = skin.GroupBy(b => b.Weight).Select(target =>
             {
                 var phonemes = target.Select(b => b.Viseme).Distinct().ToList();
                 // Some VRChat descriptors reuse a speech vowel for the silence slot.
@@ -780,24 +775,31 @@ internal static class AvatarSetup
                 if (vrm.Source == ModelSource.VrchatFbx &&
                     phonemes.Any(p => p is Viseme.aa or Viseme.E or Viseme.ih or Viseme.oh or Viseme.ou))
                     phonemes.Remove(Viseme.Silence);
-                if (phonemes.Count == 1)
+                return (Weight: target.Key, Phonemes: phonemes);
+            }).ToList();
+
+            if (targets.All(t => t.Phonemes.Count == 1))
+            {
+                var direct = skin.Key.Slot.GetComponentOrAttach<DirectVisemeDriver>();
+                direct.Source.Target ??= analyzer;
+                foreach (var target in targets)
+                    direct[target.Phonemes[0]].ForceLink(target.Weight);
+                continue;
+            }
+
+            // DynamicVisemeDriver adds the source influences with one writer per weight.
+            var driver = skin.Key.Slot.GetComponentOrAttach<DynamicVisemeDriver>();
+            driver.Source.Target ??= analyzer;
+            foreach (var target in targets)
+            {
+                var entry = driver.Drivers.Add();
+                entry.Target.ForceLink(target.Weight);
+                foreach (var phoneme in target.Phonemes)
                 {
-                    driver[phonemes[0]].ForceLink(target.Key);
-                    continue;
+                    var source = entry.Sources.Add();
+                    source.Viseme.Value = phoneme;
+                    source.Influence.Value = 1f;
                 }
-                // A field can have only one writer. Keep each phoneme live and
-                // drive the shared mouth shape with the strongest current weight.
-                var mixer = EnsureAvatarSystemRoot(root).AddSlot("Visemes " + string.Join(" ", phonemes));
-                var max = mixer.AttachComponent<FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.Math.ValueMaxMulti<float>>();
-                foreach (var phoneme in phonemes)
-                {
-                    var input = mixer.AttachComponent<FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.ValueInput<float>>();
-                    driver[phoneme].ForceLink(input.Value);
-                    max.Operands.Add(input);
-                }
-                var output = mixer.AttachComponent<FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<float>>();
-                output.Value.Target = max;
-                output.GetRootProxy(addIfMissing: true).Drive.Target = target.Key;
             }
         }
         UniLog.Log($"表情からビセームを設定しました ({bindings.Select(b => b.Skin).Distinct().Count()} ドライバー)。");

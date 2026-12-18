@@ -56,27 +56,42 @@ internal static class GeneratedAvatarChecks
         var avatar = parent.AddSlot("Visemes without expressions");
         try
         {
-            var face = await ExpressionMeshDriverChecks.Mesh(avatar, ["A", "I"]);
+            var face = await ExpressionMeshDriverChecks.Mesh(avatar, ["A", "I", "O"]);
             var source = new VrchatAvatar();
+            source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "sil", BlendShapeName = "A" });
             source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "aa", BlendShapeName = "A" });
             source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "ih", BlendShapeName = shared ? "A" : "I" });
+            source.Visemes.Add(new VrchatViseme { MeshGameObjectPath = "Face", ResonitePreset = "oh", BlendShapeName = "O" });
             var model = VrchatModelAdapter.ToAvatarModel(source);
             AvatarSetup.SetupVisemesFromVrm(avatar, model, new BlendshapeResolver(avatar, model));
             await Frames(30);
-            Check(face.GetBlendShape("A").IsDriven && face.GetBlendShape("I").IsDriven == !shared,
-                "the two phonemes drive the expected mouth shapes");
-            Check(avatar.GetComponentsInChildren<ProtoFluxNode>().Any() == shared,
-                "only shared visemes need a mixing graph");
+            Check(face.GetBlendShape("A").IsDriven && face.GetBlendShape("I").IsDriven == !shared &&
+                face.GetBlendShape("O").IsDriven, "the phonemes drive the expected mouth shapes");
+            Check(!avatar.GetComponentsInChildren<ProtoFluxNode>().Any(), "native visemes need no ProtoFlux");
+            var direct = face.Slot.GetComponent<DirectVisemeDriver>();
+            var dynamicDriver = face.Slot.GetComponent<DynamicVisemeDriver>();
+            if (shared)
+            {
+                Check(direct == null && dynamicDriver?.Source.Target != null && dynamicDriver.Drivers.Count == 2,
+                    "a single dynamic driver handles both shared and unique targets on the mesh");
+                var a = dynamicDriver.Drivers.Single(d => d.Target.Target == face.GetBlendShape("A"));
+                var o = dynamicDriver.Drivers.Single(d => d.Target.Target == face.GetBlendShape("O"));
+                Check(a.Sources.Select(s => s.Viseme.Value).SequenceEqual([Viseme.aa, Viseme.ih]) &&
+                    a.Sources.All(s => s.Influence.Value == 1f) && o.Sources.Single().Viseme.Value == Viseme.oh,
+                    "shared vowel inputs have full influence and exclude aliased silence");
+            }
+            else
+                Check(dynamicDriver == null && direct?.Source.Target != null && direct.Silence.Target == null,
+                    "removing aliased silence leaves a direct driver for unique mouth shapes");
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             Converter.SaveAvatar(avatar);
             var tag = avatar.GetComponentsInChildren<AI_GeneratedContent>().Single();
             var detail = tag.UsageDetails.Single();
             Check(tag.Slot == avatar && tag.TagScope.Value == AI_GeneratedContent.Scope.ChildHierarchy &&
-                detail.CodeUsage.HighestUsageLevel.Value == (shared ? AI_UsageLevel.Generation : AI_UsageLevel.Modifications) &&
-                tag.Source.Value.Contains("AI-generated ProtoFlux") == shared &&
-                detail.Description.Value.Contains("viseme mixing") == shared &&
-                detail.Description.Value.Contains("口形合成") == shared,
-                $"viseme disclosure without expressions matches the saved mixer (shared={shared})");
+                detail.CodeUsage.HighestUsageLevel.Value == AI_UsageLevel.Modifications &&
+                !tag.Source.Value.Contains("AI-generated ProtoFlux") &&
+                !detail.Description.Value.Contains("viseme mixing") && !detail.Description.Value.Contains("口形合成"),
+                $"native visemes add no generated code disclosure (shared={shared})");
         }
         finally { avatar.Destroy(); }
     }
