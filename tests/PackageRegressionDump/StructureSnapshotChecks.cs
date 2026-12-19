@@ -87,7 +87,6 @@ internal static class StructureSnapshotChecks
     {
         var root = Slot("avatar", "Avatar", true);
         var authored = Slot("authored", "DV", true);
-        authored.AddOrUpdate("Tag", Field(Value("ResoPon/AvatarSettings")));
         var variables = Slot("dv", "Renamed", true);
         root.AddOrUpdate("Children", List(authored, variables, Slot("settings", "Settings", true), Slot("systems", "Systems", true)));
         DataTreeDictionary Variable(string name, string path, string target)
@@ -204,12 +203,11 @@ internal static class StructureSnapshotChecks
         Check(present.Contains("Rig/Root: pos=") && !present.Contains("Avatar/Root: pos="),
             "Report the authored Root transform only");
 
-        decoyRoot.AddOrUpdate("Tag", Field(Value("ResoPon/AvatarSettings")));
         var current = Reference(referenceType, "Avatar/Settings", "avatar-settings");
         dv.AddOrUpdate("Components", Field(List(current)));
         string referenced = Report(Space("Avatar"));
         Check(referenced.Contains("AvatarSettingsRoot 公開: なし") && referenced.Contains("テンプレート (1): skirt"),
-            "The Avatar reference selects renamed settings despite a tagged namesake");
+            "Avatar/Settings selects the renamed folder even when another folder has the original name");
         dv.AddOrUpdate("Components", Field(List(current, Reference(referenceType, settingsName, "prop"))));
         Check(Report(Space("Avatar")).Contains("テンプレート (1): skirt"),
             "Avatar/Settings takes precedence over legacy settings");
@@ -219,12 +217,11 @@ internal static class StructureSnapshotChecks
 
         var bangs = Slot("bangs", "Bangs", true);
         bangs.AddOrUpdate("Children", List(controller));
-        unrelatedChain.AddOrUpdate("Tag", Field(Value("modular_avatar/dynamic_bone_controller")));
         root.AddOrUpdate("Children", List(bangs, bone, unrelatedChain, avatarSettings, dv));
         string chains = Report(Space("Avatar"));
         Check(chains.Contains("チェーン (2)") && chains.Contains("Bangs: template=hair, bindings=1") &&
             chains.Contains("Dynamic Bone: template=skirt, bindings=2"),
-            "Report current and legacy controllers without counting templates or tagged bare chains");
+            "Report current and legacy controllers without counting templates or bare chains");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

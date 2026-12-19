@@ -60,7 +60,7 @@ DV 側のグループ名は自由に変更できる。変数名は `Avatar Setti
 
 `Avatar/dynamic_bone_activator.DBGroup_<GUID>` はテンプレートごとに生成する **参照専用の名前**。
 ResoPon は `bool` のドライバーだけを作り、変数がないときはテンプレートの `Enabled` を false にする。
-旧版の `modular_avatar/dynamic_bone_controller` タグは付けない。各コントローラーには `DynamicBoneChain` とテンプレートを選ぶ `ValueField<string>` があり、子に各項目の `DynamicField` がある。
+各コントローラーには `DynamicBoneChain` とテンプレートを選ぶ `ValueField<string>` があり、子に各項目の `DynamicField` がある。
 
 ## 旧版との互換性
 

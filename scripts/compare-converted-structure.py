@@ -419,11 +419,7 @@ def compare(unity, parser, converted, overrides=None):
         return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
 
     suffixes = collections.defaultdict(list)
-    legacy_capture = 'generatedRoots' not in converted
     generated_slots = set(converted.get('generatedRoots', ()))
-    if legacy_capture:
-        generated_slots.update(s['id'] for s in slot_children['r']
-                               if s.get('tag') in ('ResoPon/DV', 'ResoPon/AvatarSettings'))
     selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
     for slot in slots.values():
         path = slot['path']
@@ -432,13 +428,9 @@ def compare(unity, parser, converted, overrides=None):
             continue
         chain = next((c for c in slot['components'] if c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain'), None)
         children = slot_children.get(slot['id'], ())
-        if legacy_capture and slot.get('tag') in ('ResoPon.DynamicBoneCollider', 'ResoPon.PhysBoneEndpoint'):
+        if not children and [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']:
             generated_slots.add(slot['id'])
             continue
-        if not children and [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']:
-            if not legacy_capture or (not slot.get('tag') and path[-1] == 'DB Collider'):
-                generated_slots.add(slot['id'])
-                continue
         if chain and slot['parent'] in template_containers:
             has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
             if has_bindings or chain.get('enabled') is False:

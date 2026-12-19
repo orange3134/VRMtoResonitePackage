@@ -243,7 +243,8 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
    同じ `skirt` という名前を持つ。対応先が見つからない衣装は未対応として残す。
    `DynamicBoneSphereCollider` が1個だけ付いた末端スロットは生成球として除く。
    角度制限用の `Authored Endpoint` はチェーンの2本目の参照と設定項目で識別する。
-   `generatedRoots` がない過去の比較用 JSON を読むときだけ、記録済みのタグを使う。
+   `generatedRoots` がない JSON では生成フォルダー全体を候補から外せない。
+   同名候補が混在する場合は、保存パッケージから `--structure` で JSON を再取得する。
 3. `unmappedSubtrees` で連続した未対応部分木を数え、`referencedBy` で利用箇所を追う。
    `sameNameSourceIds` は調査用で、対応判定には使わない。表情・装着・素材用の生成スロットも
    含まれる。参照がないことだけを削除理由にしない。

@@ -18,10 +18,10 @@ internal static class GeneratedAvatarChecks
         try
         {
             var authored = settingsOnly.AddSlot("<color=#00ffff>Avatar Settings</color>");
-            authored.Tag = "ResoPon/AvatarSettings";
+            authored.Tag = "User settings";
             var settings = AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly);
             settings.Name = "Renamed settings";
-            Check(settings != authored && authored.Tag == "ResoPon/AvatarSettings" && string.IsNullOrEmpty(settings.Tag) &&
+            Check(settings != authored && authored.Tag == "User settings" && string.IsNullOrEmpty(settings.Tag) &&
                 AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly) == settings, "settings survive renaming alongside an authored namesake");
             settings.AddSlot("Eye Swing");
             await Frames(30);
@@ -116,14 +116,12 @@ internal static class GeneratedAvatarChecks
                 "converter embeds no avatar helper packages");
             const string systemName = "<color=#00ffff>Avatar System</color>";
             var authored = avatar.AddSlot(systemName);
-            authored.Tag = "ResoPon/AvatarSystem";
             authored.AddSlot("Expressions");
             authored.AddSlot("Avatar Loading Display");
             Converter.SaveAvatar(avatar);
             Check(avatar.GetComponentsInChildren<AI_GeneratedContent>().Count == 0,
                 "authored objects with matching names do not imply AI usage");
             var authoredDv = avatar.AddSlot("<color=#00ffff>DV</color>");
-            authoredDv.Tag = "ResoPon/DV";
             authoredDv.AddSlot("Authored");
             if (source != ModelSource.VrchatFbx)
                 VrmMetadataSetup.Apply(avatar, new AvatarModel { MetaJson = "{\"test\":true}" });
@@ -131,9 +129,10 @@ internal static class GeneratedAvatarChecks
             settings.Name = "Custom Settings";
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
-            Check(avatar.AvatarSystem().Name == systemName && authored.ChildrenCount == 2,
+            var system = avatar.AvatarSystem();
+            Check(system != authored && system.Name == systemName && authored.ChildrenCount == 2,
                 "generated system has its own folder alongside a same-named authored object");
-            Check(avatar.AvatarSystem().Children.Count(s => s.Name == "Avatar Root Identification") == 1, "identification is idempotent");
+            Check(system.Children.Count(s => s.Name == "Avatar Root Identification") == 1, "identification is idempotent");
             AvatarSetup.SetupEyeSwing(avatar, avatar.AddSlot("Eye Manager").AttachComponent<EyeRotationDriver>(), source);
             var rig = avatar.AttachComponent<BipedRig>();
             foreach (BodyNode bone in new[] { BodyNode.Hips, BodyNode.Spine, BodyNode.Head,

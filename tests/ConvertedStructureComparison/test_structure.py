@@ -503,12 +503,11 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual('ambiguous', report['transforms'][1]['status'])
         self.assertEqual(['r/0', 'r/2'], report['transforms'][1]['candidates'])
 
-    def test_generated_root_ids_work_after_rename_and_ignore_tags_on_authored_slots(self):
+    def test_generated_root_ids_work_after_rename(self):
         unity, converted = fixtures(('hair', 'Mesh'))
         bone = converted['slots'][1]
-        bone['tag'] = 'ResoPon/AvatarSettings'
-        folder = dict(bone, id='r/2', siblingIndex=2, serializedId='folder', tag='', path=['Avatar', 'Renamed'])
-        child = dict(bone, id='r/2/0', parent='r/2', serializedId='child', tag='', path=folder['path'] + ['hair'])
+        folder = dict(bone, id='r/2', siblingIndex=2, serializedId='folder', path=['Avatar', 'Renamed'])
+        child = dict(bone, id='r/2/0', parent='r/2', serializedId='child', path=folder['path'] + ['hair'])
         converted['slots'].extend((folder, child))
         converted['generatedRoots'] = ['r/2']
         report = comparison.compare(unity, unity, converted)
@@ -537,16 +536,16 @@ class ComparisonTests(unittest.TestCase):
                        path=controller['path'] + ['Damping'],
                        components=[dict(selector, id='r/3/0:0', type='[FrooxEngine]FrooxEngine.DynamicField<float>')])
         converted['slots'].extend((tip, controller, binding))
-        bone['tag'] = 'ResoPon.PhysBoneEndpoint'
         self.assertEqual('r/0', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
         chain['slotReferences'].pop()
         self.assertEqual('ambiguous', comparison.compare(unity, unity, converted)['transforms'][1]['status'])
 
-    def test_only_tagged_dv_subtree_is_excluded_from_bone_candidates(self):
+    def test_only_identified_dv_subtree_is_excluded_from_bone_candidates(self):
         unity, converted = fixtures(('hair', 'Mesh'))
         slots = converted['slots']
         root, bone, mesh = slots
-        dv = dict(bone, id='r/2', siblingIndex=2, serializedId='dv', tag='ResoPon/DV',
+        converted['generatedRoots'] = ['r/2']
+        dv = dict(bone, id='r/2', siblingIndex=2, serializedId='dv',
                   path=root['path'] + ['<color=#00ffff>DV</color>'])
         slots.append(dv)
         parent = dv
@@ -567,17 +566,18 @@ class ComparisonTests(unittest.TestCase):
         skin['slotReferences'].pop(0)
         with self.subTest('authored bone missing'):
             self.assertEqual('unmapped', hair()['status'])
-        dv['tag'] = ''
+        del converted['generatedRoots']
         self.assertEqual('r/2/0/0/0', hair()['target'])
 
-    def test_tagged_avatar_settings_and_children_cannot_replace_authored_slots(self):
+    def test_generated_avatar_settings_and_children_cannot_replace_authored_slots(self):
         unity, converted = fixtures(('Avatar Settings', 'Mesh'))
         slots = converted['slots']
         bone = slots[1]
-        settings = dict(bone, id='r/2', siblingIndex=2, serializedId='settings', tag='ResoPon/AvatarSettings')
+        settings = dict(bone, id='r/2', siblingIndex=2, serializedId='settings')
         child = dict(bone, id='r/2/0', parent='r/2', serializedId='child', path=settings['path'] + ['Mesh'])
         slots.extend((settings, child))
         converted['avatarSettingsRoots'] = ['r/2']
+        converted['generatedRoots'] = ['r/2']
 
         report = comparison.compare(unity, unity, converted)
         self.assertEqual(['r/0', 'r/1'], [row['target'] for row in report['transforms'][1:]])
@@ -585,7 +585,7 @@ class ComparisonTests(unittest.TestCase):
 
         bone['path'] = ['Avatar', 'Other']
         self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][1]['status'])
-        settings['tag'] = ''
+        del converted['generatedRoots']
         self.assertEqual('r/2', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
 
     def test_generated_template_is_not_a_source_mesh_candidate(self):
@@ -633,10 +633,10 @@ class ComparisonTests(unittest.TestCase):
             with self.subTest(name=name):
                 unity, converted = fixtures((name, 'Mesh'))
                 authored = converted['slots'][1]
-                authored.update(tag='modular_avatar/dynamic_bone_controller', components=[
+                authored.update(components=[
                     component('r/0:0', 'DynamicBoneChain'), component('r/0:1', 'ValueField<string>')])
                 legacy_selector = dict(authored, id='r/0/0', parent='r/0', siblingIndex=0, serializedId='legacy selector',
-                                       tag='', path=authored['path'] + ['Template Name'],
+                                       path=authored['path'] + ['Template Name'],
                                        components=[component('r/0/0:0', 'ValueField<string>')])
                 wrapper = dict(legacy_selector, id='r/0/1', siblingIndex=1, serializedId='wrapper',
                                path=authored['path'] + ['Bindings'], components=[])
@@ -647,46 +647,35 @@ class ComparisonTests(unittest.TestCase):
                 chain = component('r/2:0', 'DynamicBoneChain')
                 selector = component('r/2:1', 'ValueField<string>')
                 controller = dict(authored, id='r/2', siblingIndex=2, serializedId='controller',
-                                  tag='modular_avatar/dynamic_bone_controller', components=[chain, selector])
+                                  components=[chain, selector])
                 binding = dict(authored, id='r/2/0', parent='r/2', siblingIndex=0, serializedId='binding',
                                path=controller['path'] + ['Damping'], components=[component('r/2/0:0', 'DynamicField<float>')])
                 converted['slots'].extend((legacy_selector, wrapper, wrapped_field, authored_field, controller, binding))
                 report = comparison.compare(unity, unity, converted)
                 self.assertEqual(authored['id'], report['transforms'][1]['target'])
                 self.assertEqual('r/1', report['transforms'][2]['target'])
-                converted['generatedRoots'] = []
-                controller['tag'] = ''
-                self.assertEqual(authored['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])
                 if name == 'Dynamic Bone':
                     converted['slots'].remove(binding)
                     self.assertEqual(authored['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])
 
     def test_generated_collider_cannot_satisfy_a_missing_unity_transform(self):
-        for tag, name in [('', 'DB Collider'), ('ResoPon.DynamicBoneCollider', 'Renamed')]:
-            with self.subTest(tag=tag):
+        for name in ('DB Collider', 'Renamed'):
+            with self.subTest(name=name):
                 unity, converted = fixtures((name, 'Mesh'))
                 slot = converted['slots'][1]
                 sphere = dict(id='r/0:0', type='[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider', enabled=True,
                               slotReferences=[], bones=None, rigBones=None, blendShapeWeights=None)
-                slot.update(tag=tag, components=[sphere])
+                slot['components'] = [sphere]
                 report = comparison.compare(unity, unity, converted, {'r': 'r'})
                 self.assertEqual('unmapped', report['transforms'][1]['status'])
                 self.assertNotEqual('matched-covered-fields', report['status'])
-                slot['tag'] = 'authored collider'
-                self.assertEqual('r/0', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
-                converted['generatedRoots'] = []
-                self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][1]['status'])
-                slot.update(tag='', components=[])
+                slot['components'] = []
                 self.assertEqual('r/0', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
 
-    def test_only_generated_endpoint_is_excluded_from_source_bone_matches(self):
+    def test_unreferenced_endpoint_remains_a_source_bone_without_generated_roots(self):
         unity, converted = fixtures(('Authored Endpoint', 'Mesh'))
-        slot = converted['slots'][1]
-        slot['tag'] = 'ResoPon.PhysBoneEndpoint'
-        report = comparison.compare(unity, unity, converted, {'r': 'r'})
-        self.assertEqual('unmapped', report['transforms'][1]['status'])
-        slot['tag'] = ''
-        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])
+        report = comparison.compare(unity, unity, converted)
+        self.assertEqual('r/0', report['transforms'][1]['target'])
 
     def test_bone_order_and_repeated_entries_preserved(self):
         unity, converted = fixtures()
