@@ -5,10 +5,6 @@ using VrmToResonitePackage.Vrm;
 // Portions adapted from modular-avatar-resonite; see THIRD-PARTY-NOTICES.md.
 namespace VrmToResonitePackage;
 
-/// <summary>
-/// Converts VRM spring bones (hair/skirt/accessory physics) to Resonite DynamicBoneChains.
-/// Each disabled template and its member chains share editable values in DV/Avatar.
-/// </summary>
 internal static class SpringBoneSetup
 {
     private const string TemplatePath = AvatarVariables.Space + "/dynamic_bone_template";
@@ -295,9 +291,6 @@ internal static class SpringBoneSetup
             }
         }
 
-        /// <summary>
-        /// Reuse the avatar's settings folder across chains.
-        /// </summary>
         private void EnsureSettingsRoots()
         {
             if (_settingsRoot != null)

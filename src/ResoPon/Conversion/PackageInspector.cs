@@ -128,11 +128,6 @@ public static class PackageInspector
         return 0;
     }
 
-    /// <summary>
-    /// Focused report of the DynamicBone setup: lists each chain slot
-    /// (tagged with the controller tag), its selected template and binding field slots,
-    /// plus the shared template container. Always printed so it survives without --inspect-verbose.
-    /// </summary>
     internal static void ReportDynamicBones(DataTreeDictionary objectRoot, List<string> typeNames, TextWriter output)
     {
         var chains = new List<(string slotName, string templateName, int bindings, int colliders)>();

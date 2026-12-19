@@ -193,12 +193,10 @@ internal sealed class ExpressionFlux
         if (source is Nodes.RefObjectInput<Slot> reference && reference.Target.Target is Slot slot &&
             NamedSpace(slot, spaceName) is { } space && space == NamedSpace(_root, spaceName))
         {
-            return DynamicInput<T>(spaceName, key);
+            return DynamicInput<T>(path);
         }
         return Read<T>(source, Text(path));
     }
-
-    public IWorldElement DynamicInput<T>(string spaceName, string key) => DynamicInput<T>(Path(spaceName, key));
 
     public IWorldElement DynamicInput<T>(string path)
     {
