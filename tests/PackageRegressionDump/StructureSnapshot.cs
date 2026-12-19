@@ -28,6 +28,9 @@ internal static class StructureSnapshot
             localScale = Vector(n.Data, "Scale", 3),
             components = Array(n.Data.TryGetNode("Components")).Select((c, i) => Component(c, n.Id, i)).ToArray()
         }).ToArray();
+        if (avatarSettingsRoots.Count == 0)
+            avatarSettingsRoots.UnionWith(slots.Where(s => s.parent == "r" && s.tag == AvatarSetup.AvatarSettingsTag)
+                .Select(s => s.id));
         var snapshot = new
         {
             format = "resopon.converted-structure", schemaVersion = 1, packageSha256 = hash,

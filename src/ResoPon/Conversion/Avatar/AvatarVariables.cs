@@ -6,13 +6,10 @@ internal static class AvatarVariables
 {
     internal const string Space = "Avatar";
     internal const string Legacy = "modular_avatar";
-    internal const string Settings = Legacy + "/AvatarSettingsRoot";
     internal const string Root = Space + "/Root";
-    internal const string User = Space + "/User";
     internal const string HasUser = Space + "/HasUser";
     internal const string WornLocal = Space + "/AvatarWornLocal";
     internal const string HeadPose = Space + "/HumanBonePose.head";
-    internal const string HeadBone = Space + "/BodyNode.Head";
     internal const string HeadProxy = Space + "/Proxy.Head";
     internal const string FolderTag = "ResoPon/DV";
 
@@ -36,22 +33,11 @@ internal static class AvatarVariables
         return folder.FindChildOrAdd(name).FindChildOrAdd(path[(separator + 1)..]);
     }
 
-    internal static string LegacyPath(string path) => path switch
-    {
-        Root => Legacy + "/AvatarRoot",
-        HasUser => Legacy + "/AvatarWorn",
-        HeadBone => Legacy + "/HumanBone.head",
-        HeadProxy => Legacy + "/AvatarPoseNode.Head",
-        _ => Legacy + path[Space.Length..]
-    };
-
     internal static DynamicValueVariable<T> PublishValue<T>(Slot root, string path, T value)
     {
         var variable = VariableSlot(root, path).AttachComponent<DynamicValueVariable<T>>();
         variable.Value.Value = value;
         variable.VariableName.Value = path;
-        string legacyPath = LegacyPath(path);
-        Alias(VariableSlot(root, legacyPath), variable).VariableName.Value = legacyPath;
         return variable;
     }
 
@@ -63,7 +49,7 @@ internal static class AvatarVariables
         return alias;
     }
 
-    internal static void Reference(Slot root, string path, Slot target)
+    internal static void Reference(Slot root, string path, Slot target, string legacyPath = null)
     {
         var slot = VariableSlot(root, path);
         if (slot.GetComponent<DynamicReferenceVariable<Slot>>() != null) return;
@@ -74,8 +60,7 @@ internal static class AvatarVariables
         variable.Reference.Target = target;
         variable.Reference.DriveFrom(source.Reference);
 
-        if (path is not (Root or HeadBone or HeadProxy)) return;
-        string legacyPath = LegacyPath(path);
+        if (legacyPath == null) return;
         var alias = VariableSlot(root, legacyPath).AttachComponent<DynamicReference<Slot>>();
         alias.OverrideOnLink.Value = true;
         alias.TargetReference.Target = variable.Reference;

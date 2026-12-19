@@ -19,15 +19,12 @@
 | Avatar の完全名 | 旧名 | 型 | 公開元と用途 |
 |---|---|---|---|
 | `Avatar/Root` | `modular_avatar/AvatarRoot` | `Slot` | 装着判定を構築するときに、アバタールート自身を公開する。 |
-| `Avatar/User` | なし | `User` | `AvatarUserReferenceAssigner` が割り当てた装着者と `GetActiveUserSelf` が一致すればそのユーザー、それ以外は null。 |
-| `Avatar/HasUser` | `modular_avatar/AvatarWorn` | `bool` | `Avatar/User` が非 null のときに true。表情と読み込み中の代替表示が読む。 |
-| `Avatar/AvatarWornLocal` | `modular_avatar/AvatarWornLocal` | `bool` | 装着者がローカルユーザーのときだけ true。一人称表示、手のレイキャスト除外、表情入力に使う。 |
+| `Avatar/HasUser` | なし | `bool` | 割り当てられた装着者が非 null かつ `GetActiveUserSelf` と一致するときに true。表情と読み込み中の代替表示が読む。 |
+| `Avatar/AvatarWornLocal` | なし | `bool` | 装着者がローカルユーザーのときだけ true。一人称表示、手のレイキャスト除外、表情入力に使う。 |
 | `Avatar/EyeSwing` | `modular_avatar/EyeSwing` | `float` | 両目の回転を設定するときに `EyeRotationDriver.MaxSwing` と共有する。初期値は VRM で 4、VRChat で 10。 |
-| `Avatar/BodyNode.Head` | `modular_avatar/HumanBone.head` | `Slot` | 読み込み表示の設定時に `BipedRig[BodyNode.Head]` があれば、頭の骨自身を公開する。 |
-| `Avatar/Proxy.Head` | `modular_avatar/AvatarPoseNode.Head` | `Slot` | 頭の骨に加え Head の `AvatarPoseNode` があれば、そのスロットを公開する。代替表示の `VirtualParent` が追従する。 |
-| `Avatar/HumanBonePose.head` | `modular_avatar/HumanBonePose.head` | `float4x4` | 頭の骨の `LocalToGlobal` を変換時に記録する。代替表示の大きさを決める。 |
-| `Avatar/MeshNotLoaded` | `modular_avatar/MeshNotLoaded` | `bool` | 対象メッシュの読み込み中だけ **false** を公開する。完了時は変数名を null に戻し、各ドライバーの既定値を使う。 |
-| なし | `modular_avatar/AvatarSettingsRoot` | `Slot` | 描画、揺れもの、読み込み表示のいずれかが設定スロットを用意すると、`Avatar Settings` を公開する。 |
+| `Avatar/Proxy.Head` | なし | `Slot` | 頭の骨に加え Head の `AvatarPoseNode` があれば、そのスロットを公開する。代替表示の `VirtualParent` が追従する。 |
+| `Avatar/HumanBonePose.head` | なし | `float4x4` | 頭の骨の `LocalToGlobal` を変換時に記録する。代替表示の大きさを決める。 |
+| `Avatar/MeshNotLoaded` | なし | `bool` | 対象メッシュの読み込み中だけ **false** を公開する。完了時は変数名を null に戻し、各ドライバーの既定値を使う。 |
 | なし | `vrm/meta` | `string` | VRM の `MetaJson` が空白以外のとき、`DV/vrm/meta` の `DynamicField` がルートの `License.CreditString` を公開する。 |
 
 [AvatarSetup](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) の装着判定は一人称表示や[表情の構築](../src/ResoPon/Conversion/Expressions/ExpressionSystemSetup.cs)から呼ばれる。
@@ -63,15 +60,23 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 
 ## 旧版との互換性
 
-旧版の変数を読む装備では `modular_avatar/` をそのまま使える。新しい装備には `Avatar/` を推奨する。
-例えば `modular_avatar/EyeSwing` と `Avatar/EyeSwing` は同じ値を共有する。
-`modular_avatar/MeshNotLoaded` も読み込み完了時に公開を終了する。
+固定名で旧名を残すのは `modular_avatar/AvatarRoot` と `modular_avatar/EyeSwing`。
+前者の `DynamicReference<Slot>` は `Avatar/Root` の `Reference` を指す。
+後者の `DynamicField<float>` は `Avatar/EyeSwing` の値を共有する。
 
-`modular_avatar/AvatarRoot`、`modular_avatar/HumanBone.head`、`modular_avatar/AvatarPoseNode.Head` は
-`DynamicReference<Slot>` で公開する。`TargetReference` はそれぞれ `Avatar/Root`、`Avatar/BodyNode.Head`、
-`Avatar/Proxy.Head` の `DynamicReferenceVariable<Slot>.Reference` を指す。
-標準側の参照先を変更すると、旧名からも変更後のスロットを取得できる。
-`modular_avatar/AvatarSettingsRoot` は旧名だけで公開するため、従来どおり `DynamicReferenceVariable<Slot>` を使う。
+次の変数は変換後のアバター内で読まないため、新しいパッケージでは公開しない。
+外部装備から参照している場合は、用途に応じて参照先を変更する。
+
+| 公開を終了した名前 | 参照先 |
+|---|---|
+| `modular_avatar/AvatarWorn` | `Avatar/HasUser` |
+| `modular_avatar/AvatarWornLocal` | `Avatar/AvatarWornLocal` |
+| `modular_avatar/HumanBonePose.head` | `Avatar/HumanBonePose.head` |
+| `modular_avatar/AvatarPoseNode.Head` | `Avatar/Proxy.Head` |
+| `modular_avatar/MeshNotLoaded` | `Avatar/MeshNotLoaded` |
+| `modular_avatar/AvatarSettingsRoot` | アバタールート直下で `ResoPon/AvatarSettings` タグが付いたスロットを使う。ResoPon は描画設定や揺れものの設定を作るときにだけこのスロットを生成する。 |
+| `Avatar/BodyNode.Head`、`modular_avatar/HumanBone.head` | `BipedRig` の `BodyNode.Head` |
+| `Avatar/User` | 装着者の参照は公開しない。装着の有無だけなら `Avatar/HasUser` を使う。 |
 
 揺れものの各項目も `DV/modular_avatar/dynamic_bone_template/<グループ名>/<項目名>` に旧名を置く。
 例えば `modular_avatar/dynamic_bone_template.hair.Damping` を編集すると、髪のテンプレートと実チェーンに反映される。
@@ -79,7 +84,7 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 `dynamic_bone_activator.DBGroup_<GUID>` は旧版でも外部に値を公開しない入力用の名前で、ドライバーは `Avatar/` を参照する。
 
 [パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)は両方の名前空間を検出し、
-引き続き `modular_avatar/AvatarSettingsRoot` から設定スロットを特定する。
+新しいパッケージでは `ResoPon/AvatarSettings` タグ、旧形式では `modular_avatar/AvatarSettingsRoot` の参照から設定スロットを特定する。
 
 標準の `Systems` はシステムの親を指す。`AvatarSettingsRoot` は設定用スロットを指す。
 標準の `Visible` は表示の切り替え用で、読み込み中だけ公開する `MeshNotLoaded` とは用途が異なる。
@@ -92,7 +97,6 @@ ResoPon の `689ed60` と `v1.0.0-alpha.3` の生成コードで既存名を確�
 [modular-avatar-resonite の ResoNamespaces.cs](https://github.com/blhsrwznrghfzpr/modular-avatar-resonite/blob/1ec58b5637f85149d0fea4cd5785024118290df9/Resonite~/ResoniteHook/Puppeteer/ResoNamespaces.cs)
 にもある。個々の外部装備が参照する範囲は未確認。
 Wiki（Resonite Wiki contributors、CC BY-SA 4.0）と同プロジェクト（MIT、Copyright (c) 2025 bd_）は名称、型、用途の照合に限って参照した。
-ローカルの reso-decompile（`5b2c91380`）で `ReferenceDrive<User>` の入力と接続条件、
-`DynamicReference<Slot>.TargetReference` の型を調べ、
+ローカルの reso-decompile（`5b2c91380`）で `DynamicReference<Slot>.TargetReference` の型を調べ、
 Resonite `2026.12.17.1160` の実 DLL で検証した。
 外部の文章、コード、素材を取り込まず、配布物の通知に変更はない。

@@ -161,6 +161,12 @@ internal static class StructureSnapshotChecks
             present.Contains("テンプレート (1): skirt"), "Find the published settings root after a rename");
         Check(present.Contains("Rig/Root: pos=") && !present.Contains("Avatar/Root: pos="),
             "Report the authored Root transform only");
+
+        avatarSettings.AddOrUpdate("Tag", Field(Value("ResoPon/AvatarSettings")));
+        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings));
+        string tagged = Report(Space("Avatar"));
+        Check(tagged.Contains("AvatarSettingsRoot 公開: なし") && tagged.Contains("テンプレート (1): skirt"),
+            "Find renamed settings by tag without publishing AvatarSettingsRoot");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

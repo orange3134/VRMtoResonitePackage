@@ -8,7 +8,7 @@ namespace VrmToResonitePackage;
 internal static class SpringBoneSetup
 {
     private const string TemplatePath = AvatarVariables.Space + "/dynamic_bone_template";
-    private static readonly string LegacyTemplatePath = AvatarVariables.LegacyPath(TemplatePath);
+    private const string LegacyTemplatePath = AvatarVariables.Legacy + "/dynamic_bone_template";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
     private const string GeneratedColliderTag = "ResoPon.DynamicBoneCollider";
     private const string PhysBoneEndpointTag = "ResoPon.PhysBoneEndpoint";

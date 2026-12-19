@@ -600,8 +600,10 @@ internal static class AvatarSetup
     internal static void SetupEyeSwing(Slot root, EyeRotationDriver rotationDriver, ModelSource source)
     {
         const string variableName = AvatarVariables.Space + "/EyeSwing";
+        const string legacyPath = AvatarVariables.Legacy + "/EyeSwing";
         float defaultSwing = source == ModelSource.VrchatFbx ? 10f : 4f;
         var variable = AvatarVariables.PublishValue(root, variableName, defaultSwing);
+        AvatarVariables.Alias(AvatarVariables.VariableSlot(root, legacyPath), variable).VariableName.Value = legacyPath;
 
         rotationDriver.MaxSwing.Value = defaultSwing;
         var binding = variable.Slot.AttachComponent<DynamicField<float>>();
@@ -611,26 +613,24 @@ internal static class AvatarSetup
     }
 
     internal const string AvatarSystemTag = "ResoPon/AvatarSystem";
+    internal const string AvatarSettingsTag = "ResoPon/AvatarSettings";
 
-    internal static Slot EnsureAvatarSystemRoot(Slot root)
+    internal static Slot EnsureAvatarSystemRoot(Slot root) =>
+        EnsureTaggedRoot(root, AvatarSystemTag, "<color=#00ffff>Avatar System</color>");
+
+    internal static Slot EnsureAvatarSettingsRoot(Slot root) =>
+        EnsureTaggedRoot(root, AvatarSettingsTag, "<color=#00ffff>Avatar Settings</color>");
+
+    private static Slot EnsureTaggedRoot(Slot root, string tag, string name)
     {
         // An imported GameObject can also be named "Avatar System".
-        Slot system = root.Children.FirstOrDefault(slot => slot.Tag == AvatarSystemTag);
-        if (system == null)
+        Slot folder = root.Children.FirstOrDefault(slot => slot.Tag == tag);
+        if (folder == null)
         {
-            system = root.AddSlot("<color=#00ffff>Avatar System</color>");
-            system.Tag = AvatarSystemTag;
+            folder = root.AddSlot(name);
+            folder.Tag = tag;
         }
-        return system;
-    }
-
-    internal static Slot EnsureAvatarSettingsRoot(Slot root)
-    {
-        Slot settings = root.FindChild("<color=#00ffff>Avatar Settings</color>")
-                        ?? root.FindChild("Avatar Settings")
-                        ?? root.AddSlot("<color=#00ffff>Avatar Settings</color>");
-        AvatarVariables.Reference(root, AvatarVariables.Settings, settings);
-        return settings;
+        return folder;
     }
 
     /// <summary>Adds one Eye entry per bound morph; ClosedState carries the bind weight.</summary>
@@ -1203,7 +1203,7 @@ internal static class AvatarSetup
 
     internal static void EnsureAvatarRootIdentification(Slot root)
     {
-        AvatarVariables.Reference(root, AvatarVariables.Root, root);
+        AvatarVariables.Reference(root, AvatarVariables.Root, root, AvatarVariables.Legacy + "/AvatarRoot");
         Slot system = EnsureAvatarSystemRoot(root);
         if (system.FindChild("Avatar Root Identification") != null)
         {
@@ -1211,8 +1211,6 @@ internal static class AvatarSetup
         }
 
         Slot identification = system.AddSlot("Avatar Root Identification");
-        var user = AvatarVariables.VariableSlot(root, AvatarVariables.User).AttachComponent<DynamicReferenceVariable<User>>();
-        user.VariableName.Value = AvatarVariables.User;
         var hasUser = AvatarVariables.PublishValue(root, AvatarVariables.HasUser, false);
         var wornLocal = AvatarVariables.PublishValue(root, AvatarVariables.WornLocal, false);
 
@@ -1224,10 +1222,6 @@ internal static class AvatarSetup
         assigner.References.Add().Target = wearer.Target;
         var activeUser = g.Owner(root);
         var isWorn = g.And(g.Not(g.IsNull<User>(wearer)), g.Equal<User>(activeUser, wearer));
-
-        var userDrive = (FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ReferenceDrive<User>)
-            g.Node("ReferenceDrive", typeof(User), ("Target", g.Choose<User>(isWorn, wearer, null)));
-        userDrive.TrySetRootTarget(user.Reference);
 
         var sharedWorn = identification.AttachComponent<ValueField<bool>>();
         var wornDrive = (FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<bool>)

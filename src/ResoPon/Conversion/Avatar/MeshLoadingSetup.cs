@@ -24,7 +24,6 @@ internal static class MeshLoadingSetup
             return;
         }
 
-        AvatarSetup.EnsureAvatarSettingsRoot(root);
         PublishHeadPose(root);
 
         Slot system = AvatarSetup.EnsureAvatarSystemRoot(root);
@@ -34,19 +33,11 @@ internal static class MeshLoadingSetup
             .AttachComponent<DynamicValueVariable<bool>>();
         loadVariable.Value.Value = false;
 
-        string legacyPath = AvatarVariables.LegacyPath(MeshNotLoadedVariable);
-        var alias = AvatarVariables.Alias(AvatarVariables.VariableSlot(root, legacyPath), loadVariable);
-        PublishWhileLoading(loadCheck, MeshNotLoadedVariable, loadVariable.VariableName);
-        PublishWhileLoading(alias.Slot, legacyPath, alias.VariableName);
-
-        void PublishWhileLoading(Slot host, string path, IField<string> name)
-        {
-            var driver = host.AttachComponent<BooleanValueDriver<string>>();
-            driver.FalseValue.Value = path;
-            driver.TrueValue.Value = null;
-            driver.TargetField.Target = name;
-            driver.State.DriveFrom(loadStatus.IsLoaded);
-        }
+        var nameDriver = loadCheck.AttachComponent<BooleanValueDriver<string>>();
+        nameDriver.FalseValue.Value = MeshNotLoadedVariable;
+        nameDriver.TrueValue.Value = null;
+        nameDriver.TargetField.Target = loadVariable.VariableName;
+        nameDriver.State.DriveFrom(loadStatus.IsLoaded);
 
         Slot loadingDisplay = system.AddSlot("Avatar Loading Display");
         Slot standIn = await LoadingStandInSetup.BuildAsync(loadingDisplay);
@@ -85,11 +76,10 @@ internal static class MeshLoadingSetup
         Slot head = rig?[BodyNode.Head];
         if (head == null)
         {
-            UniLog.Warning($"{AvatarVariables.HeadBone} and {AvatarVariables.HeadPose} could not be configured because the head bone was not found.");
+            UniLog.Warning($"{AvatarVariables.HeadPose} could not be configured because the head bone was not found.");
             return;
         }
 
-        AvatarVariables.Reference(root, AvatarVariables.HeadBone, head);
         var pose = AvatarVariables.PublishValue(root, AvatarVariables.HeadPose, head.LocalToGlobal);
         pose.OverrideOnLink.Value = true;
 

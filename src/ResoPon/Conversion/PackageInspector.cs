@@ -193,6 +193,9 @@ public static class PackageInspector
         bool sawSettingsRoot = settingsRoots.Count > 0;
         if (!sawSettingsRoot)
             settingsRoots.AddRange(Children(objectRoot).Where(slot =>
+                ExtractField<string>(slot.TryGetNode("Tag")) == AvatarSetup.AvatarSettingsTag));
+        if (settingsRoots.Count == 0)
+            settingsRoots.AddRange(Children(objectRoot).Where(slot =>
                 ExtractField<string>(slot.TryGetNode("Name")) is "Avatar Settings" or "<color=#00ffff>Avatar Settings</color>"));
         var templates = settingsRoots.SelectMany(Children)
             .Where(slot => ExtractField<string>(slot.TryGetNode("Name")) == "Dynamic Bone Settings")
@@ -301,7 +304,7 @@ public static class PackageInspector
 
     internal static string AvatarSettingsTarget(string type, DataTreeDictionary data)
         => type == "[FrooxEngine]FrooxEngine.DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>" &&
-           ExtractField<string>(data?.TryGetNode("VariableName")) == AvatarVariables.Settings
+           ExtractField<string>(data?.TryGetNode("VariableName")) == "modular_avatar/AvatarSettingsRoot"
             ? ExtractField<object>(data.TryGetNode("Reference"))?.ToString() : null;
 
     private static string ResolveType(DataTreeNode typeNode, List<string> typeNames)
