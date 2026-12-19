@@ -231,10 +231,12 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 2. `transforms` の対応候補と `unmappedSlots` を確認する。完全なルート相対名前パスを
    変換後パスの末尾と照合する。変換用ラッパーの挿入を許容するが、同名の候補が複数なら
    `ambiguous` とし、自動選択しない。名前中の `/` は区切らず親IDからパスを復元する。
+   アバタールート直下の `ResoPon/DV` タグが付いたスロットとその子孫は候補から外す。
+   これにより、揺れものの設定用に生成した `hair` と、入力モデルの同名メッシュを区別する。
    実ボーン下の生成済み `Dynamic Bone` と、Avatar Settings の Dynamic Bone Settings に生成する
    テンプレートチェーンは、子も含めて自動対応の候補から外す。`--structure` が `avatarSettingsRoots` に記録するのは
-   `modular_avatar/AvatarSettingsRoot` が参照するスロットの ID。改名後もこの ID からテンプレートを特定する。
-   解決済みの参照がない場合や旧スナップショットでは、アバター直下の標準名を使う。有効化されたテンプレートは
+   アバター直下で `ResoPon/AvatarSettings` タグが付いたスロットの ID。旧形式で `modular_avatar/AvatarSettingsRoot` の
+   参照を解決できる場合はその ID を優先する。ID がなければアバター直下の標準名を使う。有効化されたテンプレートは
    スロット上の `DynamicField` と子の `(Internal) Bindings` で識別する。改名されたコントローラーは
    タグ、チェーン、選択フィールド、直下のバインディングで識別する。旧形式では実ボーン上に独自の
    フィールドがあっても骨を候補に残し、`Template Name` と `Bindings` の生成部分木を除く。

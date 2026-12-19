@@ -237,7 +237,7 @@ internal sealed partial class ExpressionSystemSetup
             match.Values.Add((INodeValueOutput<bool>)g.Node("KeyHeld", null,
                 ("Key", g.Read<InputKey>(source, KeyboardSpace, "Key." + index))));
 
-        var accepting = g.And(g.AvatarWornLocal,
+        var accepting = g.And(g.HasLocalUser,
             g.Node("KeyHeld", null, ("Key", g.Read<InputKey>(source, KeyboardSpace, "Modifier"))),
             Out(match, "FoundMatch"));
         // Mirror the authored hand graph: one rising condition sends the first
@@ -273,7 +273,7 @@ internal sealed partial class ExpressionSystemSetup
         var modRef = g.Ref(module);
         var controller = g.Node(device, null, ("User", g.Owner(_root)), ("Node", g.Constant(side)));
         var gesture = BuildControllerGesture(g, controller, device, side, module);
-        var accepting = g.And(g.AvatarWornLocal, Out(controller, "IsActive"),
+        var accepting = g.And(g.HasLocalUser, Out(controller, "IsActive"),
             g.Node("UserVR_Active", null, ("User", g.Owner(_root))),
             g.Read<bool>(g.Ref(_api), SystemSpace, HandGesturePermission(side.ToString())));
         var current = g.Choose<int>(accepting, gesture, g.Constant(-1));

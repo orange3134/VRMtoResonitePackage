@@ -137,18 +137,36 @@ internal static class StructureSnapshotChecks
             PackageInspector.ReportDynamicBones(root, [], report);
             return report.ToString();
         }
+        string avatarOnly = Report([.. decoys, Space("Avatar")]);
+        Check(avatarOnly.Contains("DynamicVariableSpace(Avatar): あり") &&
+            avatarOnly.Contains("DynamicVariableSpace(modular_avatar): なし"), "Identify the runtime space independently");
         string missing = Report(decoys);
         Check(missing.Contains("DynamicVariableSpace(modular_avatar): なし") && missing.Contains("AvatarSettingsRoot 公開: なし") &&
             missing.Contains("テンプレート (1): skirt"), "Only the named variable, space and template chains qualify");
         avatarSettings.AddOrUpdate("Name", Field(Value("Custom Settings")));
         var decoyRoot = Slot("prop", "Avatar Settings", true);
         decoyRoot.AddOrUpdate("Children", List(unrelatedSettings));
-        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings));
+        var dv = Slot("variables", "DV", true);
+        dv.AddOrUpdate("Tag", Field(Value("ResoPon/DV")));
+        var space = Slot("space", "Avatar", true);
+        space.AddOrUpdate("Children", List(Slot("variable", "Root", true)));
         var published = Reference(referenceType, settingsName, "avatar-settings");
-        root.AddOrUpdate("Components", Field(List(published)));
+        dv.AddOrUpdate("Children", List(space));
+        dv.AddOrUpdate("Components", Field(List(published)));
+        var rig = Slot("rig", "Rig", true);
+        rig.AddOrUpdate("Children", List(Slot("bone-root", "Root", true)));
+        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings, dv, rig));
         string present = Report([.. decoys, Space("modular_avatar")]);
         Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり") &&
             present.Contains("テンプレート (1): skirt"), "Find the published settings root after a rename");
+        Check(present.Contains("Rig/Root: pos=") && !present.Contains("Avatar/Root: pos="),
+            "Report the authored Root transform only");
+
+        avatarSettings.AddOrUpdate("Tag", Field(Value("ResoPon/AvatarSettings")));
+        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings));
+        string tagged = Report(Space("Avatar"));
+        Check(tagged.Contains("AvatarSettingsRoot 公開: なし") && tagged.Contains("テンプレート (1): skirt"),
+            "Find renamed settings by tag without publishing AvatarSettingsRoot");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

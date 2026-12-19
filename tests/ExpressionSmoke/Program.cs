@@ -117,6 +117,7 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         animatedCurve.Keys.Add(new(0, 0, 0.1f, 0.1f)); animatedCurve.Keys.Add(new(10, 1, 0.1f, 0.1f));
         animatedClip.Curves.Add(animatedCurve); model.Clips.Add(animatedClip);
         var expressions = await ExpressionSystemSetup.BuildAsync(avatar, model, _ => field);
+        avatar.FindChild("<color=#00ffff>DV</color>").FindChild("modular_avatar").Destroy();
         EquipAvatar(avatar);
         Console.WriteLine("Built graph");
         for (int i = 0; i < 90; i++) await default(NextUpdate);
@@ -562,7 +563,7 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         Gesture(0, 1); Gesture(1, 1);
         Check(Get<int>(core, "State.Gesture.Left") == 1 && Get<int>(core, "State.Gesture.Right") == 1 &&
             BothHandsAllowed(core),
-            "first events after AvatarWornLocal is restored retain both hand requests");
+            "first events after HasLocalUser is restored retain both hand requests");
         AllowInput(); Gesture(0, 0); Gesture(1, 0);
         await Frames();
         Check(BothHandsAllowed(core) &&

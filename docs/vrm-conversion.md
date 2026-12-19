@@ -93,7 +93,7 @@ VRM 1.0 の `morphTargetBinds[].node` は同じメッシュを共有する各イ
 メッシュの添字を照合するときは、口形の接続先の名前と添字も保存パッケージから確認する。
 
 - リグの対応表はVRM humanoid mapから取得する。
-- 視線の可動範囲は共通の `modular_avatar/EyeSwing`（VRM 0.x / 1.0ともに初期値4）から設定する。
+- 視線の可動範囲は共通の `Avatar/EyeSwing`（VRM 0.x / 1.0ともに初期値4）から設定する。
   詳細は[共通アバター設定](avatar-conversion.md#アバターセットアップ)を参照する。
 - ビセームと瞬きはVRM Expressionから構築する。
 

@@ -503,6 +503,34 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual('ambiguous', report['transforms'][1]['status'])
         self.assertEqual(['r/0', 'r/2'], report['transforms'][1]['candidates'])
 
+    def test_only_tagged_dv_subtree_is_excluded_from_bone_candidates(self):
+        unity, converted = fixtures(('hair', 'Mesh'))
+        slots = converted['slots']
+        root, bone, mesh = slots
+        dv = dict(bone, id='r/2', siblingIndex=2, serializedId='dv', tag='ResoPon/DV',
+                  path=root['path'] + ['<color=#00ffff>DV</color>'])
+        slots.append(dv)
+        parent = dv
+        for name in ('Avatar', 'dynamic_bone_template', 'hair'):
+            child = dict(bone, id=parent['id'] + '/0', parent=parent['id'], serializedId=name,
+                         path=parent['path'] + [name])
+            slots.append(child)
+            parent = child
+
+        def hair():
+            return comparison.compare(unity, unity, converted)['transforms'][1]
+
+        with self.subTest('authored bone present'):
+            self.assertEqual('r/0', hair()['target'])
+        slots.remove(bone)
+        skin, = mesh['components']
+        skin['bones'][0].update(target=None, status='null', serializedId=None)
+        skin['slotReferences'].pop(0)
+        with self.subTest('authored bone missing'):
+            self.assertEqual('unmapped', hair()['status'])
+        dv['tag'] = ''
+        self.assertEqual('r/2/0/0/0', hair()['target'])
+
     def test_generated_template_is_not_a_source_mesh_candidate(self):
         unity, converted = fixtures()
         slots = converted['slots']

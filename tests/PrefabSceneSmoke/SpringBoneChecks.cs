@@ -114,7 +114,67 @@ internal static class SpringBoneChecks
             skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f ||
             hair.Damping.Value != 7f || secondChain.Damping.Value != 7f)
             throw new Exception("Linking template names changed the VRChat skirt or VRM hair preset");
+        var dv = avatar.FindChild("<color=#00ffff>DV</color>");
+        var legacySpace = avatar.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "modular_avatar");
+        var legacyGroups = dv.FindChild("modular_avatar").FindChild("dynamic_bone_template");
+        if (legacyGroups == null || legacyGroups.GetComponentsInChildren<ValueCopy<string>>().Any())
+            throw new Exception("Expected legacy template groups without name copies");
+        var space = dv.FindChild("Avatar");
+        var groups = space.Children.Single(s => s.Name == "dynamic_bone_template");
+        if (space.Children.Any(s => s.Name.StartsWith("dynamic_bone_template.")) ||
+            !groups.Children.Select(s => s.Name).Order().SequenceEqual(["generic", "hair", "skirt"]))
+            throw new Exception("Expected one DV slot per template group");
+        if (groups.GetComponentsInChildren<ValueCopy<string>>().Any())
+            throw new Exception("DV template groups must not copy names from the settings slots");
+        foreach (var group in groups.Children)
+        {
+            if (group.ChildrenCount != 21 || group.GetComponents<Component>().OfType<IDynamicVariable>().Any() ||
+                !group.Children.Select(s => s.Name).ToHashSet().SetEquals(firstChain.Slot.Children.Select(s => s.Name)))
+                throw new Exception("Expected one DV slot per parameter under " + group.Name);
+            foreach (var parameter in group.Children)
+            {
+                var variable = parameter.GetComponents<Component>().OfType<IDynamicVariable>().Single();
+                var alias = legacyGroups.FindChild(group.Name).FindChild(parameter.Name)
+                    .GetComponents<Component>().OfType<IDynamicVariable>().Single();
+                if (alias.VariableName != $"modular_avatar/dynamic_bone_template.{group.Name}.{parameter.Name}")
+                    throw new Exception("Incorrect legacy variable on " + parameter.Name);
+                if (variable.VariableName != $"Avatar/dynamic_bone_template.{group.Name}.{parameter.Name}")
+                    throw new Exception("Incorrect template variable on " + parameter.Name);
+            }
+        }
+        var hairGroup = groups.FindChild("hair");
+        var damping = hairGroup.FindChild("Damping").GetComponent<DynamicValueVariable<float>>();
+        hairGroup.Name = "Hair settings";
+        damping.Value.Value = 8f;
+        await Settle();
+        if (firstChain.Damping.Value != 8f || secondChain.Damping.Value != 8f || hair.Damping.Value != 8f)
+            throw new Exception("Editing the DV value did not reach the hair template and chains");
+        const string oldDamping = "dynamic_bone_template.hair.Damping";
+        if (!legacySpace.TryReadValue<float>(oldDamping, out var oldValue) || oldValue != 8f ||
+            legacySpace.TryWriteValue(oldDamping, 6f) != DynamicVariableWriteResult.Success)
+            throw new Exception("Legacy hair damping did not share the Avatar setting");
+        await Settle();
+        if (damping.Value.Value != 6f || firstChain.Damping.Value != 6f || hair.Damping.Value != 6f)
+            throw new Exception("Legacy damping edit did not reach the selected chains");
+        hair.Damping.Value = 7f;
+        await Settle();
+        if (damping.Value.Value != 7f) throw new Exception("Template edits did not update DV/Avatar");
         await CheckTemplateCopy(hair, firstChain, secondChain);
+        hair.Slot.Name = "fringe";
+        firstChain.Slot.GetComponent<ValueField<string>>().Value.Value = "fringe";
+        await Settle();
+        if (hairGroup.Name != "Hair settings" || damping.Slot.Name != "Damping" || damping.Slot.Parent != hairGroup ||
+            damping.VariableName.Value != "Avatar/dynamic_bone_template.fringe.Damping")
+            throw new Exception("Renaming the template should change only the variable name, not the DV slots");
+        if (legacySpace.TryReadValue<float>(oldDamping, out _) ||
+            !legacySpace.TryReadValue<float>("dynamic_bone_template.fringe.Damping", out var renamed) || renamed != 7f)
+            throw new Exception("Legacy variable did not follow the renamed template");
+        dv.FindChild("modular_avatar").Destroy();
+        await Settle();
+        damping.Value.Value = 9f;
+        await Settle();
+        if (firstChain.Damping.Value != 9f || hair.Damping.Value != 9f)
+            throw new Exception("Renaming the template broke the selected chain");
         avatar.Destroy();
         await CheckSharedPhysBoneRoot(parent);
         CheckBranchedRadiusUnits(parent);
@@ -334,7 +394,7 @@ internal static class SpringBoneChecks
         await Settle();
         var variables = copy.GetComponents<Component>().OfType<IDynamicVariable>();
         var expected = selected.Slot.Children
-            .Select(s => "modular_avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
+            .Select(s => "Avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
         if (expected.Count == 0 || !expected.IsSubsetOf(variables.Select(v => v.VariableName)))
             throw new Exception("Copied template did not generate the DV names from its new slot name");
 

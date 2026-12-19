@@ -16,7 +16,15 @@ internal static class GeneratedAvatarChecks
         var settingsOnly = parent.AddSlot("Settings only");
         try
         {
-            AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly).AddSlot("Eye Swing");
+            var authored = settingsOnly.AddSlot("<color=#00ffff>Avatar Settings</color>");
+            authored.Tag = "Authored";
+            var settings = AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly);
+            settings.Name = "Renamed settings";
+            Check(settings != authored && authored.Tag == "Authored" && settings.Tag == "ResoPon/AvatarSettings" &&
+                AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly) == settings, "settings survive renaming alongside an authored namesake");
+            settings.AddSlot("Eye Swing");
+            Check(!settingsOnly.GetComponentsInChildren<DynamicVariableSpace>().Any(),
+                "settings alone do not publish a variable space");
             await Frames(30);
             Converter.SaveAvatar(settingsOnly);
             Converter.SaveAvatar(settingsOnly);
@@ -111,6 +119,9 @@ internal static class GeneratedAvatarChecks
             Converter.SaveAvatar(avatar);
             Check(avatar.GetComponentsInChildren<AI_GeneratedContent>().Count == 0,
                 "authored objects with matching names do not imply AI usage");
+            avatar.AddSlot("<color=#00ffff>DV</color>").AddSlot("Authored");
+            if (source != ModelSource.VrchatFbx)
+                VrmMetadataSetup.Apply(avatar, new AvatarModel { MetaJson = "{\"test\":true}" });
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             Check(avatar.AvatarSystem().Name == systemName && authored.ChildrenCount == 2,
@@ -155,11 +166,17 @@ internal static class GeneratedAvatarChecks
             var loadCheck = avatar.AvatarSystem().FindChild("Mesh loaded check");
             Check(loadCheck?.GetComponent<MeshRendererLoadStatus>()?.Renderers.Count == 1,
                 "stand-in renderer is excluded from the mesh loading gate");
+            CheckLayout(avatar, source);
+            var standard = avatar.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "Avatar");
+            Check(standard.TryReadValue<bool>("MeshNotLoaded", out var loading) && !loading,
+                "MeshNotLoaded publishes false while loading");
+            if (source == ModelSource.Vrm1) RemoveCompatibility(avatar);
             await Verify(avatar, standIn, parent, expectedSwing);
             renderer.Mesh.Target = meshSlot.AttachComponent<QuadMesh>();
             pendingMesh.Destroy();
             for (int i = 0; i < 1200 && !renderer.Enabled; i++) await default(NextUpdate);
             Check(renderer.Enabled && !standIn.ActiveSelf, "loaded mesh hides stand-in and enables avatar renderer");
+            Check(!standard.TryReadValue<bool>("MeshNotLoaded", out _), "loading flag clears on completion");
 
             // Save while dequipped: no synthetic wearer references should escape into the package.
             var graph = Converter.SaveAvatar(avatar);
@@ -196,26 +213,73 @@ internal static class GeneratedAvatarChecks
             if (activeDriver != null) activeDriver.Target = null;
             restoredStandIn.ActiveSelf = true;
             await Frames(30);
+            if (source != ModelSource.Vrm1)
+            {
+                CheckLayout(restored, source);
+                RemoveCompatibility(restored);
+                await Frames(20);
+            }
             await Verify(restored, restoredStandIn, parent, expectedSwing);
         }
         finally { restored?.Destroy(); avatar.Destroy(); }
+    }
+
+    private static Slot Dv(Slot avatar) => avatar.Children.Single(s => s.Tag == "ResoPon/DV");
+
+    private static DynamicVariableSpace Legacy(Slot avatar) =>
+        avatar.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "modular_avatar");
+
+    private static void CheckLayout(Slot avatar, ModelSource source)
+    {
+        var dv = Dv(avatar);
+        Check(dv.Name == "<color=#00ffff>DV</color>" &&
+            avatar.Children.Single(s => s.Name == dv.Name && s != dv).FindChild("Authored") != null,
+            "generated DV folder does not absorb an authored namesake");
+        var paths = new List<string> { "Avatar/Root", "Avatar/HasUser", "Avatar/HasLocalUser", "Avatar/EyeSwing",
+            "Avatar/Proxy.Head", "Avatar/HumanBonePose.head", "Avatar/MeshNotLoaded",
+            "modular_avatar/AvatarRoot", "modular_avatar/EyeSwing" };
+        if (source != ModelSource.VrchatFbx) paths.Add("vrm/meta");
+        var spaces = avatar.GetComponents<DynamicVariableSpace>().ToDictionary(s => s.SpaceName.Value);
+        Check(spaces.Values.All(s => s.OnlyDirectBinding.Value) && spaces.Count == dv.ChildrenCount &&
+            dv.Children.Sum(s => s.ChildrenCount) == paths.Count, "each root space and variable has a folder");
+        foreach (var path in paths)
+        {
+            var parts = path.Split('/');
+            var slot = dv.Children.Single(s => s.Name == parts[0]).Children.Single(s => s.Name == parts[1]);
+            Check(spaces.ContainsKey(parts[0]) && slot.GetComponents<Component>().OfType<IDynamicVariable>()
+                .Any(v => v.VariableName == path || (parts[1] == "MeshNotLoaded" && string.IsNullOrEmpty(v.VariableName))),
+                "variable in its own slot: " + path);
+        }
+        var standard = spaces["Avatar"];
+        Check(standard.TryReadValue<Slot>("Root", out var avatarRoot) && avatarRoot == avatar &&
+            standard.TryReadValue<Slot>("Proxy.Head", out var proxy) && proxy == avatar.FindChild("Head pose") &&
+            standard.TryReadValue<float4x4>("HumanBonePose.head", out _), "root and loading references resolve");
+        var legacy = spaces["modular_avatar"];
+        var rootVariable = dv.FindChild("Avatar").FindChild("Root").GetComponent<DynamicReferenceVariable<Slot>>();
+        var alias = dv.FindChild("modular_avatar").FindChild("AvatarRoot").GetComponents<DynamicReference<Slot>>().Single();
+        Check(alias.TargetReference.Target == rootVariable.Reference &&
+            legacy.TryReadValue<Slot>("AvatarRoot", out var root) && root == avatar, "legacy AvatarRoot shares Avatar/Root");
+        Check(legacy.TryReadValue<float>("EyeSwing", out var swing) &&
+            swing == avatar.GetComponentInChildren<EyeRotationDriver>().MaxSwing.Value, "legacy eye swing resolves");
+        if (source != ModelSource.VrchatFbx)
+            Check(spaces["vrm"].TryReadValue<string>("meta", out var meta) && meta == "{\"test\":true}",
+                "VRM metadata remains published");
+    }
+
+    private static void RemoveCompatibility(Slot avatar)
+    {
+        foreach (var slot in Dv(avatar).Children.Where(s => s.Name != "Avatar").ToArray()) slot.Destroy();
     }
 
     private static async Task VerifyEyeSwing(Slot avatar, float expectedSwing)
     {
         var rotation = avatar.GetComponentInChildren<EyeRotationDriver>();
         var variable = avatar.GetComponentsInChildren<DynamicValueVariable<float>>()
-            .Single(v => v.VariableName.Value == "modular_avatar/EyeSwing");
-        var settings = variable.Slot.Parent;
-        Check(settings.Parent == avatar && avatar.Children.Count(s => s.Name == settings.Name) == 1,
-            "eye swing is under the single avatar settings folder at the root");
-        Check(AvatarSetup.EnsureAvatarSettingsRoot(avatar) == settings &&
-            settings.GetComponents<DynamicReferenceVariable<Slot>>().Count() == 1 &&
-            avatar.GetComponent<DynamicVariableSpace>().TryReadValue<Slot>("AvatarSettingsRoot", out var published) &&
-            published == settings, "settings root reference is shared and survives reload");
-        var binding = rotation.Slot.GetComponent<DynamicField<float>>();
+            .Single(v => v.VariableName.Value == "Avatar/EyeSwing");
+        Check(variable.Slot == Dv(avatar).FindChild("Avatar").FindChild("EyeSwing"), "eye setting in DV/Avatar");
+        var binding = variable.Slot.GetComponent<DynamicField<float>>();
         Check(binding?.TargetField.Target == rotation.MaxSwing &&
-            binding.VariableName.Value == "modular_avatar/EyeSwing" && !binding.OverrideOnLink.Value &&
+            binding.VariableName.Value == "Avatar/EyeSwing" && !binding.OverrideOnLink.Value &&
             rotation.Slot.GetComponent<DynamicValueVariableDriver<float>>() == null,
             "eye swing uses DynamicField instead of a value driver after reload");
         Check(variable.Value.Value == expectedSwing && rotation.MaxSwing.Value == expectedSwing,
@@ -223,6 +287,14 @@ internal static class GeneratedAvatarChecks
         variable.Value.Value = 6f;
         await Frames(20);
         Check(rotation.MaxSwing.Value == 6f, "editing EyeSwing changes the rotation limit");
+        if (Dv(avatar).FindChild("modular_avatar") != null)
+        {
+            var legacy = Legacy(avatar);
+            Check(legacy.TryReadValue<float>("EyeSwing", out var swing) && swing == 6f, "legacy eye swing follows edits");
+            Check(legacy.TryWriteValue("EyeSwing", 9f) == DynamicVariableWriteResult.Success, "legacy eye swing accepts edits");
+            await Frames(20);
+            Check(rotation.MaxSwing.Value == 9f && variable.Value.Value == 9f, "legacy edits reach the avatar");
+        }
         rotation.MaxSwing.Value = 8f;
         await Frames(20);
         Check(variable.Value.Value == 8f, "editing MaxSwing updates the EyeSwing setting");
@@ -234,13 +306,11 @@ internal static class GeneratedAvatarChecks
     {
         await VerifyEyeSwing(avatar, expectedSwing);
         Check(avatar.GetComponentsInChildren<ProtoFluxNode>().All(n => n.Group?.IsValid == true), "generated Flux groups are valid");
-        Check(avatar.GetComponent<DynamicVariableSpace>().TryReadValue<Slot>("AvatarRoot", out var root) && root == avatar,
-            "AvatarRoot reference points at this avatar");
         var visual = standIn.FindChild("Visual");
         var head = avatar.FindChild("Head pose");
         var virtualParent = standIn.GetComponent<VirtualParent>();
         Check(virtualParent.OverrideParent.Target == head && virtualParent.VirtualChild == standIn,
-            "thumbnail follows AvatarPoseNode.Head");
+            "thumbnail follows Proxy.Head");
         Check(Math.Abs(visual.LocalScale.x - 0.4f) < 0.001f, "thumbnail size is one quarter of saved head height");
         var transform = visual.GetComponent<RenderTransformOverride>();
         var renderer = visual.GetComponent<MeshRenderer>();
@@ -254,33 +324,33 @@ internal static class GeneratedAvatarChecks
         var assigner = avatar.AvatarSystem().FindChild("Avatar Root Identification").GetComponent<AvatarUserReferenceAssigner>();
         Check(assigner.References.Count == 1, "one wearer reference is assigned by avatar equip events");
         assigner.OnDequip(null); await Frames(20);
-        Check(!Value(avatar, "AvatarWorn") && !Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == null,
+        Check(!Value(avatar, "HasUser") && !Value(avatar, "HasLocalUser") && transform.ScaleOverride.Value == null,
             "unassigned avatar stays unworn even beneath UserRoot");
         CheckHandRaycasts(avatar, false);
         var equipSlot = avatar.AttachComponent<AvatarObjectSlot>();
         assigner.OnEquip(equipSlot); await Frames(30);
-        Check(Value(avatar, "AvatarWorn") && Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == float3.Zero,
+        Check(Value(avatar, "HasUser") && Value(avatar, "HasLocalUser") && transform.ScaleOverride.Value == float3.Zero,
             "local equip publishes worn flags and hides thumbnail only in UserView");
         CheckHandRaycasts(avatar, true);
         var handDrivers = avatar.GetComponent<BipedRig>()[BodyNode.LeftHand]
             .GetComponentsInChildren<DynamicValueVariableDriver<bool>>().ToArray();
-        foreach (var driver in handDrivers) driver.VariableName.Value = "modular_avatar/MissingWornFlag";
+        foreach (var driver in handDrivers) driver.VariableName.Value = "Avatar/MissingWornFlag";
         await Frames(20);
         Check(!avatar.GetComponent<BipedRig>()[BodyNode.LeftHand].GetComponentInChildren<BoxCollider>().IgnoreRaycasts.Value,
             "unresolved wear flag restores hand raycasts");
-        foreach (var driver in handDrivers) driver.VariableName.Value = "modular_avatar/AvatarWornLocal";
+        foreach (var driver in handDrivers) driver.VariableName.Value = "Avatar/HasLocalUser";
         await Frames(20);
         CheckHandRaycasts(avatar, true);
         Check(transform.Context.Value == RenderingContext.UserView, "mirror and third-person rendering remain visible");
         avatar.SetParent(avatar.World.RootSlot, false); await Frames(30);
-        Check(!Value(avatar, "AvatarWorn") && !Value(avatar, "AvatarWornLocal"),
+        Check(!Value(avatar, "HasUser") && !Value(avatar, "HasLocalUser"),
             "stale assigned user does not mark a detached avatar as worn");
         CheckHandRaycasts(avatar, false);
         avatar.SetParent(parent, false); await Frames(30);
-        Check(Value(avatar, "AvatarWornLocal"), "reattachment restores wearer detection");
+        Check(Value(avatar, "HasLocalUser"), "reattachment restores wearer detection");
         CheckHandRaycasts(avatar, true);
         assigner.OnDequip(equipSlot); await Frames(30);
-        Check(!Value(avatar, "AvatarWorn") && transform.ScaleOverride.Value == null, "dequip clears flags and first-person override");
+        Check(!Value(avatar, "HasUser") && transform.ScaleOverride.Value == null, "dequip clears flags and first-person override");
         CheckHandRaycasts(avatar, false);
         equipSlot.Destroy();
         float3 previousHeadPosition = head.LocalPosition;
@@ -299,7 +369,7 @@ internal static class GeneratedAvatarChecks
             var hand = rig[node];
             var box = hand.GetComponentInChildren<BoxCollider>();
             var driver = box.Slot.GetComponent<DynamicValueVariableDriver<bool>>();
-            Check(driver.VariableName.Value == "modular_avatar/AvatarWornLocal" &&
+            Check(driver.VariableName.Value == "Avatar/HasLocalUser" &&
                 driver.Target.Target == box.IgnoreRaycasts && !driver.DefaultValue.Value &&
                 box.IgnoreRaycasts.Value == ignored, $"{node} raycasts follow local wear state: {ignored}");
             Check(hand.FindChild("Tool Anchor").LocalPosition == new float3(0, 0, .078f) &&
@@ -312,7 +382,8 @@ internal static class GeneratedAvatarChecks
 
     private static bool Value(Slot root, string name)
     {
-        Check(root.GetComponent<DynamicVariableSpace>().TryReadValue<bool>(name, out var value), "worn variable exists: " + name);
+        var space = root.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "Avatar");
+        Check(space.TryReadValue<bool>(name, out var value), "worn variable exists: " + name);
         return value;
     }
     private static async Task Frames(int count) { for (int i = 0; i < count; i++) await default(NextUpdate); }

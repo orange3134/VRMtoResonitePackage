@@ -5,18 +5,10 @@ using VrmToResonitePackage.Vrm;
 // Portions adapted from modular-avatar-resonite; see THIRD-PARTY-NOTICES.md.
 namespace VrmToResonitePackage;
 
-/// <summary>
-/// Converts VRM spring bones (hair/skirt/accessory physics) to Resonite DynamicBoneChains.
-/// Mirrors modular-avatar-resonite's approach: each chain's physics parameters are exposed as
-/// DynamicVariables grouped under a shared "modular_avatar" space, and a disabled template chain
-/// per template name (hair/skirt/...) feeds opinionated default values into every member chain.
-/// The variable names match modular-avatar-resonite exactly so third-party items remain compatible.
-/// </summary>
 internal static class SpringBoneSetup
 {
-    // Variable / tag strings must stay byte-for-byte identical to modular-avatar-resonite's
-    // ResoNamespaces so chains authored by either tool share the same DynamicVariable space.
-    private const string DynBoneTemplatePrefix = "modular_avatar/dynamic_bone_template.";
+    private const string TemplatePath = AvatarVariables.Space + "/dynamic_bone_template";
+    private const string LegacyTemplatePath = AvatarVariables.Legacy + "/dynamic_bone_template";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
     private const string GeneratedColliderTag = "ResoPon.DynamicBoneCollider";
     private const string PhysBoneEndpointTag = "ResoPon.PhysBoneEndpoint";
@@ -300,11 +292,6 @@ internal static class SpringBoneSetup
             }
         }
 
-        /// <summary>
-        /// Creates (or reuses) the shared "modular_avatar" DynamicVariableSpace, the "Avatar Settings"
-        /// slot that publishes the settings root reference, and the "Dynamic Bone Settings" template
-        /// container. Idempotent across chains.
-        /// </summary>
         private void EnsureSettingsRoots()
         {
             if (_settingsRoot != null)
@@ -335,6 +322,8 @@ internal static class SpringBoneSetup
             Slot templateRoot = null;
             DynamicBoneChain templateChain = null;
             Slot templateBindings = null;
+            Slot variables = null;
+            Slot legacyVariables = null;
             if (_generatedTemplates.Add(templateName))
             {
                 templateRoot = _templateRoot.AddSlot(templateName);
@@ -342,6 +331,13 @@ internal static class SpringBoneSetup
                 templateChain.Enabled = false;
                 templateBindings = templateRoot.AddSlot("(Internal) Bindings");
                 SetTemplateDefaultConfig(templateChain, templateName, source);
+
+                var groups = AvatarVariables.VariableSlot(_root, TemplatePath);
+                if (groups.FindChild(templateName) == null)
+                {
+                    variables = groups.AddSlot(templateName);
+                    legacyVariables = AvatarVariables.VariableSlot(_root, LegacyTemplatePath).AddSlot(templateName);
+                }
             }
 
             IField<string> templateNameField = db.Slot.GetComponent<ValueField<string>>().Value;
@@ -373,7 +369,7 @@ internal static class SpringBoneSetup
             {
                 // MA gives even its bone-less templates a separate activation group.
                 var activator = templateRoot.AttachComponent<DynamicValueVariableDriver<bool>>();
-                activator.VariableName.Value = "modular_avatar/dynamic_bone_activator.DBGroup_" + Guid.NewGuid();
+                activator.VariableName.Value = AvatarVariables.Space + "/dynamic_bone_activator.DBGroup_" + Guid.NewGuid();
                 activator.DefaultValue.Value = false;
                 activator.Target.Target = templateChain.EnabledField;
             }
@@ -387,7 +383,18 @@ internal static class SpringBoneSetup
                 {
                     DynamicField<T> templateBinding = templateRoot.AttachComponent<DynamicField<T>>();
                     Sync<T> templateField = getField(templateChain);
+                    // Keep the binding on the template so a duplicate can still publish its own name.
                     templateBinding.OverrideOnLink.Value = true;
+                    if (variables != null)
+                    {
+                        var parameter = variables.AddSlot(field.Name);
+                        var variable = parameter.AttachComponent<DynamicValueVariable<T>>();
+                        variable.Value.Value = templateField.Value;
+                        DriveTemplateVariableName(parameter, templateRoot.Name_Field, field.Name, variable.VariableName);
+                        var alias = AvatarVariables.Alias(legacyVariables.AddSlot(field.Name), variable);
+                        DriveTemplateVariableName(alias.Slot, templateRoot.Name_Field, field.Name, alias.VariableName,
+                            LegacyTemplatePath);
+                    }
                     templateBinding.TargetField.Value = templateField.ReferenceID;
                     DriveTemplateVariableName(templateBindings, templateRoot.Name_Field, field.Name, templateBinding.VariableName);
                 }
@@ -409,11 +416,11 @@ internal static class SpringBoneSetup
         /// the same incomplete key for every template before the first copy update.
         /// </summary>
         private static void DriveTemplateVariableName(Slot host, IField<string> templateName, string fieldName,
-            IField<string> target)
+            IField<string> target, string path = TemplatePath)
         {
             var driver = host.AttachComponent<ValueTextFormatDriver<string>>();
             driver.Source.Target = templateName;
-            driver.Format.Value = DynBoneTemplatePrefix + "{0}." + fieldName;
+            driver.Format.Value = path + ".{0}." + fieldName;
             driver.Text.Target = target;
         }
 
