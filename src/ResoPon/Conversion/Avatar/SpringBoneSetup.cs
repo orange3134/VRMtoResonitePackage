@@ -392,9 +392,10 @@ internal static class SpringBoneSetup
                     templateBinding.OverrideOnLink.Value = true;
                     if (variables != null)
                     {
-                        var variable = variables.AttachComponent<DynamicValueVariable<T>>();
+                        var parameter = variables.AddSlot(field.Name);
+                        var variable = parameter.AttachComponent<DynamicValueVariable<T>>();
                         variable.Value.Value = templateField.Value;
-                        DriveTemplateVariableName(variables, templateRoot.Name_Field, field.Name, variable.VariableName);
+                        DriveTemplateVariableName(parameter, templateRoot.Name_Field, field.Name, variable.VariableName);
                     }
                     templateBinding.TargetField.Value = templateField.ReferenceID;
                     DriveTemplateVariableName(templateBindings, templateRoot.Name_Field, field.Name, templateBinding.VariableName);

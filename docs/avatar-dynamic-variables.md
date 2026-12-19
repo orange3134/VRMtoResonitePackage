@@ -39,7 +39,7 @@ VRM では `--no-avatar` でも[メタデータ](../src/ResoPon/Formats/Vrm/VrmM
 `Avatar/dynamic_bone_template.<テンプレート名>.<フィールド名>` を組み立てる。
 例えば `Avatar/dynamic_bone_template.hair.Damping` は髪の減衰を共有する。
 変換時に `DV/Avatar/dynamic_bone_template` の下にグループごとのスロットを作る。
-例えば `hair` スロットに髪の設定21項目の `DynamicValueVariable` を直接付ける。
+各グループの下に21項目のスロットを作る。髪の減衰は `DV/Avatar/dynamic_bone_template/hair/Damping` の `DynamicValueVariable<float>` で調整する。
 `Avatar Settings/Dynamic Bone Settings` でテンプレートを改名すると、グループのスロット名と変数名が連動する。
 複製や改名をしたときも設定を共有できるよう、テンプレートと実チェーンに `DynamicField` を残す。
 テンプレート側はスロット名、実チェーン側は `ValueField<string>` でテンプレート名を決める。
