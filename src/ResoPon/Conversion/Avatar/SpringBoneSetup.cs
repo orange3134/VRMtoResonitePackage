@@ -339,10 +339,7 @@ internal static class SpringBoneSetup
 
                 var groups = AvatarVariables.VariableSlot(_root, TemplatePath);
                 if (groups.FindChild(templateName) == null)
-                {
                     variables = groups.AddSlot(templateName);
-                    variables.Name_Field.DriveFrom(templateRoot.Name_Field);
-                }
             }
 
             IField<string> templateNameField = db.Slot.GetComponent<ValueField<string>>().Value;

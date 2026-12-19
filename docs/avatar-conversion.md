@@ -321,7 +321,7 @@ VRM は従来の係数を使う。
 
 `DV/Avatar/dynamic_bone_template/<グループ名>` の下に21項目のスロットを作り、それぞれに `DynamicValueVariable` を1つ付ける。
 テンプレートと実チェーンは `DynamicField` で設定を共有する。
-テンプレートを改名すると、グループのスロット名と変数名も更新される。
+DV 側のグループ名は変換時のテンプレート名を初期値とし、`ValueCopy` を使わずに独立して編集できる。
 テンプレートの子の `(Internal) Bindings` がテンプレートのスロット名から
 `Avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
 `ValueTextFormatDriver<string>` の `Source` はテンプレートではスロット名、実チェーンでは

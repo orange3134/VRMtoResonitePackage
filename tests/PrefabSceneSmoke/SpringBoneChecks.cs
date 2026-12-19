@@ -121,6 +121,8 @@ internal static class SpringBoneChecks
         if (space.Children.Any(s => s.Name.StartsWith("dynamic_bone_template.")) ||
             !groups.Children.Select(s => s.Name).Order().SequenceEqual(["generic", "hair", "skirt"]))
             throw new Exception("Expected one DV slot per template group");
+        if (groups.GetComponentsInChildren<ValueCopy<string>>().Any())
+            throw new Exception("DV template groups must not copy names from the settings slots");
         foreach (var group in groups.Children)
         {
             if (group.ChildrenCount != 21 || group.GetComponents<Component>().OfType<IDynamicVariable>().Any() ||
@@ -133,7 +135,9 @@ internal static class SpringBoneChecks
                     throw new Exception("Incorrect template variable on " + parameter.Name);
             }
         }
-        var damping = groups.FindChild("hair").FindChild("Damping").GetComponent<DynamicValueVariable<float>>();
+        var hairGroup = groups.FindChild("hair");
+        var damping = hairGroup.FindChild("Damping").GetComponent<DynamicValueVariable<float>>();
+        hairGroup.Name = "Hair settings";
         damping.Value.Value = 8f;
         await Settle();
         if (firstChain.Damping.Value != 8f || secondChain.Damping.Value != 8f || hair.Damping.Value != 8f)
@@ -145,9 +149,9 @@ internal static class SpringBoneChecks
         hair.Slot.Name = "fringe";
         firstChain.Slot.GetComponent<ValueField<string>>().Value.Value = "fringe";
         await Settle();
-        if (damping.Slot.Name != "Damping" || damping.Slot.Parent != groups.FindChild("fringe") ||
+        if (hairGroup.Name != "Hair settings" || damping.Slot.Name != "Damping" || damping.Slot.Parent != hairGroup ||
             damping.VariableName.Value != "Avatar/dynamic_bone_template.fringe.Damping")
-            throw new Exception("The DV slot and variable did not follow the renamed template");
+            throw new Exception("Renaming the template should change only the variable name, not the DV slots");
         damping.Value.Value = 9f;
         await Settle();
         if (firstChain.Damping.Value != 9f || hair.Damping.Value != 9f)
