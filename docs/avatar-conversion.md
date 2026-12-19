@@ -223,10 +223,9 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
 - ルートの `DynamicVariableSpace("Avatar")` で `OnlyDirectBinding=true` とし、装着状態を `DV/Avatar` から公開する。
 - `AvatarSetup.EnsureAvatarRootIdentification` が標準コンポーネントと ProtoFlux を生成する。
   `AvatarUserReferenceAssigner` の装着者参照が非 null かつ `GetActiveUserSelf` と一致したときだけ
-  `Avatar/AvatarWorn` を true にする。`AvatarWornLocal` はさらに `IsLocalUser` を要求する。
-  `AvatarWorn` は `ValueField<bool>` → `ValueCopy<bool>` → 動的変数、`AvatarWornLocal` は
-  `ValueFieldDrive<bool>` からの直接 Drive を維持する。単なる UserRoot 配下への移動では装着扱いにしない。
-  `modular_avatar/AvatarRoot` はアバター自身への駆動参照として公開する。
+  `Avatar/User` に装着者を公開し、`Avatar/HasUser` を true にする。
+  `Avatar/AvatarWornLocal` はさらに `IsLocalUser` を要求する。単なる UserRoot 配下への移動では装着扱いにしない。
+  アバター自身への参照は `Avatar/Root` と [従来の名前](avatar-dynamic-variables.md#固定名)で公開する。
 
 ## FirstPersonの描画制御
 
@@ -252,14 +251,14 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
   全 mesh の読み込み後は変数名を空にし、各 renderer の変換時の有効・無効を復元する。
   一人称用の複製は元の renderer に表示を連動させたまま、読み込み状態だけを監視する。
   代替表示自身とシステムの音声範囲表示は監視対象に含めない。
-- `VirtualParent` は `Avatar/AvatarPoseNode.Head` を参照し、位置と回転だけを Drive する。
+- `VirtualParent` は `Avatar/Proxy.Head` を参照し、位置と回転だけを Drive する。
   オフセットは頭から上に約 0.05236、表示は Y180 度の両面・透過 `UnlitMaterial` の Quad。
   大きさは公開済み `HumanBonePose.head` の原点の Y 座標 × 0.25 を各軸へ設定する。
 - `GetActiveUserSelf` → `UserUserID` → `CloudUserInfo.UserId` からプロフィール画像を取得する。
   `IconURL` が null なら `Conversion/Avatar/LoadingFallback.png` を使う。通常の画像リソースとしてLocalDBへインポートする。
   LocalDB は `local:` または `resdb:` URI を返すため、生成時に `resdb:` 固定とは仮定しない。
   画像 URI は texture と fallback 定数の両方に設定し、出力パッケージへのアセット収集対象にする。
-- `AvatarWorn` かつ `IsLocalUser` の場合だけ `RenderTransformOverride(UserView).ScaleOverride=0`。
+- `Avatar/HasUser` かつ `IsLocalUser` の場合だけ `RenderTransformOverride(UserView).ScaleOverride=0`。
   それ以外は null に戻し、本人以外やミラーでは通常の表示を維持する。
 - `tests/ExpressionSmoke/GeneratedAvatarChecks.cs` で装着・解除・親階層の変更、頭追従、
   mesh 読み込み前後、パッケージ保存・inspect・再インポート後の動作を検証する。

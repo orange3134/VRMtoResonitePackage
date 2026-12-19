@@ -140,7 +140,7 @@ public static class PackageInspector
         static IEnumerable<DataTreeDictionary> Children(DataTreeDictionary slot)
             => slot.TryGetNode("Children") is DataTreeList children ? children.Children.OfType<DataTreeDictionary>() : [];
 
-        void Walk(DataTreeDictionary slot, string parentName)
+        void Walk(DataTreeDictionary slot, string parentName, bool inDv = false)
         {
             if (ExtractField<object>(slot.TryGetNode("ID"))?.ToString() is string id) slotsById[id] = slot;
             string name = ExtractField<string>(slot.TryGetNode("Name")) ?? "(unnamed)";
@@ -166,7 +166,7 @@ public static class PackageInspector
                 }
             }
             if (hasSphereCollider) colliderSlots.Add((parentName, ExtractFloats(slot.TryGetNode("Position"))));
-            if (name is "CenteredRoot" or "Root" || name.EndsWith("_L_Hand") || name == "LeftHand")
+            if (!inDv && (name is "CenteredRoot" or "Root" || name.EndsWith("_L_Hand") || name == "LeftHand"))
             {
                 float[] rot = ExtractFloats(slot.TryGetNode("Rotation"));
                 float[] pos = ExtractFloats(slot.TryGetNode("Position"));
@@ -183,7 +183,9 @@ public static class PackageInspector
                 chains.Add((chainName, templateName, bindings, colliders));
             }
 
-            foreach (var child in Children(slot)) Walk(child, name);
+            foreach (var child in Children(slot))
+                Walk(child, name, inDv || (slot == objectRoot &&
+                    ExtractField<string>(child.TryGetNode("Tag")) == AvatarVariables.FolderTag));
         }
 
         Walk(objectRoot, "");

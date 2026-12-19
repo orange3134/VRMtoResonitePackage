@@ -178,7 +178,7 @@ internal sealed class ExpressionFlux
     public IWorldElement IsOwner(Slot root) => _ownerChecks.TryGetValue(root, out var check) ? check :
         _ownerChecks[root] = Node("IsLocalUser", null, ("User", Owner(root)));
     // Expression boards share the identification contract, not their own hierarchy checks.
-    public IWorldElement AvatarWorn => DynamicInput<bool>(AvatarVariables.Worn);
+    public IWorldElement HasUser => DynamicInput<bool>(AvatarVariables.HasUser);
     public IWorldElement AvatarWornLocal => DynamicInput<bool>(AvatarVariables.WornLocal);
 
     public static string Path(string spaceName, string key) => spaceName + "/" + key;

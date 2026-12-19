@@ -24,7 +24,7 @@ internal static class LoadingStandInSetup
         virtualParent.LocalPosition.Value = new float3(0, 0.05235994f, 0);
         virtualParent.LocalRotation.Value = floatQ.Identity;
         var headDriver = standIn.AttachComponent<DynamicReferenceVariableDriver<Slot>>();
-        headDriver.VariableName.Value = AvatarVariables.HeadNode;
+        headDriver.VariableName.Value = AvatarVariables.HeadProxy;
         headDriver.Target.Target = virtualParent.OverrideParent;
 
         Slot visual = standIn.AddSlot("Visual");
@@ -60,8 +60,7 @@ internal static class LoadingStandInSetup
         urlDrive.GetRootProxy(addIfMissing: true).Drive.Target = texture.URL;
 
         var scaleGraph = new ExpressionFlux(standIn.AddSlot("AutoSetScale"));
-        var wornLocal = scaleGraph.And(scaleGraph.IsOwner(standIn),
-            scaleGraph.AvatarWorn);
+        var wornLocal = scaleGraph.And(scaleGraph.IsOwner(standIn), scaleGraph.HasUser);
         var hiddenScale = scaleGraph.Node("PackNullable", typeof(float3),
             ("Value", scaleGraph.Constant(float3.Zero)), ("HasValue", wornLocal));
         var hideDrive = (ObjectFieldDrive<float3?>)scaleGraph.Node("ObjectFieldDrive", typeof(float3?), ("Value", hiddenScale));

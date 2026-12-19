@@ -142,7 +142,9 @@ internal static class ExpressionGraphChecks
             Check(consumers.Length > 0 && consumers.All(NeedsUser),
                 "GetActiveUserSelf is used only by sensors requiring a User");
         }
-        foreach (string flag in new[] { "AvatarWorn", "AvatarWornLocal" })
+        Check(expressions.GetComponentsInChildren<GlobalValue<string>>().All(v => v.Value.Value != "Avatar/AvatarWorn"),
+            "expression boards have no obsolete Avatar/AvatarWorn binding");
+        foreach (string flag in new[] { "HasUser", "AvatarWornLocal" })
         {
             Check(expressions.GetComponentsInChildren<GlobalValue<string>>().Any(v => v.Value.Value == "Avatar/" + flag),
                 "expression boards read identification flag: " + flag);
@@ -472,7 +474,7 @@ internal static class ExpressionGraphChecks
         var menuSelectNodes = Descendant(expressions, "API/Method/SelectMenuExpression").GetComponentsInChildren<ProtoFluxNode>();
         Check(TriggerTags(menuSelectNodes).SequenceEqual(new[] { "ExpressionSystem/Internal.ApplyExpression" }) &&
             !menuSelectNodes.SelectMany(node => node.Slot.GetComponentsInChildren<GlobalValue<string>>()).Any(value =>
-                value.Value.Value is "Avatar/AvatarWornLocal" or "Avatar/AvatarWorn"),
+                value.Value.Value is "Avatar/AvatarWornLocal" or "Avatar/HasUser"),
             "menu selection directly applies poses without an intermediate method or wear gate");
         var currentWrites = nodes.Where(n => n.GetType().Name == "WriteDynamicObjectVariable`1" &&
             n.Slot.Parent.GetComponentsInChildren<Nodes.ValueObjectInput<string>>().Any(v =>

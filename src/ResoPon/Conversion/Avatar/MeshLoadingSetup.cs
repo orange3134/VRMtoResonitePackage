@@ -13,7 +13,6 @@ namespace VrmToResonitePackage;
 internal static class MeshLoadingSetup
 {
     private const string MeshNotLoadedVariable = AvatarVariables.Space + "/MeshNotLoaded";
-    private const string HeadBoneVariable = AvatarVariables.Legacy + "/HumanBone.head";
     public static async Task Apply(Slot root)
     {
         List<MeshRenderer> renderers = root.GetComponentsInChildren<MeshRenderer>()
@@ -86,13 +85,15 @@ internal static class MeshLoadingSetup
         Slot head = rig?[BodyNode.Head];
         if (head == null)
         {
-            UniLog.Warning($"{HeadBoneVariable} and {AvatarVariables.HeadPose} could not be configured because the head bone was not found.");
+            UniLog.Warning($"{AvatarVariables.HeadBone} and {AvatarVariables.HeadPose} could not be configured because the head bone was not found.");
             return;
         }
 
-        DynamicReferenceVariable<Slot> bone = AvatarVariables.VariableSlot(root, HeadBoneVariable)
+        AvatarVariables.Reference(root, AvatarVariables.HeadBone, head);
+        string legacyBone = AvatarVariables.LegacyPath(AvatarVariables.HeadBone);
+        DynamicReferenceVariable<Slot> bone = AvatarVariables.VariableSlot(root, legacyBone)
             .AttachComponent<DynamicReferenceVariable<Slot>>();
-        bone.VariableName.Value = HeadBoneVariable;
+        bone.VariableName.Value = legacyBone;
         bone.OverrideOnLink.Value = true;
         bone.Reference.Target = head;
 
@@ -103,8 +104,8 @@ internal static class MeshLoadingSetup
             .FirstOrDefault(candidate => candidate.Node.Value == BodyNode.Head);
         if (poseNode != null)
         {
-            AvatarVariables.Reference(root, AvatarVariables.HeadNode, poseNode.Slot);
-            AvatarVariables.Reference(root, AvatarVariables.LegacyPath(AvatarVariables.HeadNode), poseNode.Slot);
+            AvatarVariables.Reference(root, AvatarVariables.HeadProxy, poseNode.Slot);
+            AvatarVariables.Reference(root, AvatarVariables.LegacyPath(AvatarVariables.HeadProxy), poseNode.Slot);
         }
     }
 }

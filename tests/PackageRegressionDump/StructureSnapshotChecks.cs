@@ -146,12 +146,21 @@ internal static class StructureSnapshotChecks
         avatarSettings.AddOrUpdate("Name", Field(Value("Custom Settings")));
         var decoyRoot = Slot("prop", "Avatar Settings", true);
         decoyRoot.AddOrUpdate("Children", List(unrelatedSettings));
-        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings));
+        var dv = Slot("variables", "DV", true);
+        dv.AddOrUpdate("Tag", Field(Value("ResoPon/DV")));
+        var space = Slot("space", "Avatar", true);
+        space.AddOrUpdate("Children", List(Slot("variable", "Root", true)));
         var published = Reference(referenceType, settingsName, "avatar-settings");
-        root.AddOrUpdate("Components", Field(List(published)));
+        dv.AddOrUpdate("Children", List(space));
+        dv.AddOrUpdate("Components", Field(List(published)));
+        var rig = Slot("rig", "Rig", true);
+        rig.AddOrUpdate("Children", List(Slot("bone-root", "Root", true)));
+        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings, dv, rig));
         string present = Report([.. decoys, Space("modular_avatar")]);
         Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり") &&
             present.Contains("テンプレート (1): skirt"), "Find the published settings root after a rename");
+        Check(present.Contains("Rig/Root: pos=") && !present.Contains("Avatar/Root: pos="),
+            "Report the authored Root transform only");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

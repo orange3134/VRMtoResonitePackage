@@ -1204,6 +1204,7 @@ internal static class AvatarSetup
     internal static void EnsureAvatarRootIdentification(Slot root)
     {
         AvatarVariables.Reference(root, AvatarVariables.Root, root);
+        AvatarVariables.Reference(root, AvatarVariables.LegacyPath(AvatarVariables.Root), root);
         Slot system = EnsureAvatarSystemRoot(root);
         if (system.FindChild("Avatar Root Identification") != null)
         {
@@ -1211,7 +1212,9 @@ internal static class AvatarSetup
         }
 
         Slot identification = system.AddSlot("Avatar Root Identification");
-        var worn = AvatarVariables.PublishValue(root, AvatarVariables.Worn, false);
+        var user = AvatarVariables.VariableSlot(root, AvatarVariables.User).AttachComponent<DynamicReferenceVariable<User>>();
+        user.VariableName.Value = AvatarVariables.User;
+        var hasUser = AvatarVariables.PublishValue(root, AvatarVariables.HasUser, false);
         var wornLocal = AvatarVariables.PublishValue(root, AvatarVariables.WornLocal, false);
 
         var g = new ExpressionFlux(identification.AddSlot("Check Avatar Worn"));
@@ -1223,12 +1226,15 @@ internal static class AvatarSetup
         var activeUser = g.Owner(root);
         var isWorn = g.And(g.Not(g.IsNull<User>(wearer)), g.Equal<User>(activeUser, wearer));
 
-        // Preserve the shared AvatarWorn value and the client-local AvatarWornLocal drive.
+        var userDrive = (FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ReferenceDrive<User>)
+            g.Node("ReferenceDrive", typeof(User), ("Target", g.Choose<User>(isWorn, wearer, null)));
+        userDrive.TrySetRootTarget(user.Reference);
+
         var sharedWorn = identification.AttachComponent<ValueField<bool>>();
         var wornDrive = (FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<bool>)
             g.Node("ValueFieldDrive", typeof(bool), ("Value", isWorn));
         wornDrive.GetRootProxy(addIfMissing: true).Drive.Target = sharedWorn.Value;
-        worn.Value.DriveFrom(sharedWorn.Value);
+        hasUser.Value.DriveFrom(sharedWorn.Value);
         var localDrive = (FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<bool>)
             g.Node("ValueFieldDrive", typeof(bool), ("Value", g.And(isWorn, g.IsOwner(root))));
         localDrive.GetRootProxy(addIfMissing: true).Drive.Target = wornLocal.Value;

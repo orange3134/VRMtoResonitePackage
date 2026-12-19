@@ -7,12 +7,14 @@ internal static class AvatarVariables
     internal const string Space = "Avatar";
     internal const string Legacy = "modular_avatar";
     internal const string Settings = Legacy + "/AvatarSettingsRoot";
-    internal const string Root = Legacy + "/AvatarRoot";
-    internal const string Worn = Space + "/AvatarWorn";
+    internal const string Root = Space + "/Root";
+    internal const string User = Space + "/User";
+    internal const string HasUser = Space + "/HasUser";
     internal const string WornLocal = Space + "/AvatarWornLocal";
     internal const string HeadPose = Space + "/HumanBonePose.head";
-    internal const string HeadNode = Space + "/AvatarPoseNode.Head";
-    private const string FolderTag = "ResoPon/DV";
+    internal const string HeadBone = Space + "/BodyNode.Head";
+    internal const string HeadProxy = Space + "/Proxy.Head";
+    internal const string FolderTag = "ResoPon/DV";
 
     internal static Slot Folder(Slot root) => root.Children.FirstOrDefault(s => s.Tag == FolderTag);
 
@@ -34,7 +36,14 @@ internal static class AvatarVariables
         return folder.FindChildOrAdd(name).FindChildOrAdd(path[(separator + 1)..]);
     }
 
-    internal static string LegacyPath(string path) => Legacy + path[Space.Length..];
+    internal static string LegacyPath(string path) => path switch
+    {
+        Root => Legacy + "/AvatarRoot",
+        HasUser => Legacy + "/AvatarWorn",
+        HeadBone => Legacy + "/HumanBone.head",
+        HeadProxy => Legacy + "/AvatarPoseNode.Head",
+        _ => Legacy + path[Space.Length..]
+    };
 
     internal static DynamicValueVariable<T> PublishValue<T>(Slot root, string path, T value)
     {

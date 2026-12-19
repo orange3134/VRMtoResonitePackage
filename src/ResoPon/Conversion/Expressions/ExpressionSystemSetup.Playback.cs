@@ -40,7 +40,7 @@ internal sealed partial class ExpressionSystemSetup
         var selected = Out(receiver, "Value");
         // Explicit reset may clear state even without local wear authority.
         // Non-null selections require the local wearer; unworn instances accept only clearing.
-        var accept = g.Or(wearer, g.And(g.Not(g.AvatarWorn), g.IsNull<Slot>(selected)));
+        var accept = g.Or(wearer, g.And(g.Not(g.HasUser), g.IsNull<Slot>(selected)));
         // Menu hold gates only application; inputs and gesture lookup keep updating.
         var menuReleased = g.Not(g.Read<bool>(core, SystemSpace, ContextMenuSelected));
         // Compare before writing CurrentExpression; repeated Slots (including null) do not sweep Outputs.
@@ -67,7 +67,7 @@ internal sealed partial class ExpressionSystemSetup
             .Single(v => v.VariableName.Value == Path(OutputSpace, "Result")).TargetField.Target;
         var driver = (global::FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<float>)
             g.Node("ValueFieldDrive", typeof(float), ("Value", MixOutput(g, g.Ref(output),
-                g.AvatarWorn, current)));
+                g.HasUser, current)));
         driver.GetRootProxy(addIfMissing: true).Drive.Target = target;
     }
 

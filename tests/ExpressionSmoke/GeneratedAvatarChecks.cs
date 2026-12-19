@@ -227,8 +227,8 @@ internal static class GeneratedAvatarChecks
         Check(dv.Name == "<color=#00ffff>DV</color>" &&
             avatar.Children.Single(s => s.Name == dv.Name && s != dv).FindChild("Authored") != null,
             "generated DV folder does not absorb an authored namesake");
-        var paths = new List<string> { "Avatar/AvatarWorn", "Avatar/AvatarWornLocal", "Avatar/EyeSwing",
-            "Avatar/AvatarPoseNode.Head", "Avatar/HumanBonePose.head", "Avatar/MeshNotLoaded",
+        var paths = new List<string> { "Avatar/Root", "Avatar/User", "Avatar/HasUser", "Avatar/AvatarWornLocal", "Avatar/EyeSwing",
+            "Avatar/BodyNode.Head", "Avatar/Proxy.Head", "Avatar/HumanBonePose.head", "Avatar/MeshNotLoaded",
             "modular_avatar/AvatarRoot", "modular_avatar/AvatarSettingsRoot", "modular_avatar/HumanBone.head",
             "modular_avatar/AvatarWorn", "modular_avatar/AvatarWornLocal", "modular_avatar/EyeSwing",
             "modular_avatar/AvatarPoseNode.Head", "modular_avatar/HumanBonePose.head", "modular_avatar/MeshNotLoaded" };
@@ -244,6 +244,11 @@ internal static class GeneratedAvatarChecks
                 .Any(v => v.VariableName == path || (parts[1] == "MeshNotLoaded" && string.IsNullOrEmpty(v.VariableName))),
                 "variable in its own slot: " + path);
         }
+        var standard = spaces["Avatar"];
+        Check(standard.TryReadValue<Slot>("Root", out var avatarRoot) && avatarRoot == avatar &&
+            standard.TryReadValue<Slot>("BodyNode.Head", out var headBone) && headBone == avatar.GetComponent<BipedRig>()[BodyNode.Head] &&
+            standard.TryReadValue<Slot>("Proxy.Head", out var proxy) && proxy == avatar.FindChild("Head pose"),
+            "standard root, head bone and head proxy resolve independently");
         var legacy = spaces["modular_avatar"];
         Check(legacy.TryReadValue<Slot>("AvatarRoot", out var root) && root == avatar &&
             legacy.TryReadValue<Slot>("AvatarSettingsRoot", out var settings) &&
@@ -305,7 +310,7 @@ internal static class GeneratedAvatarChecks
         var head = avatar.FindChild("Head pose");
         var virtualParent = standIn.GetComponent<VirtualParent>();
         Check(virtualParent.OverrideParent.Target == head && virtualParent.VirtualChild == standIn,
-            "thumbnail follows AvatarPoseNode.Head");
+            "thumbnail follows Proxy.Head");
         Check(Math.Abs(visual.LocalScale.x - 0.4f) < 0.001f, "thumbnail size is one quarter of saved head height");
         var transform = visual.GetComponent<RenderTransformOverride>();
         var renderer = visual.GetComponent<MeshRenderer>();
@@ -319,12 +324,12 @@ internal static class GeneratedAvatarChecks
         var assigner = avatar.AvatarSystem().FindChild("Avatar Root Identification").GetComponent<AvatarUserReferenceAssigner>();
         Check(assigner.References.Count == 1, "one wearer reference is assigned by avatar equip events");
         assigner.OnDequip(null); await Frames(20);
-        Check(!Value(avatar, "AvatarWorn") && !Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == null,
+        Check(!Value(avatar, "HasUser") && !Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == null,
             "unassigned avatar stays unworn even beneath UserRoot");
         CheckHandRaycasts(avatar, false);
         var equipSlot = avatar.AttachComponent<AvatarObjectSlot>();
         assigner.OnEquip(equipSlot); await Frames(30);
-        Check(Value(avatar, "AvatarWorn") && Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == float3.Zero,
+        Check(Value(avatar, "HasUser") && Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == float3.Zero,
             "local equip publishes worn flags and hides thumbnail only in UserView");
         CheckHandRaycasts(avatar, true);
         var handDrivers = avatar.GetComponent<BipedRig>()[BodyNode.LeftHand]
@@ -338,14 +343,14 @@ internal static class GeneratedAvatarChecks
         CheckHandRaycasts(avatar, true);
         Check(transform.Context.Value == RenderingContext.UserView, "mirror and third-person rendering remain visible");
         avatar.SetParent(avatar.World.RootSlot, false); await Frames(30);
-        Check(!Value(avatar, "AvatarWorn") && !Value(avatar, "AvatarWornLocal"),
+        Check(!Value(avatar, "HasUser") && !Value(avatar, "AvatarWornLocal"),
             "stale assigned user does not mark a detached avatar as worn");
         CheckHandRaycasts(avatar, false);
         avatar.SetParent(parent, false); await Frames(30);
         Check(Value(avatar, "AvatarWornLocal"), "reattachment restores wearer detection");
         CheckHandRaycasts(avatar, true);
         assigner.OnDequip(equipSlot); await Frames(30);
-        Check(!Value(avatar, "AvatarWorn") && transform.ScaleOverride.Value == null, "dequip clears flags and first-person override");
+        Check(!Value(avatar, "HasUser") && transform.ScaleOverride.Value == null, "dequip clears flags and first-person override");
         CheckHandRaycasts(avatar, false);
         equipSlot.Destroy();
         float3 previousHeadPosition = head.LocalPosition;
@@ -377,9 +382,16 @@ internal static class GeneratedAvatarChecks
 
     private static bool Value(Slot root, string name)
     {
-        Check(root.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "Avatar").TryReadValue<bool>(name, out var value), "worn variable exists: " + name);
+        var space = root.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "Avatar");
+        Check(space.TryReadValue<bool>(name, out var value), "worn variable exists: " + name);
+        if (name == "HasUser")
+        {
+            Check(space.TryReadValue<FrooxEngine.User>("User", out var user) && user == (value ? root.World.LocalUser : null),
+                "User identifies the wearer exactly when HasUser is true");
+        }
         if (Dv(root).FindChild("modular_avatar") != null)
-            Check(Legacy(root).TryReadValue<bool>(name, out var old) && old == value, "legacy wearer flag follows " + name);
+            Check(Legacy(root).TryReadValue<bool>(name == "HasUser" ? "AvatarWorn" : name, out var old) && old == value,
+                "legacy wearer flag follows " + name);
         return value;
     }
     private static async Task Frames(int count) { for (int i = 0; i < count; i++) await default(NextUpdate); }
