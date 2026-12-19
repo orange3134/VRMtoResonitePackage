@@ -351,10 +351,9 @@ public static partial class Converter
 
     private static void AddAiDisclosure(Slot root)
     {
-        Slot system = root.Children.FirstOrDefault(slot => slot.Tag == AvatarSetup.AvatarSystemTag);
-        if (system == null && AvatarVariables.Folder(root) == null &&
-            !root.Children.Any(slot => slot.Tag == AvatarSetup.AvatarSettingsTag)) return;
+        if (AvatarVariables.Folder(root) == null) return;
 
+        Slot system = AvatarVariables.FindReference(root, AvatarVariables.Systems);
         Slot expressions = system?.FindChild("Expressions");
         bool wearer = system?.FindChild("Avatar Root Identification") != null;
         bool loading = system?.FindChild("Avatar Loading Display") != null;

@@ -33,7 +33,7 @@ VRM・VRChat とも、モデル取り込み時に作った `Assets` スロット
 `DV/modular_avatar` には `AvatarRoot`、`EyeSwing`、揺れものの設定を旧名で残す。VRM のメタデータは `DV/vrm/meta` にある。
 表情の `Expressions`、装着者判定の `Avatar Root Identification`、メッシュの読み込み判定 `Mesh loaded check` と
 代替表示は、必要な場合に `Avatar System` の子として生成する。
-入力モデルの同名スロットとは `ResoPon/AvatarSystem` タグで区別する。
+`Avatar/Systems` が生成した `Avatar System` を指す。入力モデルに同名のスロットがあっても区別できる。
 Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き、
 骨に追従する目のピボット、コライダー、一人称用レンダラーも対象の骨・メッシュの下に置く。
 
@@ -71,8 +71,8 @@ ResoPon の設計・実装のほぼ全てに生成 AI を使っている。こ�
 保存階層内の一般タグ一つで開示できる。詳細を記す場合は、把握している全用途を含める。
 
 [Converter.SaveAvatar](../src/ResoPon/Conversion/Converter.cs) は VRM・VRChat 共通の保存処理で、ResoPon が追加した構成を調べる。
-ルート直下に `ResoPon/AvatarSystem`、`ResoPon/AvatarSettings`、`ResoPon/DV` のいずれかのタグが付いたスロットがあれば、アバタールートに `AI_GeneratedContent` を一つ置く。
-いずれもなければ開示を追加しない。
+変換中に `DV` を生成した場合はアバタールートに `AI_GeneratedContent` を一つ置く。
+`Avatar/Systems` の参照先から、開示するコードやメニューの有無を判定する。入力側の名前やスロットタグは判定に使わない。
 
 - `TagScope = ChildHierarchy` でルートと配下の全対象を覆う。Resonite がこのアバター単体の階層割合を計算すると、対象範囲は100%になる。これは入力モデルや画像の生成割合を示す値ではない。ワールド保存時はアバターを含む保存範囲で計算する。ほかに `Global` があると割合は算出されない。
 - `Source` はインスペクターで読める英語の要約で、上限は128文字。標準変換の例は `ResoPon: AI-designed avatar hierarchy, AI-generated ProtoFlux, AI-edited ProtoFlux, AI-generated menu labels`。出力にない用途は省く。
@@ -200,7 +200,7 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
   `MaxSwing` 自体も同じ初期値とする。値ドライバーによる駆動や未接続時の値リセットは行わない。
   両目ボーンが揃わず `EyeRotationDriver` を作らない場合は、このDVも生成しない。
   変換後の可動範囲はこのDVまたは `MaxSwing` の直接編集で調整する。
-- 描画設定と揺れものが共有する `Avatar Settings` スロットには `ResoPon/AvatarSettings` タグを付ける。
+- 描画設定と揺れものが共有する `Avatar Settings` スロットを `Avatar/Settings` で公開する。
 - `AvatarExpressionDriver` は既定で作らず、`--face-tracking` 指定時だけ有効にする。
 - `SimpleAvatarProtection` は既定でrootと各SkinnedMeshRendererへ付与し、
   `--no-protection` で無効にする。
@@ -298,8 +298,8 @@ VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup`
 旧形式では実ボーンの子にある `Template Name` と `Bindings` から読み取る。
 名前空間は保存された `DynamicVariableSpace` の名前から判定する。
 テンプレート数は `Avatar Settings / Dynamic Bone Settings` 直下で `DynamicBoneChain` を持つスロットの数を示す。
-旧形式の `modular_avatar/AvatarSettingsRoot` の参照が有効ならそのスロットを使う。
-参照がなければ、アバタールート直下で `ResoPon/AvatarSettings` タグを探す。タグもなければ標準名で探す。
+`--inspect` は `Avatar/Settings` の参照先を使う。解決できない場合は旧形式の `modular_avatar/AvatarSettingsRoot` を読む。
+どちらも解決できない場合に限り、アバタールート直下で `Avatar Settings` を標準名かシアンの表示名で探す。
 VRChat では MA の階層変更後、リグ設定がピボットやアンカーを追加する前に対象骨・分岐・深さを記録する。
 この深さを半径カーブに使用し、リグ設定後にチェーン、コライダー、バインディングを取り付ける。
 VRChat PhysBone は揺れもののルートから子をたどり、`ignoreTransforms` にある Transform でその枝の探索を止める。

@@ -8,6 +8,7 @@ internal static class StructureSnapshotChecks
     public static void Run(string output)
     {
         CheckDynamicBoneControllers();
+        CheckGeneratedRoots(output);
         const string rootId = "00000000-0000-0000-0000-000000000000";
         const string firstId = "00000001-0000-0000-0000-000000000000";
         const string lastId = "00000002-0000-0000-0000-000000000000";
@@ -82,6 +83,46 @@ internal static class StructureSnapshotChecks
         Console.WriteLine("Structure snapshot checks passed.");
     }
 
+    private static void CheckGeneratedRoots(string output)
+    {
+        var root = Slot("avatar", "Avatar", true);
+        var authored = Slot("authored", "DV", true);
+        authored.AddOrUpdate("Tag", Field(Value("ResoPon/AvatarSettings")));
+        var variables = Slot("dv", "Renamed", true);
+        root.AddOrUpdate("Children", List(authored, variables, Slot("settings", "Settings", true), Slot("systems", "Systems", true)));
+        DataTreeDictionary Variable(string name, string path, string target)
+        {
+            var slot = Slot(path, name, true);
+            var type = target == null ? "DynamicField<string>" : "DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>";
+            slot.AddOrUpdate("Components", Field(List(Dict(("Type", Value("[FrooxEngine]FrooxEngine." + type)),
+                ("Data", Dict(("VariableName", Field(Value(path))), ("Reference", Field(Value(target)))))))));
+            return slot;
+        }
+        void CheckRoots(string[] generated, string[] settings)
+        {
+            string file = Path.Combine(Path.GetDirectoryName(output), Path.GetRandomFileName());
+            StructureSnapshot.Write(root, [], new string('b', 64), file);
+            try
+            {
+                using var json = JsonDocument.Parse(File.ReadAllBytes(file));
+                IEnumerable<string> Ids(string property) => json.RootElement.GetProperty(property)
+                    .EnumerateArray().Select(s => s.GetString());
+                Check(Ids("generatedRoots").SequenceEqual(generated), "Exclude only generated branches found through variables");
+                Check(Ids("avatarSettingsRoots").SequenceEqual(settings), "Resolve settings without tags");
+            }
+            finally { File.Delete(file); }
+        }
+        var space = Slot("space", "Avatar", true);
+        variables.AddOrUpdate("Children", List(space));
+        space.AddOrUpdate("Children", List(Variable("Root", "Avatar/Root", "avatar"),
+            Variable("Settings", "Avatar/Settings", "settings"), Variable("Systems", "Avatar/Systems", "systems"),
+            Variable("Legacy", "modular_avatar/AvatarSettingsRoot", "authored")));
+        CheckRoots(["r/1", "r/2", "r/3"], ["r/2"]);
+        space.AddOrUpdate("Name", Field(Value("vrm")));
+        space.AddOrUpdate("Children", List(Variable("meta", "vrm/meta", null)));
+        CheckRoots(["r/1"], []);
+    }
+
     private static void CheckDynamicBoneControllers()
     {
         DataTreeDictionary Component(string type, DataTreeDictionary data) =>
@@ -147,9 +188,10 @@ internal static class StructureSnapshotChecks
         var decoyRoot = Slot("prop", "Avatar Settings", true);
         decoyRoot.AddOrUpdate("Children", List(unrelatedSettings));
         var dv = Slot("variables", "DV", true);
-        dv.AddOrUpdate("Tag", Field(Value("ResoPon/DV")));
         var space = Slot("space", "Avatar", true);
-        space.AddOrUpdate("Children", List(Slot("variable", "Root", true)));
+        var rootVariable = Slot("variable", "Root", true);
+        rootVariable.AddOrUpdate("Components", Field(List(Reference(referenceType, "Avatar/Root", "root"))));
+        space.AddOrUpdate("Children", List(rootVariable));
         var published = Reference(referenceType, settingsName, "avatar-settings");
         dv.AddOrUpdate("Children", List(space));
         dv.AddOrUpdate("Components", Field(List(published)));
@@ -162,11 +204,27 @@ internal static class StructureSnapshotChecks
         Check(present.Contains("Rig/Root: pos=") && !present.Contains("Avatar/Root: pos="),
             "Report the authored Root transform only");
 
-        avatarSettings.AddOrUpdate("Tag", Field(Value("ResoPon/AvatarSettings")));
-        root.AddOrUpdate("Children", List(decoyRoot, avatarSettings));
-        string tagged = Report(Space("Avatar"));
-        Check(tagged.Contains("AvatarSettingsRoot 公開: なし") && tagged.Contains("テンプレート (1): skirt"),
-            "Find renamed settings by tag without publishing AvatarSettingsRoot");
+        decoyRoot.AddOrUpdate("Tag", Field(Value("ResoPon/AvatarSettings")));
+        var current = Reference(referenceType, "Avatar/Settings", "avatar-settings");
+        dv.AddOrUpdate("Components", Field(List(current)));
+        string referenced = Report(Space("Avatar"));
+        Check(referenced.Contains("AvatarSettingsRoot 公開: なし") && referenced.Contains("テンプレート (1): skirt"),
+            "The Avatar reference selects renamed settings despite a tagged namesake");
+        dv.AddOrUpdate("Components", Field(List(current, Reference(referenceType, settingsName, "prop"))));
+        Check(Report(Space("Avatar")).Contains("テンプレート (1): skirt"),
+            "Avatar/Settings takes precedence over legacy settings");
+        dv.AddOrUpdate("Components", Field(List(Reference(referenceType, "Avatar/Settings", "missing"), published)));
+        Check(Report(Space("Avatar")).Contains("テンプレート (1): skirt"),
+            "A dangling Avatar/Settings allows a resolved legacy reference");
+
+        var bangs = Slot("bangs", "Bangs", true);
+        bangs.AddOrUpdate("Children", List(controller));
+        unrelatedChain.AddOrUpdate("Tag", Field(Value("modular_avatar/dynamic_bone_controller")));
+        root.AddOrUpdate("Children", List(bangs, bone, unrelatedChain, avatarSettings, dv));
+        string chains = Report(Space("Avatar"));
+        Check(chains.Contains("チェーン (2)") && chains.Contains("Bangs: template=hair, bindings=1") &&
+            chains.Contains("Dynamic Bone: template=skirt, bindings=2"),
+            "Report current and legacy controllers without counting templates or tagged bare chains");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

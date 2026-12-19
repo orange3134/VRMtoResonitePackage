@@ -613,24 +613,19 @@ internal static class AvatarSetup
         binding.VariableName.Value = variableName;
     }
 
-    internal const string AvatarSystemTag = "ResoPon/AvatarSystem";
-    internal const string AvatarSettingsTag = "ResoPon/AvatarSettings";
-
     internal static Slot EnsureAvatarSystemRoot(Slot root) =>
-        EnsureTaggedRoot(root, AvatarSystemTag, "<color=#00ffff>Avatar System</color>");
+        EnsureFolder(root, AvatarVariables.Systems, "<color=#00ffff>Avatar System</color>");
 
     internal static Slot EnsureAvatarSettingsRoot(Slot root) =>
-        EnsureTaggedRoot(root, AvatarSettingsTag, "<color=#00ffff>Avatar Settings</color>");
+        EnsureFolder(root, AvatarVariables.Settings, "<color=#00ffff>Avatar Settings</color>");
 
-    private static Slot EnsureTaggedRoot(Slot root, string tag, string name)
+    private static Slot EnsureFolder(Slot root, string path, string name)
     {
-        // An imported GameObject can also be named "Avatar System".
-        Slot folder = root.Children.FirstOrDefault(slot => slot.Tag == tag);
-        if (folder == null)
-        {
-            folder = root.AddSlot(name);
-            folder.Tag = tag;
-        }
+        var folder = AvatarVariables.FindReference(root, path);
+        if (folder != null) return folder;
+
+        folder = root.AddSlot(name);
+        AvatarVariables.Reference(root, path, folder);
         return folder;
     }
 

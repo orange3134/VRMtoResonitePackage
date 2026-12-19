@@ -9,9 +9,6 @@ internal static class SpringBoneSetup
 {
     private const string TemplatePath = AvatarVariables.Space + "/dynamic_bone_template";
     private const string LegacyTemplatePath = AvatarVariables.Legacy + "/dynamic_bone_template";
-    private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
-    private const string GeneratedColliderTag = "ResoPon.DynamicBoneCollider";
-    private const string PhysBoneEndpointTag = "ResoPon.PhysBoneEndpoint";
 
     internal static string TemplateFromHierarchy(IEnumerable<string> names) =>
         names.Where(name => name != null).Select(TemplateFromObjectName).FirstOrDefault(template => template != null);
@@ -166,7 +163,7 @@ internal static class SpringBoneSetup
                 }
                 else
                     dynamicChain.BaseBoneRadius.Value = MathX.Max(0.001f, source.HitRadius);
-                FinishChain(vrm, root, owner, source, controller, dynamicChain);
+                FinishChain(vrm, root, owner, source, dynamicChain);
                 count++;
             }
             UniLog.Log($"揺れものを {count} チェーン設定しました（テンプレート: {string.Join(", ", _generatedTemplates.OrderBy(s => s))}）。");
@@ -182,7 +179,6 @@ internal static class SpringBoneSetup
                 endpoint.x == 0f && endpoint.y == 0f && endpoint.z == 0f) return false;
 
             Slot tip = root.AddSlot("Authored Endpoint");
-            tip.Tag = PhysBoneEndpointTag;
             tip.LocalPosition = endpoint;
             Slot controller = root.AddSlot("Dynamic Bone");
             controller.AttachComponent<ValueField<string>>();
@@ -196,7 +192,7 @@ internal static class SpringBoneSetup
                 return false;
             }
             SetAngleSegmentRadii(chain, source, units);
-            FinishChain(vrm, root, owner, source, controller, chain, pinAngleSegment: true);
+            FinishChain(vrm, root, owner, source, chain, pinAngleSegment: true);
             chain.SimulateTerminalBones.Value = false;
             chain.Gravity.Value = new float3(0f, -segment.Gravity, 0f);
             float limitDegrees = Math.Min(segment.LimitDegrees, 89f);
@@ -205,7 +201,7 @@ internal static class SpringBoneSetup
         }
 
         private void FinishChain(AvatarModel vrm, Slot root, Slot owner, VrmSpringChain source,
-            Slot controller, DynamicBoneChain chain, bool pinAngleSegment = false)
+            DynamicBoneChain chain, bool pinAngleSegment = false)
         {
             foreach (int colliderIndex in source.ColliderIndices.Distinct())
                 foreach (IDynamicBoneCollider collider in GetOrCreateColliders(vrm, colliderIndex))
@@ -216,7 +212,6 @@ internal static class SpringBoneSetup
                 BindOwnerActivity(root, owner, chain);
             string template = GuessTemplateName(root) ?? (owner != null ? GuessTemplateName(owner) : source.ComponentOwnerTemplate);
             GenerateTemplateControls(chain, template, vrm.Source, pinAngleSegment);
-            controller.Tag = DynBoneControllerTag;
         }
 
         private static void SetAngleSegmentRadii(DynamicBoneChain chain, VrmSpringChain source, float units)
@@ -545,7 +540,6 @@ internal static class SpringBoneSetup
         private static IDynamicBoneCollider CreateSphere(Slot parent, float3 localPosition, float radius)
         {
             Slot colliderSlot = parent.AddSlot("DB Collider");
-            colliderSlot.Tag = GeneratedColliderTag;
             colliderSlot.LocalPosition = localPosition;
             DynamicBoneSphereCollider sphere = colliderSlot.AttachComponent<DynamicBoneSphereCollider>();
             sphere.Radius.Value = radius;

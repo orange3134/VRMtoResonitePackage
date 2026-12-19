@@ -327,8 +327,7 @@ weight比較は既定で完全一致し、必要なら明示的な `absoluteTole
 
 回帰条件はUnity参照や仕様から決め、現在の出力をそのまま期待値へ自動更新しない。
 Linaはsocksの初期weight=0、OmanekoはcatToyのactiveSelf=false、12Bは
-`tag=modular_avatar/dynamic_bone_controller` かつ
-`componentType=[FrooxEngine]FrooxEngine.DynamicBoneChain` のSlotが14個、を確認する。
+`--inspect` の「揺れもの構成」に実チェーンが14個あることを確認する。
 12Bの全DynamicBoneChain数にはテンプレートも含まれるため、型の総数だけで14と比較しない。
 Unityのshape weightは0–100、Resoniteの保存値は0–1であることにも注意する。
 

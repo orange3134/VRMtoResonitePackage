@@ -7,7 +7,9 @@ internal static class ExpressionTestFields
 {
     // Packages produced before the Avatar System folder kept these children on the avatar.
     public static Slot AvatarSystem(this Slot avatar) =>
-        avatar.Children.SingleOrDefault(slot => slot.Tag == AvatarSetup.AvatarSystemTag) ?? avatar;
+        avatar.GetComponentInChildren((DynamicReferenceVariable<Slot> v) =>
+            v.VariableName.Value == "Avatar/Systems" && v.Reference.Target?.Parent == avatar)
+            ?.Reference.Target ?? avatar.FindChild("<color=#00ffff>Avatar System</color>") ?? avatar;
 
     public static Slot FindExpressionRoot(this Slot avatar) => avatar.AvatarSystem().FindChild("Expressions");
 

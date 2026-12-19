@@ -18,15 +18,16 @@ internal static class GeneratedAvatarChecks
         try
         {
             var authored = settingsOnly.AddSlot("<color=#00ffff>Avatar Settings</color>");
-            authored.Tag = "Authored";
+            authored.Tag = "ResoPon/AvatarSettings";
             var settings = AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly);
             settings.Name = "Renamed settings";
-            Check(settings != authored && authored.Tag == "Authored" && settings.Tag == "ResoPon/AvatarSettings" &&
+            Check(settings != authored && authored.Tag == "ResoPon/AvatarSettings" && string.IsNullOrEmpty(settings.Tag) &&
                 AvatarSetup.EnsureAvatarSettingsRoot(settingsOnly) == settings, "settings survive renaming alongside an authored namesake");
             settings.AddSlot("Eye Swing");
-            Check(!settingsOnly.GetComponentsInChildren<DynamicVariableSpace>().Any(),
-                "settings alone do not publish a variable space");
             await Frames(30);
+            var space = settingsOnly.GetComponents<DynamicVariableSpace>().Single();
+            Check(space.SpaceName.Value == "Avatar" && space.TryReadValue<Slot>("Settings", out var target) &&
+                target == settings, "Avatar/Settings points to the renamed settings folder");
             Converter.SaveAvatar(settingsOnly);
             Converter.SaveAvatar(settingsOnly);
             var tag = settingsOnly.GetComponentsInChildren<AI_GeneratedContent>().Single();
@@ -115,14 +116,19 @@ internal static class GeneratedAvatarChecks
                 "converter embeds no avatar helper packages");
             const string systemName = "<color=#00ffff>Avatar System</color>";
             var authored = avatar.AddSlot(systemName);
+            authored.Tag = "ResoPon/AvatarSystem";
             authored.AddSlot("Expressions");
             authored.AddSlot("Avatar Loading Display");
             Converter.SaveAvatar(avatar);
             Check(avatar.GetComponentsInChildren<AI_GeneratedContent>().Count == 0,
                 "authored objects with matching names do not imply AI usage");
-            avatar.AddSlot("<color=#00ffff>DV</color>").AddSlot("Authored");
+            var authoredDv = avatar.AddSlot("<color=#00ffff>DV</color>");
+            authoredDv.Tag = "ResoPon/DV";
+            authoredDv.AddSlot("Authored");
             if (source != ModelSource.VrchatFbx)
                 VrmMetadataSetup.Apply(avatar, new AvatarModel { MetaJson = "{\"test\":true}" });
+            var settings = AvatarSetup.EnsureAvatarSettingsRoot(avatar);
+            settings.Name = "Custom Settings";
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             AvatarSetup.EnsureAvatarRootIdentification(avatar);
             Check(avatar.AvatarSystem().Name == systemName && authored.ChildrenCount == 2,
@@ -207,6 +213,11 @@ internal static class GeneratedAvatarChecks
                 detail.Description.Value.Contains("装着者判定") && detail.Description.Value.Contains("読み込み表示") &&
                 !detail.Description.Value.Contains("表情制御"),
                 "helper descriptions cover both modified graphs without claiming expression generation");
+            var restoredSpace = restored.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "Avatar");
+            Check(restoredSpace.TryReadValue<Slot>("Settings", out var savedSettings) &&
+                savedSettings?.Parent == restored && savedSettings == restored.FindChild("Custom Settings") &&
+                restoredSpace.TryReadValue<Slot>("Systems", out var savedSystem) && savedSystem?.Parent == restored &&
+                savedSystem.FindChild("Avatar Root Identification") != null, "saved Avatar folder references resolve");
             var restoredStandIn = restored.AvatarSystem()
                 .FindChild("Avatar Loading Display").FindChild("LoadingStandin");
             // Exercise the hidden thumbnail graph as if a fresh client was still loading meshes.
@@ -225,7 +236,8 @@ internal static class GeneratedAvatarChecks
         finally { restored?.Destroy(); avatar.Destroy(); }
     }
 
-    private static Slot Dv(Slot avatar) => avatar.Children.Single(s => s.Tag == "ResoPon/DV");
+    private static Slot Dv(Slot avatar) => avatar.GetComponentsInChildren<DynamicReferenceVariable<Slot>>()
+        .Single(v => v.VariableName.Value == "Avatar/Systems").Slot.Parent.Parent;
 
     private static DynamicVariableSpace Legacy(Slot avatar) =>
         avatar.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "modular_avatar");
@@ -233,10 +245,12 @@ internal static class GeneratedAvatarChecks
     private static void CheckLayout(Slot avatar, ModelSource source)
     {
         var dv = Dv(avatar);
-        Check(dv.Name == "<color=#00ffff>DV</color>" &&
+        Check(string.IsNullOrEmpty(dv.Tag) && string.IsNullOrEmpty(avatar.AvatarSystem().Tag) &&
+            dv.Name == "<color=#00ffff>DV</color>" &&
             avatar.Children.Single(s => s.Name == dv.Name && s != dv).FindChild("Authored") != null,
             "generated DV folder does not absorb an authored namesake");
-        var paths = new List<string> { "Avatar/Root", "Avatar/HasUser", "Avatar/HasLocalUser", "Avatar/EyeSwing",
+        var paths = new List<string> { "Avatar/Root", "Avatar/Systems", "Avatar/Settings",
+            "Avatar/HasUser", "Avatar/HasLocalUser", "Avatar/EyeSwing",
             "Avatar/Proxy.Head", "Avatar/HumanBonePose.head", "Avatar/MeshNotLoaded",
             "modular_avatar/AvatarRoot", "modular_avatar/EyeSwing" };
         if (source != ModelSource.VrchatFbx) paths.Add("vrm/meta");

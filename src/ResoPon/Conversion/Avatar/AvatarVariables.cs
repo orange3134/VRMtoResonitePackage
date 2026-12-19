@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using FrooxEngine;
 
 namespace VrmToResonitePackage;
@@ -11,19 +12,21 @@ internal static class AvatarVariables
     internal const string HasLocalUser = Space + "/HasLocalUser";
     internal const string HeadPose = Space + "/HumanBonePose.head";
     internal const string HeadProxy = Space + "/Proxy.Head";
-    internal const string FolderTag = "ResoPon/DV";
+    internal const string Systems = Space + "/Systems";
+    internal const string Settings = Space + "/Settings";
 
-    internal static Slot Folder(Slot root) => root.Children.FirstOrDefault(s => s.Tag == FolderTag);
+    private static readonly ConditionalWeakTable<Slot, Slot> Folders = new();
+
+    internal static Slot Folder(Slot root) => Folders.TryGetValue(root, out var folder) ? folder : null;
+
+    internal static Slot FindReference(Slot root, string path) =>
+        Folder(root)?.GetComponentInChildren((DynamicReferenceVariable<Slot> v) => v.VariableName.Value == path)
+            ?.Reference.Target;
 
     // Spaces stay on the root so drivers on sibling branches can resolve their paths.
     internal static Slot VariableSlot(Slot root, string path)
     {
-        var folder = Folder(root);
-        if (folder == null)
-        {
-            folder = root.AddSlot("<color=#00ffff>DV</color>");
-            folder.Tag = FolderTag;
-        }
+        var folder = Folders.GetValue(root, static avatar => avatar.AddSlot("<color=#00ffff>DV</color>"));
         int separator = path.IndexOf('/');
         string name = path[..separator];
         var space = root.GetComponents<DynamicVariableSpace>().FirstOrDefault(s => s.SpaceName.Value == name)

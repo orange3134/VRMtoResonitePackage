@@ -226,7 +226,7 @@ internal static class SpringBoneChecks
             linkedChain.Bones.Count != 2 || linkedChain.Bones[1].BoneSlot.Target != linkedChild)
             throw new Exception("Angle endpoints must use their own limits and leave multi-joint chains intact.");
         if (chain.Bones.Count != 2 || chain.Bones[0].BoneSlot.Target != joint ||
-            chain.Bones[1].BoneSlot.Target.Parent != joint || chain.Bones[1].BoneSlot.Target.Tag != "ResoPon.PhysBoneEndpoint" ||
+            chain.Bones[1].BoneSlot.Target.Parent != joint || !string.IsNullOrEmpty(chain.Bones[1].BoneSlot.Target.Tag) ||
             chain.Bones.Any(b => b.BoneSlot.Target == ribbon) ||
             MathX.Distance(chain.Bones[1].OrigPosition.Value, 8f * float3.Right) > .0001f)
             throw new Exception("A single segment must use the authored endpoint in the imported bone's units.");
@@ -437,9 +437,9 @@ internal static class SpringBoneChecks
 
     private static DynamicBoneChain Expect(Slot root, params Slot[] expected)
     {
-        var controller = root.Children.Single(s => s.Tag == "modular_avatar/dynamic_bone_controller");
+        var controller = root.Children.Single(s => s.GetComponent<DynamicBoneChain>() != null);
         var chain = controller.GetComponent<DynamicBoneChain>();
-        if (controller.Name != "Dynamic Bone" ||
+        if (controller.Name != "Dynamic Bone" || !string.IsNullOrEmpty(controller.Tag) ||
             controller.Components.ToArray() is not [ValueField<string>, DynamicBoneChain, ..] ||
             root.GetComponent<DynamicBoneChain>() != null || controller.Children.Count != 21 ||
             controller.Children.Any(s => !s.GetComponents<Component>().OfType<IDynamicVariable>().Any()))

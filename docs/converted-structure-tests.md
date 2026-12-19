@@ -231,22 +231,19 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 2. `transforms` の対応候補と `unmappedSlots` を確認する。完全なルート相対名前パスを
    変換後パスの末尾と照合する。変換用ラッパーの挿入を許容するが、同名の候補が複数なら
    `ambiguous` とし、自動選択しない。名前中の `/` は区切らず親IDからパスを復元する。
-   アバタールート直下で `ResoPon/DV` または `ResoPon/AvatarSettings` タグが付いたスロットと
-   その子孫は、名前にかかわらず候補から外す。入力モデルに同名の `Avatar Settings` や
-   `hair` がある場合も、タグのない同名スロットは候補に残す。
-   実ボーン下の生成済み `Dynamic Bone` と、Avatar Settings の Dynamic Bone Settings に生成する
-   テンプレートチェーンは、子も含めて自動対応の候補から外す。`--structure` が `avatarSettingsRoots` に記録するのは
-   アバター直下で `ResoPon/AvatarSettings` タグが付いたスロットの ID。旧形式で `modular_avatar/AvatarSettingsRoot` の
-   参照を解決できる場合はその ID を優先する。ID がなければアバター直下の標準名を使う。
-   タグのない設定階層では、ID や標準名だけで階層全体を除外しない。有効化されたテンプレートは
-   スロット上の `DynamicField` と子の `(Internal) Bindings` で識別する。改名されたコントローラーは
-   タグ、チェーン、選択フィールド、直下のバインディングで識別する。旧形式では実ボーン上に独自の
-   フィールドがあっても骨を候補に残し、`Template Name` と `Bindings` の生成部分木を除く。
+   `--structure` は動的変数の配置と参照先から、ルート直下の `DV`、`Avatar System`、`Avatar Settings` の ID を
+   `generatedRoots` に記録する。これらと子孫を自動対応から外し、入力に由来する同名スロットは残す。
+   `avatarSettingsRoots` には `Avatar/Settings` の参照先を記録する。解決できなければ旧形式の
+   `modular_avatar/AvatarSettingsRoot` を使う。どちらもなければルート直下の標準名を手掛かりにテンプレートを探す。
+   旧形式の設定階層ではテンプレートとその子孫だけを除く。有効化されたテンプレートは
+   スロット上の `DynamicField` と子の `(Internal) Bindings` で識別する。
+   改名したコントローラーはチェーン、選択フィールド、直下のバインディングで識別する。
+   旧形式では実ボーンを候補に残し、`Template Name` と `Bindings` の生成部分木を除く。
    Legnia 4P では、Unity の `EditorOnly` の衣装と物理設定テンプレートが
    同じ `skirt` という名前を持つ。対応先が見つからない衣装は未対応として残す。
-   変換が生成した球は `ResoPon.DynamicBoneCollider` タグで識別し、自動照合の候補から外す。
-   旧パッケージでは、タグも子もなく、`DynamicBoneSphereCollider` が1個だけ付いた
-   `DB Collider` を生成球と判定する。空の同名 Transform は候補に残る。
+   `DynamicBoneSphereCollider` が1個だけ付いた末端スロットは生成球として除く。
+   角度制限用の `Authored Endpoint` はチェーンの2本目の参照と設定項目で識別する。
+   `generatedRoots` がない過去の比較用 JSON を読むときだけ、記録済みのタグを使う。
 3. `unmappedSubtrees` で連続した未対応部分木を数え、`referencedBy` で利用箇所を追う。
    `sameNameSourceIds` は調査用で、対応判定には使わない。表情・装着・素材用の生成スロットも
    含まれる。参照がないことだけを削除理由にしない。

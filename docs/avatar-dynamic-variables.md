@@ -19,6 +19,8 @@
 | Avatar の完全名 | 旧名 | 型 | 公開元と用途 |
 |---|---|---|---|
 | `Avatar/Root` | `modular_avatar/AvatarRoot` | `Slot` | 装着判定を構築するときに、アバタールート自身を公開する。 |
+| `Avatar/Systems` | なし | `Slot` | 標準の変数。装着判定や表情などをまとめる `Avatar System` を指す。 |
+| `Avatar/Settings` | なし | `Slot` | ResoPon の拡張変数。描画設定か揺れものの設定を作るときに `Avatar Settings` を公開する。 |
 | `Avatar/HasUser` | なし | `bool` | 割り当てられた装着者が非 null かつ `GetActiveUserSelf` と一致するときに true。表情と読み込み中の代替表示が読む。 |
 | `Avatar/HasLocalUser` | なし | `bool` | 装着者がローカルユーザーのときだけ true。一人称表示、手のレイキャスト除外、表情入力に使う。 |
 | `Avatar/EyeSwing` | `modular_avatar/EyeSwing` | `float` | 両目の回転を設定するときに `EyeRotationDriver.MaxSwing` と共有する。初期値は VRM で 4、VRChat で 10。 |
@@ -58,7 +60,7 @@ DV 側のグループ名は自由に変更できる。変数名は `Avatar Setti
 
 `Avatar/dynamic_bone_activator.DBGroup_<GUID>` はテンプレートごとに生成する **参照専用の名前**。
 ResoPon は `bool` のドライバーだけを作り、変数がないときはテンプレートの `Enabled` を false にする。
-`modular_avatar/dynamic_bone_controller` はスロットのタグ。
+旧版の `modular_avatar/dynamic_bone_controller` タグは付けない。各コントローラーには `DynamicBoneChain` とテンプレートを選ぶ `ValueField<string>` があり、子に各項目の `DynamicField` がある。
 
 ## 旧版との互換性
 
@@ -76,7 +78,7 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 | `modular_avatar/HumanBonePose.head` | `Avatar/HumanBonePose.head` |
 | `modular_avatar/AvatarPoseNode.Head` | `Avatar/Proxy.Head` |
 | `modular_avatar/MeshNotLoaded` | `Avatar/MeshNotLoaded` |
-| `modular_avatar/AvatarSettingsRoot` | アバタールート直下で `ResoPon/AvatarSettings` タグが付いたスロットを使う。ResoPon は描画設定や揺れものの設定を作るときにだけこのスロットを生成する。 |
+| `modular_avatar/AvatarSettingsRoot` | `Avatar/Settings` |
 | `Avatar/BodyNode.Head`、`modular_avatar/HumanBone.head` | `BipedRig` の `BodyNode.Head` |
 | `Avatar/User` | 装着者の参照は公開しない。装着の有無だけなら `Avatar/HasUser` を使う。 |
 
@@ -88,10 +90,9 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 `DV/modular_avatar` を削除すると複製先でも旧名の公開が終わり、`Avatar/` の変数は引き続き使える。
 `dynamic_bone_activator.DBGroup_<GUID>` は旧版でも外部に値を公開しない入力用の名前で、ドライバーは `Avatar/` を参照する。
 
-[パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)は両方の名前空間を検出し、
-新しいパッケージでは `ResoPon/AvatarSettings` タグ、旧形式では `modular_avatar/AvatarSettingsRoot` の参照から設定スロットを特定する。
-
-標準の `Systems` はシステムの親を指す。`AvatarSettingsRoot` は設定用スロットを指す。
+`DV/Avatar/Systems` と `DV/Avatar/Settings` の `DynamicReferenceVariable<Slot>` は参照先を改名しても使える。
+[パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)は `Avatar/Settings` を優先する。
+参照を解決できないときは旧名の参照、次にルート直下の標準名を使う。
 標準の `Visible` は表示の切り替え用で、読み込み中だけ公開する `MeshNotLoaded` とは用途が異なる。
 ローカル装着判定、眼球の回転上限、頭の変換行列、揺れものの設定にも ResoPon 独自の名前を使う。
 
