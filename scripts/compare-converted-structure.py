@@ -416,12 +416,12 @@ def compare(unity, parser, converted, overrides=None):
         return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
 
     suffixes = collections.defaultdict(list)
-    generated_physics_slots = set()
+    generated_slots = {s['id'] for s in slot_children['r'] if s.get('tag') == 'ResoPon/DV'}
     selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
     for slot in slots.values():
         path = slot['path']
-        if slot['parent'] in generated_physics_slots or slot['id'] in generated_physics_slots:
-            generated_physics_slots.add(slot['id'])
+        if slot['parent'] in generated_slots or slot['id'] in generated_slots:
+            generated_slots.add(slot['id'])
             continue
         chain = next((c for c in slot['components'] if c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain'), None)
         children = slot_children.get(slot['id'], ())
@@ -440,14 +440,14 @@ def compare(unity, parser, converted, overrides=None):
             direct = any(has_dynamic_field(c) for c in children)
             if selectors and (wrappers or not local_selector or not direct):
                 # Legacy packages tag the authored bone. Only its generated children are excluded.
-                generated_physics_slots.update(selectors + wrappers)
+                generated_slots.update(selectors + wrappers)
             elif local_selector and (direct or path[-1] == 'Dynamic Bone'):
-                generated_physics_slots.add(slot['id'])
+                generated_slots.add(slot['id'])
         elif chain and slot['parent'] in template_containers:
             has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
             if has_bindings or chain.get('enabled') is False:
-                generated_physics_slots.add(slot['id'])
-        if slot['id'] in generated_physics_slots:
+                generated_slots.add(slot['id'])
+        if slot['id'] in generated_slots:
             continue
         for length in range(1, len(slot['path'])):
             suffixes[tuple(slot['path'][-length:])].append(slot['id'])

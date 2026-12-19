@@ -231,6 +231,8 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 2. `transforms` の対応候補と `unmappedSlots` を確認する。完全なルート相対名前パスを
    変換後パスの末尾と照合する。変換用ラッパーの挿入を許容するが、同名の候補が複数なら
    `ambiguous` とし、自動選択しない。名前中の `/` は区切らず親IDからパスを復元する。
+   アバタールート直下の `ResoPon/DV` タグが付いたスロットとその子孫は候補から外す。
+   これにより、揺れものの設定用に生成した `hair` と、入力モデルの同名メッシュを区別する。
    実ボーン下の生成済み `Dynamic Bone` と、Avatar Settings の Dynamic Bone Settings に生成する
    テンプレートチェーンは、子も含めて自動対応の候補から外す。`--structure` が `avatarSettingsRoots` に記録するのは
    `modular_avatar/AvatarSettingsRoot` が参照するスロットの ID。改名後もこの ID からテンプレートを特定する。
