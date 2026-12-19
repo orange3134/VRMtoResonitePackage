@@ -67,6 +67,12 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 例えば `modular_avatar/EyeSwing` と `Avatar/EyeSwing` は同じ値を共有する。
 `modular_avatar/MeshNotLoaded` も読み込み完了時に公開を終了する。
 
+`modular_avatar/AvatarRoot`、`modular_avatar/HumanBone.head`、`modular_avatar/AvatarPoseNode.Head` は
+`DynamicReference<Slot>` で公開する。`TargetReference` はそれぞれ `Avatar/Root`、`Avatar/BodyNode.Head`、
+`Avatar/Proxy.Head` の `DynamicReferenceVariable<Slot>.Reference` を指す。
+標準側の参照先を変更すると、旧名からも変更後のスロットを取得できる。
+`modular_avatar/AvatarSettingsRoot` は旧名だけで公開するため、従来どおり `DynamicReferenceVariable<Slot>` を使う。
+
 揺れものの各項目も `DV/modular_avatar/dynamic_bone_template/<グループ名>/<項目名>` に旧名を置く。
 例えば `modular_avatar/dynamic_bone_template.hair.Damping` を編集すると、髪のテンプレートと実チェーンに反映される。
 設定側のテンプレートを改名すると両方の名前空間で変数名が変わる。DV 側のグループ名は変わらない。
@@ -75,7 +81,7 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 [パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)は両方の名前空間を検出し、
 引き続き `modular_avatar/AvatarSettingsRoot` から設定スロットを特定する。
 
-標準の `Systems` はシステムの親を指す。`AvatarSettingsRoot` は設定用スロットを指すため、旧名だけで公開する。
+標準の `Systems` はシステムの親を指す。`AvatarSettingsRoot` は設定用スロットを指す。
 標準の `Visible` は表示の切り替え用で、読み込み中だけ公開する `MeshNotLoaded` とは用途が異なる。
 ローカル装着判定、眼球の回転上限、頭の変換行列、揺れものの設定にも ResoPon 独自の名前を使う。
 
@@ -86,6 +92,7 @@ ResoPon の `689ed60` と `v1.0.0-alpha.3` の生成コードで既存名を確�
 [modular-avatar-resonite の ResoNamespaces.cs](https://github.com/blhsrwznrghfzpr/modular-avatar-resonite/blob/1ec58b5637f85149d0fea4cd5785024118290df9/Resonite~/ResoniteHook/Puppeteer/ResoNamespaces.cs)
 にもある。個々の外部装備が参照する範囲は未確認。
 Wiki（Resonite Wiki contributors、CC BY-SA 4.0）と同プロジェクト（MIT、Copyright (c) 2025 bd_）は名称、型、用途の照合に限って参照した。
-装着者の参照はローカルの reso-decompile（`5b2c91380`）で `ReferenceDrive<User>` の入力と接続条件を調べ、
+ローカルの reso-decompile（`5b2c91380`）で `ReferenceDrive<User>` の入力と接続条件、
+`DynamicReference<Slot>.TargetReference` の型を調べ、
 Resonite `2026.12.17.1160` の実 DLL で検証した。
 外部の文章、コード、素材を取り込まず、配布物の通知に変更はない。

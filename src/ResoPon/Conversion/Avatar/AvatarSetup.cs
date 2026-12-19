@@ -1204,7 +1204,6 @@ internal static class AvatarSetup
     internal static void EnsureAvatarRootIdentification(Slot root)
     {
         AvatarVariables.Reference(root, AvatarVariables.Root, root);
-        AvatarVariables.Reference(root, AvatarVariables.LegacyPath(AvatarVariables.Root), root);
         Slot system = EnsureAvatarSystemRoot(root);
         if (system.FindChild("Avatar Root Identification") != null)
         {

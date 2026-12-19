@@ -73,5 +73,12 @@ internal static class AvatarVariables
         variable.VariableName.Value = path;
         variable.Reference.Target = target;
         variable.Reference.DriveFrom(source.Reference);
+
+        if (path is not (Root or HeadBone or HeadProxy)) return;
+        string legacyPath = LegacyPath(path);
+        var alias = VariableSlot(root, legacyPath).AttachComponent<DynamicReference<Slot>>();
+        alias.OverrideOnLink.Value = true;
+        alias.TargetReference.Target = variable.Reference;
+        alias.VariableName.Value = legacyPath;
     }
 }

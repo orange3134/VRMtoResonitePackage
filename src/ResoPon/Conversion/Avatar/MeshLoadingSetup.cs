@@ -90,13 +90,6 @@ internal static class MeshLoadingSetup
         }
 
         AvatarVariables.Reference(root, AvatarVariables.HeadBone, head);
-        string legacyBone = AvatarVariables.LegacyPath(AvatarVariables.HeadBone);
-        DynamicReferenceVariable<Slot> bone = AvatarVariables.VariableSlot(root, legacyBone)
-            .AttachComponent<DynamicReferenceVariable<Slot>>();
-        bone.VariableName.Value = legacyBone;
-        bone.OverrideOnLink.Value = true;
-        bone.Reference.Target = head;
-
         var pose = AvatarVariables.PublishValue(root, AvatarVariables.HeadPose, head.LocalToGlobal);
         pose.OverrideOnLink.Value = true;
 
@@ -105,7 +98,6 @@ internal static class MeshLoadingSetup
         if (poseNode != null)
         {
             AvatarVariables.Reference(root, AvatarVariables.HeadProxy, poseNode.Slot);
-            AvatarVariables.Reference(root, AvatarVariables.LegacyPath(AvatarVariables.HeadProxy), poseNode.Slot);
         }
     }
 }

@@ -208,6 +208,7 @@ internal static class GeneratedAvatarChecks
             if (source != ModelSource.Vrm1)
             {
                 CheckLayout(restored, source);
+                await VerifyReferenceAliases(restored);
                 RemoveCompatibility(restored);
                 await Frames(20);
             }
@@ -264,6 +265,33 @@ internal static class GeneratedAvatarChecks
         if (source != ModelSource.VrchatFbx)
             Check(spaces["vrm"].TryReadValue<string>("meta", out var meta) && meta == "{\"test\":true}",
                 "VRM metadata remains published");
+    }
+
+    private static async Task VerifyReferenceAliases(Slot avatar)
+    {
+        var dv = Dv(avatar);
+        var standard = dv.FindChild("Avatar");
+        var legacy = dv.FindChild("modular_avatar");
+        foreach (var (name, oldName) in new[] { ("Root", "AvatarRoot"), ("BodyNode.Head", "HumanBone.head"),
+            ("Proxy.Head", "AvatarPoseNode.Head") })
+        {
+            var variable = standard.FindChild(name).GetComponent<DynamicReferenceVariable<Slot>>();
+            var slot = legacy.FindChild(oldName);
+            var alias = slot.GetComponents<DynamicReference<Slot>>().SingleOrDefault();
+            Check(alias?.TargetReference.Target == variable.Reference && slot.GetComponent<DynamicReferenceVariable<Slot>>() == null,
+                "legacy reference targets the standard variable after reload: " + oldName);
+        }
+
+        var source = standard.FindChild("Proxy.Head").GetComponent<ReferenceField<Slot>>().Reference;
+        var original = source.Target;
+        var replacement = avatar.AddSlot("Replacement head proxy");
+        source.Target = replacement;
+        await Frames(20);
+        Check(Legacy(avatar).TryReadValue<Slot>("AvatarPoseNode.Head", out var proxy) && proxy == replacement,
+            "legacy head proxy follows changes to Avatar/Proxy.Head");
+        source.Target = original;
+        await Frames(20);
+        replacement.Destroy();
     }
 
     private static void RemoveCompatibility(Slot avatar)
