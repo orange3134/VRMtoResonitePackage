@@ -601,13 +601,10 @@ internal static class AvatarSetup
     {
         const string variableName = AvatarVariables.Space + "/EyeSwing";
         float defaultSwing = source == ModelSource.VrchatFbx ? 10f : 4f;
-        Slot settings = AvatarVariables.VariableSlot(root, variableName);
-        var variable = settings.AttachComponent<DynamicValueVariable<float>>();
-        variable.Value.Value = defaultSwing;
-        variable.VariableName.Value = variableName;
+        var variable = AvatarVariables.PublishValue(root, variableName, defaultSwing);
 
         rotationDriver.MaxSwing.Value = defaultSwing;
-        var binding = settings.AttachComponent<DynamicField<float>>();
+        var binding = variable.Slot.AttachComponent<DynamicField<float>>();
         binding.TargetField.Target = rotationDriver.MaxSwing;
         binding.OverrideOnLink.Value = false;
         binding.VariableName.Value = variableName;
@@ -1214,10 +1211,8 @@ internal static class AvatarSetup
         }
 
         Slot identification = system.AddSlot("Avatar Root Identification");
-        var worn = AvatarVariables.VariableSlot(root, AvatarVariables.Worn).AttachComponent<DynamicValueVariable<bool>>();
-        worn.VariableName.Value = AvatarVariables.Worn;
-        var wornLocal = AvatarVariables.VariableSlot(root, AvatarVariables.WornLocal).AttachComponent<DynamicValueVariable<bool>>();
-        wornLocal.VariableName.Value = AvatarVariables.WornLocal;
+        var worn = AvatarVariables.PublishValue(root, AvatarVariables.Worn, false);
+        var wornLocal = AvatarVariables.PublishValue(root, AvatarVariables.WornLocal, false);
 
         var g = new ExpressionFlux(identification.AddSlot("Check Avatar Worn"));
         var wearer = (FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.RefObjectInput<User>)

@@ -159,12 +159,16 @@ internal static class GeneratedAvatarChecks
             Check(loadCheck?.GetComponent<MeshRendererLoadStatus>()?.Renderers.Count == 1,
                 "stand-in renderer is excluded from the mesh loading gate");
             CheckLayout(avatar, source);
+            var legacy = Legacy(avatar);
+            Check(legacy.TryReadValue<bool>("MeshNotLoaded", out var loading) && !loading,
+                "legacy MeshNotLoaded publishes false while loading");
             if (source == ModelSource.Vrm1) RemoveCompatibility(avatar);
             await Verify(avatar, standIn, parent, expectedSwing);
             renderer.Mesh.Target = meshSlot.AttachComponent<QuadMesh>();
             pendingMesh.Destroy();
             for (int i = 0; i < 1200 && !renderer.Enabled; i++) await default(NextUpdate);
             Check(renderer.Enabled && !standIn.ActiveSelf, "loaded mesh hides stand-in and enables avatar renderer");
+            Check(!legacy.TryReadValue<bool>("MeshNotLoaded", out _), "legacy loading flag clears on completion");
 
             // Save while dequipped: no synthetic wearer references should escape into the package.
             var graph = Converter.SaveAvatar(avatar);
@@ -214,6 +218,9 @@ internal static class GeneratedAvatarChecks
 
     private static Slot Dv(Slot avatar) => avatar.Children.Single(s => s.Tag == "ResoPon/DV");
 
+    private static DynamicVariableSpace Legacy(Slot avatar) =>
+        avatar.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "modular_avatar");
+
     private static void CheckLayout(Slot avatar, ModelSource source)
     {
         var dv = Dv(avatar);
@@ -222,7 +229,9 @@ internal static class GeneratedAvatarChecks
             "generated DV folder does not absorb an authored namesake");
         var paths = new List<string> { "Avatar/AvatarWorn", "Avatar/AvatarWornLocal", "Avatar/EyeSwing",
             "Avatar/AvatarPoseNode.Head", "Avatar/HumanBonePose.head", "Avatar/MeshNotLoaded",
-            "modular_avatar/AvatarRoot", "modular_avatar/AvatarSettingsRoot", "modular_avatar/HumanBone.head" };
+            "modular_avatar/AvatarRoot", "modular_avatar/AvatarSettingsRoot", "modular_avatar/HumanBone.head",
+            "modular_avatar/AvatarWorn", "modular_avatar/AvatarWornLocal", "modular_avatar/EyeSwing",
+            "modular_avatar/AvatarPoseNode.Head", "modular_avatar/HumanBonePose.head", "modular_avatar/MeshNotLoaded" };
         if (source != ModelSource.VrchatFbx) paths.Add("vrm/meta");
         var spaces = avatar.GetComponents<DynamicVariableSpace>().ToDictionary(s => s.SpaceName.Value);
         Check(spaces.Values.All(s => s.OnlyDirectBinding.Value) && spaces.Count == dv.ChildrenCount &&
@@ -232,14 +241,21 @@ internal static class GeneratedAvatarChecks
             var parts = path.Split('/');
             var slot = dv.Children.Single(s => s.Name == parts[0]).Children.Single(s => s.Name == parts[1]);
             Check(spaces.ContainsKey(parts[0]) && slot.GetComponents<Component>().OfType<IDynamicVariable>()
-                .Any(v => v.VariableName == path || (path == "Avatar/MeshNotLoaded" && string.IsNullOrEmpty(v.VariableName))),
+                .Any(v => v.VariableName == path || (parts[1] == "MeshNotLoaded" && string.IsNullOrEmpty(v.VariableName))),
                 "variable in its own slot: " + path);
         }
-        Check(spaces["modular_avatar"].TryReadValue<Slot>("AvatarRoot", out var root) && root == avatar &&
-            spaces["modular_avatar"].TryReadValue<Slot>("AvatarSettingsRoot", out var settings) &&
+        var legacy = spaces["modular_avatar"];
+        Check(legacy.TryReadValue<Slot>("AvatarRoot", out var root) && root == avatar &&
+            legacy.TryReadValue<Slot>("AvatarSettingsRoot", out var settings) &&
             settings == avatar.FindChild("<color=#00ffff>Avatar Settings</color>") &&
-            spaces["modular_avatar"].TryReadValue<Slot>("HumanBone.head", out var bone) &&
+            legacy.TryReadValue<Slot>("HumanBone.head", out var bone) &&
             bone == avatar.GetComponent<BipedRig>()[BodyNode.Head], "compatibility references resolve");
+        Check(legacy.TryReadValue<Slot>("AvatarPoseNode.Head", out var head) && head == avatar.FindChild("Head pose") &&
+            legacy.TryReadValue<float4x4>("HumanBonePose.head", out var pose) &&
+            spaces["Avatar"].TryReadValue<float4x4>("HumanBonePose.head", out var current) && pose.Equals(current),
+            "legacy head pose and node match the avatar");
+        Check(legacy.TryReadValue<float>("EyeSwing", out var swing) &&
+            swing == avatar.GetComponentInChildren<EyeRotationDriver>().MaxSwing.Value, "legacy eye swing resolves");
         if (source != ModelSource.VrchatFbx)
             Check(spaces["vrm"].TryReadValue<string>("meta", out var meta) && meta == "{\"test\":true}",
                 "VRM metadata remains published");
@@ -266,6 +282,14 @@ internal static class GeneratedAvatarChecks
         variable.Value.Value = 6f;
         await Frames(20);
         Check(rotation.MaxSwing.Value == 6f, "editing EyeSwing changes the rotation limit");
+        if (Dv(avatar).FindChild("modular_avatar") != null)
+        {
+            var legacy = Legacy(avatar);
+            Check(legacy.TryReadValue<float>("EyeSwing", out var swing) && swing == 6f, "legacy eye swing follows edits");
+            Check(legacy.TryWriteValue("EyeSwing", 9f) == DynamicVariableWriteResult.Success, "legacy eye swing accepts edits");
+            await Frames(20);
+            Check(rotation.MaxSwing.Value == 9f && variable.Value.Value == 9f, "legacy edits reach the avatar");
+        }
         rotation.MaxSwing.Value = 8f;
         await Frames(20);
         Check(variable.Value.Value == 8f, "editing MaxSwing updates the EyeSwing setting");
@@ -354,6 +378,8 @@ internal static class GeneratedAvatarChecks
     private static bool Value(Slot root, string name)
     {
         Check(root.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "Avatar").TryReadValue<bool>(name, out var value), "worn variable exists: " + name);
+        if (Dv(root).FindChild("modular_avatar") != null)
+            Check(Legacy(root).TryReadValue<bool>(name, out var old) && old == value, "legacy wearer flag follows " + name);
         return value;
     }
     private static async Task Frames(int count) { for (int i = 0; i < count; i++) await default(NextUpdate); }

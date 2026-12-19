@@ -6,14 +6,16 @@
 `DynamicVariableSpace` は他の枝からも参照できるようにアバタールートに置き、`OnlyDirectBinding=true` とする。
 
 - `DV/Avatar` は ResoPon が生成したアバターの動作に使う。変数名のうち `/` より後ろは旧版と同じ。
-- `DV/modular_avatar` と `DV/vrm` は外部向けの公開用。この2つのスロットを削除しても ResoPon の機能は動く。
+- `DV/modular_avatar` は従来の変数名を使う外部装備向けに、`DV/vrm` は VRM のメタデータの公開に使う。
+  この2つのスロットを削除しても ResoPon の機能は動く。
   そこから値を読む外部装備は使えなくなる。`vrm/meta` を削除してもルートの `License` は残る。
 - [表情用の名前空間](../src/ResoPon/Conversion/Expressions/ExpressionSpaces.cs)は `Avatar System/Expressions` 以下にある。
   表情の [ProtoFlux](../src/ResoPon/Conversion/Expressions/ExpressionFlux.cs) がルートから読むのは `AvatarWorn` と `AvatarWornLocal`。
 
 ## 固定名
 
-入力とセットアップの条件に応じて次の変数を作る。読み手だけがあって変数が存在しない場合もある。
+入力とセットアップの条件に応じて次の変数を作る。表の `Avatar/` で始まる6項目は、
+接頭辞を `modular_avatar/` に替えた旧名でも同じ型と公開条件で参照できる。
 
 | 完全名 | 型 | 公開元と用途 |
 |---|---|---|
@@ -61,9 +63,15 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 
 ## 旧版との互換性
 
-`v1.0.0-alpha.3` のアバター用に作った装備が、上表の `Avatar/` で始まる変数を参照する場合は、
-新しい変換結果に合わせて接頭辞を `modular_avatar/` から `Avatar/` に変更する。
-揺れもののテンプレートと有効化ドライバーも同じ変更が必要になる。旧名の別名は生成しない。
+旧版の変数を読む装備では `modular_avatar/` をそのまま使える。新しい装備には `Avatar/` を推奨する。
+例えば `modular_avatar/EyeSwing` と `Avatar/EyeSwing` は同じ値を共有する。
+`modular_avatar/MeshNotLoaded` も読み込み完了時に公開を終了する。
+
+揺れものの各項目も `DV/modular_avatar/dynamic_bone_template/<グループ名>/<項目名>` に旧名を置く。
+例えば `modular_avatar/dynamic_bone_template.hair.Damping` を編集すると、髪のテンプレートと実チェーンに反映される。
+設定側のテンプレートを改名すると両方の名前空間で変数名が変わる。DV 側のグループ名は変わらない。
+`dynamic_bone_activator.DBGroup_<GUID>` は旧版でも外部に値を公開しない入力用の名前で、ドライバーは `Avatar/` を参照する。
+
 [パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)は両方の名前空間を検出し、
 引き続き `modular_avatar/AvatarSettingsRoot` から設定スロットを特定する。
 

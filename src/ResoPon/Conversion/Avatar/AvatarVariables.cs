@@ -34,6 +34,26 @@ internal static class AvatarVariables
         return folder.FindChildOrAdd(name).FindChildOrAdd(path[(separator + 1)..]);
     }
 
+    internal static string LegacyPath(string path) => Legacy + path[Space.Length..];
+
+    internal static DynamicValueVariable<T> PublishValue<T>(Slot root, string path, T value)
+    {
+        var variable = VariableSlot(root, path).AttachComponent<DynamicValueVariable<T>>();
+        variable.Value.Value = value;
+        variable.VariableName.Value = path;
+        string legacyPath = LegacyPath(path);
+        Alias(VariableSlot(root, legacyPath), variable).VariableName.Value = legacyPath;
+        return variable;
+    }
+
+    internal static DynamicField<T> Alias<T>(Slot slot, DynamicValueVariable<T> variable)
+    {
+        var alias = slot.AttachComponent<DynamicField<T>>();
+        alias.OverrideOnLink.Value = true;
+        alias.TargetField.Target = variable.Value;
+        return alias;
+    }
+
     internal static void Reference(Slot root, string path, Slot target)
     {
         var slot = VariableSlot(root, path);

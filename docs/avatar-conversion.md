@@ -29,7 +29,8 @@ VRM・VRChat とも、モデル取り込み時に作った `Assets` スロット
 
 `Assets`、`Avatar Settings`、`Avatar System`、`DV` はアバタールート直下に置く。
 設定、システム、`DV` のスロット名は `<color=#00ffff>…</color>` でシアン表示する。
-固定名の動的変数は `DV/<名前空間>/<変数名>` に置き、揺れものの設定は `DV/Avatar/dynamic_bone_template` にグループ別にまとめる。VRM のメタデータは `DV/vrm/meta` にある。
+固定名の動的変数は `DV/<名前空間>/<変数名>` に置き、揺れものの設定は `DV/Avatar/dynamic_bone_template` にグループ別にまとめる。
+旧名で参照する装備のため、`DV/modular_avatar` からも同じ値を公開する。VRM のメタデータは `DV/vrm/meta` にある。
 表情の `Expressions`、装着者判定の `Avatar Root Identification`、メッシュの読み込み判定 `Mesh loaded check` と
 代替表示は、必要な場合に `Avatar System` の子として生成する。
 入力モデルの同名スロットとは `ResoPon/AvatarSystem` タグで区別する。

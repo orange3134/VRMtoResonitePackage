@@ -35,11 +35,19 @@ internal static class MeshLoadingSetup
             .AttachComponent<DynamicValueVariable<bool>>();
         loadVariable.Value.Value = false;
 
-        BooleanValueDriver<string> variableNameDriver = loadCheck.AttachComponent<BooleanValueDriver<string>>();
-        variableNameDriver.FalseValue.Value = MeshNotLoadedVariable;
-        variableNameDriver.TrueValue.Value = null;
-        variableNameDriver.TargetField.Target = loadVariable.VariableName;
-        variableNameDriver.State.DriveFrom(loadStatus.IsLoaded);
+        string legacyPath = AvatarVariables.LegacyPath(MeshNotLoadedVariable);
+        var alias = AvatarVariables.Alias(AvatarVariables.VariableSlot(root, legacyPath), loadVariable);
+        PublishWhileLoading(loadCheck, MeshNotLoadedVariable, loadVariable.VariableName);
+        PublishWhileLoading(alias.Slot, legacyPath, alias.VariableName);
+
+        void PublishWhileLoading(Slot host, string path, IField<string> name)
+        {
+            var driver = host.AttachComponent<BooleanValueDriver<string>>();
+            driver.FalseValue.Value = path;
+            driver.TrueValue.Value = null;
+            driver.TargetField.Target = name;
+            driver.State.DriveFrom(loadStatus.IsLoaded);
+        }
 
         Slot loadingDisplay = system.AddSlot("Avatar Loading Display");
         Slot standIn = await LoadingStandInSetup.BuildAsync(loadingDisplay);
@@ -88,15 +96,15 @@ internal static class MeshLoadingSetup
         bone.OverrideOnLink.Value = true;
         bone.Reference.Target = head;
 
-        DynamicValueVariable<float4x4> pose = AvatarVariables.VariableSlot(root, AvatarVariables.HeadPose)
-            .AttachComponent<DynamicValueVariable<float4x4>>();
-        pose.VariableName.Value = AvatarVariables.HeadPose;
+        var pose = AvatarVariables.PublishValue(root, AvatarVariables.HeadPose, head.LocalToGlobal);
         pose.OverrideOnLink.Value = true;
-        pose.Value.Value = head.LocalToGlobal;
 
         AvatarPoseNode poseNode = root.GetComponentsInChildren<AvatarPoseNode>()
             .FirstOrDefault(candidate => candidate.Node.Value == BodyNode.Head);
         if (poseNode != null)
+        {
             AvatarVariables.Reference(root, AvatarVariables.HeadNode, poseNode.Slot);
+            AvatarVariables.Reference(root, AvatarVariables.LegacyPath(AvatarVariables.HeadNode), poseNode.Slot);
+        }
     }
 }
