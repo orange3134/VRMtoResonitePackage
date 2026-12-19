@@ -416,7 +416,8 @@ def compare(unity, parser, converted, overrides=None):
         return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
 
     suffixes = collections.defaultdict(list)
-    generated_slots = {s['id'] for s in slot_children['r'] if s.get('tag') == 'ResoPon/DV'}
+    generated_slots = {s['id'] for s in slot_children['r']
+                       if s.get('tag') in ('ResoPon/DV', 'ResoPon/AvatarSettings')}
     selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
     for slot in slots.values():
         path = slot['path']

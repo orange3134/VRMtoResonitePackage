@@ -27,7 +27,9 @@
 | `Avatar/MeshNotLoaded` | なし | `bool` | 対象メッシュの読み込み中だけ **false** を公開する。完了時は変数名を null に戻し、各ドライバーの既定値を使う。 |
 | なし | `vrm/meta` | `string` | VRM の `MetaJson` が空白以外のとき、`DV/vrm/meta` の `DynamicField` がルートの `License.CreditString` を公開する。 |
 
-[AvatarSetup](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) の装着判定は一人称表示や[表情の構築](../src/ResoPon/Conversion/Expressions/ExpressionSystemSetup.cs)から呼ばれる。
+[AvatarSetup](../src/ResoPon/Conversion/Avatar/AvatarSetup.cs) は両手のレイキャストを設定する前に装着判定を作る。
+全メッシュが `Both` で表情のない VRM でも、自分が装着している間は両手のコライダーをレイキャストから除外する。
+[表情の構築](../src/ResoPon/Conversion/Expressions/ExpressionSystemSetup.cs)でも同じ装着判定を使う。
 [読み込み表示](../src/ResoPon/Conversion/Avatar/MeshLoadingSetup.cs)は対象メッシュがあるときに設定する。
 [代替表示](../src/ResoPon/Conversion/Avatar/LoadingStandInSetup.cs)の生成だけでは装着判定は作られない。
 VRM では `--no-avatar` でも[メタデータ](../src/ResoPon/Formats/Vrm/VrmMetadataSetup.cs)と読み込み表示の処理を通る。
@@ -81,6 +83,9 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 揺れものの各項目も `DV/modular_avatar/dynamic_bone_template/<グループ名>/<項目名>` に旧名を置く。
 例えば `modular_avatar/dynamic_bone_template.hair.Damping` を編集すると、髪のテンプレートと実チェーンに反映される。
 設定側のテンプレートを改名すると両方の名前空間で変数名が変わる。DV 側のグループ名は変わらない。
+設定側の `hair` だけを複製して `bangs` に改名すると、複製先で `Avatar/dynamic_bone_template.bangs.Damping` と
+`modular_avatar/dynamic_bone_template.bangs.Damping` を読み書きできる。DV 側に新しいグループは増えない。
+`DV/modular_avatar` を削除すると複製先でも旧名の公開が終わり、`Avatar/` の変数は引き続き使える。
 `dynamic_bone_activator.DBGroup_<GUID>` は旧版でも外部に値を公開しない入力用の名前で、ドライバーは `Avatar/` を参照する。
 
 [パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)は両方の名前空間を検出し、

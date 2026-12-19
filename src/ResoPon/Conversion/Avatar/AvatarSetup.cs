@@ -130,6 +130,7 @@ internal static class AvatarSetup
 
             VRIKAvatar avatar = root.AttachComponent<VRIKAvatar>();
             avatar.Setup(ik, rig, headsetRef, leftRef, rightRef, null, null, null);
+            EnsureAvatarRootIdentification(root);
             SetupHandColliderRaycasts(leftHand);
             SetupHandColliderRaycasts(rightHand);
 
@@ -843,8 +844,6 @@ internal static class AvatarSetup
             UniLog.Warning("VRM FirstPerson設定は見つかりましたが、対応するRendererが見つかりませんでした。");
             return;
         }
-
-        EnsureAvatarRootIdentification(root);
 
         IAssetProvider<FrooxEngine.Material> invisibleMaterial = GetOrCreateInvisibleMaterial(assetsSlot);
         int configured = 0;

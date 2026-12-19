@@ -159,6 +159,8 @@ internal static class SpringBoneChecks
         hair.Damping.Value = 7f;
         await Settle();
         if (damping.Value.Value != 7f) throw new Exception("Template edits did not update DV/Avatar");
+        bool fullUpdates = avatar.World.ForceFullUpdateCycle;
+        avatar.World.ForceFullUpdateCycle = true;
         await CheckTemplateCopy(hair, firstChain, secondChain, legacySpace);
         hair.Slot.Name = "fringe";
         firstChain.Slot.GetComponent<ValueField<string>>().Value.Value = "fringe";
@@ -171,12 +173,17 @@ internal static class SpringBoneChecks
             throw new Exception("Legacy variable did not follow the renamed template");
         dv.FindChild("modular_avatar").Destroy();
         await Settle();
-        if (legacySpace.TryReadValue<float>("dynamic_bone_template.fringe.Damping", out _))
+        if (legacySpace.TryReadValue<float>("dynamic_bone_template.fringe.Damping", out _) ||
+            legacySpace.TryReadValue<float>("dynamic_bone_template.bangs.Damping", out _))
             throw new Exception("Deleting the compatibility folder left the legacy template published");
         damping.Value.Value = 9f;
         await Settle();
         if (firstChain.Damping.Value != 9f || hair.Damping.Value != 9f)
             throw new Exception("Renaming the template broke the selected chain");
+        var avatarSpace = avatar.GetComponents<DynamicVariableSpace>().Single(s => s.SpaceName.Value == "Avatar");
+        if (!avatarSpace.TryReadValue<float>("dynamic_bone_template.bangs.Damping", out var copied) || copied != 10f)
+            throw new Exception("Deleting the compatibility folder lost the copied Avatar setting");
+        avatar.World.ForceFullUpdateCycle = fullUpdates;
         avatar.Destroy();
         await CheckSharedPhysBoneRoot(parent);
         CheckBranchedRadiusUnits(parent);
@@ -421,7 +428,6 @@ internal static class SpringBoneChecks
         await Settle();
         if (selected.Damping.Value != oldDamping)
             throw new Exception("Reselecting the original template did not restore its settings");
-        copy.Destroy();
     }
 
     private static async Task Settle()

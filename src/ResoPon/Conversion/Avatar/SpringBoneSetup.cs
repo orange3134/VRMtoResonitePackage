@@ -392,8 +392,18 @@ internal static class SpringBoneSetup
                         variable.Value.Value = templateField.Value;
                         DriveTemplateVariableName(parameter, templateRoot.Name_Field, field.Name, variable.VariableName);
                         var alias = AvatarVariables.Alias(legacyVariables.AddSlot(field.Name), variable);
-                        DriveTemplateVariableName(alias.Slot, templateRoot.Name_Field, field.Name, alias.VariableName,
-                            LegacyTemplatePath);
+                        var legacyName = DriveTemplateVariableName(alias.Slot, templateRoot.Name_Field, field.Name,
+                            alias.VariableName, LegacyTemplatePath);
+
+                        var legacyBinding = templateBindings.AttachComponent<DynamicField<T>>();
+                        legacyBinding.OverrideOnLink.Value = true;
+                        legacyBinding.TargetField.Target = templateField;
+                        var name = templateBindings.AttachComponent<ValueTextFormatDriver<string>>();
+                        name.Source.Target = templateRoot.Name_Field;
+                        name.Text.Target = legacyBinding.VariableName;
+                        var format = templateBindings.AttachComponent<ValueDriver<string>>();
+                        format.ValueSource.Target = legacyName.Format;
+                        format.DriveTarget.Target = name.Format;
                     }
                     templateBinding.TargetField.Value = templateField.ReferenceID;
                     DriveTemplateVariableName(templateBindings, templateRoot.Name_Field, field.Name, templateBinding.VariableName);
@@ -415,13 +425,14 @@ internal static class SpringBoneSetup
         /// Read the name directly. A concatenation fed by a separate ValueCopy can publish
         /// the same incomplete key for every template before the first copy update.
         /// </summary>
-        private static void DriveTemplateVariableName(Slot host, IField<string> templateName, string fieldName,
-            IField<string> target, string path = TemplatePath)
+        private static ValueTextFormatDriver<string> DriveTemplateVariableName(Slot host, IField<string> templateName,
+            string fieldName, IField<string> target, string path = TemplatePath)
         {
             var driver = host.AttachComponent<ValueTextFormatDriver<string>>();
             driver.Source.Target = templateName;
             driver.Format.Value = path + ".{0}." + fieldName;
             driver.Text.Target = target;
+            return driver;
         }
 
         /// <summary>
