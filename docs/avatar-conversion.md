@@ -5,6 +5,7 @@
 VRChat では単独起動と Unity 拡張の両方で [Converter.ConvertVrchat](../src/ResoPon/Conversion/Converter.Vrchat.cs) がこのビルダーを呼び、パッケージを保存する。
 入力形式ごとの解析・前処理・マテリアル変換は
 [VRM変換](vrm-conversion.md)と[VRChat変換](vrchat-conversion.md)を参照する。
+ルートの名前空間ごとの変数名、型、公開条件と互換性は[アバタールートの動的変数](avatar-dynamic-variables.md)を参照する。
 
 ## 共通モデルと処理の責務
 
