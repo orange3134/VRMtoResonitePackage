@@ -114,7 +114,32 @@ internal static class SpringBoneChecks
             skirtChain.Damping.Value != 50f || skirtChain.Elasticity.Value != 600f ||
             hair.Damping.Value != 7f || secondChain.Damping.Value != 7f)
             throw new Exception("Linking template names changed the VRChat skirt or VRM hair preset");
+        var dv = avatar.FindChild("<color=#00ffff>DV</color>");
+        dv.FindChild("modular_avatar").Destroy();
+        var space = dv.FindChild("Avatar");
+        var values = space.Children.Where(s => s.Name.StartsWith("dynamic_bone_template.hair.")).ToList();
+        if (values.Count != 21 || values.Any(s => s.GetComponents<Component>().OfType<IDynamicVariable>()
+                .Single().VariableName != "Avatar/" + s.Name))
+            throw new Exception("Missing named hair variables in DV/Avatar");
+        var damping = space.FindChild("dynamic_bone_template.hair.Damping").GetComponent<DynamicValueVariable<float>>();
+        damping.Value.Value = 8f;
+        await Settle();
+        if (firstChain.Damping.Value != 8f || secondChain.Damping.Value != 8f || hair.Damping.Value != 8f)
+            throw new Exception("Editing the DV value did not reach the hair template and chains");
+        hair.Damping.Value = 7f;
+        await Settle();
+        if (damping.Value.Value != 7f) throw new Exception("Template edits did not update DV/Avatar");
         await CheckTemplateCopy(hair, firstChain, secondChain);
+        hair.Slot.Name = "fringe";
+        firstChain.Slot.GetComponent<ValueField<string>>().Value.Value = "fringe";
+        await Settle();
+        if (damping.Slot.Name != "dynamic_bone_template.fringe.Damping" ||
+            damping.VariableName.Value != "Avatar/" + damping.Slot.Name)
+            throw new Exception("The DV slot and variable did not follow the renamed template");
+        damping.Value.Value = 9f;
+        await Settle();
+        if (firstChain.Damping.Value != 9f || hair.Damping.Value != 9f)
+            throw new Exception("Renaming the template broke the selected chain");
         avatar.Destroy();
         await CheckSharedPhysBoneRoot(parent);
         CheckBranchedRadiusUnits(parent);
@@ -334,7 +359,7 @@ internal static class SpringBoneChecks
         await Settle();
         var variables = copy.GetComponents<Component>().OfType<IDynamicVariable>();
         var expected = selected.Slot.Children
-            .Select(s => "modular_avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
+            .Select(s => "Avatar/dynamic_bone_template.bangs." + s.Name).ToHashSet();
         if (expected.Count == 0 || !expected.IsSubsetOf(variables.Select(v => v.VariableName)))
             throw new Exception("Copied template did not generate the DV names from its new slot name");
 

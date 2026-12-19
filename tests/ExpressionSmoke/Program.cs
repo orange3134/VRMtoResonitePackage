@@ -117,6 +117,7 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         animatedCurve.Keys.Add(new(0, 0, 0.1f, 0.1f)); animatedCurve.Keys.Add(new(10, 1, 0.1f, 0.1f));
         animatedClip.Curves.Add(animatedCurve); model.Clips.Add(animatedClip);
         var expressions = await ExpressionSystemSetup.BuildAsync(avatar, model, _ => field);
+        avatar.FindChild("<color=#00ffff>DV</color>").FindChild("modular_avatar").Destroy();
         EquipAvatar(avatar);
         Console.WriteLine("Built graph");
         for (int i = 0; i < 90; i++) await default(NextUpdate);

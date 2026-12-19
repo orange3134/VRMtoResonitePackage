@@ -12,10 +12,8 @@ namespace VrmToResonitePackage;
 /// </summary>
 internal static class MeshLoadingSetup
 {
-    private const string MeshNotLoadedVariable = "modular_avatar/MeshNotLoaded";
-    private const string HeadBoneVariable = "modular_avatar/HumanBone.head";
-    private const string HeadPoseVariable = "modular_avatar/HumanBonePose.head";
-    private const string AvatarPoseNodeHeadVariable = "modular_avatar/AvatarPoseNode.Head";
+    private const string MeshNotLoadedVariable = AvatarVariables.Space + "/MeshNotLoaded";
+    private const string HeadBoneVariable = AvatarVariables.Legacy + "/HumanBone.head";
     public static async Task Apply(Slot root)
     {
         List<MeshRenderer> renderers = root.GetComponentsInChildren<MeshRenderer>()
@@ -33,7 +31,8 @@ internal static class MeshLoadingSetup
         Slot system = AvatarSetup.EnsureAvatarSystemRoot(root);
         Slot loadCheck = system.AddSlot("Mesh loaded check");
         MeshRendererLoadStatus loadStatus = loadCheck.AttachComponent<MeshRendererLoadStatus>();
-        DynamicValueVariable<bool> loadVariable = loadCheck.AttachComponent<DynamicValueVariable<bool>>();
+        DynamicValueVariable<bool> loadVariable = AvatarVariables.VariableSlot(root, MeshNotLoadedVariable)
+            .AttachComponent<DynamicValueVariable<bool>>();
         loadVariable.Value.Value = false;
 
         BooleanValueDriver<string> variableNameDriver = loadCheck.AttachComponent<BooleanValueDriver<string>>();
@@ -79,30 +78,25 @@ internal static class MeshLoadingSetup
         Slot head = rig?[BodyNode.Head];
         if (head == null)
         {
-            UniLog.Warning($"{HeadBoneVariable} and {HeadPoseVariable} could not be configured because the head bone was not found.");
+            UniLog.Warning($"{HeadBoneVariable} and {AvatarVariables.HeadPose} could not be configured because the head bone was not found.");
             return;
         }
 
-        DynamicReferenceVariable<Slot> bone = head.AttachComponent<DynamicReferenceVariable<Slot>>();
+        DynamicReferenceVariable<Slot> bone = AvatarVariables.VariableSlot(root, HeadBoneVariable)
+            .AttachComponent<DynamicReferenceVariable<Slot>>();
         bone.VariableName.Value = HeadBoneVariable;
         bone.OverrideOnLink.Value = true;
         bone.Reference.Target = head;
 
-        DynamicValueVariable<float4x4> pose = head.AttachComponent<DynamicValueVariable<float4x4>>();
-        pose.VariableName.Value = HeadPoseVariable;
+        DynamicValueVariable<float4x4> pose = AvatarVariables.VariableSlot(root, AvatarVariables.HeadPose)
+            .AttachComponent<DynamicValueVariable<float4x4>>();
+        pose.VariableName.Value = AvatarVariables.HeadPose;
         pose.OverrideOnLink.Value = true;
         pose.Value.Value = head.LocalToGlobal;
 
         AvatarPoseNode poseNode = root.GetComponentsInChildren<AvatarPoseNode>()
             .FirstOrDefault(candidate => candidate.Node.Value == BodyNode.Head);
         if (poseNode != null)
-        {
-            ReferenceField<Slot> poseNodeReference = poseNode.Slot.AttachComponent<ReferenceField<Slot>>();
-            poseNodeReference.Reference.Target = poseNode.Slot;
-            DynamicReferenceVariable<Slot> poseNodeVariable =
-                poseNode.Slot.AttachComponent<DynamicReferenceVariable<Slot>>();
-            poseNodeVariable.VariableName.Value = AvatarPoseNodeHeadVariable;
-            poseNodeVariable.Reference.DriveFrom(poseNodeReference.Reference);
-        }
+            AvatarVariables.Reference(root, AvatarVariables.HeadNode, poseNode.Slot);
     }
 }

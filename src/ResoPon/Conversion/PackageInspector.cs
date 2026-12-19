@@ -129,7 +129,7 @@ public static class PackageInspector
     }
 
     /// <summary>
-    /// Focused report of the modular_avatar DynamicBone setup: lists each chain slot
+    /// Focused report of the DynamicBone setup: lists each chain slot
     /// (tagged with the controller tag), its selected template and binding field slots,
     /// plus the shared template container. Always printed so it survives without --inspect-verbose.
     /// </summary>
@@ -140,7 +140,7 @@ public static class PackageInspector
         var publishedTargets = new HashSet<string>();
         var colliderSlots = new List<(string parent, float[] pos)>();
         var transformNotes = new List<string>();
-        bool sawSpace = false;
+        bool sawAvatar = false, sawLegacy = false;
 
         static IEnumerable<DataTreeDictionary> Children(DataTreeDictionary slot)
             => slot.TryGetNode("Children") is DataTreeList children ? children.Children.OfType<DataTreeDictionary>() : [];
@@ -158,7 +158,9 @@ public static class PackageInspector
                 switch (type)
                 {
                     case "[FrooxEngine]FrooxEngine.DynamicVariableSpace":
-                        sawSpace |= ExtractField<string>(data?.TryGetNode("SpaceName")) == "modular_avatar";
+                        string space = ExtractField<string>(data?.TryGetNode("SpaceName"));
+                        sawAvatar |= space == AvatarVariables.Space;
+                        sawLegacy |= space == AvatarVariables.Legacy;
                         break;
                     case "[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider":
                         hasSphereCollider = true;
@@ -201,14 +203,15 @@ public static class PackageInspector
                 c.Type == "[FrooxEngine]FrooxEngine.DynamicBoneChain" && c.Data != null))
             .Select(slot => ExtractField<string>(slot.TryGetNode("Name")) ?? "(unnamed)").ToList();
 
-        if (!sawSpace && chains.Count == 0 && templates.Count == 0)
+        if (!sawAvatar && !sawLegacy && chains.Count == 0 && templates.Count == 0)
         {
             return;
         }
 
         output.WriteLine();
-        output.WriteLine("modular_avatar 揺れもの構成:");
-        output.WriteLine($"  DynamicVariableSpace(modular_avatar): {(sawSpace ? "あり" : "なし")}");
+        output.WriteLine("揺れもの構成:");
+        output.WriteLine($"  DynamicVariableSpace(Avatar): {(sawAvatar ? "あり" : "なし")}");
+        output.WriteLine($"  DynamicVariableSpace(modular_avatar): {(sawLegacy ? "あり" : "なし")}");
         output.WriteLine($"  AvatarSettingsRoot 公開: {(sawSettingsRoot ? "あり" : "なし")}");
         output.WriteLine($"  テンプレート ({templates.Count}): {string.Join(", ", templates)}");
         output.WriteLine($"  チェーン ({chains.Count}):");
@@ -301,7 +304,7 @@ public static class PackageInspector
 
     internal static string AvatarSettingsTarget(string type, DataTreeDictionary data)
         => type == "[FrooxEngine]FrooxEngine.DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>" &&
-           ExtractField<string>(data?.TryGetNode("VariableName")) == "modular_avatar/AvatarSettingsRoot"
+           ExtractField<string>(data?.TryGetNode("VariableName")) == AvatarVariables.Settings
             ? ExtractField<object>(data.TryGetNode("Reference"))?.ToString() : null;
 
     private static string ResolveType(DataTreeNode typeNode, List<string> typeNames)

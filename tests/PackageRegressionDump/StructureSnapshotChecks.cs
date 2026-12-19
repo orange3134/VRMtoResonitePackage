@@ -137,6 +137,9 @@ internal static class StructureSnapshotChecks
             PackageInspector.ReportDynamicBones(root, [], report);
             return report.ToString();
         }
+        string avatarOnly = Report([.. decoys, Space("Avatar")]);
+        Check(avatarOnly.Contains("DynamicVariableSpace(Avatar): あり") &&
+            avatarOnly.Contains("DynamicVariableSpace(modular_avatar): なし"), "Identify the runtime space independently");
         string missing = Report(decoys);
         Check(missing.Contains("DynamicVariableSpace(modular_avatar): なし") && missing.Contains("AvatarSettingsRoot 公開: なし") &&
             missing.Contains("テンプレート (1): skirt"), "Only the named variable, space and template chains qualify");

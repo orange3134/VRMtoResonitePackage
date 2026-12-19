@@ -482,7 +482,7 @@ internal static class AvatarSetup
             var driver = collider.Slot.GetComponents<DynamicValueVariableDriver<bool>>()
                 .FirstOrDefault(d => d.Target.Target == collider.IgnoreRaycasts)
                 ?? collider.Slot.AttachComponent<DynamicValueVariableDriver<bool>>();
-            driver.VariableName.Value = AvatarWornLocalVariable;
+            driver.VariableName.Value = AvatarVariables.WornLocal;
             driver.DefaultValue.Value = false;
             driver.Target.Target = collider.IgnoreRaycasts;
         }
@@ -599,16 +599,15 @@ internal static class AvatarSetup
 
     internal static void SetupEyeSwing(Slot root, EyeRotationDriver rotationDriver, ModelSource source)
     {
-        // Share modular-avatar-resonite's setting; keep a smaller default for VRM eyes.
-        const string variableName = ModularAvatarNamespace + "/EyeSwing";
+        const string variableName = AvatarVariables.Space + "/EyeSwing";
         float defaultSwing = source == ModelSource.VrchatFbx ? 10f : 4f;
-        Slot settings = EnsureAvatarSettingsRoot(root).AddSlot("Eye Swing");
+        Slot settings = AvatarVariables.VariableSlot(root, variableName);
         var variable = settings.AttachComponent<DynamicValueVariable<float>>();
         variable.Value.Value = defaultSwing;
         variable.VariableName.Value = variableName;
 
         rotationDriver.MaxSwing.Value = defaultSwing;
-        var binding = rotationDriver.Slot.AttachComponent<DynamicField<float>>();
+        var binding = settings.AttachComponent<DynamicField<float>>();
         binding.TargetField.Target = rotationDriver.MaxSwing;
         binding.OverrideOnLink.Value = false;
         binding.VariableName.Value = variableName;
@@ -630,26 +629,10 @@ internal static class AvatarSetup
 
     internal static Slot EnsureAvatarSettingsRoot(Slot root)
     {
-        var space = root.GetComponents<DynamicVariableSpace>()
-            .FirstOrDefault(s => s.SpaceName.Value == ModularAvatarNamespace)
-            ?? root.AttachComponent<DynamicVariableSpace>();
-        space.SpaceName.Value = ModularAvatarNamespace;
-        space.OnlyDirectBinding.Value = true;
-
         Slot settings = root.FindChild("<color=#00ffff>Avatar Settings</color>")
                         ?? root.FindChild("Avatar Settings")
                         ?? root.AddSlot("<color=#00ffff>Avatar Settings</color>");
-        const string variableName = ModularAvatarNamespace + "/AvatarSettingsRoot";
-        var variable = settings.GetComponents<DynamicReferenceVariable<Slot>>()
-            .FirstOrDefault(v => v.VariableName.Value == variableName);
-        if (variable == null)
-        {
-            var self = settings.AttachComponent<ReferenceField<Slot>>();
-            self.Reference.Target = settings;
-            variable = settings.AttachComponent<DynamicReferenceVariable<Slot>>();
-            variable.VariableName.Value = variableName;
-            variable.Reference.DriveFrom(self.Reference);
-        }
+        AvatarVariables.Reference(root, AvatarVariables.Settings, settings);
         return settings;
     }
 
@@ -828,9 +811,6 @@ internal static class AvatarSetup
 
     // ---------------------------------------------------------------- first-person visibility
 
-    private const string ModularAvatarNamespace = "modular_avatar";
-    private const string AvatarWornLocalVariable = ModularAvatarNamespace + "/AvatarWornLocal";
-
     private static readonly RenderingContext[] ThirdPersonRenderContexts =
     {
         RenderingContext.ExternalView,
@@ -866,11 +846,6 @@ internal static class AvatarSetup
             UniLog.Warning("VRM FirstPerson設定は見つかりましたが、対応するRendererが見つかりませんでした。");
             return;
         }
-
-        DynamicVariableSpace space = root.GetComponent<DynamicVariableSpace>()
-                                     ?? root.AttachComponent<DynamicVariableSpace>();
-        space.SpaceName.Value = ModularAvatarNamespace;
-        space.OnlyDirectBinding.Value = true;
 
         EnsureAvatarRootIdentification(root);
 
@@ -917,11 +892,6 @@ internal static class AvatarSetup
         {
             return;
         }
-
-        DynamicVariableSpace space = root.GetComponent<DynamicVariableSpace>()
-                                     ?? root.AttachComponent<DynamicVariableSpace>();
-        space.SpaceName.Value = ModularAvatarNamespace;
-        space.OnlyDirectBinding.Value = true;
 
         EnsureAvatarRootIdentification(root);
 
@@ -1166,7 +1136,7 @@ internal static class AvatarSetup
         }
 
         DynamicValueVariableDriver<bool> avatarWorn = headless.Slot.AttachComponent<DynamicValueVariableDriver<bool>>();
-        avatarWorn.VariableName.Value = AvatarWornLocalVariable;
+        avatarWorn.VariableName.Value = AvatarVariables.WornLocal;
         avatarWorn.DefaultValue.Value = false;
         avatarWorn.Target.Target = materialOverride.EnabledField;
     }
@@ -1236,27 +1206,7 @@ internal static class AvatarSetup
 
     internal static void EnsureAvatarRootIdentification(Slot root)
     {
-        var space = root.GetComponents<DynamicVariableSpace>()
-            .FirstOrDefault(s => s.SpaceName.Value == ModularAvatarNamespace)
-            ?? root.AttachComponent<DynamicVariableSpace>();
-        space.SpaceName.Value = ModularAvatarNamespace;
-        space.OnlyDirectBinding.Value = true;
-
-        // Publish the avatar root for Modular Avatar consumers. Keep its value driven
-        // so dynamic-variable linking cannot clear it.
-        const string variableName = ModularAvatarNamespace + "/AvatarRoot";
-        var variable = root.GetComponents<DynamicReferenceVariable<Slot>>()
-            .FirstOrDefault(v => v.VariableName.Value == variableName)
-            ?? root.AttachComponent<DynamicReferenceVariable<Slot>>();
-        variable.VariableName.Value = variableName;
-        if (variable.Reference.Target != root)
-        {
-            var reference = root.AttachComponent<ReferenceField<Slot>>();
-            reference.Reference.Target = root;
-            variable.Reference.Target = root;
-            variable.Reference.DriveFrom(reference.Reference);
-        }
-        UniLog.Log($"DynamicReferenceVariable: {variableName} -> avatar root (linked={variable.Reference.Target == root})");
+        AvatarVariables.Reference(root, AvatarVariables.Root, root);
         Slot system = EnsureAvatarSystemRoot(root);
         if (system.FindChild("Avatar Root Identification") != null)
         {
@@ -1264,10 +1214,10 @@ internal static class AvatarSetup
         }
 
         Slot identification = system.AddSlot("Avatar Root Identification");
-        var worn = identification.AttachComponent<DynamicValueVariable<bool>>();
-        worn.VariableName.Value = ModularAvatarNamespace + "/AvatarWorn";
-        var wornLocal = identification.AttachComponent<DynamicValueVariable<bool>>();
-        wornLocal.VariableName.Value = AvatarWornLocalVariable;
+        var worn = AvatarVariables.VariableSlot(root, AvatarVariables.Worn).AttachComponent<DynamicValueVariable<bool>>();
+        worn.VariableName.Value = AvatarVariables.Worn;
+        var wornLocal = AvatarVariables.VariableSlot(root, AvatarVariables.WornLocal).AttachComponent<DynamicValueVariable<bool>>();
+        wornLocal.VariableName.Value = AvatarVariables.WornLocal;
 
         var g = new ExpressionFlux(identification.AddSlot("Check Avatar Worn"));
         var wearer = (FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.RefObjectInput<User>)
@@ -1322,7 +1272,7 @@ internal static class AvatarSetup
         }
 
         DynamicValueVariableDriver<bool> avatarWorn = renderer.Slot.AttachComponent<DynamicValueVariableDriver<bool>>();
-        avatarWorn.VariableName.Value = AvatarWornLocalVariable;
+        avatarWorn.VariableName.Value = AvatarVariables.WornLocal;
         avatarWorn.DefaultValue.Value = false;
         avatarWorn.Target.Target = materialOverride.EnabledField;
     }

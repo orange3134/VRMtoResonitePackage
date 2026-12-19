@@ -27,11 +27,12 @@ VRM・VRChat とも、モデル取り込み時に作った `Assets` スロット
 その子スロットをプロバイダーの型で `Meshes`、`Materials`、`Textures` に振り分ける。
 既存スロットの親を変更することで、レンダラーやサムネイルからの参照を維持する。
 
-`Assets`、`Avatar Settings`、`Avatar System` はアバタールート直下に置く。
-設定とシステムのスロット名は `<color=#00ffff>…</color>` でシアン表示する。
+`Assets`、`Avatar Settings`、`Avatar System`、`DV` はアバタールート直下に置く。
+設定、システム、`DV` のスロット名は `<color=#00ffff>…</color>` でシアン表示する。
+ルートの動的変数は `DV/<名前空間>/<変数名>` にまとめる。VRM のメタデータは `DV/vrm/meta` にある。
 表情の `Expressions`、装着者判定の `Avatar Root Identification`、メッシュの読み込み判定 `Mesh loaded check` と
-代替表示、VRM の `VRM Metadata` は、必要な場合に
-`Avatar System` の子として生成する。入力モデルの同名スロットとは `ResoPon/AvatarSystem` タグで区別する。
+代替表示は、必要な場合に `Avatar System` の子として生成する。
+入力モデルの同名スロットとは `ResoPon/AvatarSystem` タグで区別する。
 Resonite が作る `CenteredRoot` や各部位の Proxy は元の階層に置き、
 骨に追従する目のピボット、コライダー、一人称用レンダラーも対象の骨・メッシュの下に置く。
 
@@ -69,7 +70,7 @@ ResoPon の設計・実装のほぼ全てに生成 AI を使っている。こ�
 保存階層内の一般タグ一つで開示できる。詳細を記す場合は、把握している全用途を含める。
 
 [Converter.SaveAvatar](../src/ResoPon/Conversion/Converter.cs) は VRM・VRChat 共通の保存処理で、ResoPon が追加した構成を調べる。
-`ResoPon/AvatarSystem` タグの付いた `Avatar System` か、`modular_avatar/AvatarSettingsRoot` が自身を参照する設定スロットがあれば、アバタールートに `AI_GeneratedContent` を一つ置く。
+ルート直下に `ResoPon/AvatarSystem` タグの付いた `Avatar System` か `ResoPon/DV` タグの付いた `DV` があれば、アバタールートに `AI_GeneratedContent` を一つ置く。
 どちらもなければ開示を追加しない。
 
 - `TagScope = ChildHierarchy` でルートと配下の全対象を覆う。Resonite がこのアバター単体の階層割合を計算すると、対象範囲は100%になる。これは入力モデルや画像の生成割合を示す値ではない。ワールド保存時はアバターを含む保存範囲で計算する。ほかに `Global` があると割合は算出されない。
@@ -191,15 +192,14 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
   VRChatのDescriptor視点の優先順位とオプションの加算規則は[視点](vrchat-conversion.md#視点)を参照する。
 - `Avatar Settings/AvatarRenderSettings` に既定 `NearClip=0.075`、`FarClip=null` を設定する。
 - ビセームと瞬きはResoniteの名前推測による自動補完を避け、入力から解決した設定を使う。
-  視線の `EyeRotationDriver.MaxSwing` はVRM・VRChatともに `modular_avatar/EyeSwing` と値を共有する。
-  `modular-avatar-resonite` と同名の `DynamicValueVariable<float>` を
-  `Avatar Settings/Eye Swing` に生成する。初期値はUnityPackage / Prefabが10、VRM 0.x / 1.0が4。
-  Eye Manager の `DynamicField<float>.TargetField` を `MaxSwing` に接続する。
+  視線の `EyeRotationDriver.MaxSwing` はVRM・VRChatともに `Avatar/EyeSwing` と値を共有する。
+  `DV/Avatar/EyeSwing` に `DynamicValueVariable<float>` を生成する。初期値はUnityPackage / Prefabが10、VRM 0.x / 1.0が4。
+  同じスロットの `DynamicField<float>.TargetField` を Eye Manager の `MaxSwing` に接続する。
   `OverrideOnLink=false` とし、接続時は設定側の値を受け取り、接続後はどちらの編集も相手へ反映する。
   `MaxSwing` 自体も同じ初期値とする。値ドライバーによる駆動や未接続時の値リセットは行わない。
   両目ボーンが揃わず `EyeRotationDriver` を作らない場合は、このDVも生成しない。
   変換後の可動範囲はこのDVまたは `MaxSwing` の直接編集で調整する。
-  設定ルートは揺れもの・読み込み表示と共有し、`modular_avatar/AvatarSettingsRoot` として公開する。
+- 描画設定、揺れもの、読み込み表示が共有する設定ルートを `modular_avatar/AvatarSettingsRoot` として公開する。
 - `AvatarExpressionDriver` は既定で作らず、`--face-tracking` 指定時だけ有効にする。
 - `SimpleAvatarProtection` は既定でrootと各SkinnedMeshRendererへ付与し、
   `--no-protection` で無効にする。
@@ -219,11 +219,10 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
 
 ## 装着者判定とアバター識別
 
-- Modular Avatar互換の `DynamicVariableSpace("modular_avatar")`、`OnlyDirectBinding=true`、
-  `modular_avatar/AvatarWornLocal` を維持する。
+- ルートの `DynamicVariableSpace("Avatar")` で `OnlyDirectBinding=true` とし、装着状態を `DV/Avatar` から公開する。
 - `AvatarSetup.EnsureAvatarRootIdentification` が標準コンポーネントと ProtoFlux を生成する。
   `AvatarUserReferenceAssigner` の装着者参照が非 null かつ `GetActiveUserSelf` と一致したときだけ
-  `modular_avatar/AvatarWorn` を true にする。`AvatarWornLocal` はさらに `IsLocalUser` を要求する。
+  `Avatar/AvatarWorn` を true にする。`AvatarWornLocal` はさらに `IsLocalUser` を要求する。
   `AvatarWorn` は `ValueField<bool>` → `ValueCopy<bool>` → 動的変数、`AvatarWornLocal` は
   `ValueFieldDrive<bool>` からの直接 Drive を維持する。単なる UserRoot 配下への移動では装着扱いにしない。
   `modular_avatar/AvatarRoot` はアバター自身への駆動参照として公開する。
@@ -248,11 +247,11 @@ VRMのannotation解決は[VRM FirstPerson](vrm-conversion.md#vrm-firstperson)、
 入力用の埋め込み `.resonitepackage`、`LoadObject`、package import callback は不要。
 変換結果の `.resonitepackage` 出力と検査は従来どおり。
 
-- `modular_avatar/MeshNotLoaded=false` の公開中は対象 renderer を無効にし、代替表示を有効にする。
+- `Avatar/MeshNotLoaded=false` の公開中は対象 renderer を無効にし、代替表示を有効にする。
   全 mesh の読み込み後は変数名を空にし、各 renderer の変換時の有効・無効を復元する。
   一人称用の複製は元の renderer に表示を連動させたまま、読み込み状態だけを監視する。
   代替表示自身とシステムの音声範囲表示は監視対象に含めない。
-- `VirtualParent` は `modular_avatar/AvatarPoseNode.Head` を参照し、位置と回転だけを Drive する。
+- `VirtualParent` は `Avatar/AvatarPoseNode.Head` を参照し、位置と回転だけを Drive する。
   オフセットは頭から上に約 0.05236、表示は Y180 度の両面・透過 `UnlitMaterial` の Quad。
   大きさは公開済み `HumanBonePose.head` の原点の Y 座標 × 0.25 を各軸へ設定する。
 - `GetActiveUserSelf` → `UserUserID` → `CloudUserInfo.UserId` からプロフィール画像を取得する。
@@ -280,7 +279,7 @@ Plum (Sailor) では鞄の飾り `JK_Hanging` の金属マスクで圧縮バリ�
 
 `AvatarSetup.SetupHandColliderRaycasts` は `avatar.Setup` の後に、手直下の box の
 `IgnoreRaycasts` を `DynamicValueVariableDriver<bool>` で
-`modular_avatar/AvatarWornLocal` に連動させる。装着者本人のクライアントだけでtrueとなり、
+`Avatar/AvatarWornLocal` に連動させる。装着者本人のクライアントだけでtrueとなり、
 非装着時・他ユーザー・変数未解決時はfalse。ツール位置、コライダー形状、物理衝突は変更しない。
 揺れもの用 `DynamicBoneSphereCollider` は対象外。
 
@@ -290,7 +289,7 @@ Plum (Sailor) では鞄の飾り `JK_Hanging` の金属マスクで圧縮バリ�
 ## 揺れものの共通出力
 
 VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup` で
-`DynamicBoneChain` へ変換し、テンプレート設定を `modular_avatar` の動的変数として公開する。
+`DynamicBoneChain` へ変換し、テンプレート設定を `Avatar` の動的変数として公開する。
 入力の参照解決・対応する形状・オフセット変換は各形式の資料を参照する。
 実ボーンの直下にチェーンごとの `Dynamic Bone` スロットを生成する。インスペクターでは
 テンプレート選択用の `ValueField<string>`、`DynamicBoneChain` の順に並ぶ。`Damping` などのバインディングは
@@ -320,9 +319,10 @@ VRChat の部位別テンプレートと実チェーンには modular-avatar-res
 `Avatar Settings / Dynamic Bone Settings` にある各テンプレートで同じ部位を一括調整できる。
 VRM は従来の係数を使う。
 
-各テンプレートの `DynamicField` は、同じスロットの無効な `DynamicBoneChain` の設定を公開する。
+`DV/Avatar` の各 `DynamicValueVariable` は、テンプレートと実チェーンの `DynamicField` で設定を共有する。
+テンプレートを改名すると、`DV/Avatar` のスロット名と変数名も更新される。
 子の `(Internal) Bindings` がテンプレートのスロット名から
-`modular_avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
+`Avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
 `ValueTextFormatDriver<string>` の `Source` はテンプレートではスロット名、実チェーンでは
 `Dynamic Bone` の `ValueField<string>` を直接参照する。名前を別のドライバーで中間フィールドにコピーすると、
 初回更新で部位名が空の DV に複数部位が接続し、その値が保存されることがある。
@@ -330,10 +330,10 @@ VRM は従来の係数を使う。
 部位別の値を確認する。VRChat のスカートは `Damping=50`、`Elasticity=600`、髪は `Damping=16.2`。
 例えば `hair` を複製して `bangs` と名付け、前髪の `Dynamic Bone` にある `ValueField<string>` を
 `bangs` にすると、前髪だけ新しいテンプレートで調整できる。
-テンプレートの `Enabled` は MA と同じ個別の `dynamic_bone_activator.DBGroup_<GUID>` に接続し、
+テンプレートの `Enabled` は個別の `Avatar/dynamic_bone_activator.DBGroup_<GUID>` に接続し、
 既定値は false。物理設定の DV 名はテンプレートを改名すると更新される。
 
 `generic` グループは袖などの揺れものが通常のGrabを妨げないよう `IsGrabbable=false` とする。
 他グループはtrueを維持する。テンプレートと各チェーンの `IsGrabbable` は他の設定と同様に
-`modular_avatar/dynamic_bone_template.<group>.IsGrabbable` で連動する。
+`Avatar/dynamic_bone_template.<group>.IsGrabbable` で連動する。
 シピルカの袖 `HandTops_L/R` は `generic` に分類されるため、この設定で通常のGrabとの干渉を防ぐ。

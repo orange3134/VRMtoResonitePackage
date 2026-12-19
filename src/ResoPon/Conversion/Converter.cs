@@ -333,10 +333,6 @@ public static partial class Converter
         profile?.Mark("settle-updates");
 
         OrganizeAssets(root, assetsSlot);
-        var avatarRootVariable = root.GetComponents<DynamicReferenceVariable<Slot>>()
-            .FirstOrDefault(v => v.VariableName.Value == "modular_avatar/AvatarRoot");
-        if (avatarRootVariable != null)
-            UniLog.Log($"Export AvatarRoot reference: linked={avatarRootVariable.Reference.Target == root}");
         SavedGraph graph = SaveAvatar(root);
         string ownerId = world.LocalUser.UserID ?? world.LocalUser.MachineID;
         SkyFrost.Base.Record record = RecordHelper.CreateForObject<SkyFrost.Base.Record>(root.Name, ownerId, null);
@@ -356,10 +352,7 @@ public static partial class Converter
     private static void AddAiDisclosure(Slot root)
     {
         Slot system = root.Children.FirstOrDefault(slot => slot.Tag == AvatarSetup.AvatarSystemTag);
-        if (system == null && !root.Children.Any(slot =>
-            slot.GetComponents<DynamicReferenceVariable<Slot>>().Any(v =>
-                v.VariableName.Value == "modular_avatar/AvatarSettingsRoot" && v.Reference.Target == slot)))
-            return;
+        if (system == null && AvatarVariables.Folder(root) == null) return;
 
         Slot expressions = system?.FindChild("Expressions");
         bool wearer = system?.FindChild("Avatar Root Identification") != null;

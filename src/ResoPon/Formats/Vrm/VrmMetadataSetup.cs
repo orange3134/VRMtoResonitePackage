@@ -19,13 +19,7 @@ internal static class VrmMetadataSetup
         license.CreditString.Value = vrm.MetaJson;
         license.CanExport.Value = false;
 
-        DynamicVariableSpace space = root.GetComponents<DynamicVariableSpace>()
-            .FirstOrDefault(s => string.Equals(s.SpaceName.Value, VrmMetadataNamespace, StringComparison.Ordinal))
-            ?? root.AttachComponent<DynamicVariableSpace>();
-        space.SpaceName.Value = VrmMetadataNamespace;
-        space.OnlyDirectBinding.Value = true;
-
-        Slot metadataSlot = AvatarSetup.EnsureAvatarSystemRoot(root).FindChildOrAdd("VRM Metadata");
+        Slot metadataSlot = AvatarVariables.VariableSlot(root, VrmMetaVariable);
         DynamicField<string> variable = metadataSlot.GetComponents<DynamicField<string>>()
             .FirstOrDefault(v => string.Equals(v.VariableName.Value, VrmMetaVariable, StringComparison.Ordinal))
             ?? metadataSlot.AttachComponent<DynamicField<string>>();
