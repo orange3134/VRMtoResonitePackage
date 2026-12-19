@@ -117,11 +117,19 @@ internal static class SpringBoneChecks
         var dv = avatar.FindChild("<color=#00ffff>DV</color>");
         dv.FindChild("modular_avatar").Destroy();
         var space = dv.FindChild("Avatar");
-        var values = space.Children.Where(s => s.Name.StartsWith("dynamic_bone_template.hair.")).ToList();
-        if (values.Count != 21 || values.Any(s => s.GetComponents<Component>().OfType<IDynamicVariable>()
-                .Single().VariableName != "Avatar/" + s.Name))
-            throw new Exception("Missing named hair variables in DV/Avatar");
-        var damping = space.FindChild("dynamic_bone_template.hair.Damping").GetComponent<DynamicValueVariable<float>>();
+        var groups = space.Children.Single(s => s.Name == "dynamic_bone_template");
+        if (space.Children.Any(s => s.Name.StartsWith("dynamic_bone_template.")) ||
+            !groups.Children.Select(s => s.Name).Order().SequenceEqual(["generic", "hair", "skirt"]))
+            throw new Exception("Expected one DV slot per template group");
+        foreach (var group in groups.Children)
+        {
+            var names = group.GetComponents<Component>().OfType<IDynamicVariable>().Select(v => v.VariableName).ToArray();
+            var expected = firstChain.Slot.Children.Select(s => $"Avatar/dynamic_bone_template.{group.Name}.{s.Name}");
+            if (group.ChildrenCount != 0 || names.Length != 21 || !names.ToHashSet().SetEquals(expected))
+                throw new Exception("Template variables must share a single group slot: " + group.Name);
+        }
+        var damping = groups.FindChild("hair").GetComponents<DynamicValueVariable<float>>()
+            .Single(v => v.VariableName.Value == "Avatar/dynamic_bone_template.hair.Damping");
         damping.Value.Value = 8f;
         await Settle();
         if (firstChain.Damping.Value != 8f || secondChain.Damping.Value != 8f || hair.Damping.Value != 8f)
@@ -133,8 +141,8 @@ internal static class SpringBoneChecks
         hair.Slot.Name = "fringe";
         firstChain.Slot.GetComponent<ValueField<string>>().Value.Value = "fringe";
         await Settle();
-        if (damping.Slot.Name != "dynamic_bone_template.fringe.Damping" ||
-            damping.VariableName.Value != "Avatar/" + damping.Slot.Name)
+        if (damping.Slot.Name != "fringe" || damping.Slot.Parent != groups ||
+            damping.VariableName.Value != "Avatar/dynamic_bone_template.fringe.Damping")
             throw new Exception("The DV slot and variable did not follow the renamed template");
         damping.Value.Value = 9f;
         await Settle();

@@ -1,7 +1,7 @@
 # アバタールートの動的変数
 
 アバタールート直下の水色の `DV` を開くと、名前空間ごとに変数を編集できる。
-[AvatarVariables](../src/ResoPon/Conversion/Avatar/AvatarVariables.cs) が `DV/<名前空間>/<変数名>` に変数を置く。
+[AvatarVariables](../src/ResoPon/Conversion/Avatar/AvatarVariables.cs) が固定名の変数を `DV/<名前空間>/<変数名>` に置く。
 例えば `Avatar/EyeSwing` は `DV/Avatar/EyeSwing` にある。
 `DynamicVariableSpace` は他の枝からも参照できるようにアバタールートに置き、`OnlyDirectBinding=true` とする。
 
@@ -38,7 +38,9 @@ VRM では `--no-avatar` でも[メタデータ](../src/ResoPon/Formats/Vrm/VrmM
 [SpringBoneSetup.cs](../src/ResoPon/Conversion/Avatar/SpringBoneSetup.cs) の `Converter.GenerateTemplateControls` は
 `Avatar/dynamic_bone_template.<テンプレート名>.<フィールド名>` を組み立てる。
 例えば `Avatar/dynamic_bone_template.hair.Damping` は髪の減衰を共有する。
-変換時にテンプレートの各項目を `DV/Avatar` の `DynamicValueVariable` に置く。
+変換時に `DV/Avatar/dynamic_bone_template` の下にグループごとのスロットを作る。
+例えば `hair` スロットに髪の設定21項目の `DynamicValueVariable` を直接付ける。
+`Avatar Settings/Dynamic Bone Settings` でテンプレートを改名すると、グループのスロット名と変数名が連動する。
 複製や改名をしたときも設定を共有できるよう、テンプレートと実チェーンに `DynamicField` を残す。
 テンプレート側はスロット名、実チェーン側は `ValueField<string>` でテンプレート名を決める。
 

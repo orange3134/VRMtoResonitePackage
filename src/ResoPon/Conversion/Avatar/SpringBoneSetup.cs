@@ -11,7 +11,7 @@ namespace VrmToResonitePackage;
 /// </summary>
 internal static class SpringBoneSetup
 {
-    private const string DynBoneTemplatePrefix = "dynamic_bone_template.";
+    private const string TemplatePath = AvatarVariables.Space + "/dynamic_bone_template";
     private const string DynBoneControllerTag = "modular_avatar/dynamic_bone_controller";
     private const string GeneratedColliderTag = "ResoPon.DynamicBoneCollider";
     private const string PhysBoneEndpointTag = "ResoPon.PhysBoneEndpoint";
@@ -328,6 +328,7 @@ internal static class SpringBoneSetup
             Slot templateRoot = null;
             DynamicBoneChain templateChain = null;
             Slot templateBindings = null;
+            Slot variables = null;
             if (_generatedTemplates.Add(templateName))
             {
                 templateRoot = _templateRoot.AddSlot(templateName);
@@ -335,6 +336,13 @@ internal static class SpringBoneSetup
                 templateChain.Enabled = false;
                 templateBindings = templateRoot.AddSlot("(Internal) Bindings");
                 SetTemplateDefaultConfig(templateChain, templateName, source);
+
+                var groups = AvatarVariables.VariableSlot(_root, TemplatePath);
+                if (groups.FindChild(templateName) == null)
+                {
+                    variables = groups.AddSlot(templateName);
+                    variables.Name_Field.DriveFrom(templateRoot.Name_Field);
+                }
             }
 
             IField<string> templateNameField = db.Slot.GetComponent<ValueField<string>>().Value;
@@ -382,7 +390,12 @@ internal static class SpringBoneSetup
                     Sync<T> templateField = getField(templateChain);
                     // Keep the binding on the template so a duplicate can still publish its own name.
                     templateBinding.OverrideOnLink.Value = true;
-                    PublishTemplateValue(templateRoot, templateField);
+                    if (variables != null)
+                    {
+                        var variable = variables.AttachComponent<DynamicValueVariable<T>>();
+                        variable.Value.Value = templateField.Value;
+                        DriveTemplateVariableName(variables, templateRoot.Name_Field, field.Name, variable.VariableName);
+                    }
                     templateBinding.TargetField.Value = templateField.ReferenceID;
                     DriveTemplateVariableName(templateBindings, templateRoot.Name_Field, field.Name, templateBinding.VariableName);
                 }
@@ -399,21 +412,6 @@ internal static class SpringBoneSetup
             }
         }
 
-        private void PublishTemplateValue<T>(Slot template, Sync<T> field)
-        {
-            string key = DynBoneTemplatePrefix + template.Name + "." + field.Name;
-            Slot slot = AvatarVariables.VariableSlot(_root, AvatarVariables.Space + "/" + key);
-            if (slot.GetComponent<DynamicValueVariable<T>>() != null) return;
-
-            var variable = slot.AttachComponent<DynamicValueVariable<T>>();
-            variable.Value.Value = field.Value;
-            DriveTemplateVariableName(slot, template.Name_Field, field.Name, variable.VariableName);
-            var label = slot.AttachComponent<ValueTextFormatDriver<string>>();
-            label.Source.Target = template.Name_Field;
-            label.Format.Value = DynBoneTemplatePrefix + "{0}." + field.Name;
-            label.Text.Target = slot.Name_Field;
-        }
-
         /// <summary>
         /// Read the name directly. A concatenation fed by a separate ValueCopy can publish
         /// the same incomplete key for every template before the first copy update.
@@ -423,7 +421,7 @@ internal static class SpringBoneSetup
         {
             var driver = host.AttachComponent<ValueTextFormatDriver<string>>();
             driver.Source.Target = templateName;
-            driver.Format.Value = AvatarVariables.Space + "/" + DynBoneTemplatePrefix + "{0}." + fieldName;
+            driver.Format.Value = TemplatePath + ".{0}." + fieldName;
             driver.Text.Target = target;
         }
 

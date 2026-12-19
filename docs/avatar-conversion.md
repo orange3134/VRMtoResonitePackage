@@ -29,7 +29,7 @@ VRM・VRChat とも、モデル取り込み時に作った `Assets` スロット
 
 `Assets`、`Avatar Settings`、`Avatar System`、`DV` はアバタールート直下に置く。
 設定、システム、`DV` のスロット名は `<color=#00ffff>…</color>` でシアン表示する。
-ルートの動的変数は `DV/<名前空間>/<変数名>` にまとめる。VRM のメタデータは `DV/vrm/meta` にある。
+固定名の動的変数は `DV/<名前空間>/<変数名>` に置き、揺れものの設定は `DV/Avatar/dynamic_bone_template` にグループ別にまとめる。VRM のメタデータは `DV/vrm/meta` にある。
 表情の `Expressions`、装着者判定の `Avatar Root Identification`、メッシュの読み込み判定 `Mesh loaded check` と
 代替表示は、必要な場合に `Avatar System` の子として生成する。
 入力モデルの同名スロットとは `ResoPon/AvatarSystem` タグで区別する。
@@ -319,9 +319,10 @@ VRChat の部位別テンプレートと実チェーンには modular-avatar-res
 `Avatar Settings / Dynamic Bone Settings` にある各テンプレートで同じ部位を一括調整できる。
 VRM は従来の係数を使う。
 
-`DV/Avatar` の各 `DynamicValueVariable` は、テンプレートと実チェーンの `DynamicField` で設定を共有する。
-テンプレートを改名すると、`DV/Avatar` のスロット名と変数名も更新される。
-子の `(Internal) Bindings` がテンプレートのスロット名から
+`DV/Avatar/dynamic_bone_template/<グループ名>` に21個の `DynamicValueVariable` を直接付ける。
+テンプレートと実チェーンは `DynamicField` で設定を共有する。
+テンプレートを改名すると、グループのスロット名と変数名も更新される。
+テンプレートの子の `(Internal) Bindings` がテンプレートのスロット名から
 `Avatar/dynamic_bone_template.<スロット名>.<フィールド名>` を組み立てる。
 `ValueTextFormatDriver<string>` の `Source` はテンプレートではスロット名、実チェーンでは
 `Dynamic Bone` の `ValueField<string>` を直接参照する。名前を別のドライバーで中間フィールドにコピーすると、
