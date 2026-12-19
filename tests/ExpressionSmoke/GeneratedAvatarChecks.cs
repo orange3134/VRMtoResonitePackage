@@ -13,6 +13,7 @@ internal static class GeneratedAvatarChecks
 {
     public static async Task Run(Slot parent, string artifacts)
     {
+        await CheckBothViewHands(parent);
         var settingsOnly = parent.AddSlot("Settings only");
         try
         {
@@ -359,6 +360,58 @@ internal static class GeneratedAvatarChecks
         Check((standIn.GlobalPosition - head.LocalPointToGlobal(virtualParent.LocalPosition.Value)).Magnitude < 0.001f,
             "thumbnail follows head motion");
         head.LocalPosition = previousHeadPosition;
+    }
+
+    private static async Task CheckBothViewHands(Slot parent)
+    {
+        var avatar = parent.AddSlot("VRM without expressions");
+        var model = new AvatarModel { Source = ModelSource.Vrm1, SpecVersionMajor = 1 };
+        var nodes = new Dictionary<int, Slot>();
+        Slot Bone(Slot owner, string name, float x, float y)
+        {
+            var bone = owner.AddSlot(name);
+            bone.LocalPosition = new float3(x, y, 0);
+            model.HumanBones[name] = nodes.Count;
+            nodes.Add(nodes.Count, bone);
+            model.NodeNames.Add(name);
+            model.NodeMeshIndices.Add(-1);
+            return bone;
+        }
+
+        var hips = Bone(avatar, "hips", 0, 1f);
+        var chest = Bone(Bone(hips, "spine", 0, .15f), "chest", 0, .2f);
+        Bone(Bone(chest, "neck", 0, .1f), "head", 0, .1f);
+        foreach (var (side, sign) in new[] { ("left", -1), ("right", 1) })
+        {
+            var arm = Bone(chest, side + "UpperArm", sign * .2f, .05f);
+            var elbow = Bone(arm, side + "LowerArm", sign * .25f, 0);
+            Bone(elbow, side + "Hand", sign * .25f, 0);
+            var leg = Bone(hips, side + "UpperLeg", sign * .1f, -.1f);
+            var knee = Bone(leg, side + "LowerLeg", 0, -.4f);
+            Bone(knee, side + "Foot", 0, -.4f);
+        }
+        var body = avatar.AddSlot("Body");
+        int index = nodes.Count;
+        nodes.Add(index, body);
+        model.NodeNames.Add(body.Name);
+        model.NodeMeshIndices.Add(0);
+        model.MeshToNodes[0] = [index];
+        model.FirstPersonMeshAnnotations.Add(new VrmFirstPersonMeshAnnotation
+            { NodeIndex = index, MeshIndex = 0, Flag = VrmFirstPersonFlag.Both });
+        body.AttachComponent<MeshRenderer>().Mesh.Target = body.AttachComponent<QuadMesh>();
+        var assets = avatar.AddSlot("Assets");
+        AvatarSetup.Build(avatar, assets, model, new AvatarSetupOptions(), null, nodes);
+        await AvatarSetup.ApplyFirstPersonAutoAsync(avatar, assets, model, nodes);
+        await Frames(30);
+        var equip = avatar.AttachComponent<AvatarObjectSlot>();
+        foreach (var assigner in avatar.GetComponentsInChildren<AvatarUserReferenceAssigner>())
+            assigner.OnEquip(equip);
+        await Frames(30);
+        var hands = avatar.GetComponentsInChildren<BoxCollider>();
+        Check(hands.Count == 2 && hands.All(box => box.IgnoreRaycasts.Value),
+            "equipping a VRM with only Both meshes and no expressions disables both hand raycasts");
+        Check(Value(avatar, "HasLocalUser"), "Both meshes still publish the local wearer");
+        avatar.Destroy();
     }
 
     private static void CheckHandRaycasts(Slot avatar, bool ignored)

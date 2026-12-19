@@ -159,7 +159,7 @@ internal static class SpringBoneChecks
         hair.Damping.Value = 7f;
         await Settle();
         if (damping.Value.Value != 7f) throw new Exception("Template edits did not update DV/Avatar");
-        await CheckTemplateCopy(hair, firstChain, secondChain);
+        await CheckTemplateCopy(hair, firstChain, secondChain, legacySpace);
         hair.Slot.Name = "fringe";
         firstChain.Slot.GetComponent<ValueField<string>>().Value.Value = "fringe";
         await Settle();
@@ -171,6 +171,8 @@ internal static class SpringBoneChecks
             throw new Exception("Legacy variable did not follow the renamed template");
         dv.FindChild("modular_avatar").Destroy();
         await Settle();
+        if (legacySpace.TryReadValue<float>("dynamic_bone_template.fringe.Damping", out _))
+            throw new Exception("Deleting the compatibility folder left the legacy template published");
         damping.Value.Value = 9f;
         await Settle();
         if (firstChain.Damping.Value != 9f || hair.Damping.Value != 9f)
@@ -384,7 +386,8 @@ internal static class SpringBoneChecks
         root.Destroy();
     }
 
-    internal static async Task CheckTemplateCopy(DynamicBoneChain original, DynamicBoneChain selected, DynamicBoneChain other)
+    private static async Task CheckTemplateCopy(DynamicBoneChain original, DynamicBoneChain selected,
+        DynamicBoneChain other, DynamicVariableSpace legacySpace)
     {
         float oldDamping = original.Damping.Value;
         var copy = original.Slot.Duplicate(original.Slot.Parent);
@@ -406,6 +409,14 @@ internal static class SpringBoneChecks
         if (selected.Damping.Value != oldDamping + 2f || other.Damping.Value != oldDamping ||
             original.Damping.Value != oldDamping)
             throw new Exception("Editing a renamed template did not isolate the selected chain");
+        const string legacyKey = "dynamic_bone_template.bangs.Damping";
+        if (!legacySpace.TryReadValue<float>(legacyKey, out var damping) || damping != oldDamping + 2f ||
+            legacySpace.TryWriteValue(legacyKey, oldDamping + 3f) != DynamicVariableWriteResult.Success)
+            throw new Exception("The copied template is unavailable under its legacy name");
+        await Settle();
+        if (copiedChain.Damping.Value != oldDamping + 3f || selected.Damping.Value != oldDamping + 3f ||
+            original.Damping.Value != oldDamping || other.Damping.Value != oldDamping)
+            throw new Exception("A legacy edit did not isolate the copied template and its selected chain");
         selection.Value = original.Slot.Name;
         await Settle();
         if (selected.Damping.Value != oldDamping)

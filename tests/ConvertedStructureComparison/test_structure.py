@@ -531,6 +531,24 @@ class ComparisonTests(unittest.TestCase):
         dv['tag'] = ''
         self.assertEqual('r/2/0/0/0', hair()['target'])
 
+    def test_tagged_avatar_settings_and_children_cannot_replace_authored_slots(self):
+        unity, converted = fixtures(('Avatar Settings', 'Mesh'))
+        slots = converted['slots']
+        bone = slots[1]
+        settings = dict(bone, id='r/2', siblingIndex=2, serializedId='settings', tag='ResoPon/AvatarSettings')
+        child = dict(bone, id='r/2/0', parent='r/2', serializedId='child', path=settings['path'] + ['Mesh'])
+        slots.extend((settings, child))
+        converted['avatarSettingsRoots'] = ['r/2']
+
+        report = comparison.compare(unity, unity, converted)
+        self.assertEqual(['r/0', 'r/1'], [row['target'] for row in report['transforms'][1:]])
+        self.assertEqual('matched', report['renderers'][0]['boneTargets']['status'])
+
+        bone['path'] = ['Avatar', 'Other']
+        self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][1]['status'])
+        settings['tag'] = ''
+        self.assertEqual('r/2', comparison.compare(unity, unity, converted)['transforms'][1]['target'])
+
     def test_generated_template_is_not_a_source_mesh_candidate(self):
         unity, converted = fixtures()
         slots = converted['slots']
