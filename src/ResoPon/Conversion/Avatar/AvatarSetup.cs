@@ -482,7 +482,7 @@ internal static class AvatarSetup
             var driver = collider.Slot.GetComponents<DynamicValueVariableDriver<bool>>()
                 .FirstOrDefault(d => d.Target.Target == collider.IgnoreRaycasts)
                 ?? collider.Slot.AttachComponent<DynamicValueVariableDriver<bool>>();
-            driver.VariableName.Value = AvatarVariables.WornLocal;
+            driver.VariableName.Value = AvatarVariables.HasLocalUser;
             driver.DefaultValue.Value = false;
             driver.Target.Target = collider.IgnoreRaycasts;
         }
@@ -1133,7 +1133,7 @@ internal static class AvatarSetup
         }
 
         DynamicValueVariableDriver<bool> avatarWorn = headless.Slot.AttachComponent<DynamicValueVariableDriver<bool>>();
-        avatarWorn.VariableName.Value = AvatarVariables.WornLocal;
+        avatarWorn.VariableName.Value = AvatarVariables.HasLocalUser;
         avatarWorn.DefaultValue.Value = false;
         avatarWorn.Target.Target = materialOverride.EnabledField;
     }
@@ -1212,7 +1212,7 @@ internal static class AvatarSetup
 
         Slot identification = system.AddSlot("Avatar Root Identification");
         var hasUser = AvatarVariables.PublishValue(root, AvatarVariables.HasUser, false);
-        var wornLocal = AvatarVariables.PublishValue(root, AvatarVariables.WornLocal, false);
+        var hasLocalUser = AvatarVariables.PublishValue(root, AvatarVariables.HasLocalUser, false);
 
         var g = new ExpressionFlux(identification.AddSlot("Check Avatar Worn"));
         var wearer = (FrooxEngine.ProtoFlux.Runtimes.Execution.Nodes.RefObjectInput<User>)
@@ -1230,7 +1230,7 @@ internal static class AvatarSetup
         hasUser.Value.DriveFrom(sharedWorn.Value);
         var localDrive = (FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<bool>)
             g.Node("ValueFieldDrive", typeof(bool), ("Value", g.And(isWorn, g.IsOwner(root))));
-        localDrive.GetRootProxy(addIfMissing: true).Drive.Target = wornLocal.Value;
+        localDrive.GetRootProxy(addIfMissing: true).Drive.Target = hasLocalUser.Value;
         ExpressionFlux.Arrange(identification);
     }
 
@@ -1266,7 +1266,7 @@ internal static class AvatarSetup
         }
 
         DynamicValueVariableDriver<bool> avatarWorn = renderer.Slot.AttachComponent<DynamicValueVariableDriver<bool>>();
-        avatarWorn.VariableName.Value = AvatarVariables.WornLocal;
+        avatarWorn.VariableName.Value = AvatarVariables.HasLocalUser;
         avatarWorn.DefaultValue.Value = false;
         avatarWorn.Target.Target = materialOverride.EnabledField;
     }

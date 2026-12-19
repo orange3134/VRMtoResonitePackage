@@ -563,7 +563,7 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         Gesture(0, 1); Gesture(1, 1);
         Check(Get<int>(core, "State.Gesture.Left") == 1 && Get<int>(core, "State.Gesture.Right") == 1 &&
             BothHandsAllowed(core),
-            "first events after AvatarWornLocal is restored retain both hand requests");
+            "first events after HasLocalUser is restored retain both hand requests");
         AllowInput(); Gesture(0, 0); Gesture(1, 0);
         await Frames();
         Check(BothHandsAllowed(core) &&

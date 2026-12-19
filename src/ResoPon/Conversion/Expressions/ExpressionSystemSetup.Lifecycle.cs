@@ -9,7 +9,7 @@ internal sealed partial class ExpressionSystemSetup
     private void ReceiveUpdate(ExpressionFlux g, string tag, IWorldElement action)
     {
         var receiver = g.Receiver(tag, false);
-        Link(receiver, "OnTriggered", g.If(g.AvatarWornLocal, action));
+        Link(receiver, "OnTriggered", g.If(g.HasLocalUser, action));
     }
 
     private void BuildResetState()
@@ -39,9 +39,9 @@ internal sealed partial class ExpressionSystemSetup
             g.Trigger(g.Ref(_api), ResetStateTag));
         // Losing local wear only rearms initialization for the next wear.
         // Shared state is retained; the next wear resets gestures and selection only.
-        var update = g.If(g.AvatarWornLocal, g.If(g.Not(initialized), start),
+        var update = g.If(g.HasLocalUser, g.If(g.Not(initialized), start),
             g.Set<bool>(initialized, g.Constant(false)));
-        g.OnChanged<bool>(g.AvatarWornLocal, update);
+        g.OnChanged<bool>(g.HasLocalUser, update);
         g.OnStart(update);
     }
 }

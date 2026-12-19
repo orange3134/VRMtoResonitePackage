@@ -8,7 +8,7 @@ internal static class AvatarVariables
     internal const string Legacy = "modular_avatar";
     internal const string Root = Space + "/Root";
     internal const string HasUser = Space + "/HasUser";
-    internal const string WornLocal = Space + "/AvatarWornLocal";
+    internal const string HasLocalUser = Space + "/HasLocalUser";
     internal const string HeadPose = Space + "/HumanBonePose.head";
     internal const string HeadProxy = Space + "/Proxy.Head";
     internal const string FolderTag = "ResoPon/DV";

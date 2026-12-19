@@ -25,7 +25,7 @@ internal sealed partial class ExpressionSystemSetup
         // Apply static outputs as one selection operation. Tracking outputs have a
         // separate live driver, without per-shape change detectors or impulses.
         var value = g.Local<float>();
-        var wearer = g.AvatarWornLocal;
+        var wearer = g.HasLocalUser;
         var current = g.Read<Slot>(core, SystemSpace, "State.CurrentExpression");
         var refresh = g.Each(g.Ref(_outputs), output =>
         {

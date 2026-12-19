@@ -515,10 +515,10 @@ internal static class ExpressionInputEventChecks
             Key(InputKey.Keypad1, true);
             await Frames(5);
             Check(Get<int>(core, "State.Gesture.Left") == 6 && Reference<Slot>(core, "State.CurrentExpression") == retainedExpression,
-                "AvatarWornLocal false permits direct API values while keyboard input and Internal selection stay gated");
+                "HasLocalUser false permits direct API values while keyboard input and Internal selection stay gated");
             foreach (var entry in wearerReferences) entry.Reference.Target = expressions.World.LocalUser;
             await Frames(5);
-            Check(Get<int>(core, "State.Gesture.Left") == 1, "AvatarWornLocal true accepts a held chord when wearing begins");
+            Check(Get<int>(core, "State.Gesture.Left") == 1, "HasLocalUser true accepts a held chord when wearing begins");
             Key(InputKey.Keypad1, false);
             Key(InputKey.Shift, false);
             await Frames(5);

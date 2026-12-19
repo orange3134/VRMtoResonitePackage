@@ -224,7 +224,7 @@ CLI では従来どおり `--no-protection` を指定した実行で保護を外
 - `AvatarSetup.EnsureAvatarRootIdentification` が標準コンポーネントと ProtoFlux を生成する。
   `AvatarUserReferenceAssigner` の装着者参照が非 null かつ `GetActiveUserSelf` と一致したときだけ
   `Avatar/HasUser` を true にする。装着者の参照は動的変数で公開しない。
-  `Avatar/AvatarWornLocal` はさらに `IsLocalUser` を要求する。単なる UserRoot 配下への移動では装着扱いにしない。
+  `Avatar/HasLocalUser` はさらに `IsLocalUser` を要求する。単なる UserRoot 配下への移動では装着扱いにしない。
   アバター自身への参照は `Avatar/Root` と [従来の名前](avatar-dynamic-variables.md#固定名)で公開する。
 
 ## FirstPersonの描画制御
@@ -279,7 +279,7 @@ Plum (Sailor) では鞄の飾り `JK_Hanging` の金属マスクで圧縮バリ�
 
 `AvatarSetup.SetupHandColliderRaycasts` は `avatar.Setup` の後に、手直下の box の
 `IgnoreRaycasts` を `DynamicValueVariableDriver<bool>` で
-`Avatar/AvatarWornLocal` に連動させる。装着者本人のクライアントだけでtrueとなり、
+`Avatar/HasLocalUser` に連動させる。装着者本人のクライアントだけでtrueとなり、
 非装着時・他ユーザー・変数未解決時はfalse。ツール位置、コライダー形状、物理衝突は変更しない。
 揺れもの用 `DynamicBoneSphereCollider` は対象外。
 

@@ -10,7 +10,7 @@
   この2つのスロットを削除しても ResoPon の機能は動く。
   そこから値を読む外部装備は使えなくなる。`vrm/meta` を削除してもルートの `License` は残る。
 - [表情用の名前空間](../src/ResoPon/Conversion/Expressions/ExpressionSpaces.cs)は `Avatar System/Expressions` 以下にある。
-  表情の [ProtoFlux](../src/ResoPon/Conversion/Expressions/ExpressionFlux.cs) は `Avatar/HasUser` と `Avatar/AvatarWornLocal` を読む。
+  表情の [ProtoFlux](../src/ResoPon/Conversion/Expressions/ExpressionFlux.cs) は `Avatar/HasUser` と `Avatar/HasLocalUser` を読む。
 
 ## 固定名
 
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | `Avatar/Root` | `modular_avatar/AvatarRoot` | `Slot` | 装着判定を構築するときに、アバタールート自身を公開する。 |
 | `Avatar/HasUser` | なし | `bool` | 割り当てられた装着者が非 null かつ `GetActiveUserSelf` と一致するときに true。表情と読み込み中の代替表示が読む。 |
-| `Avatar/AvatarWornLocal` | なし | `bool` | 装着者がローカルユーザーのときだけ true。一人称表示、手のレイキャスト除外、表情入力に使う。 |
+| `Avatar/HasLocalUser` | なし | `bool` | 装着者がローカルユーザーのときだけ true。一人称表示、手のレイキャスト除外、表情入力に使う。 |
 | `Avatar/EyeSwing` | `modular_avatar/EyeSwing` | `float` | 両目の回転を設定するときに `EyeRotationDriver.MaxSwing` と共有する。初期値は VRM で 4、VRChat で 10。 |
 | `Avatar/Proxy.Head` | なし | `Slot` | 頭の骨に加え Head の `AvatarPoseNode` があれば、そのスロットを公開する。代替表示の `VirtualParent` が追従する。 |
 | `Avatar/HumanBonePose.head` | なし | `float4x4` | 頭の骨の `LocalToGlobal` を変換時に記録する。代替表示の大きさを決める。 |
@@ -70,7 +70,7 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 | 公開を終了した名前 | 参照先 |
 |---|---|
 | `modular_avatar/AvatarWorn` | `Avatar/HasUser` |
-| `modular_avatar/AvatarWornLocal` | `Avatar/AvatarWornLocal` |
+| `modular_avatar/AvatarWornLocal` | `Avatar/HasLocalUser` |
 | `modular_avatar/HumanBonePose.head` | `Avatar/HumanBonePose.head` |
 | `modular_avatar/AvatarPoseNode.Head` | `Avatar/Proxy.Head` |
 | `modular_avatar/MeshNotLoaded` | `Avatar/MeshNotLoaded` |

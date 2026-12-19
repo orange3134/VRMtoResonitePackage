@@ -235,7 +235,7 @@ internal static class GeneratedAvatarChecks
         Check(dv.Name == "<color=#00ffff>DV</color>" &&
             avatar.Children.Single(s => s.Name == dv.Name && s != dv).FindChild("Authored") != null,
             "generated DV folder does not absorb an authored namesake");
-        var paths = new List<string> { "Avatar/Root", "Avatar/HasUser", "Avatar/AvatarWornLocal", "Avatar/EyeSwing",
+        var paths = new List<string> { "Avatar/Root", "Avatar/HasUser", "Avatar/HasLocalUser", "Avatar/EyeSwing",
             "Avatar/Proxy.Head", "Avatar/HumanBonePose.head", "Avatar/MeshNotLoaded",
             "modular_avatar/AvatarRoot", "modular_avatar/EyeSwing" };
         if (source != ModelSource.VrchatFbx) paths.Add("vrm/meta");
@@ -324,12 +324,12 @@ internal static class GeneratedAvatarChecks
         var assigner = avatar.AvatarSystem().FindChild("Avatar Root Identification").GetComponent<AvatarUserReferenceAssigner>();
         Check(assigner.References.Count == 1, "one wearer reference is assigned by avatar equip events");
         assigner.OnDequip(null); await Frames(20);
-        Check(!Value(avatar, "HasUser") && !Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == null,
+        Check(!Value(avatar, "HasUser") && !Value(avatar, "HasLocalUser") && transform.ScaleOverride.Value == null,
             "unassigned avatar stays unworn even beneath UserRoot");
         CheckHandRaycasts(avatar, false);
         var equipSlot = avatar.AttachComponent<AvatarObjectSlot>();
         assigner.OnEquip(equipSlot); await Frames(30);
-        Check(Value(avatar, "HasUser") && Value(avatar, "AvatarWornLocal") && transform.ScaleOverride.Value == float3.Zero,
+        Check(Value(avatar, "HasUser") && Value(avatar, "HasLocalUser") && transform.ScaleOverride.Value == float3.Zero,
             "local equip publishes worn flags and hides thumbnail only in UserView");
         CheckHandRaycasts(avatar, true);
         var handDrivers = avatar.GetComponent<BipedRig>()[BodyNode.LeftHand]
@@ -338,16 +338,16 @@ internal static class GeneratedAvatarChecks
         await Frames(20);
         Check(!avatar.GetComponent<BipedRig>()[BodyNode.LeftHand].GetComponentInChildren<BoxCollider>().IgnoreRaycasts.Value,
             "unresolved wear flag restores hand raycasts");
-        foreach (var driver in handDrivers) driver.VariableName.Value = "Avatar/AvatarWornLocal";
+        foreach (var driver in handDrivers) driver.VariableName.Value = "Avatar/HasLocalUser";
         await Frames(20);
         CheckHandRaycasts(avatar, true);
         Check(transform.Context.Value == RenderingContext.UserView, "mirror and third-person rendering remain visible");
         avatar.SetParent(avatar.World.RootSlot, false); await Frames(30);
-        Check(!Value(avatar, "HasUser") && !Value(avatar, "AvatarWornLocal"),
+        Check(!Value(avatar, "HasUser") && !Value(avatar, "HasLocalUser"),
             "stale assigned user does not mark a detached avatar as worn");
         CheckHandRaycasts(avatar, false);
         avatar.SetParent(parent, false); await Frames(30);
-        Check(Value(avatar, "AvatarWornLocal"), "reattachment restores wearer detection");
+        Check(Value(avatar, "HasLocalUser"), "reattachment restores wearer detection");
         CheckHandRaycasts(avatar, true);
         assigner.OnDequip(equipSlot); await Frames(30);
         Check(!Value(avatar, "HasUser") && transform.ScaleOverride.Value == null, "dequip clears flags and first-person override");
@@ -369,7 +369,7 @@ internal static class GeneratedAvatarChecks
             var hand = rig[node];
             var box = hand.GetComponentInChildren<BoxCollider>();
             var driver = box.Slot.GetComponent<DynamicValueVariableDriver<bool>>();
-            Check(driver.VariableName.Value == "Avatar/AvatarWornLocal" &&
+            Check(driver.VariableName.Value == "Avatar/HasLocalUser" &&
                 driver.Target.Target == box.IgnoreRaycasts && !driver.DefaultValue.Value &&
                 box.IgnoreRaycasts.Value == ignored, $"{node} raycasts follow local wear state: {ignored}");
             Check(hand.FindChild("Tool Anchor").LocalPosition == new float3(0, 0, .078f) &&
