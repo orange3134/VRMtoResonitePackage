@@ -106,6 +106,13 @@ internal static class GeneratedAvatarChecks
         finally { avatar.Destroy(); }
     }
 
+    private static void CheckThrowsMissingSystem(Slot avatar)
+    {
+        try { avatar.AvatarSystem(); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidOperationException("An authored folder cannot replace Avatar/Systems");
+    }
+
     private static async Task RunCase(Slot parent, string artifacts, ModelSource source, float expectedSwing)
     {
         var avatar = parent.AddSlot("Generated avatar helpers");
@@ -118,6 +125,7 @@ internal static class GeneratedAvatarChecks
             var authored = avatar.AddSlot(systemName);
             authored.AddSlot("Expressions");
             authored.AddSlot("Avatar Loading Display");
+            CheckThrowsMissingSystem(avatar);
             Converter.SaveAvatar(avatar);
             Check(avatar.GetComponentsInChildren<AI_GeneratedContent>().Count == 0,
                 "authored objects with matching names do not imply AI usage");

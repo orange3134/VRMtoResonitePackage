@@ -91,8 +91,8 @@ ResoPon は `bool` のドライバーだけを作り、変数がないときは�
 `dynamic_bone_activator.DBGroup_<GUID>` は旧版でも外部に値を公開しない入力用の名前で、ドライバーは `Avatar/` を参照する。
 
 `DV/Avatar/Systems` と `DV/Avatar/Settings` の `DynamicReferenceVariable<Slot>` は参照先を改名しても使える。
-[パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)は `Avatar/Settings` を優先する。
-参照を解決できないときは旧名の参照、次にルート直下の標準名を使う。
+[パッケージ検査](../src/ResoPon/Conversion/PackageInspector.cs)では、揺れものの設定を `Avatar/Settings` だけで特定する。
+同名のスロットがあっても、参照先が不明ならテンプレートに含めない。
 標準の `Visible` は表示の切り替え用で、読み込み中だけ公開する `MeshNotLoaded` とは用途が異なる。
 ローカル装着判定、眼球の回転上限、頭の変換行列、揺れものの設定にも ResoPon 独自の名前を使う。
 

@@ -233,12 +233,9 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
    `ambiguous` とし、自動選択しない。名前中の `/` は区切らず親IDからパスを復元する。
    `--structure` は動的変数の配置と参照先から、ルート直下の `DV`、`Avatar System`、`Avatar Settings` の ID を
    `generatedRoots` に記録する。これらと子孫を自動対応から外し、入力に由来する同名スロットは残す。
-   `avatarSettingsRoots` には `Avatar/Settings` の参照先を記録する。解決できなければ旧形式の
-   `modular_avatar/AvatarSettingsRoot` を使う。どちらもなければルート直下の標準名を手掛かりにテンプレートを探す。
-   旧形式の設定階層ではテンプレートとその子孫だけを除く。有効化されたテンプレートは
-   スロット上の `DynamicField` と子の `(Internal) Bindings` で識別する。
-   改名したコントローラーはチェーン、選択フィールド、直下のバインディングで識別する。
-   旧形式では実ボーンを候補に残し、`Template Name` と `Bindings` の生成部分木を除く。
+   `avatarSettingsRoots` には `Avatar/Settings` の参照先を記録する。解決できなければ空配列になる。
+   設定フォルダーとその中のテンプレートを除く判定には `generatedRoots` を使う。
+   コントローラーは同じスロットの `DynamicBoneChain` と `ValueField<string>`、直下の `DynamicField` で識別する。
    Legnia 4P では、Unity の `EditorOnly` の衣装と物理設定テンプレートが
    同じ `skirt` という名前を持つ。対応先が見つからない衣装は未対応として残す。
    `DynamicBoneSphereCollider` が1個だけ付いた末端スロットは生成球として除く。

@@ -5,11 +5,10 @@ using VrmToResonitePackage;
 // Program must load before Main can register the external Resonite DLL resolver.
 internal static class ExpressionTestFields
 {
-    // Packages produced before the Avatar System folder kept these children on the avatar.
     public static Slot AvatarSystem(this Slot avatar) =>
         avatar.GetComponentInChildren((DynamicReferenceVariable<Slot> v) =>
             v.VariableName.Value == "Avatar/Systems" && v.Reference.Target?.Parent == avatar)
-            ?.Reference.Target ?? avatar.FindChild("<color=#00ffff>Avatar System</color>") ?? avatar;
+            ?.Reference.Target ?? throw new InvalidOperationException("Missing Avatar/Systems reference");
 
     public static Slot FindExpressionRoot(this Slot avatar) => avatar.AvatarSystem().FindChild("Expressions");
 
@@ -46,37 +45,26 @@ internal static class ExpressionTestFields
             .GetComponent<FrooxEngine.CommonAvatar.AvatarUserReferenceAssigner>().OnEquip(equipSlot);
     }
 
-    // Discover the saved record name so snapshots can also read legacy Expr packages.
     public static string VariablePath(Slot slot, string name)
     {
         var space = slot.GetComponentInParents<DynamicVariableSpace>();
-        if (space.SpaceName.Value == "ExpressionSystem")
-        {
-            for (var ancestor = slot; ancestor != space.Slot; ancestor = ancestor.Parent)
-                if ((ancestor.Parent == space.Slot && ancestor.Name is "Core" or "GestureTable") ||
-                    (ancestor.Parent == space.Slot.FindChild("DV") && ancestor.Name == "GestureTable"))
-                    return "ExpressionSystem/" + ancestor.Name + "." + name;
-        }
+        if (slot.Parent == space.Slot.FindChild("DV") && slot.Name == "GestureTable")
+            return space.SpaceName.Value + "/GestureTable." + name;
         return space.SpaceName.Value + "/" + name;
     }
-    // Read current DV containers and older packages with variables on the record itself.
+
     public static List<T> ExpressionVariables<T>(this Slot context) where T : Component
     {
         var space = context.GetComponentInParents<DynamicVariableSpace>();
-        var data = space.Slot.FindChild("DV");
-        var variables = data != null ? data.GetComponentsInChildren<T>() : context.GetComponentsInChildren<T>();
+        var variables = space.Slot.FindChild("DV").GetComponentsInChildren<T>();
         string prefix = VariablePath(context, "");
         return variables.Where(variable =>
             ((IField<string>)variable.GetType().GetField("VariableName").GetValue(variable))
                 .Value.StartsWith(prefix, StringComparison.Ordinal)).ToList();
     }
 
-    // Inspect actual output wiring; legacy packages also expose a Target reference.
     public static IField<float> OutputTarget(Slot output)
     {
-        var legacy = output.ExpressionVariables<DynamicReferenceVariable<IField<float>>>()
-            .SingleOrDefault(v => v.VariableName.Value == VariablePath(output, "Target"));
-        if (legacy != null) return legacy.Reference.Target;
         var result = output.ExpressionVariables<DynamicField<float>>()
             .Single(v => v.VariableName.Value == VariablePath(output, "Result")).TargetField.Target;
         if (result.Parent is SmoothValue<float> smooth) result = smooth.Value.Target;

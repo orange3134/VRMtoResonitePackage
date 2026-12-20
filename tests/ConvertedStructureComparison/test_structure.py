@@ -601,28 +601,16 @@ class ComparisonTests(unittest.TestCase):
         chain = dict(id=slot['id'] + ':0', type='[FrooxEngine]FrooxEngine.DynamicBoneChain',
                      enabled=False, slotReferences=[], bones=None, rigBones=None, blendShapeWeights=None)
         slot['components'].append(chain)
-        report = comparison.compare(unity, unity, converted)
-        self.assertEqual('unmapped', report['transforms'][2]['status'])
-        self.assertEqual('unverified', report['renderers'][0]['status'])
-        chain['enabled'] = True
-        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
-        slot['components'].append(dict(chain, id=slot['id'] + ':1', type='[FrooxEngine]FrooxEngine.DynamicField<float>'))
-        slots.append(dict(slot, id='r/2/0/0/0', parent=slot['id'], siblingIndex=0, serializedId='internal',
-                          path=slot['path'] + ['(Internal) Bindings'], components=[]))
-        self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][2]['status'])
-        for child in slots[3:]:
-            child['path'][1] = 'Props'
-        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
-        converted['avatarSettingsRoots'] = ['r/2']
-        self.assertEqual('unmapped', comparison.compare(unity, unity, converted)['transforms'][2]['status'])
-        for child in slots[3:]:
-            child['path'][1] = '<color=#00ffff>Avatar Settings</color>'
-        converted['avatarSettingsRoots'] = ['r/0']
-        self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
-        del converted['avatarSettingsRoots']
-        slots[2]['path'][-1] = 'Mesh'
-        report = comparison.compare(unity, unity, converted)
-        self.assertEqual('r/1', report['transforms'][2]['target'])
+        for name in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>', 'Props'):
+            with self.subTest(name=name):
+                for child in slots[3:]:
+                    child['path'][1] = name
+                converted['generatedRoots'] = ['r/2']
+                report = comparison.compare(unity, unity, converted)
+                self.assertEqual('unmapped', report['transforms'][2]['status'])
+                self.assertEqual('unverified', report['renderers'][0]['status'])
+                converted['generatedRoots'] = []
+                self.assertEqual(slot['id'], comparison.compare(unity, unity, converted)['transforms'][2]['target'])
 
     def test_generated_controller_does_not_hide_authored_dynamic_bone(self):
         def component(sid, name):
@@ -642,21 +630,19 @@ class ComparisonTests(unittest.TestCase):
                                path=authored['path'] + ['Bindings'], components=[])
                 wrapped_field = dict(wrapper, id='r/0/1/0', parent=wrapper['id'], siblingIndex=0, serializedId='wrapped',
                                      path=wrapper['path'] + ['Mesh'], components=[component('r/0/1/0:0', 'DynamicField<float>')])
-                authored_field = dict(legacy_selector, id='r/0/2', siblingIndex=2, serializedId='authored field',
-                                      path=authored['path'] + ['Custom'], components=[component('r/0/2:0', 'DynamicField<bool>')])
                 chain = component('r/2:0', 'DynamicBoneChain')
                 selector = component('r/2:1', 'ValueField<string>')
                 controller = dict(authored, id='r/2', siblingIndex=2, serializedId='controller',
                                   components=[chain, selector])
                 binding = dict(authored, id='r/2/0', parent='r/2', siblingIndex=0, serializedId='binding',
                                path=controller['path'] + ['Damping'], components=[component('r/2/0:0', 'DynamicField<float>')])
-                converted['slots'].extend((legacy_selector, wrapper, wrapped_field, authored_field, controller, binding))
+                converted['slots'].extend((legacy_selector, wrapper, wrapped_field, controller, binding))
                 report = comparison.compare(unity, unity, converted)
                 self.assertEqual(authored['id'], report['transforms'][1]['target'])
-                self.assertEqual('r/1', report['transforms'][2]['target'])
-                if name == 'Dynamic Bone':
-                    converted['slots'].remove(binding)
-                    self.assertEqual(authored['id'], comparison.compare(unity, unity, converted)['transforms'][1]['target'])
+                self.assertEqual('ambiguous', report['transforms'][2]['status'])
+                self.assertIn(wrapped_field['id'], report['transforms'][2]['candidates'])
+                converted['slots'].remove(binding)
+                self.assertEqual('ambiguous', comparison.compare(unity, unity, converted)['transforms'][1]['status'])
 
     def test_generated_collider_cannot_satisfy_a_missing_unity_transform(self):
         for name in ('DB Collider', 'Renamed'):

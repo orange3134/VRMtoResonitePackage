@@ -73,11 +73,10 @@ An optional third argument compares a previous package's semantic snapshot:
 ./scripts/run-agent-build.ps1 ExpressionSmoke .tmp_verify/imported-gestures path/to/new.resonitepackage path/to/baseline.resonitepackage
 ```
 
-Comparison covers catalog entries, final pose values, output bindings and all
-mappings. Snapshot readers support legacy layouts, but intentional semantic changes
-can still fail comparison. Inspect `current-expressions/expressions.json` and
-`baseline-expressions/expressions.json`; legacy compatibility does not imply that
-all old package versions must compare equal to current output.
+Both packages must use `Avatar/Systems` and the current expression layout with
+`Clips`, `Outputs`, and `DV/GestureTable`. The check compares clip names, final
+pose values, output bindings, and all gesture mappings. To investigate a difference,
+compare `current-expressions/expressions.json` with `baseline-expressions/expressions.json`.
 
 Keep local avatar paths and results outside version control, using the
 [local avatar regression workflow](../../docs/local-avatar-tests.md).

@@ -295,11 +295,10 @@ VRM SpringBoneとVRChat PhysBoneは共通モデルを介して `SpringBoneSetup`
 テンプレート選択用の `ValueField<string>`、`DynamicBoneChain` の順に並ぶ。`Damping` などのバインディングは
 このスロットの直下に並ぶ。骨の収集と分岐の判定では、生成したスロットを除外する。
 `--inspect` は、コントローラーを改名しても選択中のテンプレートと実ボーン名を表示する。
-旧形式では実ボーンの子にある `Template Name` と `Bindings` から読み取る。
+コントローラーは同じスロットの `DynamicBoneChain` と `ValueField<string>`、直下の `DynamicField` で識別する。
 名前空間は保存された `DynamicVariableSpace` の名前から判定する。
-テンプレート数は `Avatar Settings / Dynamic Bone Settings` 直下で `DynamicBoneChain` を持つスロットの数を示す。
-`--inspect` は `Avatar/Settings` の参照先を使う。解決できない場合は旧形式の `modular_avatar/AvatarSettingsRoot` を読む。
-どちらも解決できない場合に限り、アバタールート直下で `Avatar Settings` を標準名かシアンの表示名で探す。
+`--inspect` は `Avatar/Settings` が指すスロット内の `Dynamic Bone Settings` を調べる。
+その直下で `DynamicBoneChain` を持つスロットをテンプレートとして数える。参照が解決できなければテンプレート数は 0 になる。
 VRChat では MA の階層変更後、リグ設定がピボットやアンカーを追加する前に対象骨・分岐・深さを記録する。
 この深さを半径カーブに使用し、リグ設定後にチェーン、コライダー、バインディングを取り付ける。
 VRChat PhysBone は揺れもののルートから子をたどり、`ignoreTransforms` にある Transform でその枝の探索を止める。

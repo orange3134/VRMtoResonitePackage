@@ -410,10 +410,6 @@ def compare(unity, parser, converted, overrides=None):
     slot_children = collections.defaultdict(list)
     for slot in slots.values():
         slot_children[slot['parent']].append(slot)
-    settings_roots = set(converted.get('avatarSettingsRoots', ())) or {
-        s['id'] for s in slot_children['r'] if s['path'][-1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')}
-    template_containers = {c['id'] for root in settings_roots for c in slot_children[root]
-                           if c['path'][-1] == 'Dynamic Bone Settings'}
 
     def has_dynamic_field(slot):
         return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
@@ -422,7 +418,6 @@ def compare(unity, parser, converted, overrides=None):
     generated_slots = set(converted.get('generatedRoots', ()))
     selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
     for slot in slots.values():
-        path = slot['path']
         if slot['parent'] in generated_slots or slot['id'] in generated_slots:
             generated_slots.add(slot['id'])
             continue
@@ -431,28 +426,19 @@ def compare(unity, parser, converted, overrides=None):
         if not children and [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']:
             generated_slots.add(slot['id'])
             continue
-        if chain and slot['parent'] in template_containers:
-            has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
-            if has_bindings or chain.get('enabled') is False:
-                generated_slots.add(slot['id'])
-        elif chain:
-            local_selector = any(c['type'] == selector_type for c in slot['components'])
-            selectors = [c['id'] for c in children if c['path'][-1] == 'Template Name'
-                         and any(field['type'] == selector_type for field in c['components'])]
-            wrappers = [c['id'] for c in children if c['path'][-1] == 'Bindings'
-                        and any(has_dynamic_field(f) for f in slot_children.get(c['id'], ()))]
-            fields = {c['path'][-1] for c in children if has_dynamic_field(c)}
-            if selectors and (wrappers or not local_selector or not fields):
-                generated_slots.update(selectors + wrappers)
-            elif local_selector and (fields or path[-1] == 'Dynamic Bone'):
-                generated_slots.add(slot['id'])
-                if 'Damping' in fields and fields.isdisjoint({'Stiffness', 'Gravity', 'SimulateTerminalBones'}):
-                    bones = {r['field']: r['target'] for r in chain['slotReferences'] if r['field'].startswith('Bones[')}
-                    tip = slots.get(bones.get('Bones[1].BoneSlot'))
-                    if (len(bones) == 2 and bones.get('Bones[0].BoneSlot') == slot['parent'] and tip
-                            and tip['parent'] == slot['parent'] and tip['path'][-1] == 'Authored Endpoint'
-                            and not tip['components'] and not slot_children.get(tip['id'])):
-                        generated_slots.add(tip['id'])
+        if not chain or not any(c['type'] == selector_type for c in slot['components']):
+            continue
+        fields = {c['path'][-1] for c in children if has_dynamic_field(c)}
+        if not fields:
+            continue
+        generated_slots.add(slot['id'])
+        if 'Damping' in fields and fields.isdisjoint({'Stiffness', 'Gravity', 'SimulateTerminalBones'}):
+            bones = {r['field']: r['target'] for r in chain['slotReferences'] if r['field'].startswith('Bones[')}
+            tip = slots.get(bones.get('Bones[1].BoneSlot'))
+            if (len(bones) == 2 and bones.get('Bones[0].BoneSlot') == slot['parent'] and tip
+                    and tip['parent'] == slot['parent'] and tip['path'][-1] == 'Authored Endpoint'
+                    and not tip['components'] and not slot_children.get(tip['id'])):
+                generated_slots.add(tip['id'])
     for slot in slots.values():
         if slot['id'] in generated_slots:
             continue

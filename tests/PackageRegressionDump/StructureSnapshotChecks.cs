@@ -18,7 +18,7 @@ internal static class StructureSnapshotChecks
         var last = Slot(lastId, "Twin", true);
         root.AddOrUpdate("Children", List(first, last));
         var settingsReference = Dict(("Type", Value("[FrooxEngine]FrooxEngine.DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>")),
-            ("Data", Dict(("VariableName", Field(Value("modular_avatar/AvatarSettingsRoot"))), ("Reference", Field(Value(lastId))))));
+            ("Data", Dict(("VariableName", Field(Value("Avatar/Settings"))), ("Reference", Field(Value(lastId))))));
         root.AddOrUpdate("Components", Field(List(Dict(("Type", Value(0)), ("Data", Dict(
             ("Enabled", Field(Value(true))), ("Bones", Field(Dict(("Hips", Field(Value(lastId))))))))), settingsReference)));
         first.AddOrUpdate("Components", Field(List(Dict(("Type", Value(1)), ("Data", Dict(
@@ -117,6 +117,9 @@ internal static class StructureSnapshotChecks
             Variable("Settings", "Avatar/Settings", "settings"), Variable("Systems", "Avatar/Systems", "systems"),
             Variable("Legacy", "modular_avatar/AvatarSettingsRoot", "authored")));
         CheckRoots(["r/1", "r/2", "r/3"], ["r/2"]);
+        space.AddOrUpdate("Children", List(Variable("Settings", "Avatar/Settings", "missing"),
+            Variable("Legacy", "modular_avatar/AvatarSettingsRoot", "authored")));
+        CheckRoots([], []);
         space.AddOrUpdate("Name", Field(Value("vrm")));
         space.AddOrUpdate("Children", List(Variable("meta", "vrm/meta", null)));
         CheckRoots(["r/1"], []);
@@ -133,22 +136,20 @@ internal static class StructureSnapshotChecks
         var controller = Slot("controller", "Renamed", true);
         controller.AddOrUpdate("Components", Field(List(Selector("hair"), Component("DynamicBoneChain", Dict()))));
         controller.AddOrUpdate("Children", List(binding));
-        Check(PackageInspector.ReadDynamicBoneController(controller, [], "Renamed", "Bangs") == ("Bangs", "hair", 1),
-            "Renaming a controller preserves the reported bone, template and binding count");
 
         var selector = Slot("selector", "Template Name", true);
         selector.AddOrUpdate("Components", Field(List(Selector("skirt"))));
         var wrapper = Slot("wrapper", "Bindings", true);
         var gravity = Slot("gravity", "Gravity", true);
         gravity.AddOrUpdate("Components", Field(List(Component("DynamicField<float3>", Dict()))));
-        wrapper.AddOrUpdate("Children", List(binding, gravity, Slot("note", "Note", true)));
+        var inertia = Slot("inertia", "Inertia", true);
+        inertia.AddOrUpdate("Components", Field(List(Component("DynamicField<float>", Dict()))));
+        wrapper.AddOrUpdate("Children", List(inertia, gravity, Slot("note", "Note", true)));
         var bone = Slot("bone", "Dynamic Bone", true);
-        bone.AddOrUpdate("Components", Field(List(Selector("unrelated"), Component("DynamicBoneChain", Dict()))));
+        bone.AddOrUpdate("Components", Field(List(Component("DynamicBoneChain", Dict()))));
         var authoredField = Slot("authored-field", "Custom", true);
         authoredField.AddOrUpdate("Components", Field(List(Component("DynamicField<bool>", Dict()))));
-        bone.AddOrUpdate("Children", List(authoredField, selector, wrapper));
-        Check(PackageInspector.ReadDynamicBoneController(bone, [], "Dynamic Bone", "Hips") == ("Dynamic Bone", "skirt", 2),
-            "A legacy bone uses its wrapped selector and counts only field bindings");
+        bone.AddOrUpdate("Children", List(selector, wrapper));
 
         var root = Slot("root", "Avatar", true);
         var avatarSettings = Slot("avatar-settings", "Avatar Settings", true);
@@ -166,10 +167,11 @@ internal static class StructureSnapshotChecks
         DataTreeDictionary Space(string name) => Component("DynamicVariableSpace", Dict(("SpaceName", Field(Value(name)))));
         DataTreeDictionary Reference(string type, string name, string target) => Component(type,
             Dict(("VariableName", Field(Value(name))), ("Reference", Field(Value(target)))));
-        const string settingsName = "modular_avatar/AvatarSettingsRoot";
-        var decoys = new[] { Space("Other"), Reference(referenceType, "Other/AvatarSettingsRoot", "avatar-settings"),
+        const string settingsName = "Avatar/Settings";
+        var decoys = new[] { Space("Other"), Reference(referenceType, "Other/Settings", "avatar-settings"),
             Reference("DynamicReferenceVariableDriver<[FrooxEngine]FrooxEngine.Slot>", settingsName, "avatar-settings"),
-            Reference(referenceType, settingsName, "missing-slot") };
+            Reference(referenceType, settingsName, "missing-slot"),
+            Reference(referenceType, "modular_avatar/AvatarSettingsRoot", "avatar-settings") };
         string Report(params DataTreeNode[] components)
         {
             avatarSettings.AddOrUpdate("Components", Field(List(components)));
@@ -180,9 +182,11 @@ internal static class StructureSnapshotChecks
         string avatarOnly = Report([.. decoys, Space("Avatar")]);
         Check(avatarOnly.Contains("DynamicVariableSpace(Avatar): あり") &&
             avatarOnly.Contains("DynamicVariableSpace(modular_avatar): なし"), "Identify the runtime space independently");
-        string missing = Report(decoys);
-        Check(missing.Contains("DynamicVariableSpace(modular_avatar): なし") && missing.Contains("AvatarSettingsRoot 公開: なし") &&
-            missing.Contains("テンプレート (1): skirt"), "Only the named variable, space and template chains qualify");
+        Check(avatarOnly.Contains("Avatar/Settings 公開: なし") && avatarOnly.Contains("テンプレート (0)"),
+            "A dangling Avatar/Settings ignores the legacy reference and the default settings name");
+        avatarSettings.AddOrUpdate("Name", Field(Value("<color=#00ffff>Avatar Settings</color>")));
+        Check(Report(Space("Avatar")).Contains("テンプレート (0)"),
+            "A colored settings name cannot replace the missing Avatar/Settings reference");
         avatarSettings.AddOrUpdate("Name", Field(Value("Custom Settings")));
         var decoyRoot = Slot("prop", "Avatar Settings", true);
         decoyRoot.AddOrUpdate("Children", List(unrelatedSettings));
@@ -198,30 +202,26 @@ internal static class StructureSnapshotChecks
         rig.AddOrUpdate("Children", List(Slot("bone-root", "Root", true)));
         root.AddOrUpdate("Children", List(decoyRoot, avatarSettings, dv, rig));
         string present = Report([.. decoys, Space("modular_avatar")]);
-        Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("AvatarSettingsRoot 公開: あり") &&
+        Check(present.Contains("DynamicVariableSpace(modular_avatar): あり") && present.Contains("Avatar/Settings 公開: あり") &&
             present.Contains("テンプレート (1): skirt"), "Find the published settings root after a rename");
         Check(present.Contains("Rig/Root: pos=") && !present.Contains("Avatar/Root: pos="),
             "Report the authored Root transform only");
 
-        var current = Reference(referenceType, "Avatar/Settings", "avatar-settings");
-        dv.AddOrUpdate("Components", Field(List(current)));
-        string referenced = Report(Space("Avatar"));
-        Check(referenced.Contains("AvatarSettingsRoot 公開: なし") && referenced.Contains("テンプレート (1): skirt"),
-            "Avatar/Settings selects the renamed folder even when another folder has the original name");
-        dv.AddOrUpdate("Components", Field(List(current, Reference(referenceType, settingsName, "prop"))));
-        Check(Report(Space("Avatar")).Contains("テンプレート (1): skirt"),
-            "Avatar/Settings takes precedence over legacy settings");
-        dv.AddOrUpdate("Components", Field(List(Reference(referenceType, "Avatar/Settings", "missing"), published)));
-        Check(Report(Space("Avatar")).Contains("テンプレート (1): skirt"),
-            "A dangling Avatar/Settings allows a resolved legacy reference");
-
         var bangs = Slot("bangs", "Bangs", true);
         bangs.AddOrUpdate("Children", List(controller));
-        root.AddOrUpdate("Children", List(bangs, bone, unrelatedChain, avatarSettings, dv));
+        var hips = Slot("hips", "Hips", true);
+        hips.AddOrUpdate("Children", List(bone));
+        root.AddOrUpdate("Children", List(bangs, hips, unrelatedChain, avatarSettings, dv));
         string chains = Report(Space("Avatar"));
-        Check(chains.Contains("チェーン (2)") && chains.Contains("Bangs: template=hair, bindings=1") &&
-            chains.Contains("Dynamic Bone: template=skirt, bindings=2"),
-            "Report current and legacy controllers without counting templates or bare chains");
+        Check(chains.Contains("チェーン (1)") && chains.Contains("Bangs: template=hair, bindings=1"),
+            "Report the renamed controller and skip wrapped bindings, templates and bare chains");
+        bone.AddOrUpdate("Children", List(authoredField, selector, wrapper));
+        Check(Report(Space("Avatar")).Contains("チェーン (1)"),
+            "A child selector cannot turn an authored bone into a controller");
+        bone.AddOrUpdate("Components", Field(List(Selector("tail"), Component("DynamicBoneChain", Dict()))));
+        string mixed = Report(Space("Avatar"));
+        Check(mixed.Contains("チェーン (2)") && mixed.Contains("Hips: template=tail, bindings=1"),
+            "Only the local selector and direct field count when both layouts are present");
     }
 
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }

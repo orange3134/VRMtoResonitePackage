@@ -12,7 +12,6 @@ internal static class StructureSnapshot
         var nodes = new List<(DataTreeDictionary Data, string Id, string Parent, int Index, string[] Path, bool Active)>();
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
         var avatarSettingsRoots = new SortedSet<string>(StringComparer.Ordinal);
-        var legacySettingsRoots = new SortedSet<string>(StringComparer.Ordinal);
         var generatedRoots = new SortedSet<string>(StringComparer.Ordinal);
         var world = new Dictionary<string, float4x4>();
         var meshes = new Dictionary<string, string>();
@@ -31,8 +30,6 @@ internal static class StructureSnapshot
             localScale = Vector(n.Data, "Scale", 3),
             components = Array(n.Data.TryGetNode("Components")).Select((c, i) => Component(c, n.Id, i)).ToArray()
         }).ToArray();
-        if (avatarSettingsRoots.Count == 0)
-            avatarSettingsRoots.UnionWith(legacySettingsRoots);
         var snapshot = new
         {
             format = "resopon.converted-structure", schemaVersion = 1, packageSha256 = hash,
@@ -187,7 +184,6 @@ internal static class StructureSnapshot
             if (PackageInspector.SlotVariable(type, data) is (var name, var target) &&
                 ids.TryGetValue(target, out string referenced))
             {
-                if (name == PackageInspector.LegacySettings) legacySettingsRoots.Add(referenced);
                 if (name == AvatarVariables.Settings) avatarSettingsRoots.Add(referenced);
                 if (name is AvatarVariables.Settings or AvatarVariables.Systems && directChildren.Contains(referenced))
                 {
