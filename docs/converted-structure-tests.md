@@ -42,7 +42,7 @@ coverageの `conversionArguments` は `[]`（本番の既定選択）または `
 | `comparison.json` | 階層の対応候補、骨接続の差分、未対応スロットとその参照元 |
 
 変換成功・解析一致・採取成功・構造比較は別の状態として記録する。解析不一致でも変換と採取を続け、
-入力不整合では停止する。終了コードは、比較対象範囲の一致0、要調査・工程失敗1、事前条件不備2。
+入力不整合では停止する。終了コードは、比較対象範囲の一致0、差分・未検証・工程失敗1、事前条件不備2。
 `captured` や `inspect=passed` は階層の正しさを保証しない。runnerはUnity基準を再採取しない。
 
 ## スキンの巨大化・縮小を検出する
@@ -58,7 +58,7 @@ Unityと保存パッケージの両方で、元頂点にbind pose・各骨のワ
 一方の最長辺が他方の対角線の2倍を1 mm超えて上回る場合だけ `expanded`／`shrunk` とし、
 `differences` に `skin-scale` を追加する。`no-scale-outlier` はこの閾値での判定で、
 小さな形状差、位置だけのずれ、モーフや動作中の破綻は検出対象外。
-旧基準の寸法欠落、ウェイト付き骨の欠落、比較先が曖昧なケースは `unverified` にする。
+旧基準の寸法欠落、ウェイト付き骨の欠落から寸法を復元できない場合、比較先が曖昧なケースは `unverified` にする。
 旧Unityデータには `scripts/check-prefab-unity.py` での再採取が必要。
 
 MANUKA DR_05 Variant 1では、修正前の下着2件で巨大化を検出し、修正後はどちらも閾値内となった。
@@ -89,7 +89,8 @@ python -B scripts/check-converted-batch.py .tmp_verify/all-avatar-conversions/<r
 全登録ケースの存在、入力・パッケージ・Unity基準・解析JSON・coverageのハッシュを確認し、
 Prefab入力は採取時のプロジェクト依存ファイルも照合する。変換・inspect済みの全パッケージから
 構造を採取し、Unity基準のないケースも骨参照の `null / unresolved` を記録する。
-ケース別の `converted.json`、比較可能なら `comparison.json`、全件の `report.json` を出力する。
+ケース別の `converted.json`、比較可能なら `comparison.json`、全件の `report.json` と `index.html` を出力する。
+一覧のケース名から比較結果を開ける。比較できなかったケースでは工程の記録を開く。
 VRMは変換時に保存した本番パーサのHumanoidパスとUnity採取ファイルのハッシュを検証し、
 読み直したパッケージのBipedRigを同じUnity基準で再照合する。
 保存後の `LeftEye` と `RightEye` では、元の親と眼球ボーンの間に Resonite の視線制御用スロット
@@ -102,7 +103,23 @@ Unity/parserが外部プロジェクト依存を補って解析したアーカ�
 同一とは扱えない。この場合は `not-compared` にする。古いPrefab基準に依存ハッシュがない場合は、
 `scripts/check-prefab-unity.py` で再採取し、出力されたcoverageで `check-converted-avatar.py` を再実行する。
 元のバッチ結果は上書きしない。
-終了コード0は比較対象範囲の一致、1は要調査・未比較・失敗を含む結果。
+終了コード0は比較対象範囲の一致、1は差分・未検証・未比較・失敗を含む結果。
+
+### 保存階層の判定
+
+| 一覧の表示 | JSON の `status` | 読み方 |
+| --- | --- | --- |
+| 要確認 | `needs-review` | Prefab・unitypackage の保存後の比較で `differences` が1件以上ある |
+| 不一致 | `different` | VRM の比較で差分がある |
+| 差分なし | `no-differences` | 比較できた範囲の差分は0件。未検証項目、未対応の入力や出力、解析の不一致などが残る |
+| 対象一致 | `matched-covered-fields` | 比較対象の全項目が一致した |
+| 比較不可・失敗 | `not-compared`・`failed` | 比較の前提が揃わなかったか、実行に失敗した |
+
+「差分なし」は終了コード1を維持する。入力・出力の未対応数には、対応も用途も特定できない項目を数える。
+統合先を照合した使用骨は `mergedSources`、生成元や役割を特定した補助スロットは `generatedSlots` に分ける。
+後者には物理・表情制御のほか、Assets 配下の素材、IK の参照先、装着用アンカーなどが含まれる。
+親が補助スロットでも子の骨やメッシュは個別に照合する。
+「Unity 解析」は別に確認する。Prefab のまばたき設定が解析時に不一致でも、保存階層の差分が0件なら「差分なし」と表示する。
 
 全件の判定では、変換成功数・同一入力での解析一致数・保存構造の比較対象数を別々に集計する。
 `parserStatus` はUnityと変換前パーサの照合結果を示す。VRMの保存パッケージを再読込できなかった場合も、
@@ -131,9 +148,22 @@ Unity/parserが外部プロジェクト依存を補って解析したアーカ�
   ここでの一致は骨参照の一致を示す。頂点ごとのウェイト配分とbind pose、実際に動かした際の変形は別途確認する。
 - Yuzukiの `tail-dog` はPrefabの骨参照が174本、現行FBXの骨表が183本で、Unityでは使用骨の
   `tail-dog_02` が `tail-dog_11` を指す。ResoPonの `ResolveShortenedBoneArray` は同一FBXの
-  オブジェクトID・一意なパス・省略骨が未使用であることを確認する。Prefab内にある添字では
-  Unityの参照先を保存する。174以降はUnityに比較できる参照がないため、FBX由来の復元を
-  行っても比較結果は未検証とする。
+  オブジェクトID・一意なパス・省略骨が未使用であることを確認する。この例では未使用の舌の骨9本が
+  途中に加わったため、範囲内5本も含めた使用骨14本の参照を復元する。
+  比較側は解析一致を前提に、Unity が採取した元モデルの骨名、参照元の GUID、欠落区間と後続の並びから
+  復元先を別に求め、保存先と一致した場合は `recovered` とする。`recoveredBindings` に元の参照と復元先を残す。
+  Unity が `missing weighted bone` で寸法を採取できなかった場合、元の FBX から重み付き頂点を読み取る。
+  メッシュ ID、骨表と全使用骨の対応が確定した場合に限り、Unity の姿勢で寸法を再計算する。
+  `skinScale.sizeReference` は `fbx-unity-pose`、計算値は `referenceSizeMeters` に記録する。
+  Unity の欠測理由を残し、計算できなければ未検証とする。
+- 元の骨名がすべて空、または名前の相違が他の骨と衝突しない1か所だけのとき、両側の骨表と参照配列の
+  長さが等しく、使用添字とその全参照先が添字ごとに一致すれば `pairedByIndex` に記録する。
+  Nagma のように同じ親の下に同名骨が並ぶ場合は、Prefab の配置ごとの識別子と fileID を使う。
+  保存スロットまで一意にたどれる候補を `prefab-identity` とし、親・有効状態・兄弟順も照合する。
+  識別子で確定できない場合は、対応済みの親から同名の子の数と兄弟位置を照合する。
+  位置を使った骨接続の照合は `siblingIndexBindings` に記録し、兄弟順の判定には使わない。
+- Unity でメッシュ参照が空、またはジオメトリが空と確認でき、保存側にも候補がない Renderer は除外する。
+  両側で骨参照・骨表が空でウェイトがないことを確認した場合、スキン寸法は `not-applicable` とする。
 - `Renderer.Enabled` はResoPonのメッシュ読み込み制御が駆動するため、Unity解析と差分比較の対象から除く。
   読み込み中・完了後の表示切替はResoPonの動作試験で確認する。
 
@@ -224,13 +254,114 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 元のチャンネルが保持されたかは、名前で対応させて全frameのウェイトと全頂点の位置変位を
 修正前後で比較できる。Rendererの対応や参照先のメッシュを確かめられない場合は未検証として残す。
 
+## Modular Avatar の骨格統合を追跡する
+
+`convert-all-local-avatars.py` と `check-converted-avatar.py` は変換時に
+`RESOPON_TRACE_MODULAR_AVATAR=1` を設定する。Prefab 系の変換では、検証用の
+`*.resonitepackage.merges.json` を変換元ケースのパッケージの隣に作る。
+通常の変換では出力しない。パッケージ本体には追跡用のコンポーネントを追加しない。
+一括実行では元のケース別出力を保持する。集約したパッケージだけでは追跡を再現できない。
+
+1. 全件の保存階層レポートで「MA 追跡」の件数を開く。`merges.html` の各行は Unity の
+   Transform ID・階層と、再読込した Slot ID・階層の組である。処理は統合先への置換
+   (`merged`)、親の変更 (`reparented`)、Bone Proxy による取り付け (`proxy`)、
+   移動した枝の子孫 (`descendant`) に分かれる。
+   連続した統合は最後の置換先までたどる。同じ保存先に複数の入力が統合されることがある。
+2. `comparison.json` の `mergeTrace` は Unity の Transform ID で引ける。
+   `index` は統合前の変換シーンでの番号、`sourcePath` はその時点のパス、
+   `target` と `targetPath` は保存先を表す。`destinationPath` は最終的な置換先の統合前パス。
+   `proxy` では `destinationPath` が取り付け先の統合前パス、`target` が移動したスロット自身を指す。
+   `tracedSources` は対応できた入力数、`tracedSlots` は通常の一対一対応に含まれない追跡先の実数。
+   使用骨から照合した `mergedSources` と重複するので加算しない。
+3. 追跡は Unity と変換前解析の一致を前提にする。インポート時のルートを考慮して完全パスを照合し、
+   元モデルの GUID を確認する。展開済みの衣装は同じ配置・元 Prefab の Renderer が使うモデルが
+   一意なら、その GUID を使う。モデル情報のない手動配置の骨は独立して特定した衣装の親と
+   完全パスを使う。手動配置の Bone Proxy は、元の Transform または GameObject の識別子で
+   保存先を一意に特定できればルート直下でも追跡する。パスの重複や由来の矛盾、消失した
+   追跡先は `merge-armature` の未検証に残す。
+4. 本体側の既知の統合先や保存先の統合前パスと矛盾した場合は `merge-target` を調べる。
+   どちらの根拠もない場合は未検証になる。追跡した枝の親子関係の差は
+   `merge-parent` を調べる。統合先に移った子同士の相対順も検査する。本体の骨に吸収された子の
+   元の位置は `siblingOrders[].projectedOut` に理由を記録してから比較対象を決める。
+   Fyuett Hina の `FY_Chignon_Hina` では頭の下に移動した
+   花・髪・リボンの3枝の順序を確認できる。Clonka Variant 4 では帽子・髪・耳の10枝、
+   Variant 5 では左右の手の下に移った指の枝が対象になる。残る子が2つ未満なら順序は
+   `not-applicable` とする。用途不明の子があれば分かる範囲で相対順を調べ、全体は未検証に残す。
+5. Bone Proxy は計画時の取り付け先と保存後の親を照合する。予定どおり親が変わった場合は
+   元の親との違いを差分に含めない。`proxy-parent` が出た行は
+   `mergeTrace` に載らない。差分は `differences` の `expected` と `actual`、未検証は
+   `unverified` の `reason` を調べる。計画上の親は元の `*.merges.json` の `entries` にある
+   `plannedParent` と `destinationPath` で確認する。物理の挙動、見た目は別途検証する。
+
+単体比較 CLI で使うときは `compare-converted-structure.py` に `--merge-trace FILE` を指定する。
+単体 CLI は追跡ファイルと保存階層のパッケージ SHA-256、保存側の ID とパスを照合し、
+比較中に追跡ファイルが変わっていないことを確認する。一括比較と保存済み結果の再比較では、
+変換時に記録した追跡ファイルの SHA-256 とも照合する。
+旧レポートで追跡ファイルやその `origins`・`added`、解析の `transformOrigins` が欠けると、
+入力の識別子を使った照合ができない。既存の Unity 基準を使い、現行の `convert-all-local-avatars.py`
+または `check-converted-avatar.py` で変換からやり直す。保存済みの比較を再実行するだけでは記録は増えない。
+
+## 独立した保存先を持たない入力を調べる
+
+全件一覧の「独立スロットなし」は、用途を確認した入力の数を示す。
+ケース別の `comparison.json` で `projections` のキーを `transforms[].sourceId` と照合する。
+Unity と解析結果が一致したケースで、解析時の配置計画、コンポーネント、骨や描画の参照、
+変換中に記録したスロットの由来を使う。配置予定の子や不明な枝が消えた場合は入力未対応に残す。
+
+| `role` | 確認した用途 |
+|---|---|
+| `prefab-group`、`empty-transform` | 独立して配置しないグループ、空の Transform |
+| `component-only` | メニューやパーティクルなどの設定用オブジェクト。各機能の動作は照合範囲外 |
+| `empty-mesh` | メッシュ参照または描画面が空の Renderer |
+| `bounds-anchor` | スキンが `rootBone` として参照し、骨配列には含まれない単独のアンカー。参照元は `rootBoneFor` |
+| `collider-owner` | PhysBone コライダーの設定元。保存後の接続先は `colliders` に記録 |
+
+独立スロットなしと確認したコライダー設定元について、Unity の参照元・ルートと解析側の形状を使う。
+球とカプセルは保存した
+`DynamicBoneChain.StaticColliders` の順序、球の数・親・位置・半径を照合する。
+統合前に別々の骨に付いた同じ形状のコライダーは、統合後も別々に数える。
+未参照と無効は別に記録する。平面と内側判定は球の外側との衝突では再現できないため、
+一覧の内訳に形状の変換対象外として表示する。「対象一致」は階層の判定であり、衝突の再現を保証しない。
+
+出力側では変換前からあったスロットを追跡ファイルの `origins`、後から生成したものを
+`added` で区別する。`setupRoles` は部位コライダー、一人称用メッシュ、離席表示の用途を示す。
+他の出力は、FBX の親スロットを `modelContainers`、入力のオブジェクトと別のスロットに
+描画を保存した場合は `separateRendererSlots` で確認できる。生成時期だけでは用途を確定しない。
+
+## 統合後の衣装と使用骨を確認する
+
+Unity で衣装の下にあった骨が、本体の骨格に統合されることがある。
+この場合は Transform の一対一対応と、メッシュが参照する骨の検査を分ける。
+
+1. 一覧で「統合骨一致」「統合骨不一致」「統合骨未検証」を確認する。
+   各欄は統合先の候補を得た使用骨をメッシュごとに数える。同じ骨を複数の衣装が使えば複数回数える。
+2. `comparison.json` の `renderers[].boneTargets.mergedCandidates` で、
+   Unity の `sourceBone`、推定した `expected`、保存後の `actual` を照合する。
+   パスは `transforms` と `converted.json` の `slots` から ID で引ける。
+3. 統合先を推定できなかった骨は `unverified` の `bone-target` で調べる。
+   骨名が空のメッシュでも、両側の使用骨をすべて特定できれば `targetSet` に参照先の集合の比較結果が残る。
+   集合が一致しても個々の割り当てが不明なら、メッシュの判定は未検証のままにする。
+
+統合先の推定には、対応済みの衣装直下にある骨格と、単一の `BipedRig` の腰を使う。
+追跡で確定した保存先と推定先が異なる場合は、追跡先で使用骨を照合し、推定の集計には含めない。
+衣装の骨格名が `Armature` で始まらない場合は、Unity の Renderer の `rootBone` が衣装の腰を指すことを条件にする。
+衣装の骨格が元のパスに残らず、腰からの経路が一意な場合に、本体の腰以下で同じ経路を探す。
+経路全体に `.1` などの同じ連番が付く場合は、元メッシュの骨名が各段階で連番を除いた名前と一致することも確認する。
+この候補を同じ衣装のメッシュにだけ使い、実際の保存先と比較する。
+Unity の採取値には Modular Avatar の統合指定が含まれないため、この推定だけでは元の Transform の帰属は確定しない。
+照合した統合候補がすべて一致した骨は `mergedSources` に元IDと統合先IDを記録する。
+元の Transform は詳細に残し、親子や兄弟順の一対一対応には使わない。
+
 ## 比較結果から修正する手順
 
 1. `parserParity` が不一致なら、先にUnityと変換前の `parser-comparison.json` を確認する。
    元のUnity基準を保持し、Prefab合成・FBX解析など原因の工程を修正する。
 2. `transforms` の対応候補と `unmappedSlots` を確認する。完全なルート相対名前パスを
-   変換後パスの末尾と照合する。変換用ラッパーの挿入を許容するが、同名の候補が複数なら
-   `ambiguous` とし、自動選択しない。名前中の `/` は区切らず親IDからパスを復元する。
+   変換後パスの末尾と照合する。複数候補はまず `prefab-identity` で区別する。
+   その後も対応済みの親と子から一意に絞れなければ
+   `ambiguous` とする。名前中の `/` は区切らず親IDからパスを復元する。
+   同じFBX由来の子を探す際は、モデルルート直下に同名で変形もコンポーネントもない有効な
+   ラッパーだけがある場合、その直下も調べる。Aizara の武器でこの構造が使われる。
    `--structure` は動的変数の配置と参照先から、ルート直下の `DV`、`Avatar System`、`Avatar Settings` の ID を
    `generatedRoots` に記録する。これらと子孫を自動対応から外し、入力に由来する同名スロットは残す。
    `avatarSettingsRoots` には `Avatar/Settings` の参照先を記録する。解決できなければ空配列になる。
@@ -248,7 +379,12 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 4. 曖昧な対応を入力・変換処理から確認できた場合だけ、明示的な対応表を作る。
    ファイルには `unitySha256`、`packageSha256`、`transforms`（Unity Transform ID→変換後Slot ID）を
    記録し、比較CLIへ `--mapping mapping.json` を渡す。ハッシュが変わった対応表は拒否する。
-   多対一指定は認めず、自動候補との衝突も曖昧として残す。ルートは自動対応しない。
+   多対一指定は認めず、自動候補との衝突も曖昧として残す。
+   ルート名が一致し、単一の `BipedRig` の腰が `CenteredRoot` 配下の対応済みの骨なら、
+   階層比較で保存ルートを候補にする。ルート直下の同名候補が複数あれば、別の対応済みの枝に属するものを除き、
+   一意に絞れた場合だけ採用する。球の位置比較でルートを座標基準に使うには明示的な対応が必要。
+   Omaneko のように保存名の末尾に番号が付く場合、頭と腰が別々に対応し、元の直下の枝が
+   2本以上あり、すべてが `CenteredRoot` 直下に対応するときだけルート候補にする。
    単体runnerにも `--mapping FILE` を指定できる。初回の生成物を見て対応を確認したら、
    同じcoverage・ケースに `--review-run 初回の出力ディレクトリ --mapping FILE` を追加し、
    `--output` に新しいディレクトリを指定する。元の変換・inspect・採取の完了と入力・パッケージ・
@@ -258,7 +394,8 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
    対応先ごとにMeshRendererとSkinnedMeshRendererの数を双方向に照合し、増減を
    `renderer-count` として記録する。骨の個別照合は同型Rendererが両側で一つずつの場合に行う。
    `siblingOrders` は元の兄弟同士の相対順序を比較する。補助階層を経由したSlotの位置も考慮し、
-   未対応の親・子や親関係の不一致がある群は `unverified` にする。差は `sibling-order` として
+   未対応の親・子や親関係の不一致がある群は `unverified` にする。2本以上の子を照合できるときは
+   部分的な順序を `partialOrder` に記録する。部分照合で見つかった差も `sibling-order` として
    報告する。生成補助Slotを含む絶対indexの一致や、skinのBones配列順とは区別する。
    UnityのRendererに対応するSlotで件数が0なら、その子のFBX階層も調べる。たとえば
    KipfelのFishToyでは同名の子、HinaのFY_TulipではRootNode配下の同名の子にRendererがある。
@@ -275,9 +412,14 @@ Modular Avatarで移動した子が、削除された別の同名オブジェク
 Legniaの `PBcollider_chest` はこの判別が必要で、元の無効な本体側オブジェクトと、髪側の
 有効なcolliderを同じものと見なさない。元Prefab occurrence/Transform ID、除外指定、
 配置・Merge Armatureの情報で出典を確認し、候補pathだけで有効状態を戻さない。
+除外元が親の原点から離れ、保存先だけが原点にあり、親と自身の名前が同じ未対応の非除外コライダーも
+原点にある場合は、`editor-only-transform` を未検証に残す。確認済みの明示対応があればそちらを優先する。
+ただし無効な除外元と有効な保存先を区別でき、有効な PhysBone が参照する有効なコライダーを
+その保存先に統合する候補が一意なら、`mergedCollider` にその入力IDを残す。
+未使用の除外骨を調べるときは、修正前後で削除されたパス、使用骨の参照先、メッシュ寸法を照合する。
+骨配列の空きは `unresolvedOrNullBones` の `status` が `null` で `weighted` が `false` であることを確認する。
 変換後のTRSは階層・単位・座標軸が異なるため、そのままUnityと数値一致判定しない。
 RootBone相当、bind pose、頂点ウェイト、物理の挙動、実行時のEnabledを駆動するリンクも別検証。
-補助階層を含む実アバターでは `needs-review` が通常であり、これはダンプ実行失敗とは別。
 `matched-covered-fields` でもこれら未比較範囲が検証済みになるわけではない。
 
 ### 子スロットに移ったRendererと三角形の照合
@@ -339,6 +481,13 @@ Rendererに親の単位の補正を適用し、子の取付位置とスケール
 
 保存した表情はMeshXのチャンネル名・順序とRendererの初期ウェイトを検査する。
 通常はUnityのPrefab値を100で割り、絶対差 `1e-5` を超えたら報告する。
+VRChatの変換前解析では、顔のRendererとチャンネルが一意に特定できる場合に、
+FXの定数、開眼時の値、左右の手を離した状態（L0R0）の元クリップから初期表情を求める。
+Prefab値から変わるチャンネルだけを `animatorInitialPose` に記録する。
+たとえばTolassの口と頬は3チャンネルが変わる。Unityとパーサの比較には元のPrefab値を使う。
+解析が一致したときだけ、保存後の比較にこの初期表情を使い、対象Rendererの比較結果にも残す。
+この値はResoPonの表情解析を使った予測であり、UnityでのAnimator再生結果は別途確認する。
+同じチャンネルの `initialPoseWeights` があればそちらを優先する。
 neutralで初期値を上書きする入力には、元クリップ・VRMプリセットから取得した証跡を
 `compare-converted-structure.py --initial-pose pose.json` に渡せる。
 JSONには `unitySha256` と `initialPoseWeights`（Renderer ID → チャンネル名 → 0–1単位の値）を記録する。
@@ -363,9 +512,9 @@ Omanekoの余分な骨格には二つの原因があった。ウェイトを持�
 残す経路である。前者は完全な元pathを検証して再利用し、後者は実参照とPrefab上の存在を
 保護したうえで骨格参照用templateに限って削除する。単なるSlot数削減を期待条件にしない。
 
-眼球PivotやAligned Handが挿入された部分は名前pathだけの自動照合では未対応になる。
-EyeRotationDriverのRoot、VRIKのhand参照などから補助Slotの用途を確認し、元Transformへの
-対応表を作る。補助Slot自体を元の親へ多対一対応させない。元骨の一意な対応・祖先関係、
+眼球の Pivot は `EyeRotationDriver` の Root、`Aligned Hand` は VRIK の手の参照で用途を確認する。
+対応する左右の `BipedRig` の骨が直下にあれば、その骨と子孫のパスから補助スロットを除いた候補も調べる。
+補助スロット自体を元の親へ多対一対応させない。元骨の一意な対応・祖先関係、
 順序付きskin bone接続、Unityにある末端の欠落と重複を確認する。
 補助階層・外観・物理などの未検証項目は報告に残す。
 

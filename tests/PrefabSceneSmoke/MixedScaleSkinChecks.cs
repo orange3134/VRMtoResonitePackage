@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
@@ -96,7 +97,9 @@ internal static class MixedScaleSkinChecks
             var avatar = new VrchatAvatar();
             avatar.ModularMergeArmatures.Add(new() { SourceName = "Source", TargetName = "Target" });
             avatar.ModularMergeArmatures.Add(new() { SourceName = "Target", TargetName = "Final" });
-            await VrchatSceneSetup.ApplyModularAvatar(root, avatar);
+            var trace = new VrchatMergeTrace(avatar, sources);
+            await VrchatSceneSetup.ApplyModularAvatar(root, avatar, trace: trace);
+            CheckMergeTrace(trace, root);
             Check(source.IsDestroyed && target.IsDestroyed && renderer.Bones[0] == finalHip &&
                   renderer.Bones[1] == finalChest && renderer.Bones[2] == helper,
                 "Successive merges retain the surviving skin and helper identities");
@@ -110,6 +113,33 @@ internal static class MixedScaleSkinChecks
                   MathF.Abs(renderer.BlendShapeWeights[0] - 0.35f) < 0.0001f,
                 "Retargeting preserves shared source assets and initial expression weights");
             root.Destroy();
+        }
+    }
+
+    private static void CheckMergeTrace(VrchatMergeTrace trace, Slot root)
+    {
+        string package = Path.GetTempFileName();
+        string path = package + ".merges.json";
+        try
+        {
+            trace.Write(root, package);
+            using var json = JsonDocument.Parse(File.ReadAllBytes(path));
+            var entries = json.RootElement.GetProperty("entries").EnumerateArray().ToArray();
+            string Names(JsonElement entry, string key) =>
+                string.Join("/", entry.GetProperty(key).EnumerateArray().Select(x => x.GetString()));
+            var hip = entries.Single(x => Names(x, "sourcePath") == "Source/Hips");
+            var helper = entries.Single(x => Names(x, "sourcePath") == "Source/Hips/Chest/Unmatched helper");
+            Check(hip.GetProperty("action").GetString() == "merged" && Names(hip, "targetPath") == "Final/Hips" &&
+                  hip.GetProperty("target").GetString() == entries.Single(x => Names(x, "sourcePath") == "Target/Hips")
+                      .GetProperty("target").GetString() &&
+                  helper.GetProperty("action").GetString() == "reparented" &&
+                  Names(helper, "targetPath") == "Final/Hips/Chest/Unmatched helper",
+                "Merge trace follows chained redirects and moved helpers to the final hierarchy");
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(package);
         }
     }
 

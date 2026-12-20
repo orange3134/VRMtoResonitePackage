@@ -4,7 +4,9 @@ internal sealed record VrchatModularAvatarPlan(
     IReadOnlyList<VrchatModularAvatarPlan.Merge> Merges,
     IReadOnlyList<VrchatModularAvatarPlan.Proxy> Proxies)
 {
-    public readonly record struct Node(string Name, int Parent, bool HasRenderer = false, float MetersPerUnit = 1f);
+    private const int AfterExistingSiblings = int.MaxValue;
+    public readonly record struct Node(string Name, int Parent, bool HasRenderer = false, float MetersPerUnit = 1f,
+        int SiblingIndex = AfterExistingSiblings);
     public sealed record Merge(IReadOnlyDictionary<int, int> Mappings, IReadOnlyList<Edit> Edits, string Warning = null);
     public abstract record Edit(int Source);
     public sealed record Reparent(int Source, int Parent) : Edit(Source);
@@ -79,7 +81,7 @@ internal sealed record VrchatModularAvatarPlan(
             var edits = new List<Edit>();
             foreach (var (src, dst) in mappings.OrderByDescending(pair => Depth(pair.Key)))
             {
-                foreach (int child in _children[src].ToArray())
+                foreach (int child in _children[src].OrderBy(i => _nodes[i].SiblingIndex).ToArray())
                 {
                     if (mappings.ContainsKey(child)) continue;
                     Move(child, dst);
@@ -143,7 +145,7 @@ internal sealed record VrchatModularAvatarPlan(
         {
             _children[_nodes[source].Parent].Remove(source);
             _children[target].Add(source);
-            _nodes[source] = _nodes[source] with { Parent = target };
+            _nodes[source] = _nodes[source] with { Parent = target, SiblingIndex = AfterExistingSiblings };
         }
 
         private int Resolve(VrchatBoneTarget identity) => _identities.GetValueOrDefault(identity, -1);

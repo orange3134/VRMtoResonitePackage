@@ -181,6 +181,8 @@ python -B scripts/convert-all-local-avatars.py --jobs 3 --blink-smoke .tmp_verif
 
 開閉検査が完了し、Unity と ResoPon のまばたき解析が一致したケースでは、`blink.sourceComparison` に保存後の照合結果を記録する。Unity が記録した Renderer の階層パス、左右の区分、シェイプ名・番号ごとに割り当ての件数を比べる。たとえば、Unity の割り当てが `Head/Face` で、保存後に `Pet/Face` の同名シェイプが動いた場合は不一致になる。VRM は左右両方のプリセットがあれば左右別を、なければ両目用を照合する。
 
+Unity の観測が0件で ResoPon が閉眼先を補った場合は、解析時の `blink.fallback.bindings` と保存後の割り当てを照合する。`blink.sourceComparison.fallbackSource` で補完元を確認できる。
+
 割り当ての欠落・追加や接続先の相違があれば、`validationStatus` は `failed` になる。開閉を確認できても、Renderer の対応を一意に特定できなければ `sourceComparison.status` は `unverified` になる。他の検査がすべて通っていても、このケースの総合判定は `incomplete` になる。Unity の参照採取にアーカイブ外の依存を使った場合は、この照合を省く。
 
 ### 一括変換の出力と Unity 照合

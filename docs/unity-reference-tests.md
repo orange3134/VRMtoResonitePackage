@@ -27,6 +27,12 @@ FX の開閉を記録するには、開眼から再開眼まで顔の SkinnedMes
 
 付属キャラクターも動く場合は、Descriptor が指す顔の Renderer で観測した接続を記録する。骨で動くまぶた、付属キャラクターだけが動いて本体の顔を特定できない場合、観測した顔の Renderer パスが複数の Renderer に一致する場合は `unverified` になる。空の `bindings` を持つ `captured` は、この採取範囲で確認した接続先が0件だったことを表す。
 
+ResoPon が静止ポーズから閉眼先を補った場合、変換前解析はその接続先を `blink.fallback.bindings` に記録する。
+Shipilka は通常表情（`neutral-pose`）、Alconia は欠落モーションに対する同梱ポーズ（`packaged-pose`）が根拠になる。
+Unity で開閉が観測されていれば、補完だけでは解析不一致になる。観測が0件で解析が一致した場合も、
+全件変換の `--blink-smoke` で補完先と保存後に動いた Renderer、シェイプ名・番号、左右区分を照合する。
+補完先の欠落や別のシェイプへの接続は `blink.sourceComparison` の不一致になる。
+
 Descriptor のまぶたと FX のどちらからも接続先が得られず、選択したアバターに未ベイクの MA Merge Animator が FX を追加する場合は `unverified` とする。対象は有効な Absolute / Append 設定でコントローラーを参照するものに限り、EditorOnly の階層は除く。Descriptor で確認した接続先は記録する。FX の再生結果は合成前のコントローラーで観測した値で、NDMF ビルド後の再生は未検証となる。
 
 ResoPon 側は、FX カーブが指す Renderer パスとシェイプ名を選択したアバターのメッシュで照合する。有効なまばたきと一緒に存在しない接続先が記録されている場合は、実在する接続先を比較する。指定された接続先がすべて欠落している場合、パスが曖昧な場合、または Descriptor の参照を解決できない場合は `unverified` とする。

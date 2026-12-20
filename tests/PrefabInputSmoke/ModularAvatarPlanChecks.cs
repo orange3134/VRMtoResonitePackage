@@ -50,5 +50,20 @@ internal static class ModularAvatarPlanChecks
         if (retained.Merges.Single().Mappings[4] != 2 || retained.Merges.Single().Edits.Count != 0 ||
             retained.Proxies.Count != 0)
             throw new Exception("Retain renderer branches after mapping and skip ambiguous destination paths.");
+
+        var ordered = Plan.Create(
+            [
+                new("Root", -1), new("Body", 0), new("Ear", 1, SiblingIndex: 1),
+                new("Eye", 1, SiblingIndex: 0), new("Outfit", 0), new("Ribbon", 4, SiblingIndex: 2),
+                new("Eye", 4, SiblingIndex: 1), new("Flower", 4, SiblingIndex: 0),
+                new("Final", 0), new("Hair", 8)
+            ], new Dictionary<VrchatBoneTarget, int> { [outfit] = 4, [body] = 1 }, 0,
+            [
+                new() { SourceBoneTarget = outfit, TargetBoneTarget = body },
+                new() { SourceBoneTarget = body, TargetName = "Final" }
+            ], []);
+        if (!ordered.Merges[0].Edits.OfType<Plan.Reparent>().SequenceEqual([new(7, 1), new(5, 1)]) ||
+            !ordered.Merges[1].Edits.OfType<Plan.Reparent>().SequenceEqual([new(3, 8), new(2, 8), new(7, 8), new(5, 8)]))
+            throw new Exception("Moved siblings must follow Unity order across chained merges without interleaving existing children.");
     }
 }

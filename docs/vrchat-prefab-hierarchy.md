@@ -105,6 +105,13 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   その祖先は保持する。別componentがRig自体またはそのfieldを参照する場合は登録骨も保持する。
   実配置されたFBXや新規生成した補助階層は対象外。Omanekoの髪・耳をPhysBone用の親へ移した後の
   旧FBX枝が回帰例で、眼球PivotやIKのAligned Handは使用中の補助階層として残す。
+  unpack 済みの骨を `EditorOnly` にしても、衣装や本体の `m_Bones` にその Transform が残る場合がある。
+  `CollectAuthoredMeshCopy` は解決済みの Prefab インスタンスと所有 GameObject の ID で除外対象を特定し、
+  元の骨配列の添字を `EditorOnlyBoneIndices` に記録する。複製スキンの接続時にインポート後の添字から
+  元の添字を引き、全頂点の全ウェイトが0の対象だけ参照を空にする。骨配列と bind pose の順序は変えない。
+  メッシュ未読込、骨数不一致、ウェイトが不正な場合は参照を保持する。
+  その後、他のスキンや物理などからも参照されていない枝を既存のテンプレート削除処理で除く。
+  Legnia 4P の髪・リボン・スカートと NoraMiaree の尻尾が回帰例。
   外側で追加されたメッシュ用に同じFBXを再importした場合、その骨格が本体とは別に残ることがある。
   `UnityAsset.IsMeshTemplate` を `VrchatFbxAsset` へ引き継ぎ、追加モデルの用途を明示する。
   `RemoveUnusedMeshTemplateModels` はコピーの接続・骨格統合・アバター設定後に、用途がtemplateである
@@ -138,9 +145,19 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   を呼び、Unity由来の子を先に、残る生成Slotを元の相対順で後ろへ配置する。眼球Pivotや
   Aligned Handを挟む場合はその枝ごと並べる。親・TRS・SkinnedMeshRenderer.Bonesは変更しない。
   未解決対象と、複数の元兄弟が同一の枝へ統合されて並べられない群はログに記録する。
+  Merge Armature では統合後に元の親が消えるため、統合前にも同じ方法で兄弟順を解決する。
+  統合先の骨に吸収される子を除き、移動する子を Unity の順に統合先の既存の子の後ろへ追加する。
+  統合先がさらに別の骨に統合される場合、移動済みの子には元の親での位置を再適用しない。
   FBX内部は `VrchatAvatarParser.HierarchyState.cs` が元の階層と `ModelImporter.meshes.sortHierarchyByName`
   （省略時true）から順序を採取する。falseなら元FBXの順序を保持し、明示的なPrefabの
   `m_Children` を後から優先する。改名後の表示名で再ソートせず、元pathを照合キーにする。
+  FBXの子にPrefabでオブジェクトを追加した場合は、削除済みの子を除いてから
+  `m_AddedGameObjects` の `insertIndex` に挿入する。負数は末尾を表す。
+  `EditorOnly` の子は挿入位置の計算に含め、すべての追加が終わってから除く。
+  親と追加対象の両方でstripped参照を解決し、基底PrefabからVariantの順に適用する。
+  この配列にない旧形式の子には `m_RootOrder` を使う。どちらの形式でも
+  `Transform` と `RectTransform` を同じ兄弟順に含める。
+  YuzukiのArmature直下は先頭への連続挿入、Sanatiaの胸のColliderは末尾への追加順を確認する例。
   順序指定は既存Slotだけに適用し、除外対象の子を新規生成しない。残っているtemplateの子も、
   元配列にあれば相対順を復元する。
   `HierarchyActiveStates` はFBXの明示的な `m_IsActive` 上書きと、合成済みローカルGameObjectの
@@ -213,6 +230,10 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   この段階で通常の親Slotとして骨格を複製すると、そのPrefab identityがskinの接続先になってしまう。
   `ResolvePrefabParent`へimport済み参照と単位を渡し、追加した中間親の位置も同じ単位へ換算する。
   Nagmaは手の剣の親階層がこの複製を起こし、胸・腕の骨が100倍の基底となって本体と衣装が破裂した回帰例。
+  剣だけがFBXインスタンスで、本体は展開済みの骨格とMeshの直接参照を持つ。
+  Mesh参照だけでも配置レコードができるため、本体FBXのインスタンスの有無を別に確認する。
+  本体に配置親がなく、DescriptorのルートAnimatorが同じ本体FBXを指す場合は、
+  展開済みのルートに骨格を置く。保存後に `accessory`、`Armature`、`Body` の順を確認する。
   `UnpackedFbxAttachmentChecks`で配置収集、`FbxTransformHelperChecks`で追加モデルとskinの骨共有・
   中間親の非一様scale・異なるFBX単位・変形後頂点を検証する。
 - prefabの外側にあるattachmentも複製の親階層へ含める。上書きは表示名ではなく、
@@ -338,6 +359,9 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
 - 参照される追加FBXを再帰収集し、各FBXのmaterial mapを混ぜずに保持する。
 - `PrefabInstance.m_TransformParent` とsource objectを辿り、追加FBXを対応する親boneへ配置する。
 - Merge Armatureは同じsource/target名でもcomponentごとに適用する。
+  [骨格統合の追跡](converted-structure-tests.md#modular-avatar-の骨格統合を追跡する)では、
+  変更前のノード番号と置換表から統合先の Slot を保持し、保存時の子順と名前パスを記録する。
+  途中で消える骨、別の親へ移る骨、親と一緒に移動する子孫を区別する。
   Authored source/target hierarchies are captured even without physics or mesh-parent
   placements. Skin bone references select the owning FBX in multi-model unpacked prefabs;
   imported bones and their armature ancestors are reused only at verified full paths.
@@ -452,7 +476,10 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   FBX更新で未使用boneが増えたり並びが変わったケースに対応するが、省かれたboneに
   頂点weightがある場合、null・ローカル骨・別モデル・重複などで対応を確定できない場合は
   変換を止める。weightの有無もmaterial分割前のgeometryから取得する。
-  同じ長さの配列は従来どおりindex指定のoverrideとして扱う。
+  範囲外はFBXの対応から復元する。範囲外に使用骨があり、未使用骨の欠落が連続した1区間で、
+  その直後から末尾まで全参照が同じ幅だけずれている場合は、区間後の範囲内の使用骨も復元する。
+  書き戻す前に全参照を退避して、復元先が別の復元元と重なる場合も元の参照を使う。
+  後続の並びが異なる場合の範囲内の参照と、同じ長さの配列はindex指定のoverrideとして扱う。
 - 同名のauthored rendererの一方がEditorOnlyでも、残るobjectのmodel/nameをkeep-listに残す。
   除外objectのmaterialと外側overrideは取り込まず、残るrendererへ流用しない。
 - outer variant自身の変更を読むときは、descriptorの親sceneではなく選択候補のsourceを再読込する。
@@ -516,6 +543,10 @@ ResoPon は端点を骨のローカル座標・単位に換算し、元の骨の
   元の FBX パスで該当スロットに適用する。1 軸だけを指定した場合も、ほかの軸はインポート時の値を保つ。
   取り付け具内の相対パスからモデルの骨を推定する際は、スキンの `m_Bones` が参照する Transform とその祖先、
   またはルート Animator の Avatar を照合する。別 prefab のスキンから stripped Transform 経由で参照される骨も対象になる。
+- 未配置の FBX から骨格を借りた場合、元モデルの不要な枝を PhysBone の子孫走査と分岐数から除く。
+  Nagma のイヤリングでは、Prefab が `Earrings_1` 直下へ移した3組の骨と末端が、
+  元の `Earrings_2` の下にも残ると生成したチェーンから参照され、後段で削除できなくなる。
+  名前で判定せず、Prefab の配置先、スキン、コンポーネントの参照を調べ、設定後に再確認してから削除する。
 - Plum (Sailor) Variant の比較では41チェーンの部位別係数、対象ボーン名、静的コライダー数を照合した。
   スカートの `Skirt_A_1` ～ `Skirt_Q_1` は各5骨・46コライダー。比較元で半径が正の26チェーンは、
   単位換算後の各骨の半径も一致した。残る15チェーンでは、比較元が半径0・倍率が非数で、

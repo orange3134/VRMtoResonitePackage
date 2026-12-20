@@ -77,6 +77,482 @@ def sphere_fixture():
     return unity, converted, component
 
 
+class RigComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.unity, self.converted = fixtures(('Hips', 'Coat'))
+        root, hips, coat = self.converted['slots']
+        wrapper = dict(hips, path=['Avatar', 'CenteredRoot'], serializedId='center', components=[])
+        remap_slots(self.converted, {'r/0': 'r/0/0', 'r/1': 'r/0/1'})
+        for slot in (hips, coat):
+            slot['parent'] = 'r/0'
+            slot['path'].insert(1, 'CenteredRoot')
+        self.converted['slots'].insert(1, wrapper)
+        self.skin, = coat['components']
+        self.rig = {'Hips': self.skin['bones'][0].copy()}
+        root['components'].append(dict(id='r:0', type='[FrooxEngine]FrooxEngine.BipedRig',
+                                       bones=None, rigBones=self.rig, slotReferences=[]))
+        self.renderer, = self.unity['sections']['renderers']
+
+    def add_source(self, parent, name):
+        transforms = self.unity['sections']['transforms']
+        index = sum(t['parent'] == parent for t in transforms)
+        path = next(t['path'] for t in transforms if t['id'] == parent)
+        sid = parent + '/' + str(index)
+        transforms.append(dict(transforms[1], id=sid, parent=parent, siblingIndex=index,
+                               path=path + '/' + name if path else name, name=name))
+        return sid
+
+    def add_slot(self, parent, name):
+        slots = self.converted['slots']
+        index = sum(s['parent'] == parent for s in slots)
+        path = next(s['path'] for s in slots if s['id'] == parent)
+        sid = parent + '/' + str(index)
+        slots.append(dict(slots[2], id=sid, parent=parent, path=path + [name], siblingIndex=index,
+                          components=[], serializedId='saved:' + sid))
+        return sid
+
+    def compare(self):
+        return comparison.compare(self.unity, self.unity, self.converted)
+
+    def make_trace(self):
+        armature = self.add_source('r/1', 'Armature')
+        hips = self.add_source(armature, 'Hips')
+        ribbon = self.add_source(hips, 'Ribbon')
+        tip = self.add_source(ribbon, 'Tip')
+        saved_ribbon = self.add_slot('r/0/0', 'Ribbon')
+        saved_tip = self.add_slot(saved_ribbon, 'Tip')
+        self.renderer['bones'][0] = ribbon
+        self.skin['bones'][0].update(target=saved_ribbon, serializedId='saved:' + saved_ribbon)
+        entries = []
+        for action, sid, target in [('merged', hips, 'r/0/0'), ('reparented', ribbon, saved_ribbon),
+                                    ('descendant', tip, saved_tip)]:
+            path = next(t['path'] for t in self.unity['sections']['transforms'] if t['id'] == sid).split('/')
+            slot = next(s for s in self.converted['slots'] if s['id'] == target)
+            entries.append(dict(index=len(entries)+1, action=action, sourceGuid='a'*32,
+                                sourcePath=['RootNode']+path, target=target, targetPath=slot['path'][1:],
+                                destinationPath=['Hips'] if action == 'merged' else path))
+        return dict(format='resopon.modular-avatar-merges', schemaVersion=1,
+                    packageSha256=self.converted['packageSha256'], warnings=[], entries=entries)
+
+    def traced(self, trace):
+        return comparison.compare(self.unity, self.unity, self.converted, merge_trace=trace)
+
+    def prefab_parser(self, planned=(), model=(), scripts=None):
+        parser = copy.deepcopy(self.unity)
+        records = parser['transformOrigins'] = {
+            t['id']: dict(key='key:' + t['id'], owner='go:' + t['id'], model=t['id'] in model,
+                          planned=t['id'] in planned, components=[]) for t in parser['sections']['transforms']}
+        for sid, script in (scripts or {}).items():
+            records[sid]['components'].append(dict(classId=114, script=script))
+        return parser
+
+    def compare_import(self, bindings, planned=(), added=(), model=(), scripts=None):
+        parser = self.prefab_parser(planned, model, scripts)
+        records = parser['transformOrigins']
+        origins = {s['id']: dict(path=s['path'][1:], keys=[], owners=[])
+                   for s in self.converted['slots'] if s['id'] not in added}
+        for source, target in bindings:
+            origins[target]['keys'].append(records[source]['key'])
+        trace = dict(format='resopon.modular-avatar-merges', schemaVersion=1,
+                     packageSha256=self.converted['packageSha256'], warnings=[], entries=[],
+                     origins=origins, added=list(added))
+        return comparison.compare(self.unity, parser, self.converted, merge_trace=trace)
+
+    def test_prefab_identity_verifies_namesakes_independently_of_order(self):
+        twins = [self.add_source('r/0', 'Twin') for _ in range(2)]
+        slots = [self.add_slot('r/0/0', 'Twin') for _ in range(2)]
+        report = self.compare_import(zip(twins, slots))
+        self.assertEqual('matched', report['siblingOrders'][-1]['status'])
+        self.assertEqual(0, report['summary']['unmappedSources'])
+        swapped = self.compare_import(zip(twins, reversed(slots)))
+        self.assertIn('sibling-order', [d['kind'] for d in swapped['differences']])
+        ambiguous = self.compare_import([(twins[0], slot) for slot in slots])
+        self.assertEqual('unverified', ambiguous['siblingOrders'][-1]['status'])
+
+    def test_unique_name_cannot_overrule_a_contradictory_binding(self):
+        report = self.compare_import([('r/0', 'r/0/1')])
+        self.assertIn('prefab-identity', [d['kind'] for d in report['differences']])
+
+    def test_missing_ma_leaf_cannot_be_projected_as_a_settings_object(self):
+        leaf = self.add_source('r/0', 'Accessory')
+        for script in (comparison.evidence.MERGE_ARMATURE, comparison.evidence.BONE_PROXY):
+            report = self.compare_import([], scripts={leaf: script})
+            self.assertNotIn(leaf, report['projections'])
+            self.assertEqual(1, report['summary']['unmappedSources'])
+
+    def make_proxy(self, parent):
+        source = self.add_source(parent, 'Accessory')
+        saved = self.add_slot('r/0/0', 'Accessory')
+        origins = {s['id']: dict(path=s['path'][2:], keys=[], owners=[]) for s in self.converted['slots']}
+        path = self.unity['sections']['transforms'][-1]['path'].split('/')
+        entry = dict(index=1, action='proxy', sourceGuid='a'*32, sourcePath=path,
+                     target=saved, targetPath=['CenteredRoot', 'Hips', 'Accessory'],
+                     destinationPath=['Hips'], plannedParent='r/0/0', plannedParentPath=['CenteredRoot', 'Hips'])
+        trace = dict(format='resopon.modular-avatar-merges', schemaVersion=1, origins=origins, added=[],
+                     packageSha256=self.converted['packageSha256'], entries=[entry], warnings=[])
+        return source, saved, trace, entry
+
+    def test_proxy_requires_the_planned_parent_even_when_source_parent_is_not_traced(self):
+        source, saved, trace, entry = self.make_proxy('r/1')
+        report = self.traced(trace)
+        self.assertEqual(saved, report['mergeTrace'][source]['target'])
+        self.assertFalse(report['differences'] or report['unverified'])
+        entry.update(plannedParent='r/0/1', plannedParentPath=['CenteredRoot', 'Coat'], destinationPath=['Coat'])
+        self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['differences']])
+        entry['plannedParent'] = None
+        self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['unverified']])
+        entry['action'] = 'reparented'
+        self.assertIn('merge-parent', [d['kind'] for d in self.traced(trace)['unverified']])
+
+    def test_top_level_proxy_checks_the_planned_parent_instead_of_the_original_root(self):
+        source, saved, trace, entry = self.make_proxy('r')
+        report = self.traced(trace)
+        self.assertEqual(saved, report['mergeTrace'][source]['target'])
+        self.assertFalse(report['differences'] or report['unverified'])
+        entry.update(plannedParent='r/0/1', plannedParentPath=['CenteredRoot', 'Coat'], destinationPath=['Coat'])
+        self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_authored_top_level_proxy_requires_its_prefab_identity(self):
+        source, saved, trace, entry = self.make_proxy('r')
+        entry['sourceGuid'] = None
+        parser = self.prefab_parser(planned=[source], scripts={source: comparison.evidence.BONE_PROXY})
+        trace['origins'][saved]['keys'] = ['key:' + source]
+        report = comparison.compare(self.unity, parser, self.converted, merge_trace=trace)
+        self.assertFalse(report['differences'] or report['unverified'])
+        self.assertEqual(saved, report['mergeTrace'][source]['target'])
+        trace['origins'][saved]['keys'].clear()
+        missing = comparison.compare(self.unity, parser, self.converted, merge_trace=trace)
+        self.assertNotIn(source, missing['mergeTrace'])
+        self.assertIn('merge-armature', [u['kind'] for u in missing['unverified']])
+
+    def test_planned_or_model_child_is_never_an_empty_prefab_group(self):
+        group = self.add_source('r/0', 'Controls')
+        child = self.add_source(group, 'Marker')
+        report = self.compare_import([])
+        self.assertEqual('prefab-group', report['projections'][group]['role'])
+        self.assertEqual('empty-transform', report['projections'][child]['role'])
+        for protected in (dict(planned=[child]), dict(model=[child])):
+            self.assertEqual(2, self.compare_import([], **protected)['summary']['unmappedSources'])
+        self.renderer['bones'][0] = child
+        self.assertEqual({}, self.compare_import([])['projections'])
+
+    def test_projection_preserves_order_checks_and_unknown_setup_slots(self):
+        self.add_source('r/0', 'First')
+        marker = self.add_source('r/0', 'Marker')
+        self.add_source('r/0', 'Last')
+        self.add_slot('r/0/0', 'Last')
+        self.add_slot('r/0/0', 'First')
+        unknown = self.add_slot('r/0/0', 'Helper')
+        report = self.compare_import([], added=[unknown])
+        self.assertEqual('different', report['siblingOrders'][-1]['status'])
+        self.assertIn(marker, report['siblingOrders'][-1]['projectedOut'])
+        self.assertIn(unknown, [s['id'] for s in report['unmappedSlots']])
+        self.assertEqual('unverified', self.compare_import([], planned=[marker])['siblingOrders'][-1]['status'])
+        with self.assertRaisesRegex(ValueError, 'import evidence'):
+            self.compare_import([], added=['r/999'])
+
+    def test_root_bone_only_is_reported_separately_from_skin_targets(self):
+        anchor = self.add_source('r/0', 'Bounds')
+        self.renderer['rootBone'] = anchor
+        projection = self.compare_import([])['projections'][anchor]
+        self.assertEqual('bounds-anchor', projection['role'])
+        self.assertEqual([self.renderer['id']], projection['rootBoneFor'])
+        self.renderer['bones'][1] = anchor
+        self.assertNotIn(anchor, self.compare_import([])['projections'])
+
+    def test_merge_trace_resolves_moved_bones_and_checks_the_saved_skin(self):
+        trace = self.make_trace()
+        result = self.traced(trace)
+        self.assertEqual([], result['differences'])
+        self.assertEqual(3, result['summary']['tracedSources'])
+        self.assertEqual(2, result['summary']['tracedSlots'])
+        self.assertEqual(1, result['summary']['unmappedSources'])
+        self.assertEqual({'matched': 1}, result['summary']['boneTargets'])
+        self.skin['bones'][0] = self.skin['bones'][1].copy()
+        self.assertIn('bone-target', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_moved_branch_checks_renderer_ownership_and_extra_renderers(self):
+        trace = self.make_trace()
+        sid = 'r/1/0/0/0'
+        target = trace['entries'][1]['target']
+        slot = next(s for s in self.converted['slots'] if s['id'] == target)
+        slot['components'].append(dict(id=target + ':0', type='[FrooxEngine]FrooxEngine.MeshRenderer',
+                                       enabled=True, bones=None, rigBones=None, slotReferences=[], hasGeometry=True))
+        self.assertIn('renderer-count', [d['kind'] for d in self.traced(trace)['differences']])
+        renderer = dict(self.renderer, id=sid + '/c:UnityEngine.MeshRenderer:0', transform=sid,
+                        path='Coat/Armature/Hips/Ribbon', type='UnityEngine.MeshRenderer', rootBone='', bones=[])
+        self.unity['sections']['renderers'].append(renderer)
+        self.unity['emptyMeshRenderers'] = []
+        report = self.traced(trace)
+        self.assertEqual(target + ':0', report['renderers'][-1]['targetComponent'])
+        self.assertEqual('matched', report['renderers'][-1]['geometryStatus'])
+        self.assertFalse(report['differences'])
+        slot['components'].clear()
+        self.assertIn('renderer-count', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_merge_trace_rejects_wrong_package_or_saved_path(self):
+        trace = self.make_trace()
+        with mock.patch.dict(trace, packageSha256='b'*64), self.assertRaisesRegex(ValueError, 'different package'):
+            self.traced(trace)
+        trace['entries'][0]['targetPath'] = ['Other']
+        with self.assertRaisesRegex(ValueError, 'ID/path mismatch'):
+            self.traced(trace)
+
+    def test_merge_trace_does_not_claim_ambiguous_or_foreign_sources(self):
+        trace = self.make_trace()
+        duplicate = dict(trace['entries'][0], index=4)
+        trace['entries'].append(duplicate)
+        trace['entries'][1]['sourceGuid'] = 'b'*32
+        trace['entries'][2].update(target=None, targetPath=None)
+        result = self.traced(trace)
+        self.assertEqual({}, result['mergeTrace'])
+        self.assertEqual(3, sum(u['kind'] == 'merge-armature' for u in result['unverified']))
+        self.assertGreater(result['summary']['unmappedSlots'], 2)
+
+    def test_merge_trace_requires_parser_parity_and_independent_placement(self):
+        trace = self.make_trace()
+        result = comparison.compare(self.unity, None, self.converted, merge_trace=trace)
+        self.assertEqual({}, result['mergeTrace'])
+        trace['entries'][0]['sourceGuid'] = None
+        trace['entries'][1]['sourceGuid'] = None
+        result = self.traced(trace)
+        self.assertEqual('placed-path', result['mergeTrace']['r/1/0/0']['evidence'])
+        self.add_slot('r/0', 'Coat')
+        self.assertNotIn('r/1/0/0', self.traced(trace)['mergeTrace'])
+
+    def test_unpacked_merge_requires_matching_model_under_the_same_placement(self):
+        trace = self.make_trace()
+        self.renderer['mesh']['guid'] = 'b'*32
+        entry = trace['entries'][0]
+        entry['sourceGuid'] = 'b'*32
+        entry['sourcePath'] = ['Avatar', 'Coat', 'RootNode', 'Armature', 'Hips']
+        result = self.traced(trace)
+        self.assertEqual('prefab-mesh-guid', result['mergeTrace']['r/1/0/0']['evidence'])
+        self.renderer['mesh']['guid'] = 'c'*32
+        self.assertNotIn('r/1/0/0', self.traced(trace)['mergeTrace'])
+
+    def test_merge_trace_checks_destination_and_single_child_parent(self):
+        trace = self.make_trace()
+        trace['entries'][0].update(target='r/0/1', targetPath=['CenteredRoot', 'Coat'])
+        self.assertIn('merge-target', [d['kind'] for d in self.traced(trace)['differences']])
+        trace['entries'][0].update(target='r/0/0', targetPath=['CenteredRoot', 'Hips'])
+        target = self.add_slot('r/0/1', 'Tip')
+        trace['entries'][2].update(target=target, targetPath=['CenteredRoot', 'Coat', 'Tip'])
+        self.assertIn('merge-parent', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_merge_destination_with_import_wrappers_requires_matching_origin(self):
+        trace = self.make_trace()
+        entry = trace['entries'][0]
+        entry['destinationPath'] = ['Avatar', 'Body', 'RootNode', 'Hips']
+        source = 'r/1/0/0'
+        missing = self.traced(trace)
+        self.assertNotIn(source, missing['mergeTrace'])
+        self.assertIn('merge-target', [u['kind'] for u in missing['unverified']])
+        trace['added'] = []
+        trace['origins'] = {s['id']: dict(path=s['path'][2:], keys=[], owners=[])
+                            for s in self.converted['slots']}
+        trace['origins'][entry['target']]['path'] = entry['destinationPath'].copy()
+        self.assertIn(source, self.traced(trace)['mergeTrace'])
+        entry['destinationPath'][-1] = 'Other'
+        mismatch = self.traced(trace)
+        self.assertNotIn(source, mismatch['mergeTrace'])
+        self.assertIn('merge-target', [d['kind'] for d in mismatch['differences']])
+
+    def test_merge_trace_checks_relative_order_after_reparenting(self):
+        trace = self.make_trace()
+        self.add_source('r/1/0/0', 'Flower')
+        target = self.add_slot('r/0/0', 'Flower')
+        trace['entries'].append(dict(trace['entries'][1], index=4,
+                                     sourcePath=['Coat', 'Armature', 'Hips', 'Flower'],
+                                     target=target, targetPath=['CenteredRoot', 'Hips', 'Flower']))
+        self.assertEqual('matched', self.traced(trace)['siblingOrders'][-1]['status'])
+        ribbon, tip, flower = trace['entries'][1:]
+        changes = {ribbon['target']: target, target: ribbon['target'], tip['target']: target + '/0'}
+        remap_slots(self.converted, changes)
+        for entry in (ribbon, tip, flower):
+            entry['target'] = changes[entry['target']]
+        self.assertIn('sibling-order', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_numbered_root_requires_distinct_rig_anchors_and_all_branches(self):
+        for slot in self.converted['slots']:
+            slot['path'][0] = 'Avatar 2'
+        self.assertIsNone(self.compare()['transforms'][0]['target'])
+        self.rig['Head'] = self.skin['bones'][1].copy()
+        self.assertEqual('r', self.compare()['transforms'][0]['target'])
+        self.add_source('r', 'Missing')
+        self.assertIsNone(self.compare()['transforms'][0]['target'])
+
+    def test_identity_model_wrapper_requires_original_guid_and_identity(self):
+        placement = self.add_source('r/1', 'Model')
+        self.unity['sections']['transforms'][-1]['originalSource'] = dict(guid='a' * 32, fileId='-8679921383154817045')
+        self.add_source(placement, 'Part')
+        wrapper = self.add_slot(self.add_slot('r/0/1', 'Model'), 'Model')
+        part = self.add_slot(wrapper, 'Part')
+        self.assertEqual(part, self.compare()['transforms'][-1]['target'])
+        self.converted['slots'][-2]['localPosition'] = [1, 0, 0]
+        self.assertIsNone(self.compare()['transforms'][-1]['target'])
+
+    def test_indexed_namesakes_verify_skin_only_and_detect_swaps(self):
+        self.renderer['bones'] = [self.add_source('r/0', 'Twin') for _ in range(2)]
+        targets = [self.add_slot('r/0/0', 'Twin') for _ in range(2)]
+        for bone, target in zip(self.skin['bones'], targets):
+            bone.update(target=target, serializedId='saved:' + target)
+        result = self.compare()
+        self.assertEqual('unverified', result['siblingOrders'][-1]['status'])
+        binding = result['renderers'][0]['boneTargets']
+        self.assertEqual('matched', binding['status'])
+        self.assertEqual(targets, [b['target'] for b in binding['siblingIndexBindings']])
+        self.skin['bones'].reverse()
+        self.assertEqual(2, sum(d['kind'] == 'bone-target' for d in self.compare()['differences']))
+        self.add_slot('r/0/0', 'Twin')
+        self.assertEqual('unverified', self.compare()['renderers'][0]['boneTargets']['status'])
+
+    def test_partial_order_retains_unknown_and_reports_reversed_subset(self):
+        for name in ('A', 'B', 'C'):
+            self.add_source('r/0', name)
+        for name in ('C', 'A'):
+            self.add_slot('r/0/0', name)
+        result = self.compare()
+        self.assertEqual('different', result['siblingOrders'][-1]['partialOrder'])
+        self.assertEqual('sibling-order', result['unverified'][-1]['kind'])
+        self.assertTrue(result['differences'][-1]['partial'])
+
+    def test_live_merged_collider_requires_active_physics(self):
+        body = self.add_source('r/0', 'Collider')
+        self.add_slot('r/0/0', 'Collider')
+        self.unity['editorOnlyTransforms'] = [body]
+        sections = self.unity['sections']
+        sections['transforms'][-1].update(activeSelf=False, activeInHierarchy=False,
+                                          localPosition=dict(x=.1, y=0., z=0.))
+        hips = self.add_source(self.add_source('r/1', 'Armature'), 'Hips')
+        other = self.add_source(hips, 'Collider')
+        def component(sid, kind, colliders):
+            t = next(t for t in sections['transforms'] if t['id'] == sid)
+            return dict(t, id=sid + '/c:' + kind + ':0', transform=sid, type=kind, enabled=True,
+                        root=sid, colliders=colliders, parameters=[])
+        sections['colliders'] = [component(sid, 'Collider', []) for sid in (body, other)]
+        pb = component('r/1', 'PhysBone', [sections['colliders'][1]['id']])
+        sections['physBones'] = [pb]
+        result = self.compare()
+        self.assertEqual(other, result['transforms'][3]['mergedCollider'])
+        pb['enabled'] = False
+        self.assertIn('editor-only-transform', [u['kind'] for u in self.compare()['unverified']])
+
+    def test_asset_folder_requires_component_evidence_and_keeps_unknown_children(self):
+        assets = self.add_slot('r', 'Assets')
+        self.converted['slots'][-1]['serializedId'] = 'asset-folder'
+        mesh = self.add_slot(assets, 'Mesh')
+        self.assertNotIn(assets, self.compare()['generatedSlots'])
+        self.converted['slots'][-1]['components'] = [
+            dict(id=mesh + ':0', type='[FrooxEngine]FrooxEngine.StaticMesh', bones=None,
+                 rigBones=None, slotReferences=[], enabled=True)]
+        self.assertEqual([assets, mesh], self.compare()['generatedSlots'])
+        unknown = self.add_slot(assets, 'Other')
+        report = self.compare()
+        self.assertEqual([mesh], report['generatedSlots'])
+        self.assertIn(unknown, [s['id'] for s in report['unmappedSlots']])
+
+    def test_rig_root_disambiguates_names_below_other_mapped_branches(self):
+        self.add_slot('r/0/0', 'Coat')
+        result = self.compare()
+        self.assertEqual(['r', 'r/0/0', 'r/0/1'], [r['target'] for r in result['transforms']])
+        self.assertEqual([], result['unverified'])
+        self.assertEqual('no-differences', result['status'])
+        self.add_slot('r/0', 'Coat')
+        self.assertEqual('ambiguous', self.compare()['transforms'][2]['status'])
+        self.rig.clear()
+        self.assertIsNone(self.compare()['transforms'][0]['target'])
+
+    def test_helper_requires_both_rig_and_driver(self):
+        root = self.converted['slots'][0]
+        for role, label, component, field in (
+            ('LeftEye', 'Left Eye Pivot', 'CommonAvatar.EyeRotationDriver', 'Eyes[0].Root'),
+            ('RightHand', 'Aligned Hand', 'FinalIK.VRIK', 'Solver.BoneReferences.rightHand'),
+        ):
+            with self.subTest(role=role):
+                source = self.add_source('r/0', role)
+                pivot = self.add_slot('r/0/0', label)
+                target = self.add_slot(pivot, role)
+                root['components'].append(dict(id='r:' + str(len(root['components'])),
+                    type='[FrooxEngine]FrooxEngine.' + component, bones=None, rigBones=None,
+                    slotReferences=[dict(field=field, target=pivot)]))
+                def mapped():
+                    return next(r['target'] for r in self.compare()['transforms'] if r['sourceId'] == source)
+                self.assertIsNone(mapped())
+                self.rig[role] = dict(target=target, serializedId='saved:' + target, status='resolved')
+                self.assertEqual(target, mapped())
+                root['components'][-1]['slotReferences'].clear()
+                self.assertIsNone(mapped())
+
+    def test_merged_expected_target_does_not_follow_a_miswired_skin(self):
+        armature = self.add_source('r/1', 'Armature')
+        hips = self.add_source(armature, 'Hips')
+        self.renderer['bones'][0] = hips
+        result = self.compare()
+        self.assertEqual({'matched': 1}, result['summary']['mergedBoneTargets'])
+        self.assertEqual({hips: 'r/0/0'}, result['mergedSources'])
+        self.assertIsNone(result['transforms'][-1]['target'])
+        self.skin['bones'].reverse()
+        result = self.compare()
+        self.assertEqual({'different': 1}, result['summary']['mergedBoneTargets'])
+        self.assertEqual({}, result['mergedSources'])
+        self.assertEqual('needs-review', result['status'])
+        self.assertEqual('bone-target', result['differences'][0]['kind'])
+        self.add_source(armature, 'Hips')
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+
+    def test_traced_skin_target_takes_precedence_over_inferred_hips(self):
+        hips = self.add_source(self.add_source('r/1', 'Armature'), 'Hips')
+        self.add_source('r', 'AlternateHips')
+        target = self.add_slot('r/0', 'AlternateHips')
+        self.renderer['bones'][0] = hips
+        entry = dict(index=1, action='merged', sourceGuid='a'*32, sourcePath=['Coat', 'Armature', 'Hips'],
+                     destinationPath=['AlternateHips'], target=target, targetPath=['CenteredRoot', 'AlternateHips'])
+        trace = dict(format='resopon.modular-avatar-merges', schemaVersion=1,
+                     packageSha256=self.converted['packageSha256'], entries=[entry], warnings=[])
+        wrong = self.traced(trace)
+        self.assertEqual(target, wrong['mergeTrace'][hips]['target'])
+        self.assertIn('bone-target', [d['kind'] for d in wrong['differences']])
+        self.skin['bones'][0].update(target=target, serializedId='saved:' + target)
+        correct = self.traced(trace)
+        self.assertEqual('matched', correct['renderers'][0]['boneTargets']['status'])
+        self.assertNotIn(hips, correct['mergedSources'])
+
+    def test_other_armature_names_require_matching_renderer_root(self):
+        armature = self.add_source('r/1', 'metarig')
+        hips = self.add_source(armature, 'Hips')
+        self.renderer['bones'][0] = hips
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+        self.renderer['rootBone'] = hips
+        self.assertEqual({'matched': 1}, self.compare()['summary']['mergedBoneTargets'])
+
+    def test_merged_bone_rejects_duplicate_targets_and_unrelated_skins(self):
+        armature = self.add_source('r/1', 'Armature')
+        hips = self.add_source(armature, 'Hips')
+        self.renderer['bones'][0] = self.add_source(hips, 'Skirt')
+        self.add_slot('r/0/0', 'Skirt')
+        self.assertEqual({'different': 1}, self.compare()['summary']['mergedBoneTargets'])
+        self.add_slot('r/0/0', 'Skirt')
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+        self.renderer['bones'][0] = hips
+        self.renderer.update(transform='r/0', id='r/0/c:UnityEngine.SkinnedMeshRenderer:0', path='Hips')
+        for key in ('skinSizes', 'skinBindings'):
+            self.unity[key][0]['rendererId'] = self.renderer['id']
+        self.skin['id'] = 'r/0/0:0'
+        self.converted['slots'][2]['components'] = [self.converted['slots'][3]['components'].pop()]
+        report = self.compare()
+        self.assertEqual({}, report['summary']['mergedBoneTargets'])
+        self.assertEqual('unverified', report['renderers'][0]['boneTargets']['status'])
+
+    def test_numbered_merge_requires_original_bone_name(self):
+        armature = self.add_source('r/1', 'Armature')
+        self.renderer['bones'][0] = self.add_source(armature, 'Hips.1')
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+        for bindings in (self.unity['skinBindings'][0], self.skin['skinSize']['bindings']):
+            bindings['names'][0] = 'Hips'
+        self.assertEqual({'matched': 1}, self.compare()['summary']['mergedBoneTargets'])
+
+
 class ComparisonTests(unittest.TestCase):
     def test_cli_hashes_the_parser_snapshot_used_for_comparison(self):
         unity, converted = fixtures()
@@ -182,6 +658,14 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual('ambiguous', next(r for r in result['transforms'] if r['sourceId']==body['id'])['status'])
         self.assertEqual([], result['differences'])
         self.assertIn('activeSelf',[i['kind'] for i in check({body['id']: body['id']})['differences']])
+        unity['editorOnlyTransforms'] = [body['id']]
+        result = check()
+        self.assertEqual([], result['differences'])
+        issue, = [x for x in result['unverified'] if x['kind'] == 'editor-only-transform']
+        self.assertEqual('competing collider at the parent origin', issue['reason'])
+        self.assertEqual('editor-only-transform', check({body['id']: body['id']})['differences'][0]['kind'])
+        other['localPosition']['x'] = .05
+        self.assertEqual('editor-only-transform', check()['differences'][0]['kind'])
 
     def test_only_proven_export_exclusions_allow_a_missing_renderer(self):
         unity, converted = fixtures()
@@ -295,6 +779,26 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(['Blink'], [d['shape'] for d in report['differences']])
         component['blendShapeWeights'][0] = .4
         self.assertEqual(2, len(comparison.compare(unity, unity, converted)['differences']))
+
+    def test_animator_release_requires_parser_parity_and_defers_to_unity(self):
+        unity, converted = fixtures()
+        skin, = unity['sections']['renderers']
+        skin['blendShapes'] = [dict(index=0, name='Smile', weight=100.)]
+        component, = converted['slots'][-1]['components']
+        component.update(blendShapeNames=['Smile'], blendShapeWeights=[0.])
+        parsed = copy.deepcopy(unity)
+        parsed['animatorInitialPose'] = {skin['id']: {'Smile': 0.}}
+        def differences():
+            return comparison.compare(unity, parsed, converted)['differences']
+        self.assertEqual([], differences())
+        component['blendShapeWeights'][0] = 1.
+        self.assertEqual(0., differences()[0]['expected'])
+        component['blendShapeWeights'][0] = 0.
+        unity['initialPoseWeights'] = {skin['id']: {'Smile': .5}}
+        self.assertEqual(.5, differences()[0]['expected'])
+        del unity['initialPoseWeights']
+        parsed['sections']['renderers'][0]['blendShapes'][0]['weight'] = 0.
+        self.assertEqual(1., differences()[0]['expected'])
 
     def test_silence_may_share_a_vowel_only_while_undriven(self):
         unity, converted = fixtures()
@@ -438,9 +942,9 @@ class ComparisonTests(unittest.TestCase):
         descriptor['renderer'] = 'missing'
         self.assertEqual(0, check()['declaredFallbacks'])
 
-    def test_root_requires_reviewed_mapping_and_only_covered_fields_match(self):
+    def test_root_without_rig_requires_reviewed_mapping_and_only_covered_fields_match(self):
         unity, converted = fixtures()
-        self.assertEqual('needs-review', comparison.compare(unity, unity, converted)['status'])
+        self.assertEqual('no-differences', comparison.compare(unity, unity, converted)['status'])
         report = comparison.compare(unity, unity, converted, {'r': 'r'})
         self.assertEqual('matched-covered-fields', report['status'])
         self.assertIn('not compared', report['limitations'][1])
@@ -468,7 +972,7 @@ class ComparisonTests(unittest.TestCase):
                 c['slots'][-1]['components'][0]['skinSize']['reason'] = 'missing weighted bone'
             report = comparison.compare(u, parser, c, {'r': 'r'})
             self.assertEqual({'unverified': 1}, report['summary']['skinScale'])
-            self.assertEqual('needs-review', report['status'])
+            self.assertEqual('no-differences', report['status'])
 
     def test_duplicate_source_names_are_not_matched(self):
         unity, converted = fixtures(('Twin', 'Twin'))
@@ -511,6 +1015,8 @@ class ComparisonTests(unittest.TestCase):
         converted['slots'].extend((folder, child))
         converted['generatedRoots'] = ['r/2']
         report = comparison.compare(unity, unity, converted)
+        self.assertEqual(['r/2', 'r/2/0'], report['generatedSlots'])
+        self.assertEqual(2, report['summary']['generatedSlots'])
         self.assertEqual('r/0', report['transforms'][1]['target'])
         self.assertEqual('matched', report['renderers'][0]['boneTargets']['status'])
         converted['generatedRoots'] = []
@@ -669,6 +1175,53 @@ class ComparisonTests(unittest.TestCase):
         report = comparison.compare(unity, unity, converted, {'r': 'r'})
         self.assertEqual(2, sum(d['kind'] == 'bone-target' for d in report['differences']))
 
+    def test_recover_unused_gap_and_detect_old_in_range_target(self):
+        unity, converted = fixtures()
+        source = unity['skinBindings'][0]
+        source.update(names=['Unused', 'Bone', 'Mesh'], used=[1, 2])
+        component = converted['slots'][-1]['components'][0]
+        component['skinSize']['bindings']['names'] = ['Bone', 'Mesh']
+        result = comparison.compare(unity, unity, converted)
+        binding = result['renderers'][0]['boneTargets']
+        self.assertEqual('recovered', binding['status'])
+        self.assertEqual(['r/1', None], [r['original'] for r in binding['recoveredBindings']])
+        component['bones'][0] = component['bones'][1].copy()
+        result = comparison.compare(unity, unity, converted)
+        self.assertIn('bone-target', [d['kind'] for d in result['differences']])
+        for names, used in ((['Unused', 'Mesh', 'Bone'], [1, 2]), (['Unused', 'Bone', 'Mesh'], [0, 2])):
+            source.update(names=names, used=used)
+            result = comparison.compare(unity, unity, converted)
+            self.assertNotIn('recoveredBindings', result['renderers'][0]['boneTargets'])
+
+    def test_unnamed_or_single_renamed_palette_requires_index_agreement(self):
+        for names in (['', ''], ['First', 'Second 1']):
+            unity, converted = fixtures()
+            unity['skinBindings'][0]['names'] = names
+            binding = comparison.compare(unity, unity, converted)['renderers'][0]['boneTargets']
+            self.assertEqual('matched', binding['status'])
+            self.assertIn(1, binding['pairedByIndex'])
+            converted['slots'][-1]['components'][0]['bones'].reverse()
+            binding = comparison.compare(unity, unity, converted)['renderers'][0]['boneTargets']
+            self.assertNotEqual('matched', binding['status'])
+
+    def test_empty_mesh_with_no_slot_is_excluded_only_with_source_evidence(self):
+        unity, converted = fixtures()
+        converted['slots'].pop()
+        self.assertEqual('unverified', comparison.compare(unity, unity, converted)['renderers'][0]['status'])
+        unity['emptyMeshRenderers'] = [unity['sections']['renderers'][0]['id']]
+        self.assertEqual('excluded', comparison.compare(unity, unity, converted)['renderers'][0]['status'])
+
+    def test_unweighted_renderer_requires_both_empty_palettes(self):
+        unity, converted = fixtures()
+        unity['sections']['renderers'][0]['bones'] = []
+        unity['skinBindings'][0].update(names=[], used=[])
+        unity['skinSizes'][0].update(sizeMeters=None, reason='missing vertex weights')
+        component = converted['slots'][-1]['components'][0]
+        component.update(bones=[], skinSize=dict(reason='no bone bindings', bindings=dict(names=[], used=[])))
+        self.assertEqual({'not-applicable': 1}, comparison.compare(unity, unity, converted)['summary']['skinScale'])
+        del unity['skinBindings']
+        self.assertEqual({'unverified': 1}, comparison.compare(unity, unity, converted)['summary']['skinScale'])
+
     def test_weighted_targets_survive_reindex_and_unused_tail_removal(self):
         unity, converted = fixtures()
         renderer, = unity['sections']['renderers']
@@ -695,6 +1248,7 @@ class ComparisonTests(unittest.TestCase):
         report = comparison.compare(unity, unity, converted)
         self.assertEqual([], report['differences'])
         self.assertEqual('unverified', report['renderers'][0]['boneTargets']['status'])
+        self.assertEqual('matched', report['renderers'][0]['boneTargets']['targetSet'])
         del unity['skinBindings']
         report = comparison.compare(unity, unity, converted)
         self.assertTrue(report['unverified'][-1]['entries'][0]['missingUnity'])
@@ -754,7 +1308,7 @@ class ComparisonTests(unittest.TestCase):
         parser['sections']['transforms'][1]['localPosition']['x'] = 1.
         report = comparison.compare(unity, parser, converted, {'r': 'r'})
         self.assertEqual('different', report['parserParity']['status'])
-        self.assertEqual('needs-review', report['status'])
+        self.assertEqual('no-differences', report['status'])
 
     def test_numeric_transform_changes_are_observations_not_cross_space_assertions(self):
         unity, converted = fixtures()
@@ -883,7 +1437,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual('failed', report['status'])
         self.assertEqual('failed', report['stages']['parserParity'])
         self.assertEqual('captured', report['stages']['capture'])
-        self.assertEqual('needs-review', report['stages']['structureComparison'])
+        self.assertEqual('no-differences', report['stages']['structureComparison'])
         self.assertEqual({'no-scale-outlier': 1}, report['summary']['skinScale'])
         self.assertTrue(any('--inspect' in command for command in calls))
 
@@ -904,7 +1458,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_completed_unverified_parity_can_be_reviewed(self):
         code, report, calls = self.run_case('review-unverified')
-        self.assertEqual((1, 'needs-review', []), (code, report['status'], calls))
+        self.assertEqual((1, 'no-differences', []), (code, report['status'], calls))
         self.assertEqual('unverified', report['stages']['parserParity'])
         self.assertIn('previousRun', report)
         self.assertFalse(report['errors'])

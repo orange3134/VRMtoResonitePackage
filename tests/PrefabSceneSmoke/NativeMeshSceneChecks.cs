@@ -1,5 +1,6 @@
 using Elements.Core;
 using FrooxEngine;
+using FrooxEngine.FinalIK;
 using FrooxEngine.Store;
 using SkyFrost.Base;
 using VrmToResonitePackage;
@@ -51,15 +52,26 @@ internal static class NativeMeshSceneChecks
             var matches = renderers.Where(r => r.Slot.Name == copy.Name).ToArray();
             if (matches.Length > 1)
                 matches = matches.Where(r => SavedPath(r.Slot).EndsWith("/" + sourcePath, StringComparison.Ordinal)).ToArray();
+            if (matches.Length == 0 && avatar.HasUnpackedRootPlacement && sourcePath.Count(c => c == '/') == 1)
+            {
+                var modelRoot = parent.GetComponentsInChildren<VRIK>().Single().Solver.BoneReferences.root.Target;
+                matches = renderers.Where(r => r.Slot.Name == copy.Name && r.Slot.Parent == modelRoot).ToArray();
+            }
             // A retained imported skeleton lives below RootNode instead of the
             // authored descriptor wrapper. Keep every path segment below that root.
             if (matches.Length == 0 && sourcePath.Count(c => c == '/') > 1)
                 matches = renderers.Where(r => SavedPath(r.Slot).EndsWith(sourcePath[sourcePath.IndexOf('/')..], StringComparison.Ordinal)).ToArray();
-            var renderer = matches.Single();
+            if (matches.Length != 1)
+                throw new InvalidOperationException($"Expected one skin at {sourcePath}, found {matches.Length}. Candidates: " +
+                    string.Join(", ", renderers.Where(r => r.Slot.Name == copy.Name).Select(r => SavedPath(r.Slot))));
+            var renderer = matches[0];
             var actual = renderer.Mesh.Asset?.Data ?? throw new Exception("Mesh not loaded: " + copy.Name);
             var source = copy.GeneratedMesh == null ? null : UnityNativeMesh.Decode(copy.GeneratedMesh);
             float units = copy.GeneratedMesh != null ? 1f : copy.FbxGuid == avatar.FbxGuid ? avatar.FbxImportScale :
                 avatar.AdditionalFbxs.Single(model => model.Guid == copy.FbxGuid).ImportScale;
+            float placementUnits = avatar.ImportScaleFor(copy.ParentFbxGuid);
+            if (!float.IsFinite(placementUnits) || placementUnits <= 0)
+                throw new InvalidDataException("Invalid renderer placement units: " + copy.Name);
             if (source != null && (actual.VertexCount != source.VertexCount || actual.BoneCount != source.BoneCount ||
                 !actual.RawPositions.Take(actual.VertexCount).SequenceEqual(source.RawPositions.Take(source.VertexCount)) ||
                 !actual.BlendShapes.Select(s => s.Name).SequenceEqual(source.BlendShapes.Select(s => s.Name))))
@@ -93,7 +105,8 @@ internal static class NativeMeshSceneChecks
                              System.Numerics.Vector3.UnitY, System.Numerics.Vector3.UnitZ })
                 {
                     var wanted = System.Numerics.Vector3.Transform(point * units, basis);
-                    var got = renderer.Slot.GlobalPointToLocal(renderer.Bones[i].LocalPointToGlobal(new float3(point.X, point.Y, point.Z)));
+                    var got = renderer.Slot.GlobalPointToLocal(renderer.Bones[i].LocalPointToGlobal(
+                        new float3(point.X, point.Y, point.Z))) * placementUnits;
                     float error = MathX.Distance(got, new float3(wanted.X, wanted.Y, wanted.Z));
                     maxError = Math.Max(maxError, error);
                     if (error > .0001f) throw new Exception($"Saved authored bone pose mismatch: {copy.Name}/{copy.BoneTargets[indices[i]].Name}, error={error}, expected={wanted}, actual={got}");

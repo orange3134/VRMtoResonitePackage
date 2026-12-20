@@ -1,3 +1,4 @@
+using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
 
@@ -174,11 +175,13 @@ internal static class VrchatSceneSetup
                 var renderer = slot.GetComponent<SkinnedMeshRenderer>();
                 if (renderer == null) continue;
                 var bones = renderer.Bones.ToArray();
+                var unused = copy.EditorOnlyBoneIndices.Count == 0 ? null :
+                    UnusedSkinBones(renderer.Mesh.Asset?.Data, bones.Length);
                 for (int i = 0; i < bones.Length; i++)
                 {
                     int sourceIndex = sourceBoneIndices.TryGetValue(slot, out var indices) ? indices[i] : i;
                     if (!copy.BoneTargets.TryGetValue(sourceIndex, out var target)) continue;
-                    if (target.Name == null)
+                    if (target.Name == null || (unused?[i] == true && copy.EditorOnlyBoneIndices.Contains(sourceIndex)))
                     {
                         bones[i] = null;
                         continue;
@@ -348,17 +351,60 @@ internal static class VrchatSceneSetup
         }
     }
 
+    internal static bool[] UnusedSkinBones(MeshX mesh, int count)
+    {
+        if (mesh == null || !mesh.HasBoneBindings || mesh.BoneCount != count || mesh.VertexCount == 0) return null;
+        var unused = Enumerable.Repeat(true, count).ToArray();
+        for (int v = 0; v < mesh.VertexCount; v++)
+        {
+            var binding = mesh.RawBoneBindings[v];
+            for (int j = 0; j < 4; j++)
+            {
+                float weight = binding.GetWeight(j);
+                if (weight == 0) continue;
+                int index = binding.GetBoneIndex(j);
+                if (!float.IsFinite(weight) || weight < 0 || (uint)index >= count) return null;
+                unused[index] = false;
+            }
+        }
+        return unused;
+    }
+
     public static void RemoveUnusedSkeletonTemplateNodes(Slot root, VrchatAvatar avatar,
+        IReadOnlyDictionary<Slot, string> importedSources, IEnumerable<Slot> authoredSlots)
+    {
+        var unused = UnusedSkeletonTemplateNodes(root, avatar, importedSources, authoredSlots);
+        if (unused.Count == 0) return;
+        foreach (var rig in root.GetComponentsInChildren<Rig>())
+            for (int index = rig.Bones.Count - 1; index >= 0; index--)
+                if (unused.Contains(rig.Bones[index])) rig.Bones.RemoveAt(index);
+        foreach (Slot branch in unused.Where(slot => !unused.Contains(slot.Parent)).ToArray())
+            branch.Destroy();
+        UniLog.Log($"Removed {unused.Count} unused imported skeleton template slot(s).");
+    }
+
+    internal static void ExcludeUnusedSkeletonFromPhysics(Slot root, VrchatAvatar avatar,
+        IReadOnlyDictionary<Slot, string> importedSources, IEnumerable<Slot> authoredSlots,
+        Dictionary<Slot, IReadOnlyList<Slot>> childOrder)
+    {
+        var unused = UnusedSkeletonTemplateNodes(root, avatar, importedSources, authoredSlots);
+        foreach (var parent in unused.Select(slot => slot.Parent).Distinct())
+            if (parent != null && !unused.Contains(parent))
+                childOrder[parent] = (childOrder.GetValueOrDefault(parent) ?? parent.Children)
+                    .Where(child => !unused.Contains(child)).ToArray();
+    }
+
+    private static HashSet<Slot> UnusedSkeletonTemplateNodes(Slot root, VrchatAvatar avatar,
         IReadOnlyDictionary<Slot, string> importedSources, IEnumerable<Slot> authoredSlots)
     {
         // An unpacked prefab can reparent/rename entire skin branches. The original
         // uninstantiated FBX is a template, not another scene instance. Its unused
         // branches must not survive solely because the import Rig registers them.
         // Never apply this to real FBX instances, or infer deletion from a bone name.
+        if (avatar.UninstantiatedFbxGuids.Count == 0) return [];
         var retained = authoredSlots.Where(slot => slot != null && !slot.IsDestroyed).ToHashSet();
         retained.Add(root);
         var components = root.GetComponentsInChildren<Component>().ToArray();
-        var rigs = components.OfType<Rig>().ToArray();
         var references = new List<IWorldElement>();
         foreach (var component in components)
             if (component is not Rig)
@@ -376,17 +422,11 @@ internal static class VrchatSceneSetup
         }
         var candidates = importedSources.Where(pair => avatar.UninstantiatedFbxGuids.Contains(pair.Value) &&
                 !pair.Key.IsDestroyed).Select(pair => pair.Key).OrderByDescending(Depth).ToArray();
-        int removed = 0;
+        var unused = new HashSet<Slot>();
         foreach (Slot slot in candidates)
-        {
-            if (slot.IsDestroyed || retained.Contains(slot) || slot.Children.Count != 0 || slot.ComponentCount != 0) continue;
-            foreach (var rig in rigs)
-                for (int index = rig.Bones.Count - 1; index >= 0; index--)
-                    if (rig.Bones[index] == slot) rig.Bones.RemoveAt(index);
-            slot.Destroy();
-            removed++;
-        }
-        if (removed > 0) UniLog.Log($"Removed {removed} unused imported skeleton template slot(s).");
+            if (!retained.Contains(slot) && slot.ComponentCount == 0 && slot.Children.All(unused.Contains))
+                unused.Add(slot);
+        return unused;
     }
 
     public static void ApplyHierarchyOrder(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> sources,
@@ -394,10 +434,13 @@ internal static class VrchatSceneSetup
         IReadOnlyDictionary<string, Slot> modelRoots = null)
     {
         foreach (var (parent, children) in ResolveHierarchyOrder(avatar, sources, paths, prefabSlots, modelRoots, log: true))
-        {
-            var ranks = children.Select((slot, index) => (slot, index)).ToDictionary(pair => pair.slot, pair => pair.index);
-            parent.SortChildren((a, b) => ranks[a].CompareTo(ranks[b]));
-        }
+            SortChildren(parent, children);
+    }
+
+    private static void SortChildren(Slot parent, IEnumerable<Slot> children)
+    {
+        var ranks = children.Select((slot, index) => (slot, index)).ToDictionary(pair => pair.slot, pair => pair.index);
+        parent.SortChildren((a, b) => ranks[a].CompareTo(ranks[b]));
     }
 
     internal static Dictionary<Slot, IReadOnlyList<Slot>> ResolveHierarchyOrder(VrchatAvatar avatar,
@@ -769,7 +812,8 @@ internal static class VrchatSceneSetup
 
     public static async Task ApplyModularAvatar(Slot root, VrchatAvatar avatar, IDictionary<int, Slot> physicsNodes = null,
         Func<VrchatBoneTarget, Slot> resolveTarget = null, Slot descriptorRoot = null, VrchatSkinRetargeter skins = null,
-        Func<Slot, float> metersPerUnit = null)
+        Func<Slot, float> metersPerUnit = null, VrchatMergeTrace trace = null,
+        IReadOnlyDictionary<Slot, IReadOnlyList<Slot>> sourceOrder = null)
     {
         skins ??= new VrchatSkinRetargeter();
         if (avatar.ModularMergeArmatures.Count == 0 && avatar.ModularBoneProxies.Count == 0)
@@ -784,12 +828,18 @@ internal static class VrchatSceneSetup
         bool captureUnits = metersPerUnit != null && avatar.ModularBoneProxies.Any(p => p.MatchScale);
         var nodes = slots.Select(slot => new VrchatModularAvatarPlan.Node(slot.Name, Index(slot.Parent),
             slot.GetComponent<MeshRenderer>() != null, captureUnits ? metersPerUnit(slot) : 1f)).ToArray();
+        if (sourceOrder != null)
+            foreach (var children in sourceOrder.Values)
+                for (int i = 0; i < children.Count; i++)
+                    if (indices.TryGetValue(children[i], out int index))
+                        nodes[index] = nodes[index] with { SiblingIndex = i };
         var identities = avatar.ModularMergeArmatures
             .SelectMany(m => new[] { m.SourceBoneTarget, m.TargetBoneTarget })
             .Concat(avatar.ModularBoneProxies.SelectMany(p => new[] { p.SourceBoneTarget, p.TargetBoneTarget }))
             .Where(t => t != null).Distinct().ToDictionary(t => t, t => Index(resolveTarget?.Invoke(t)));
         var plan = VrchatModularAvatarPlan.Create(nodes, identities, descriptorRoot == null ? null : Index(descriptorRoot),
             avatar.ModularMergeArmatures, avatar.ModularBoneProxies);
+        trace?.Capture(slots, nodes, plan);
 
         int merged = 0;
         foreach (var (merge, step) in avatar.ModularMergeArmatures.Zip(plan.Merges))
@@ -803,6 +853,13 @@ internal static class VrchatSceneSetup
                     slots[move.Source].SetParent(slots[move.Parent], keepGlobalTransform: true);
                 else if (edit is VrchatModularAvatarPlan.Remove)
                     slots[edit.Source].Destroy();
+            }
+            // SetParent can retain the previous slot order, regardless of the order of calls.
+            foreach (var moves in step.Edits.OfType<VrchatModularAvatarPlan.Reparent>().GroupBy(move => move.Parent))
+            {
+                Slot parent = slots[moves.Key];
+                var moved = moves.Select(move => slots[move.Source]).ToArray();
+                SortChildren(parent, parent.Children.Except(moved).Concat(moved));
             }
             merged += rewritten;
             UniLog.Log($"Modular Avatar Merge Armature: {merge.SourceName} -> {merge.TargetName}, " +

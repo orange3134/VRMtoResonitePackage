@@ -260,7 +260,19 @@ public static partial class VrchatAvatarParser
             selected.FbxPlacements ??= CollectFbxPlacements(package, selected.Source.Guid, primaryFbxGuid);
             FbxPlacement primaryPlacement = null;
             selected.FbxPlacements?.TryGetValue(primaryFbxGuid, out primaryPlacement);
-            ApplyFbxPlacement(avatar.PrimaryFbx, fbx, primaryPlacement);
+            var ownerScene = package.PrefabGraph.Scene(descriptorRoot.Guid);
+            bool UsesUnpackedSkeleton(YamlDocument owner) =>
+                owner is { ClassId: 1, Stripped: false } &&
+                primaryFbxGuid == selected.DescriptorFbxGuid && primaryPlacement?.ParentFbxGuid == null &&
+                !(primaryPlacement?.ParentTransforms.Count > 0) &&
+                RootAnimatorFbxGuid(package, ownerScene, owner) == primaryFbxGuid &&
+                !descriptorScenes.SelectMany(entry => entry.Scene.Documents.Values)
+                    .Any(d => d.ClassId == ClassPrefabInstance && d.Root["m_SourcePrefab"]?.Guid == primaryFbxGuid);
+            var descriptorOwner = ownerScene?.Doc(descriptorRoot.Id);
+            if (UsesUnpackedSkeleton(descriptorOwner))
+                ApplyUnpackedRootPlacement(package, descriptorRoot.Guid, ownerScene, descriptorOwner, avatar);
+            else
+                ApplyFbxPlacement(avatar.PrimaryFbx, fbx, primaryPlacement);
             foreach (string guid in selected.FbxGuidOverrides.Where(g =>
                          !string.Equals(g, primaryFbxGuid, StringComparison.OrdinalIgnoreCase)))
             {
@@ -1640,6 +1652,7 @@ public static partial class VrchatAvatarParser
 
     private static void ApplyFbxPlacement(VrchatFbxAsset model, UnityAsset fbx, FbxPlacement placement)
     {
+        model.OriginalGuid = fbx.SourceGuid ?? fbx.Guid;
         model.InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath);
         model.ParentFbxGuid = placement?.ParentFbxGuid;
         model.ParentNodeName = placement?.ParentNodeName;
@@ -1984,7 +1997,7 @@ public static partial class VrchatAvatarParser
                 {
                     if (generated != null && bones.Count != originalBones.Length)
                         throw new InvalidDataException($"Generated mesh bind pose/bone count mismatch: {rendererName}");
-                    int[] sourceIndices = bones.Count == originalBones.Length ? null :
+                    var recovery = bones.Count == originalBones.Length ? null :
                         ResolveShortenedBoneArray(package, sceneGuid, bones, copy, resolver);
                     for (int i = 0; i < bones.Count; i++)
                     {
@@ -1992,11 +2005,21 @@ public static partial class VrchatAvatarParser
                             bones[i].FileID ?? 0, avatar.FbxGuid);
                         if ((bones[i].FileID ?? 0) != 0 && bone?.Name == null)
                             throw new InvalidDataException($"複製メッシュのボーン参照を解決できません: {rendererName} / {i}");
-                        // Mesh weights address m_Bones by index even when the prefab predates
-                        // the FBX. Only recover targets beyond the end of the authored array.
                         copy.BoneTargets[i] = bone;
-                        if (sourceIndices != null && sourceIndices[i] >= bones.Count)
-                            copy.BoneTargets[sourceIndices[i]] = bone;
+                    }
+                    if (recovery != null)
+                    {
+                        var authored = copy.BoneTargets.ToDictionary();
+                        foreach (var (meshIndex, prefabIndex) in recovery)
+                            copy.BoneTargets[meshIndex] = authored[prefabIndex];
+                    }
+                    foreach (var (index, bone) in copy.BoneTargets)
+                    {
+                        if (bone.PrefabGuid == null ||
+                            !avatar.EditorOnlyPrefabObjects.TryGetValue(bone.PrefabGuid, out var excludedOwners)) continue;
+                        var boneTransform = package.PrefabGraph?.Scene(bone.PrefabGuid)?.Doc(bone.TransformFileId);
+                        if (boneTransform?.Root?["m_GameObject"]?.FileID is long owner && excludedOwners.Contains(owner))
+                            copy.EditorOnlyBoneIndices.Add(index);
                     }
                 }
                 avatar.MeshCopies.Add(copy);
@@ -2014,7 +2037,7 @@ public static partial class VrchatAvatarParser
         }
     }
 
-    private static int[] ResolveShortenedBoneArray(UnityPackage package, string sceneGuid,
+    private static Dictionary<int, int> ResolveShortenedBoneArray(UnityPackage package, string sceneGuid,
         IReadOnlyList<YamlNode> bones, VrchatMeshCopy copy, UnityModelFileIdResolver resolver)
     {
         // A saved renderer can predate unused bones added to its FBX. Only recover a
@@ -2042,13 +2065,35 @@ public static partial class VrchatAvatarParser
                 throw Mismatch();
             indices[i] = index;
         }
-        if (weighted.Where((used, index) => used && !included.Contains(index)).Any()) throw Mismatch();
+        if (weighted.Length != original.Count ||
+            weighted.Where((used, index) => used && !included.Contains(index)).Any()) throw Mismatch();
+        var recovery = RecoverSkinIndices(indices, weighted);
         UniLog.Warning($"Short prefab skin bone table: {copy.Name}, {bones.Count} references for {original.Count} mesh bones; " +
-                       "using authored indices and recovering out-of-range bindings by FBX identity.");
-        return indices;
+                       $"recovered {recovery.Count} bindings by FBX identity, including " +
+                       $"{recovery.Keys.Count(i => i < bones.Count)} shifted weighted bindings.");
+        return recovery;
 
         InvalidDataException Mismatch() => new(
             $"複製メッシュのボーン数が一致しません: {copy.Name} (Prefab={bones.Count}, FBX={original.Count})");
+    }
+
+    internal static Dictionary<int, int> RecoverSkinIndices(int[] indices, bool[] weighted)
+    {
+        int count = indices.Length, shift = weighted.Length - count;
+        var result = new Dictionary<int, int>();
+        for (int i = 0; i < count; i++)
+            if (indices[i] >= count) result.Add(indices[i], i);
+        if (!result.Keys.Any(i => weighted[i])) return result;
+
+        int ShiftedTailStart()
+        {
+            int start = count;
+            while (start > 0 && indices[start - 1] == start - 1 + shift) start--;
+            return indices.Take(start).Any(i => i >= start) ? count : start;
+        }
+        for (int i = ShiftedTailStart(); i + shift < count; i++)
+            if (weighted[i + shift]) result.Add(i + shift, i);
+        return result;
     }
 
     internal static VrchatBoneTarget ResolveCopiedBoneTarget(UnityPackage package, string guid, long fileId,
@@ -2919,7 +2964,7 @@ public static partial class VrchatAvatarParser
     private static List<PhysBoneInput> ReadPhysics(UnityPackage package,
         IReadOnlyDictionary<string, HashSet<long>> includedByScene, VrchatAvatar avatar)
     {
-        ParseModelHierarchyState(package, avatar);
+        ParseModelHierarchyState(package, avatar, includedByScene);
         var physics = new List<PhysBoneInput>();
         var colliders = new Dictionary<UnityObjectId, ColliderInput>();
         foreach (var entry in package.PrefabGraph.Scenes)

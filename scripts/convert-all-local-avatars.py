@@ -187,6 +187,9 @@ def compare_saved_blink(unity, report):
             or comparison.get("expected") is None or comparison.get("actual") is None):
         return None
     source = comparison["expected"]["bindings"]
+    fallback = comparison["actual"].get("fallback")
+    if fallback and not source:
+        source = fallback["bindings"]
     if unity.get("projection") == "vrm-humanoid":
         separate = {"Left", "Right"} <= {binding["side"] for binding in source}
         selected = {"Left", "Right"} if separate else {"Combined"}
@@ -218,6 +221,8 @@ def compare_saved_blink(unity, report):
                    for (path, side, shape, index), count in sorted(targets.items())]
     result = dict(status="different" if differences else "unverified" if unresolved else "matched",
                   differences=differences)
+    if fallback:
+        result["fallbackSource"] = fallback["source"]
     if unresolved:
         result["unresolvedRendererPaths"] = unresolved
     return result
@@ -333,13 +338,16 @@ def main():
             shutil.copytree(build, directory / "build")
             temp = directory / "temp"
             temp.mkdir()
-            env = dict(environment, TEMP=str(temp), TMP=str(temp))
+            env = dict(environment, TEMP=str(temp), TMP=str(temp), RESOPON_TRACE_MODULAR_AVATAR="1")
             invoke([str(input_path), *case.get("arguments", []), "--output", str(directory / "output")],
                    "convert.log")
             outputs = list((directory / "output").glob("*.resonitepackage"))
             if len(outputs) != 1:
                 raise RuntimeError(f"Expected one package, found {len(outputs)}")
             source_hash = sha256(outputs[0])
+            trace = Path(str(outputs[0]) + ".merges.json")
+            if trace.is_file():
+                item.update(mergeTracePath=str(trace), mergeTraceSha256=sha256(trace))
             invoke(["--inspect", str(outputs[0])], "inspect.log")
             if sha256(input_path) != item["inputSha256"]:
                 raise ValueError("Conversion input changed during validation: " + str(input_path))

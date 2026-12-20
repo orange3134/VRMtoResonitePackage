@@ -153,9 +153,9 @@ def compare(reference, slots, input_hash, validate_unity):
         differences.append(dict(kind="parser-blink-bindings"))
     elif blink_comparison["status"] != "matched":
         unverified.append(dict(kind="parser-blink-bindings", status=blink_comparison["status"]))
-    status = "different" if differences else "needs-review" if unverified else "matched-covered-fields"
+    status = "different" if differences else "no-differences" if unverified else "matched-covered-fields"
     parser_status = ("different" if any(d["kind"].startswith("parser-") for d in differences)
-                     else "needs-review" if blink_comparison["status"] != "matched" else "matched")
+                     else "unverified" if blink_comparison["status"] != "matched" else "matched")
     return dict(status=status, projection="vrm-humanoid",
                 parserStatus=parser_status, blinkComparison=blink_comparison,
                 summary=dict(unityBones=len(expected), parserBones=len(parser_paths), savedBones=len(targets),

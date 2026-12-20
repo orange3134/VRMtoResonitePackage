@@ -46,6 +46,7 @@ SkinnedMeshRenderer:
             using var view = UnityPrefabInstances.CreateView(package, prefabGuid, null);
             var scene = view.PrefabGraph.Scene(prefabGuid);
             var avatar = new VrchatAvatar { FbxGuid = scene.Doc(2).Root["m_Mesh"].Guid };
+            if (local) avatar.EditorOnlyPrefabObjects[prefabGuid] = new() { 201 };
             var resolver = view.ModelFileIds(avatar.FbxGuid);
             if (!resolver.MeshBoneNames["TailMesh"].SequenceEqual(expectedPalette) ||
                 !resolver.MeshWeightedBonesByPath["RootNode/TailMesh"].SequenceEqual(expectedPalette.Select(name => name != "Unused")))
@@ -55,6 +56,17 @@ SkinnedMeshRenderer:
                 throw new Exception("Bone table recovery must not change input assets");
             return avatar.MeshCopies.Single();
         }
+
+        var localCopy = Read(new[] { hips, unused, tail }, local: true);
+        var shifted = VrchatAvatarParser.RecoverSkinIndices([1, 0, 4, 5, 6, 7],
+            [false, false, false, false, true, true, true, true]);
+        if (shifted.Count != 4 || Enumerable.Range(4, 4).Any(i => shifted[i] != i - 2))
+            throw new Exception("Recover the entire shifted weighted run, including in-range references");
+        var retargeted = VrchatAvatarParser.RecoverSkinIndices([0, 3, 2, 4], [true, false, true, true, true]);
+        if (retargeted.Count != 1 || retargeted[4] != 3)
+            throw new Exception("An explicitly reordered run must retain authored in-range targets");
+        if (!localCopy.EditorOnlyBoneIndices.SetEquals(new[] { 1 }))
+            throw new Exception("Only the excluded prefab owner can mark its skin index, even with a same-named sibling");
 
         foreach (bool stripped in new[] { false, true })
         foreach (var references in new[] { new[] { hips, tail }, new[] { tail, hips } })

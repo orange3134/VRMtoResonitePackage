@@ -25,6 +25,56 @@ PrefabInstance:
 """;
         string input = asset("Assets/HierarchyStates.prefab", prefabGuid, Instance(10, "0") + Instance(20, "1") + $$"""
 
+    m_AddedGameObjects:
+    - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
+      insertIndex: 0
+      addedObject: {fileID: 108}
+    - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
+      insertIndex: 1
+      addedObject: {fileID: 104}
+    - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
+      insertIndex: -1
+      addedObject: {fileID: 102}
+--- !u!1 &101
+GameObject:
+  m_Name: Attachment
+--- !u!4 &102
+Transform:
+  m_GameObject: {fileID: 101}
+  m_Father: {fileID: 93}
+  m_RootOrder: 0
+--- !u!1 &103
+GameObject:
+  m_Name: Attachment
+--- !u!4 &104
+Transform:
+  m_GameObject: {fileID: 103}
+  m_Father: {fileID: 93}
+--- !u!1 &105
+GameObject:
+  m_Name: Legacy
+--- !u!4 &106
+Transform:
+  m_GameObject: {fileID: 105}
+  m_Father: {fileID: 92}
+  m_RootOrder: 1
+--- !u!1 &107
+GameObject:
+  m_Name: EditorAttachment
+  m_TagString: EditorOnly
+--- !u!224 &108
+RectTransform:
+  m_GameObject: {fileID: 107}
+  m_Father: {fileID: 93}
+--- !u!1 &109
+GameObject:
+  m_Name: LegacyCanvas
+--- !u!224 &110
+RectTransform:
+  m_GameObject: {fileID: 109}
+  m_Father: {fileID: 92}
+  m_RootOrder: 2
+
 --- !u!1 &1
 GameObject:
   m_Name: Avatar
@@ -74,6 +124,7 @@ Transform:
                     .Where(d => d.ClassId == 1001).Select(d => d.Root["m_SourcePrefab"].Guid).ToArray();
                 var avatar = new VrchatAvatar { FbxGuid = guids[0] };
                 avatar.AdditionalFbxs.Add(new() { Guid = guids[1] });
+                VrchatAvatarParser.CollectPrefabVisibility(view, prefabGuid, avatar);
                 typeof(VrchatAvatarParser).GetMethod("ParseRenderers", BindingFlags.NonPublic | BindingFlags.Static)!
                     .Invoke(null, new object[] { view, prefabGuid, avatar });
                 if (avatar.InactiveGameObjects.Any())
@@ -93,8 +144,11 @@ Transform:
                 {
                     var order = avatar.HierarchyOrders.Single(o => o.Parent.FbxGuid == guid && o.Parent.Path == "RootNode");
                     var expected = sort ? new[] { "Body", "Left", "Right" } : new[] { "Left", "Right", "Body" };
-                    if (!order.Children.Select(t => t.Name).SequenceEqual(expected))
+                    if (!order.Children.Where(t => t.FbxGuid != null).Select(t => t.Name).SequenceEqual(expected))
                         throw new Exception("Model hierarchy must honor sortHierarchyByName, including explicit false.");
+                    var childIds = order.Children.Select(t => t.TransformFileId).ToArray();
+                    if (guid == guids[0] ? childIds is not [0, 106, 110, 0, 0] : childIds is not [104, 0, 0, 0, 102])
+                        throw new Exception($"Unexpected child order after EditorOnly exclusion: {string.Join(", ", childIds)}.");
                 }
             }
         }
