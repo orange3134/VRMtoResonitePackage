@@ -81,6 +81,7 @@ public static partial class Converter
                 prefab?.RemoveTemplates(bindings.Nodes);
                 output = await ExportPackage(world, root, assets, displayName, output, packages,
                     prefab == null ? null : prefab.FinalizeHierarchy, profile);
+                prefab?.MergeTrace?.Write(root, output);
                 profile?.Mark("export-package");
 
                 MaterialInput ProjectMaterials()

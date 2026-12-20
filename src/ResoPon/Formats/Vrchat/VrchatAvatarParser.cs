@@ -1651,6 +1651,7 @@ public static partial class VrchatAvatarParser
 
     private static void ApplyFbxPlacement(VrchatFbxAsset model, UnityAsset fbx, FbxPlacement placement)
     {
+        model.OriginalGuid = fbx.SourceGuid ?? fbx.Guid;
         model.InstanceName = placement?.InstanceName ?? Path.GetFileNameWithoutExtension(fbx.LogicalPath);
         model.ParentFbxGuid = placement?.ParentFbxGuid;
         model.ParentNodeName = placement?.ParentNodeName;

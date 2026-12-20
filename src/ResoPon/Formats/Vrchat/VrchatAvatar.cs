@@ -57,7 +57,7 @@ public sealed class VrchatAvatar
     /// <summary>Additional FBXs composed into the selected prefab, such as separate hair/accessory models.</summary>
     public List<VrchatFbxAsset> AdditionalFbxs { get; } = new();
 
-    private VrchatFbxAsset FindFbx(string guid)
+    internal VrchatFbxAsset FindFbx(string guid)
     {
         if (guid == null) return null;
         if (string.Equals(guid, FbxGuid, StringComparison.OrdinalIgnoreCase)) return PrimaryFbx;
@@ -217,6 +217,7 @@ public sealed class VrchatAvatar
 
 public sealed class VrchatFbxAsset
 {
+    internal string OriginalGuid { get; set; }
     public string Path { get; set; }
     public string Guid { get; set; }
     public bool IsMeshTemplate { get; set; }

@@ -25,6 +25,7 @@ def module(name):
 unity_compare = module('compare-unity-reference')
 snapshot_check = module('check-package-snapshot')
 geometry = module('avatar_geometry')
+merge_tracking = module('merge_trace')
 
 
 def read_capture(path, parse=snapshot_check.parse_json, *, expected_digest=None, label=None):
@@ -618,7 +619,7 @@ def setup_slots(slots, children, incoming, helpers):
     return support
 
 
-def compare(unity, parser, converted, overrides=None):
+def compare(unity, parser, converted, overrides=None, merge_trace=None):
     unity_compare.validate_snapshot(unity)
     require(unity['schemaVersion'] == 2, 'resolved v2 reference required')
     if parser is not None:
@@ -796,6 +797,14 @@ def compare(unity, parser, converted, overrides=None):
     live_colliders = {c['transform'] for c in unity['sections']['colliders'] if c['id'] in live_collider_ids
                       and c['enabled'] and c['activeInHierarchy'] and c['transform'] not in excluded}
     differences, unverified = [], []
+    tracked = merge_tracking.resolve(merge_trace, converted['packageSha256'], transform_rows,
+                                     unity['sections']['renderers'], mapping, slots, generated_slots,
+                                     excluded, helpers, parser_status, differences, unverified)
+    tracked_targets = {sid: e['target'] for sid, e in tracked.items()}
+    placements = tracked_targets | mapping
+    absorbed = {sid for sid, e in tracked.items() if e['action'] == 'merged'}
+    for sid, entry in tracked.items():
+        transform_rows[sid]['mergeTraceIndex'] = entry['index']
     retained_editor_only = {}
     ambiguous_editor_only = set()
     for row in rows:
@@ -872,17 +881,17 @@ def compare(unity, parser, converted, overrides=None):
         row = {'sourceParent': parent, 'expected': expected, 'status': 'unverified'}
         sibling_orders.append(row)
         positions = {}
-        if parent in mapping:
+        if parent in placements:
             for child in expected:
-                if child not in mapping:
+                if child not in placements or child in absorbed:
                     continue
-                target, indices = mapping[child], []
-                while target and target != mapping[parent]:
+                target, indices = placements[child], []
+                while target and target != placements[parent]:
                     indices.append(slots[target]['siblingIndex'])
                     target = slots[target]['parent']
-                    if target in reverse and target != mapping[parent]:
+                    if target in reverse and target != placements[parent]:
                         break
-                if target == mapping[parent] and indices:
+                if target == placements[parent] and indices:
                     positions[child] = tuple(reversed(indices))
         actual = sorted(positions, key=positions.get)
         if len(positions) != len(expected):
@@ -892,10 +901,11 @@ def compare(unity, parser, converted, overrides=None):
                 if actual != subset:
                     differences.append(dict(kind='sibling-order', sourceParent=parent, partial=True,
                                             expected=subset, actual=actual))
-            if parent not in mapping:
+            if parent not in placements:
                 row['reason'] = 'source parent has no unique slot'
             else:
-                row['reason'] = 'some children lack a unique slot below this parent'
+                row['reason'] = ('merged children share the destination hierarchy' if absorbed.intersection(expected)
+                                 else 'some children lack a unique slot below this parent')
                 row['unverifiedChildren'] = [child for child in expected if child not in positions]
             unverified.append({'kind': 'sibling-order', **row})
             continue
@@ -1059,7 +1069,7 @@ def compare(unity, parser, converted, overrides=None):
             palette = weighted_palette(record)
             recovered = shifted_skin_targets(renderer, palette, sources) if palette and parser_status == 'matched' else {}
             row['boneTargets'] = compare_bone_targets(renderer, component, record,
-                                                      mapping, differences, unverified, merged=merged,
+                                                      placements, differences, unverified, merged=merged,
                                                       recovered=recovered, indexed=indexed if palette else None,
                                                       empty_geometry=bool(empty_reason) and row.get('geometryStatus') == 'matched')
     incoming = collections.defaultdict(list)
@@ -1081,11 +1091,12 @@ def compare(unity, parser, converted, overrides=None):
     source_names = collections.defaultdict(list)
     for sid, source in sources.items():
         source_names[source['name']].append(sid)
-    support = (generated_slots | setup_slots(slots, slot_children, incoming, helpers)) - reverse.keys()
+    traced_slots = set(tracked_targets.values()) - reverse.keys()
+    support = (generated_slots | setup_slots(slots, slot_children, incoming, helpers)) - reverse.keys() - traced_slots
     extras = [{'id': s['id'], 'parent': s['parent'], 'path': s['path'],
                'componentTypes': [c['type'] for c in s['components']], 'referencedBy': incoming[s['id']],
                'sameNameSourceIds': source_names[s['path'][-1]]}
-              for s in slots.values() if s['id'] not in reverse and s['id'] not in support]
+              for s in slots.values() if s['id'] not in reverse and s['id'] not in support and s['id'] not in traced_slots]
     extra_ids = {s['id'] for s in extras}
     branches, groups = [], collections.defaultdict(list)
     for extra in extras:
@@ -1104,7 +1115,7 @@ def compare(unity, parser, converted, overrides=None):
             merged_states[bone['sourceBone']].add(bone['status'])
     merged_sources = {sid: merged[sid][1] for sid, states in merged_states.items() if states == {'matched'}}
     unmatched_sources = [r for r in rows if r['target'] is None and r['sourceId'] not in excluded
-                         and r['sourceId'] not in merged_sources]
+                         and r['sourceId'] not in merged_sources and r['sourceId'] not in tracked]
     paired = {r['sourceId']: r['targetComponent'] for r in renderer_rows if 'targetComponent' in r}
     visemes = compare_visemes(unity, converted, slots, rows, paired, excluded)
     if visemes['status'] == 'different':
@@ -1128,6 +1139,8 @@ def compare(unity, parser, converted, overrides=None):
                         'unityTransforms': len(sources), 'convertedSlots': len(slots),
                         'mappingCandidates': len(mapping), 'unmappedSources': len(unmatched_sources),
                         'mergedSources': len(merged_sources),
+                        'tracedSources': len(tracked), 'tracedSlots': len(traced_slots),
+                        'traceActions': dict(collections.Counter(e['action'] for e in tracked.values())),
                         'partialSiblingOrders': sum('partialOrder' in group for group in sibling_orders),
                         'unmappedSlots': len(extras), 'generatedSlots': len(support), 'differences': len(differences),
                         'unverified': len(unverified), 'unresolvedOrNullBones': len(unresolved)},
@@ -1138,10 +1151,18 @@ def compare(unity, parser, converted, overrides=None):
             'transforms': rows, 'siblingOrders': sibling_orders, 'renderers': renderer_rows,
             'differences': differences, 'unverified': unverified,
             'mergedSources': merged_sources, 'generatedSlots': [i for i in slots if i in support],
+            'mergeTrace': tracked, 'tracedSlots': sorted(traced_slots),
             'unmappedSlots': extras, 'unmappedSubtrees': branches, 'unresolvedOrNullBones': unresolved}
 
 
-def compare_captures(unity, parser, converted, mapping_path=None, initial_pose_path=None):
+def read_merge_capture(record):
+    if 'mergeTracePath' not in record and 'mergeTraceSha256' not in record:
+        return None
+    require(record.get('mergeTracePath') and record.get('mergeTraceSha256'), 'incomplete merge trace evidence')
+    return read_capture(record['mergeTracePath'], expected_digest=record['mergeTraceSha256'], label='Merge trace')
+
+
+def compare_captures(unity, parser, converted, mapping_path=None, initial_pose_path=None, trace=None):
     inputs = {'unity': unity.evidence(), 'converted': converted.evidence()}
     if parser is not None:
         inputs['parser'] = parser.evidence()
@@ -1161,7 +1182,11 @@ def compare_captures(unity, parser, converted, mapping_path=None, initial_pose_p
                 'stale initial pose evidence')
         source = dict(source, initialPoseWeights=pose.data['initialPoseWeights'])
         inputs['initialPose'] = pose.evidence()
-    report = compare(source, parser.data if parser is not None else None, converted.data, overrides)
+    report = compare(source, parser.data if parser is not None else None, converted.data, overrides,
+                     trace.data if trace else None)
+    if trace:
+        require(sha256(trace.path) == trace.digest, 'merge trace changed during comparison')
+        inputs['mergeTrace'] = trace.evidence()
     report.update(inputs=inputs, packageSha256=converted.data['packageSha256'])
     return report
 
@@ -1173,13 +1198,15 @@ def main(argv=None):
     ap.add_argument('converted', type=Path)
     ap.add_argument('--report', type=Path, required=True)
     ap.add_argument('--mapping', type=Path, help='reviewed mapping bound to unitySha256 and packageSha256')
+    ap.add_argument('--merge-trace', type=Path, help='conversion trace bound to the saved package')
     ap.add_argument('--initial-pose', type=Path, help='source neutral weights by renderer ID and channel, bound to unitySha256')
     args = ap.parse_args(argv)
     try:
         unity = read_capture(args.unity, unity_compare.parse_snapshot)
         parser = read_capture(args.parser, unity_compare.parse_snapshot) if args.parser else None
         converted = read_capture(args.converted)
-        report = compare_captures(unity, parser, converted, args.mapping, args.initial_pose)
+        report = compare_captures(unity, parser, converted, args.mapping, args.initial_pose,
+                                  read_capture(args.merge_trace) if args.merge_trace else None)
         with args.report.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
         print(json.dumps(report['summary']))

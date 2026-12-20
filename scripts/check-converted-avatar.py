@@ -47,7 +47,12 @@ def review_saved_run(directory, mapping, unity, report, output, initial_pose=Non
             'Saved comparison input changed')
     require(evidence['packageSha256'] == converted.data['packageSha256'] == previous['packageSha256'],
             'Saved structure belongs to a different package')
-    result = comparison.compare_captures(unity, parser, converted, mapping, initial_pose)
+    trace = comparison.read_merge_capture(previous)
+    if trace:
+        captures['mergeTrace'] = trace
+    require(evidence['inputs'].get('mergeTrace') == (trace.evidence() if trace else None),
+            'Saved merge trace changed')
+    result = comparison.compare_captures(unity, parser, converted, mapping, initial_pose, trace)
     require(all(comparison.sha256(c.path) == c.digest for c in captures.values()) and
             comparison.sha256(previous_path) == previous_capture.digest and comparison.sha256(package) == previous['packageSha256'],
             'Saved conversion evidence changed during review')
@@ -128,7 +133,8 @@ def main(argv=None):
     build = output / 'build'
     temporary = output / 'temp'
     temporary.mkdir()
-    env = dict(os.environ, RESOPON_NOPAUSE='1', TEMP=str(temporary), TMP=str(temporary))
+    env = dict(os.environ, RESOPON_NOPAUSE='1', TEMP=str(temporary), TMP=str(temporary),
+               RESOPON_TRACE_MODULAR_AVATAR='1')
 
     def run(stage, command, accepted=(0,)):
         log_path = output / (stage + '.log')
@@ -177,6 +183,9 @@ def main(argv=None):
             report['stages']['conversion'] = 'passed'
             report['packagePath'] = str(package)
             report['packageSha256'] = comparison.sha256(package)
+            trace = Path(str(package) + '.merges.json')
+            if trace.is_file():
+                report.update(mergeTracePath=str(trace), mergeTraceSha256=comparison.sha256(trace))
         except (ValueError, OSError, subprocess.TimeoutExpired) as error:
             report['stages']['conversion'] = 'failed'
             report['errors'].append(str(error))
@@ -202,7 +211,8 @@ def main(argv=None):
             if report['stages']['parserParity'] == 'failed':
                 parser = None
             report['stages']['structureComparison'] = 'failed'
-            result = comparison.compare_captures(unity, parser, structure, args.mapping, args.initial_pose)
+            result = comparison.compare_captures(unity, parser, structure, args.mapping, args.initial_pose,
+                                                 comparison.read_merge_capture(report))
             replay.write_json(output / 'comparison.json', result)
             report['stages']['structureComparison'] = result['status']
             report['summary'] = result['summary']

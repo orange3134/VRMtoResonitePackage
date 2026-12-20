@@ -354,6 +354,9 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
 - 参照される追加FBXを再帰収集し、各FBXのmaterial mapを混ぜずに保持する。
 - `PrefabInstance.m_TransformParent` とsource objectを辿り、追加FBXを対応する親boneへ配置する。
 - Merge Armatureは同じsource/target名でもcomponentごとに適用する。
+  [骨格統合の追跡](converted-structure-tests.md#modular-avatar-の骨格統合を追跡する)では、
+  変更前のノード番号と置換表から統合先の Slot を保持し、保存時の子順と名前パスを記録する。
+  途中で消える骨、別の親へ移る骨、親と一緒に移動する子孫を区別する。
   Authored source/target hierarchies are captured even without physics or mesh-parent
   placements. Skin bone references select the owning FBX in multi-model unpacked prefabs;
   imported bones and their armature ancestors are reused only at verified full paths.

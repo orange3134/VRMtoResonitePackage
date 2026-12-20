@@ -46,6 +46,28 @@ class BatchReviewTests(unittest.TestCase):
         with mock.patch.object(batch.subprocess, 'run', side_effect=capture):
             return batch.check_case(self.case, self.root / 'output', self.root / 'dump.dll', 10)
 
+    def test_trace_digest_checked_and_saved_in_evidence(self):
+        trace = self.root / 'merges.json'
+        batch.write(trace, dict(format='resopon.modular-avatar-merges', schemaVersion=1,
+                                packageSha256=self.case['packageSha256'], warnings=[], entries=[]))
+        self.case.update(mergeTracePath=str(trace), mergeTraceSha256=batch.comparison.sha256(trace))
+        result = self.check()
+        evidence = batch.comparison.snapshot_check.load(Path(result['comparisonPath']))['inputs']
+        self.assertEqual(self.case['mergeTraceSha256'], evidence['mergeTrace']['sha256'])
+        trace.write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError, 'checksum changed'):
+            batch.comparison.read_merge_capture(self.case)
+
+    def test_merge_table_escapes_source_and_saved_paths(self):
+        report = dict(transforms=[dict(sourceId='r/1', sourcePath=['<Coat>', 'Bone'])],
+                      mergeTrace={'r/1': dict(action='merged', targetPath=['A&B', 'Bone'],
+                                              target='r/2/1', evidence='model-guid')})
+        batch.write_merge_table(self.root, report)
+        html = (self.root / 'merges.html').read_text(encoding='utf-8')
+        self.assertIn('&lt;Coat&gt; / Bone', html)
+        self.assertIn('A&amp;B / Bone', html)
+        self.assertIn('r/2/1', html)
+
     def test_unmapped_root_keeps_coverage_gap_without_a_difference(self):
         self.case['unityComparison']['status'] = 'different'
         result = self.check()

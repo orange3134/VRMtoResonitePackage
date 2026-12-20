@@ -114,6 +114,105 @@ class RigComparisonTests(unittest.TestCase):
     def compare(self):
         return comparison.compare(self.unity, self.unity, self.converted)
 
+    def make_trace(self):
+        armature = self.add_source('r/1', 'Armature')
+        hips = self.add_source(armature, 'Hips')
+        ribbon = self.add_source(hips, 'Ribbon')
+        tip = self.add_source(ribbon, 'Tip')
+        saved_ribbon = self.add_slot('r/0/0', 'Ribbon')
+        saved_tip = self.add_slot(saved_ribbon, 'Tip')
+        self.renderer['bones'][0] = ribbon
+        self.skin['bones'][0].update(target=saved_ribbon, serializedId='saved:' + saved_ribbon)
+        entries = []
+        for action, sid, target in [('merged', hips, 'r/0/0'), ('reparented', ribbon, saved_ribbon),
+                                    ('descendant', tip, saved_tip)]:
+            path = next(t['path'] for t in self.unity['sections']['transforms'] if t['id'] == sid).split('/')
+            slot = next(s for s in self.converted['slots'] if s['id'] == target)
+            entries.append(dict(index=len(entries)+1, action=action, sourceGuid='a'*32,
+                                sourcePath=['RootNode']+path, target=target, targetPath=slot['path'][1:],
+                                destinationPath=['Hips'] if action == 'merged' else path))
+        return dict(format='resopon.modular-avatar-merges', schemaVersion=1,
+                    packageSha256=self.converted['packageSha256'], warnings=[], entries=entries)
+
+    def traced(self, trace):
+        return comparison.compare(self.unity, self.unity, self.converted, merge_trace=trace)
+
+    def test_merge_trace_resolves_moved_bones_and_checks_the_saved_skin(self):
+        trace = self.make_trace()
+        result = self.traced(trace)
+        self.assertEqual([], result['differences'])
+        self.assertEqual(3, result['summary']['tracedSources'])
+        self.assertEqual(2, result['summary']['tracedSlots'])
+        self.assertEqual(1, result['summary']['unmappedSources'])
+        self.assertEqual({'matched': 1}, result['summary']['boneTargets'])
+        self.skin['bones'][0] = self.skin['bones'][1].copy()
+        self.assertIn('bone-target', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_merge_trace_rejects_wrong_package_or_saved_path(self):
+        trace = self.make_trace()
+        with mock.patch.dict(trace, packageSha256='b'*64), self.assertRaisesRegex(ValueError, 'different package'):
+            self.traced(trace)
+        trace['entries'][0]['targetPath'] = ['Other']
+        with self.assertRaisesRegex(ValueError, 'ID/path mismatch'):
+            self.traced(trace)
+
+    def test_merge_trace_does_not_claim_ambiguous_or_foreign_sources(self):
+        trace = self.make_trace()
+        duplicate = dict(trace['entries'][0], index=4)
+        trace['entries'].append(duplicate)
+        trace['entries'][1]['sourceGuid'] = 'b'*32
+        trace['entries'][2].update(target=None, targetPath=None)
+        result = self.traced(trace)
+        self.assertEqual({}, result['mergeTrace'])
+        self.assertEqual(3, sum(u['kind'] == 'merge-armature' for u in result['unverified']))
+        self.assertGreater(result['summary']['unmappedSlots'], 2)
+
+    def test_merge_trace_requires_parser_parity_and_independent_placement(self):
+        trace = self.make_trace()
+        result = comparison.compare(self.unity, None, self.converted, merge_trace=trace)
+        self.assertEqual({}, result['mergeTrace'])
+        trace['entries'][0]['sourceGuid'] = None
+        trace['entries'][1]['sourceGuid'] = None
+        result = self.traced(trace)
+        self.assertEqual('placed-path', result['mergeTrace']['r/1/0/0']['evidence'])
+        self.add_slot('r/0', 'Coat')
+        self.assertNotIn('r/1/0/0', self.traced(trace)['mergeTrace'])
+
+    def test_unpacked_merge_requires_matching_model_under_the_same_placement(self):
+        trace = self.make_trace()
+        self.renderer['mesh']['guid'] = 'b'*32
+        entry = trace['entries'][0]
+        entry['sourceGuid'] = 'b'*32
+        entry['sourcePath'] = ['Avatar', 'Coat', 'RootNode', 'Armature', 'Hips']
+        result = self.traced(trace)
+        self.assertEqual('prefab-mesh-guid', result['mergeTrace']['r/1/0/0']['evidence'])
+        self.renderer['mesh']['guid'] = 'c'*32
+        self.assertNotIn('r/1/0/0', self.traced(trace)['mergeTrace'])
+
+    def test_merge_trace_checks_destination_and_single_child_parent(self):
+        trace = self.make_trace()
+        trace['entries'][0].update(target='r/0/1', targetPath=['CenteredRoot', 'Coat'])
+        self.assertIn('merge-target', [d['kind'] for d in self.traced(trace)['differences']])
+        trace['entries'][0].update(target='r/0/0', targetPath=['CenteredRoot', 'Hips'])
+        target = self.add_slot('r/0/1', 'Tip')
+        trace['entries'][2].update(target=target, targetPath=['CenteredRoot', 'Coat', 'Tip'])
+        self.assertIn('merge-parent', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_merge_trace_checks_relative_order_after_reparenting(self):
+        trace = self.make_trace()
+        self.add_source('r/1/0/0', 'Flower')
+        target = self.add_slot('r/0/0', 'Flower')
+        trace['entries'].append(dict(trace['entries'][1], index=4,
+                                     sourcePath=['Coat', 'Armature', 'Hips', 'Flower'],
+                                     target=target, targetPath=['CenteredRoot', 'Hips', 'Flower']))
+        self.assertEqual('matched', self.traced(trace)['siblingOrders'][-1]['status'])
+        ribbon, tip, flower = trace['entries'][1:]
+        changes = {ribbon['target']: target, target: ribbon['target'], tip['target']: target + '/0'}
+        remap_slots(self.converted, changes)
+        for entry in (ribbon, tip, flower):
+            entry['target'] = changes[entry['target']]
+        self.assertIn('sibling-order', [d['kind'] for d in self.traced(trace)['differences']])
+
     def test_numbered_root_requires_distinct_rig_anchors_and_all_branches(self):
         for slot in self.converted['slots']:
             slot['path'][0] = 'Avatar 2'

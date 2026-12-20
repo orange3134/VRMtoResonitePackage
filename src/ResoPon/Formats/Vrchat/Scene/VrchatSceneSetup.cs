@@ -793,7 +793,7 @@ internal static class VrchatSceneSetup
 
     public static async Task ApplyModularAvatar(Slot root, VrchatAvatar avatar, IDictionary<int, Slot> physicsNodes = null,
         Func<VrchatBoneTarget, Slot> resolveTarget = null, Slot descriptorRoot = null, VrchatSkinRetargeter skins = null,
-        Func<Slot, float> metersPerUnit = null)
+        Func<Slot, float> metersPerUnit = null, VrchatMergeTrace trace = null)
     {
         skins ??= new VrchatSkinRetargeter();
         if (avatar.ModularMergeArmatures.Count == 0 && avatar.ModularBoneProxies.Count == 0)
@@ -814,6 +814,7 @@ internal static class VrchatSceneSetup
             .Where(t => t != null).Distinct().ToDictionary(t => t, t => Index(resolveTarget?.Invoke(t)));
         var plan = VrchatModularAvatarPlan.Create(nodes, identities, descriptorRoot == null ? null : Index(descriptorRoot),
             avatar.ModularMergeArmatures, avatar.ModularBoneProxies);
+        trace?.Capture(slots, nodes, plan);
 
         int merged = 0;
         foreach (var (merge, step) in avatar.ModularMergeArmatures.Zip(plan.Merges))

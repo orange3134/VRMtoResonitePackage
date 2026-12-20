@@ -46,6 +46,7 @@ public static partial class Converter
         private Dictionary<string, Slot> authoredObjects, prefabSlots;
         private Slot descriptorRoot;
         private VrchatSkinRetargeter skins;
+        public VrchatMergeTrace MergeTrace { get; private set; }
 
         public float3? ViewPosition { get; private set; }
         public Func<Slot, float> MetersPerUnit { get; private set; }
@@ -147,10 +148,12 @@ public static partial class Converter
 
         public async Task ApplyModularAvatar(Dictionary<int, Slot> physicsNodes, bool hasChains)
         {
+            if (Environment.GetEnvironmentVariable("RESOPON_TRACE_MODULAR_AVATAR") == "1")
+                MergeTrace = new VrchatMergeTrace(avatar, importedMeshSources);
             MetersPerUnit = hasChains || avatar.ModularBoneProxies.Any(p => p.MatchScale)
                 ? VrchatSceneSetup.CaptureTransformUnits(root, avatar, importedMeshSources, authoredObjects) : null;
             await VrchatSceneSetup.ApplyModularAvatar(root, avatar, physicsNodes,
-                Resolve, descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins, MetersPerUnit);
+                Resolve, descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins, MetersPerUnit, MergeTrace);
             PhysicsOrder = !hasChains ? null : VrchatSceneSetup.ResolveHierarchyOrder(
                 avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
         }
