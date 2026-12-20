@@ -312,7 +312,6 @@ def weighted_palette(record):
 
 
 def rig_helpers(slots):
-    """Only skip pivots confirmed by both the solver/driver and the rig bone."""
     components = [c for s in slots.values() for c in s['components']]
     rigs = [c['rigBones'] for c in components if c['type'] == '[FrooxEngine]FrooxEngine.BipedRig']
     if len(rigs) != 1:
@@ -340,7 +339,6 @@ def rig_helpers(slots):
 
 
 def merged_bone_candidates(rows, mapping, hips, slots, generated):
-    """Predict accessory bone targets independently of the saved skin's bone references."""
     by_source = {r['sourceId']: r for r in rows}
     primary = next((sid for sid, target in mapping.items() if target == hips), None)
     if not primary:
@@ -354,7 +352,6 @@ def merged_bone_candidates(rows, mapping, hips, slots, generated):
     candidates = {}
     for row in rows:
         sid, path = row['sourceId'], tuple(row['sourcePath'])
-        # Require a separate accessory, its removed armature and a unique hips subtree.
         if row['status'] != 'unmapped' or len(path) < 3 or not path[2].startswith(hip_name):
             continue
         suffix = path[2][len(hip_name):]
@@ -374,16 +371,13 @@ def merged_bone_candidates(rows, mapping, hips, slots, generated):
         relative = tuple(n.removesuffix(suffix) for n in path[2:])
         matches = paths[relative]
         if len(matches) == 1:
-            # A numeric suffix needs independent evidence from the original Unity mesh.
             required = {b['sourceId']: n for b, n in zip(reversed(branch), relative)} if suffix else {}
-            # For other rig names, require the renderer to identify this exact hip.
             required_root = None if path[1].lower().startswith('armature') else branch[-1]['sourceId']
             candidates[sid] = (owner, matches[0], required, required_root)
     return candidates
 
 
 def shifted_skin_targets(renderer, palette, sources):
-    """Check a shortened prefab against the independent Unity mesh palette."""
     names, used = palette
     bones = renderer['bones']
     shift = len(names) - len(bones)
@@ -460,8 +454,6 @@ def compare_bone_targets(renderer, component, source_record, mapping, difference
         source_counts = collections.Counter(names)
         saved_counts = collections.Counter(saved_names)
         saved_by_name = {saved_names[j]: j for j in saved_used if saved_counts[saved_names[j]] == 1}
-        # Some Unity-generated meshes have no source bone names. Only use
-        # indexed evidence when all used references and both layouts agree.
         renamed = [i for i, (a, b) in enumerate(zip(names, saved_names)) if a != b]
         single_rename = (len(renamed) == 1 and len(names) > 1 and all(names) and all(saved_names)
                          and source_counts[names[renamed[0]]] == saved_counts[saved_names[renamed[0]]] == 1
@@ -472,7 +464,6 @@ def compare_bone_targets(renderer, component, source_record, mapping, difference
                        and all(expected[i] and expected[i] == actual[i] for i in used))
         expected_targets = {expected[i] if i < len(expected) else None for i in used}
         actual_targets = {actual[j] for j in saved_used if j < len(actual)}
-        # Unnamed palettes can establish which bones are used, but not their assignment.
         if None not in expected_targets and None not in actual_targets and all(j < len(actual) for j in saved_used):
             layout['targetSet'] = 'matched' if expected_targets == actual_targets else 'different'
         paired = set()
@@ -521,7 +512,6 @@ def compare_bone_targets(renderer, component, source_record, mapping, difference
 
 
 def refine_hierarchy(rows, mapping, reverse, sources, source_children, slots, slot_children, generated, reserved):
-    """Use identified parent and child branches, never the first duplicate name."""
     for row in sorted(rows, key=lambda r: len(r['sourcePath'])):
         sid = row['sourceId']
         source = sources[sid]
@@ -533,8 +523,6 @@ def refine_hierarchy(rows, mapping, reverse, sources, source_children, slots, sl
         candidates = [t for t in row['candidates'] if slots[t]['parent'] == parent]
         status = 'parent-path-candidate'
         if not row['candidates'] and len(siblings) == 1:
-            # An instantiated FBX can keep a single identity wrapper with the
-            # same name as its placement. Match only an original model child.
             root = sources[source['parent']]['originalSource']
             children = slot_children[parent]
             if (root['fileId'] != '-8679921383154817045' or not root['guid']
@@ -565,9 +553,6 @@ def refine_hierarchy(rows, mapping, reverse, sources, source_children, slots, sl
 
 
 def indexed_skin_bones(rows, mapping, sources, source_children, slots, slot_children, generated, reserved):
-    # For the skin comparison only, use an indexed path under an identified
-    # parent when both sides have the same complete group of namesakes.
-    # Never use this projection to assert that sibling order itself is correct.
     indexed = {}
     for row in sorted(rows, key=lambda r: len(r['sourcePath'])):
         sid = row['sourceId']
@@ -594,7 +579,6 @@ def indexed_skin_bones(rows, mapping, sources, source_children, slots, slot_chil
 
 
 def setup_slots(slots, children, incoming, helpers):
-    """Classify output-only setup slots after mapping. Never discard an entire rig branch."""
     support = set(helpers.values())
     engine = '[FrooxEngine]FrooxEngine.'
     roles = {engine + name for name in (
@@ -614,7 +598,6 @@ def setup_slots(slots, children, incoming, helpers):
                         and slot['path'][1:] == ['CenteredRoot'])
                     or (kind == engine + 'CommonAvatar.AvatarVoiceRangeVisualizer' and field == 'VisualRoot')):
                 support.add(sid)
-    # Include empty asset folders only when all their children are known resources.
     for sid, slot in reversed(slots.items()):
         if (slot['path'][1:2] == ['Assets'] and not slot['components'] and children.get(sid)
                 and all(c['id'] in support for c in children[sid])):
@@ -762,20 +745,18 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
     hips = rig.get('Hips')
     root_name = sources['r']['name']
     saved_name = slots['r']['path'][0]
-    # Unity may number the selected instance while the capture names its prefab.
-    # Require a complete, distinct set of top-level branches and both rig anchors.
-    numbered = (re.fullmatch(re.escape(root_name) + r' [1-9][0-9]*', saved_name)
+    def matches_numbered_root():
+        return (re.fullmatch(re.escape(root_name) + r' [1-9][0-9]*', saved_name)
                 and rig.get('Head') in reverse and rig['Head'] != hips and len(source_children['r']) >= 2
                 and all(c['id'] in mapping and slots[mapping[c['id']]]['path'][1:-1] == ['CenteredRoot']
                         for c in source_children['r']))
+
     if (hips in reverse and 'r' not in overrides and 'r' not in overrides.values() and
-            'r' not in excluded and (root_name == saved_name or numbered) and
+            'r' not in excluded and (root_name == saved_name or matches_numbered_root()) and
             slots[hips]['path'][1:2] == ['CenteredRoot']):
         root = next(r for r in rows if r['sourceId'] == 'r')
         root.update(target='r', converted=slots['r'], status='rig-root-candidate', candidates=['r'])
         mapping['r'] = reverse['r'] = 'r'
-    # A top-level mesh can share a name with a bone. Only disambiguate if every
-    # other candidate is already under a different identified source branch.
     if 'r' in mapping:
         identified = reverse.copy()
         for row in rows:
@@ -798,7 +779,6 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
     refine_hierarchy(rows, mapping, reverse, sources, source_children, slots, slot_children, generated_slots, overrides)
     transform_rows = {row['sourceId']: row for row in rows}
     indexed = indexed_skin_bones(rows, mapping, sources, source_children, slots, slot_children, generated_slots, overrides)
-    # An inferred hierarchy root is not a reviewed basis for world-space measurements.
     sphere_mapping = {target: sid for target, sid in reverse.items() if sid != 'r' or 'r' in overrides}
     merged = merged_bone_candidates(rows, mapping, hips, slots, generated_slots)
     live_collider_ids = {cid for pb in unity['sections']['physBones'] if pb.get('activeInHierarchy')
@@ -820,6 +800,15 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
         row['mergeTraceIndex'] = entry['index']
         if not row['target']:
             row.update(status='traced', traceTarget=entry['target'])
+    def live_replacement(sid, target):
+        if (sources[sid]['activeInHierarchy'] or sources[sid]['activeSelf']
+                or not slots[target]['activeInHierarchy'] or not slots[target]['activeSelf']):
+            return None
+        live = [other for other in live_colliders if other in merged and merged[other][1] == target
+                and not merged[other][2] and not merged[other][3]
+                and at_parent_origin(sources[other]['localPosition'])]
+        return live[0] if len(live) == 1 else None
+
     retained_editor_only = {}
     ambiguous_editor_only = set()
     for row in rows:
@@ -847,16 +836,9 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
             detail = dict(kind='editor-only-transform', sourceId=sid, candidates=candidates)
             unique = len(candidates) == 1 and len(by_path[source_path(sid)]) == 1
             if sid not in overrides and unique and competing_collider(sid, candidates[0]):
-                target = candidates[0]
-                # An active accessory can merge its collider into the exact path
-                # vacated by a disabled EditorOnly collider. Require evidence
-                # from the accessory's live physics and rig hierarchy.
-                live = [other for other in live_colliders if other in merged and merged[other][1] == target
-                        and not merged[other][2] and not merged[other][3]
-                        and at_parent_origin(sources[other]['localPosition'])]
-                if (len(live) == 1 and not sources[sid]['activeInHierarchy'] and slots[target]['activeInHierarchy']
-                        and not sources[sid]['activeSelf'] and slots[target]['activeSelf']):
-                    row.update(reason='EditorOnly path reused by live merged collider', mergedCollider=live[0])
+                replacement = live_replacement(sid, candidates[0])
+                if replacement is not None:
+                    row.update(reason='EditorOnly path reused by live merged collider', mergedCollider=replacement)
                     continue
                 row['reason'] = detail['reason'] = 'competing collider at the parent origin'
                 unique = False
@@ -874,6 +856,8 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
             if source[field] != slot[field]:
                 differences.append({'kind': field, 'sourceId': sid, 'target': target,
                                     'expected': source[field], 'actual': slot[field]})
+        if sid in tracked and tracked[sid]['action'] == 'proxy':
+            continue
         parent = slot['parent']
         while parent and parent not in reverse:
             parent = slots[parent]['parent']

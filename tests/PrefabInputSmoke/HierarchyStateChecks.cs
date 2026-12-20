@@ -28,6 +28,9 @@ PrefabInstance:
     m_AddedGameObjects:
     - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
       insertIndex: 0
+      addedObject: {fileID: 108}
+    - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
+      insertIndex: 1
       addedObject: {fileID: 104}
     - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
       insertIndex: -1
@@ -55,6 +58,14 @@ Transform:
   m_GameObject: {fileID: 105}
   m_Father: {fileID: 92}
   m_RootOrder: 1
+--- !u!1 &107
+GameObject:
+  m_Name: EditorAttachment
+  m_TagString: EditorOnly
+--- !u!4 &108
+Transform:
+  m_GameObject: {fileID: 107}
+  m_Father: {fileID: 93}
 
 --- !u!1 &1
 GameObject:
@@ -105,6 +116,7 @@ Transform:
                     .Where(d => d.ClassId == 1001).Select(d => d.Root["m_SourcePrefab"].Guid).ToArray();
                 var avatar = new VrchatAvatar { FbxGuid = guids[0] };
                 avatar.AdditionalFbxs.Add(new() { Guid = guids[1] });
+                VrchatAvatarParser.CollectPrefabVisibility(view, prefabGuid, avatar);
                 typeof(VrchatAvatarParser).GetMethod("ParseRenderers", BindingFlags.NonPublic | BindingFlags.Static)!
                     .Invoke(null, new object[] { view, prefabGuid, avatar });
                 if (avatar.InactiveGameObjects.Any())
@@ -128,7 +140,7 @@ Transform:
                         throw new Exception("Model hierarchy must honor sortHierarchyByName, including explicit false.");
                     var childIds = order.Children.Select(t => t.TransformFileId).ToArray();
                     if (guid == guids[0] ? childIds is not [0, 106, 0, 0] : childIds is not [104, 0, 0, 0, 102])
-                        throw new Exception("Prefab insertions must use occurrence identity, explicit indices and legacy root order.");
+                        throw new Exception($"Unexpected child order after EditorOnly exclusion: {string.Join(", ", childIds)}.");
                 }
             }
         }

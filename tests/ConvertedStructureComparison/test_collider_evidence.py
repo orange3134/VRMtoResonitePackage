@@ -46,6 +46,21 @@ class ColliderEvidenceTests(unittest.TestCase):
         self.assertEqual(result['chains'][0]['spheres'], ['r/0/0:0'])
         self.assertEqual([], self.differences + self.unverified)
 
+    def test_separate_attachments_merged_into_one_slot_keep_both_spheres(self):
+        sections = self.unity['sections']
+        sections['transforms'].append(dict(sections['transforms'][0], id='accessory'))
+        sections['colliders'].append(dict(self.collider, id='other', root='accessory'))
+        self.parser['colliderShapes']['other'] = self.shape
+        self.placements['accessory'] = 'r/0'
+        self.bone['colliders'].append('other')
+        self.add_sphere(20)
+        first, second = self.compare()[self.owner]
+        self.assertEqual(['r/0/0:0'], first['chains'][0]['spheres'])
+        self.assertEqual(['r/0/1:0'], second['chains'][0]['spheres'])
+        self.refs.pop()
+        self.assertEqual({}, self.compare())
+        self.assertTrue(self.differences)
+
     def test_capsule_checks_actual_ordered_references(self):
         self.shape.update(shapeType=1, height=.25)
         self.add_sphere(20 - 25 / 6)

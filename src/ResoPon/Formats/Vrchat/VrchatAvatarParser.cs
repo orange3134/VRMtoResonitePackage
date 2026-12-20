@@ -260,16 +260,17 @@ public static partial class VrchatAvatarParser
             selected.FbxPlacements ??= CollectFbxPlacements(package, selected.Source.Guid, primaryFbxGuid);
             FbxPlacement primaryPlacement = null;
             selected.FbxPlacements?.TryGetValue(primaryFbxGuid, out primaryPlacement);
-            // A direct Mesh reference also creates a placement record. Only an
-            // actual FBX instance supplies a root for the imported skeleton.
             var ownerScene = package.PrefabGraph.Scene(descriptorRoot.Guid);
-            if (ownerScene?.Doc(descriptorRoot.Id) is { ClassId: 1, Stripped: false } owner &&
+            bool UsesUnpackedSkeleton(YamlDocument owner) =>
+                owner is { ClassId: 1, Stripped: false } &&
                 primaryFbxGuid == selected.DescriptorFbxGuid && primaryPlacement?.ParentFbxGuid == null &&
                 !(primaryPlacement?.ParentTransforms.Count > 0) &&
                 RootAnimatorFbxGuid(package, ownerScene, owner) == primaryFbxGuid &&
-                !package.PrefabGraph.Scenes.SelectMany(entry => entry.Scene.Documents.Values)
-                    .Any(d => d.ClassId == ClassPrefabInstance && d.Root["m_SourcePrefab"]?.Guid == primaryFbxGuid))
-                ApplyUnpackedRootPlacement(package, descriptorRoot.Guid, ownerScene, owner, avatar);
+                !descriptorScenes.SelectMany(entry => entry.Scene.Documents.Values)
+                    .Any(d => d.ClassId == ClassPrefabInstance && d.Root["m_SourcePrefab"]?.Guid == primaryFbxGuid);
+            var descriptorOwner = ownerScene?.Doc(descriptorRoot.Id);
+            if (UsesUnpackedSkeleton(descriptorOwner))
+                ApplyUnpackedRootPlacement(package, descriptorRoot.Guid, ownerScene, descriptorOwner, avatar);
             else
                 ApplyFbxPlacement(avatar.PrimaryFbx, fbx, primaryPlacement);
             foreach (string guid in selected.FbxGuidOverrides.Where(g =>
@@ -2006,14 +2007,12 @@ public static partial class VrchatAvatarParser
                             throw new InvalidDataException($"複製メッシュのボーン参照を解決できません: {rendererName} / {i}");
                         copy.BoneTargets[i] = bone;
                     }
-                    // Read the original references before overwriting any overlapping index.
                     if (recovery != null)
                     {
                         var authored = copy.BoneTargets.ToDictionary();
                         foreach (var (meshIndex, prefabIndex) in recovery)
                             copy.BoneTargets[meshIndex] = authored[prefabIndex];
                     }
-                    // Unpacked bones have a prefab owner even when no FBX object carries the tag.
                     foreach (var (index, bone) in copy.BoneTargets)
                     {
                         if (bone.PrefabGuid == null ||
@@ -2080,19 +2079,19 @@ public static partial class VrchatAvatarParser
 
     internal static Dictionary<int, int> RecoverSkinIndices(int[] indices, bool[] weighted)
     {
-        // The caller proved a one-to-one FBX joint subset containing every used bone.
-        // Preserve authored overrides unless an omitted block of unused joints shifts
-        // the entire following run and leaves weighted references beyond the array.
         int count = indices.Length, shift = weighted.Length - count;
         var result = new Dictionary<int, int>();
         for (int i = 0; i < count; i++)
             if (indices[i] >= count) result.Add(indices[i], i);
         if (!result.Keys.Any(i => weighted[i])) return result;
 
-        int start = count;
-        while (start > 0 && indices[start - 1] == start - 1 + shift) start--;
-        if (start == count || indices.Take(start).Any(i => i >= start)) return result;
-        for (int i = start; i + shift < count; i++)
+        int ShiftedTailStart()
+        {
+            int start = count;
+            while (start > 0 && indices[start - 1] == start - 1 + shift) start--;
+            return indices.Take(start).Any(i => i >= start) ? count : start;
+        }
+        for (int i = ShiftedTailStart(); i + shift < count; i++)
             if (weighted[i + shift]) result.Add(i + shift, i);
         return result;
     }

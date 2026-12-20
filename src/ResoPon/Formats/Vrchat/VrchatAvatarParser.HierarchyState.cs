@@ -7,8 +7,14 @@ public static partial class VrchatAvatarParser
     private static void ParseModelHierarchyState(UnityPackage package, VrchatAvatar avatar,
         IReadOnlyDictionary<string, HashSet<long>> includedByScene)
     {
-        var additions = ModelChildAdditions(package, includedByScene)
+        var additions = ModelChildAdditions(package)
             .ToLookup(a => (a.Parent.FbxGuid, UnityModelPath.Normalize(a.Parent.Path)));
+        bool IsExcluded(VrchatBoneTarget child)
+        {
+            if (child.PrefabGuid == null) return avatar.EditorOnlyFbxGuids.Contains(child.FbxGuid);
+            var transform = package.PrefabGraph.Scene(child.PrefabGuid).Doc(child.TransformFileId);
+            return !includedByScene[child.PrefabGuid].Contains(transform.Root["m_GameObject"]?.FileID ?? 0);
+        }
         // Prefab Transform documents cover unpacked nodes, but imported model nodes
         // live in the FBX. Preserve the importer's source order policy before applying
         // explicit prefab child arrays. Use original paths even when objects are renamed.
@@ -37,6 +43,7 @@ public static partial class VrchatAvatarParser
                     int index = addition.Index;
                     ordered.Insert(index < 0 ? ordered.Count : Math.Min(index, ordered.Count), addition.Child);
                 }
+                ordered.RemoveAll(IsExcluded);
                 if (ordered.Count > 1) avatar.HierarchyOrders.Add(new(Target(parent), ordered));
             }
             foreach (var modification in package.PrefabGraph.Modifications.Where(m => m.Target.Occurrence == guid &&
@@ -57,8 +64,7 @@ public static partial class VrchatAvatarParser
 
     private sealed record ModelChild(VrchatBoneTarget Parent, VrchatBoneTarget Child, int Index);
 
-    private static IEnumerable<ModelChild> ModelChildAdditions(UnityPackage package,
-        IReadOnlyDictionary<string, HashSet<long>> includedByScene)
+    private static IEnumerable<ModelChild> ModelChildAdditions(UnityPackage package)
     {
         var graph = package.PrefabGraph;
         VrchatBoneTarget Target(UnityObjectId id)
@@ -69,13 +75,10 @@ public static partial class VrchatAvatarParser
             var scene = graph.Scene(id.Occurrence);
             var transform = scene?.Doc(id.FileId);
             if (transform?.ClassId == 1) transform = scene.TransformOfGameObject(id.FileId);
-            if (transform?.ClassId != 4 || !includedByScene[id.Occurrence].Contains(transform.Root["m_GameObject"]?.FileID ?? 0))
-                return null;
+            if (transform?.ClassId != 4) return null;
             return new(null, null, null, id.Occurrence, transform.FileId);
         }
 
-        // Occurrences are composed base first. Resolve both sides through stripped
-        // aliases so a variant can insert another prefab or a whole model.
         var added = new Dictionary<VrchatBoneTarget, ModelChild>();
         foreach (var (guid, scene) in graph.Scenes)
         foreach (var instance in scene.Documents.Values.Where(d => d.ClassId == ClassPrefabInstance))

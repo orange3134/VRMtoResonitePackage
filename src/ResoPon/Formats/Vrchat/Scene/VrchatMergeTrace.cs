@@ -4,7 +4,6 @@ using FrooxEngine;
 
 namespace VrmToResonitePackage.Vrchat;
 
-/// <summary>Opt-in conversion evidence. Never attach diagnostics to the exported avatar.</summary>
 internal sealed class VrchatMergeTrace(VrchatAvatar avatar, IReadOnlyDictionary<Slot, string> models)
 {
     private sealed record Entry(int Index, string[] SourcePath, string Occurrence, string SourceGuid,
@@ -35,8 +34,6 @@ internal sealed class VrchatMergeTrace(VrchatAvatar avatar, IReadOnlyDictionary<
 
     public void Capture(Slot[] slots, VrchatModularAvatarPlan.Node[] nodes, VrchatModularAvatarPlan plan)
     {
-        // The plan indexes the original tree. Remember identities before Destroy
-        // and follow successive merges even when a destination is itself removed.
         var redirects = new Dictionary<int, int>();
         var moved = new HashSet<int>();
         var proxies = new Dictionary<int, int>();
@@ -82,8 +79,6 @@ internal sealed class VrchatMergeTrace(VrchatAvatar avatar, IReadOnlyDictionary<
 
     public void Write(Slot root, string package)
     {
-        // Resolve the same Slot objects after hierarchy cleanup, IK insertion and
-        // final sibling ordering. An absent node must never resolve by its name.
         var ids = new Dictionary<Slot, string>();
         void Visit(Slot parent, string id)
         {

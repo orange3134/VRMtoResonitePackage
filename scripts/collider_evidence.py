@@ -56,10 +56,10 @@ def _geometric_world_scale(nodes, node):
 
 def _ordered_spheres(groups):
     expected = []
-    for (target, geometry), indices in groups.items():
+    for (_, geometry), indices in groups.items():
         for position, radius in _spheres(geometry):
             indices.append(len(expected))
-            expected.append((target, position, radius))
+            expected.append((position, radius))
     return expected
 
 
@@ -142,14 +142,9 @@ def compare(unity, parser, slots, placements, excluded, owner_ids, differences, 
             indices[cid] = []
             if not geometry or not source['enabled'] or source['transform'] in excluded:
                 continue
-            target = placements.get(source['root'])
-            if not target:
+            if source['root'] not in placements:
                 return fail('unmapped collider attachment')
-            signature = target, geometry
-            if signature not in ordered:
-                ordered[signature] = indices[cid]
-            else:
-                indices[cid] = ordered[signature]
+            indices[cid] = ordered.setdefault((source['root'], geometry), indices[cid])
         expected = _ordered_spheres(ordered)
         if len(expected) != len(refs):
             record.update(expected=len(expected), actual=len(refs))
@@ -158,13 +153,14 @@ def compare(unity, parser, slots, placements, excluded, owner_ids, differences, 
             if not group:
                 continue
             attachment = colliders[cid]['root']
-            units = _geometric_world_scale(slots, placements[attachment])
+            target = placements[attachment]
+            units = _geometric_world_scale(slots, target)
             source_scale = _geometric_world_scale(transforms, attachment)
             if not all(math.isfinite(v) and v > 0 for v in (units, source_scale)):
                 return fail('indeterminate collider attachment scale')
             units /= source_scale
             for index in group:
-                target, position, radius = expected[index]
+                position, radius = expected[index]
                 slot, sphere = spheres[refs[index]]
                 record.update(collider=cid, sphere=sphere['id'], index=index)
                 actual = sphere['physics'].get('radius')

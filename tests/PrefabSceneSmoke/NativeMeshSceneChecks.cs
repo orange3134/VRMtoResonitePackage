@@ -52,8 +52,6 @@ internal static class NativeMeshSceneChecks
             var matches = renderers.Where(r => r.Slot.Name == copy.Name).ToArray();
             if (matches.Length > 1)
                 matches = matches.Where(r => SavedPath(r.Slot).EndsWith("/" + sourcePath, StringComparison.Ordinal)).ToArray();
-            // A collapsed descriptor's direct children are on the rig's model
-            // root. A nested accessory can still have an identically named skin.
             if (matches.Length == 0 && avatar.HasUnpackedRootPlacement && sourcePath.Count(c => c == '/') == 1)
             {
                 var modelRoot = parent.GetComponentsInChildren<VRIK>().Single().Solver.BoneReferences.root.Target;
@@ -71,8 +69,6 @@ internal static class NativeMeshSceneChecks
             var source = copy.GeneratedMesh == null ? null : UnityNativeMesh.Decode(copy.GeneratedMesh);
             float units = copy.GeneratedMesh != null ? 1f : copy.FbxGuid == avatar.FbxGuid ? avatar.FbxImportScale :
                 avatar.AdditionalFbxs.Single(model => model.Guid == copy.FbxGuid).ImportScale;
-            // The YAML renderer frame is in meters. A skinned copy mounted inside
-            // another FBX keeps that parent's units, independent of the mesh units.
             float placementUnits = avatar.ImportScaleFor(copy.ParentFbxGuid);
             if (!float.IsFinite(placementUnits) || placementUnits <= 0)
                 throw new InvalidDataException("Invalid renderer placement units: " + copy.Name);

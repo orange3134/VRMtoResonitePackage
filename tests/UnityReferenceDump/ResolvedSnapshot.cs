@@ -265,8 +265,6 @@ internal sealed class ResolvedSnapshot
             fbxSkinVertices, colliderShapes, sections = new { transforms, renderers, physBones = bones, colliders } };
     }
 
-    // Derive the release pose from source curves before creating any Resonite
-    // objects. Keep the serialized prefab weights intact for Unity parity.
     private Dictionary<string, Dictionary<string, float>> AnimatorInitialPose(VrchatAvatar avatar, List<SkinnedRenderer> renderers)
     {
         var result = new Dictionary<string, Dictionary<string, float>>();

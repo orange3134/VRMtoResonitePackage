@@ -1,4 +1,3 @@
-"""Join pre-merge Slot paths to resolved Unity Transforms and the saved hierarchy."""
 import collections
 
 
@@ -7,8 +6,6 @@ def _path(value):
 
 
 def _source_paths(path, root_name):
-    # Only the import root and the FBX container below a placement can be
-    # transparent. Do not guess with a partial name suffix or a sibling index.
     path = tuple(path)
     yield path
     if path and path[0] in ('RootNode', root_name):
@@ -76,6 +73,23 @@ def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, exc
         sid, = ids
         candidates[sid].append(entry)
 
+    def destination_matches(sid, entry):
+        target, path = entry['target'], entry['destinationPath']
+        anchors = {mapping[i] for candidate in _source_paths(path, root_name)
+                   for i in by_path.get(candidate, ()) if i in mapping}
+        if anchors and anchors != {target}:
+            differences.append(dict(kind='merge-target', sourceId=sid, expected=sorted(anchors), actual=target))
+            return False
+        origin = trace.get('origins', {}).get(target)
+        if origin and origin['path'] != path:
+            differences.append(dict(kind='merge-target', sourceId=sid, target=target,
+                                    expected=path, actual=origin['path']))
+            return False
+        if not anchors and not origin:
+            unverified.append(dict(kind='merge-target', sourceId=sid, reason='missing destination evidence'))
+            return False
+        return True
+
     confirmed = {}
     for sid, matches in candidates.items():
         row = rows[sid]
@@ -91,8 +105,6 @@ def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, exc
         elif target is None or target in generated or entry['action'] == 'retained':
             reason = 'missing, generated or retained Slot'
         elif not entry['sourceGuid']:
-            # Authored prefab bones need the complete path and a unique,
-            # independently placed accessory root in the saved hierarchy.
             roots = by_path[(owner,)]
             if len(roots) != 1 or roots[0] not in mapping or roots[0] == sid:
                 reason = 'no independent placement for an authored bone'
@@ -124,19 +136,12 @@ def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, exc
                 differences.append(dict(kind='proxy-parent', sourceId=sid, expected=parent, actual=actual))
                 continue
         if entry['action'] == 'merged':
-            # Cross-check the destination using the independently matched body
-            # path. Never infer the expected target from a saved skin reference.
-            anchors = {mapping[i] for path in _source_paths(entry['destinationPath'], root_name)
-                       for i in by_path.get(path, ()) if i in mapping}
-            if anchors and anchors != {target}:
-                differences.append(dict(kind='merge-target', sourceId=sid, expected=sorted(anchors), actual=target))
+            if not destination_matches(sid, entry):
                 continue
         elif sid not in mapping and source['activeSelf'] != slots[target]['activeSelf']:
             differences.append(dict(kind='activeSelf', sourceId=sid, target=target,
                                     expected=source['activeSelf'], actual=slots[target]['activeSelf']))
         confirmed[sid] = dict(entry, evidence=evidence)
-    # The root of a merge intentionally moves to the destination. Within a
-    # traced branch each child must follow its own parent, including singletons.
     for sid, entry in confirmed.items():
         parent = rows[sid]['source']['parent']
         if entry['action'] == 'proxy':

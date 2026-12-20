@@ -58,8 +58,6 @@ SkinnedMeshRenderer:
         }
 
         var localCopy = Read(new[] { hips, unused, tail }, local: true);
-        // Two unused joints inserted before a weighted tail. Earlier unused
-        // joints may be reordered independently of the affected run.
         var shifted = VrchatAvatarParser.RecoverSkinIndices([1, 0, 4, 5, 6, 7],
             [false, false, false, false, true, true, true, true]);
         if (shifted.Count != 4 || Enumerable.Range(4, 4).Any(i => shifted[i] != i - 2))

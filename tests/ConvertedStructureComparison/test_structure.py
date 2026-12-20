@@ -99,7 +99,7 @@ class RigComparisonTests(unittest.TestCase):
         path = next(t['path'] for t in transforms if t['id'] == parent)
         sid = parent + '/' + str(index)
         transforms.append(dict(transforms[1], id=sid, parent=parent, siblingIndex=index,
-                               path=path + '/' + name, name=name))
+                               path=path + '/' + name if path else name, name=name))
         return sid
 
     def add_slot(self, parent, name):
@@ -175,15 +175,20 @@ class RigComparisonTests(unittest.TestCase):
             self.assertNotIn(leaf, report['projections'])
             self.assertEqual(1, report['summary']['unmappedSources'])
 
-    def test_proxy_requires_the_planned_parent_even_when_source_parent_is_not_traced(self):
-        source = self.add_source('r/1', 'Accessory')
+    def make_proxy(self, parent):
+        source = self.add_source(parent, 'Accessory')
         saved = self.add_slot('r/0/0', 'Accessory')
         origins = {s['id']: dict(path=s['path'][2:], keys=[], owners=[]) for s in self.converted['slots']}
-        entry = dict(index=1, action='proxy', sourceGuid='a'*32, sourcePath=['Coat', 'Accessory'],
+        path = self.unity['sections']['transforms'][-1]['path'].split('/')
+        entry = dict(index=1, action='proxy', sourceGuid='a'*32, sourcePath=path,
                      target=saved, targetPath=['CenteredRoot', 'Hips', 'Accessory'],
                      destinationPath=['Hips'], plannedParent='r/0/0', plannedParentPath=['CenteredRoot', 'Hips'])
         trace = dict(format='resopon.modular-avatar-merges', schemaVersion=1, origins=origins, added=[],
                      packageSha256=self.converted['packageSha256'], entries=[entry], warnings=[])
+        return source, saved, trace, entry
+
+    def test_proxy_requires_the_planned_parent_even_when_source_parent_is_not_traced(self):
+        source, saved, trace, entry = self.make_proxy('r/1')
         report = self.traced(trace)
         self.assertEqual(saved, report['mergeTrace'][source]['target'])
         self.assertFalse(report['differences'] or report['unverified'])
@@ -193,6 +198,14 @@ class RigComparisonTests(unittest.TestCase):
         self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['unverified']])
         entry['action'] = 'reparented'
         self.assertIn('merge-parent', [d['kind'] for d in self.traced(trace)['unverified']])
+
+    def test_top_level_proxy_checks_the_planned_parent_instead_of_the_original_root(self):
+        source, saved, trace, entry = self.make_proxy('r')
+        report = self.traced(trace)
+        self.assertEqual(saved, report['mergeTrace'][source]['target'])
+        self.assertFalse(report['differences'] or report['unverified'])
+        entry.update(plannedParent='r/0/1', plannedParentPath=['CenteredRoot', 'Coat'], destinationPath=['Coat'])
+        self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['differences']])
 
     def test_planned_or_model_child_is_never_an_empty_prefab_group(self):
         group = self.add_source('r/0', 'Controls')
@@ -289,6 +302,24 @@ class RigComparisonTests(unittest.TestCase):
         target = self.add_slot('r/0/1', 'Tip')
         trace['entries'][2].update(target=target, targetPath=['CenteredRoot', 'Coat', 'Tip'])
         self.assertIn('merge-parent', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_merge_destination_with_import_wrappers_requires_matching_origin(self):
+        trace = self.make_trace()
+        entry = trace['entries'][0]
+        entry['destinationPath'] = ['Avatar', 'Body', 'RootNode', 'Hips']
+        source = 'r/1/0/0'
+        missing = self.traced(trace)
+        self.assertNotIn(source, missing['mergeTrace'])
+        self.assertIn('merge-target', [u['kind'] for u in missing['unverified']])
+        trace['added'] = []
+        trace['origins'] = {s['id']: dict(path=s['path'][2:], keys=[], owners=[])
+                            for s in self.converted['slots']}
+        trace['origins'][entry['target']]['path'] = entry['destinationPath'].copy()
+        self.assertIn(source, self.traced(trace)['mergeTrace'])
+        entry['destinationPath'][-1] = 'Other'
+        mismatch = self.traced(trace)
+        self.assertNotIn(source, mismatch['mergeTrace'])
+        self.assertIn('merge-target', [d['kind'] for d in mismatch['differences']])
 
     def test_merge_trace_checks_relative_order_after_reparenting(self):
         trace = self.make_trace()

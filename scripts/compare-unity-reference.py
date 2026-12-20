@@ -241,11 +241,9 @@ def compare_report(expected, actual, abs_tol=1e-6, rel_tol=1e-6):
     excluded = {"sections"}
     if expected["schemaVersion"] == 2:
         excluded.add("blink")
-        for field in ("colliderShapes", "fbxSkinVertices", "transformOrigins"):
+        for field in ("colliderShapes", "fbxSkinVertices", "transformOrigins", "animatorInitialPose"):
             if field not in expected:
                 excluded.add(field)
-        if "animatorInitialPose" not in expected:
-            excluded.add("animatorInitialPose")  # Source FX evidence for saved weight comparison.
     if expected["schemaVersion"] == 2 and ("skinBindings" not in expected or "skinBindings" not in actual):
         excluded.add("skinBindings")  # Mesh palette evidence is collected by Unity.
     if expected["schemaVersion"] == 2 and ("skinSizes" not in expected or "skinSizes" not in actual):

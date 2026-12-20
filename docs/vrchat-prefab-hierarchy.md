@@ -153,6 +153,7 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   `m_Children` を後から優先する。改名後の表示名で再ソートせず、元pathを照合キーにする。
   FBXの子にPrefabでオブジェクトを追加した場合は、削除済みの子を除いてから
   `m_AddedGameObjects` の `insertIndex` に挿入する。負数は末尾を表す。
+  `EditorOnly` の子は挿入位置の計算に含め、すべての追加が終わってから除く。
   親と追加対象の両方でstripped参照を解決し、基底PrefabからVariantの順に適用する。
   この配列にない旧形式の子にはTransformの `m_RootOrder` を使う。
   YuzukiのArmature直下は先頭への連続挿入、Sanatiaの胸のColliderは末尾への追加順を確認する例。

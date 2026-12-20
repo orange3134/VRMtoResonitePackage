@@ -181,8 +181,6 @@ internal static class VrchatSceneSetup
                 {
                     int sourceIndex = sourceBoneIndices.TryGetValue(slot, out var indices) ? indices[i] : i;
                     if (!copy.BoneTargets.TryGetValue(sourceIndex, out var target)) continue;
-                    // Preserve mesh indices. The template cleanup can now remove an excluded
-                    // branch if no other skin, authored object or component needs it.
                     if (target.Name == null || (unused?[i] == true && copy.EditorOnlyBoneIndices.Contains(sourceIndex)))
                     {
                         bones[i] = null;
