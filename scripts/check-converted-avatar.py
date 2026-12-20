@@ -2,7 +2,7 @@
 """Capture parser -> conversion -> saved hierarchy using a captured Unity v2 case.
 
 Outputs are private diagnostic artifacts. Never updates baselines or registrations.
-Exit 0: covered comparison matched, 1: needs review/stage failure, 2: invalid input.
+Exit 0: covered comparison matched, 1: difference, incomplete evidence or stage failure, 2: invalid input.
 """
 import argparse
 import datetime
@@ -34,7 +34,7 @@ def review_saved_run(directory, mapping, unity, report, output, initial_pose=Non
                 ('format', 'schemaVersion', 'caseId', 'inputPath', 'inputSha256', 'unitySha256',
                  'coverageSha256', 'conversionArguments')), 'Previous run belongs to a different input or selection')
     stages = previous['stages']
-    require(previous['status'] in ('needs-review', 'matched-covered-fields') and not previous['errors'] and
+    require(previous['status'] in ('needs-review', 'no-differences', 'matched-covered-fields') and not previous['errors'] and
             stages['conversion'] == stages['inspect'] == 'passed' and stages['capture'] == 'captured' and
             stages['parserParity'] in ('matched', 'different', 'unverified'), 'Previous run did not complete the required stages')
     package = Path(previous['packagePath'])
@@ -207,10 +207,8 @@ def main(argv=None):
             report['stages']['structureComparison'] = result['status']
             report['summary'] = result['summary']
         verify()
-        if report['stages'].get('structureComparison') == 'matched-covered-fields' and not report['errors']:
-            report['status'] = 'matched-covered-fields'
-        elif not report['errors'] and report['stages'].get('capture') == 'captured':
-            report['status'] = 'needs-review'
+        if not report['errors'] and report['stages'].get('capture') == 'captured':
+            report['status'] = report['stages']['structureComparison']
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         report['errors'].append(str(error))
     return finish(output, report)

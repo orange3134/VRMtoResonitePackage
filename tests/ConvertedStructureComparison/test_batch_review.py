@@ -46,12 +46,12 @@ class BatchReviewTests(unittest.TestCase):
         with mock.patch.object(batch.subprocess, 'run', side_effect=capture):
             return batch.check_case(self.case, self.root / 'output', self.root / 'dump.dll', 10)
 
-    def test_capture_and_comparison_keep_unmapped_root_as_review(self):
+    def test_unmapped_root_keeps_coverage_gap_without_a_difference(self):
         self.case['unityComparison']['status'] = 'different'
         result = self.check()
         self.assertEqual('captured', result['captureStatus'])
         self.assertEqual('matched', result['parserStatus'])
-        self.assertEqual('needs-review', result['status'])
+        self.assertEqual('no-differences', result['status'])
         self.assertEqual(1, result['summary']['unmappedSources'])
 
     def test_batch_cli_applies_mapping_only_to_the_named_case(self):
@@ -81,7 +81,12 @@ class BatchReviewTests(unittest.TestCase):
         with mock.patch('sys.argv', args), mock.patch.object(batch.subprocess, 'run', side_effect=capture):
             self.assertEqual(1, batch.main())
         report = batch.comparison.snapshot_check.load(output / 'report.json')
-        self.assertEqual(['matched-covered-fields', 'needs-review'], [c['status'] for c in report['cases']])
+        self.assertEqual(['matched-covered-fields', 'no-differences'], [c['status'] for c in report['cases']])
+        self.assertEqual('no-differences', report['status'])
+        html = (output / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('差分なし', html)
+        self.assertNotIn('要確認', html)
+        self.assertIn('other/comparison.json', html)
 
     def test_uncaptured_unity_still_dumps_but_never_matches(self):
         self.case['unityComparison'] = dict(status='not-captured', reason='Missing script')

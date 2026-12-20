@@ -7,6 +7,7 @@ verdicts. No baseline, registry, input or earlier report is modified.
 import argparse
 import collections
 import datetime
+from html import escape
 import importlib.util
 import json
 from pathlib import Path
@@ -31,6 +32,46 @@ def write(path, value):
     with path.open('x', encoding='utf-8') as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2)
         stream.write('\n')
+
+
+def write_index(output, report):
+    labels = {'needs-review': '要確認', 'different': '不一致', 'matched-covered-fields': '対象一致',
+              'no-differences': '差分なし', 'matched': '一致', 'unverified': '未検証',
+              'failed': '失敗', 'not-compared': '比較不可', 'not-run': '未実施'}
+    rows = []
+    for case in report['cases']:
+        key, status, parser = case['caseId'], case['status'], case['parserStatus']
+        summary = case.get('summary', {})
+        merged = summary.get('mergedBoneTargets', {})
+        compared = 'comparisonPath' in case
+        link = key + '/comparison.json' if compared else key + '.result.json'
+        differences = case.get('differenceKinds', {})
+        unknown = case.get('unverifiedKinds', {})
+        counts = [sum(differences.values()), sum(unknown.values()), summary.get('unmappedSources', '—'),
+                  summary.get('unmappedSlots', '—'), unknown.get('bone-target', 0),
+                  merged.get('matched', 0), merged.get('different', 0), merged.get('unverified', 0)]
+        cells = ''.join(f'<td>{n if compared else "—"}</td>' for n in counts)
+        notes = case.get('error') or case.get('reason') or '、'.join(f'{k} × {v}' for k, v in differences.items())
+        rows.append(f'<tr><td><a href="{link}">{key}</a></td><td>{escape(labels.get(parser, parser))}</td>'
+                    f'<td class="{status}">{labels[status]}</td>{cells}<td>{escape(notes)}</td></tr>')
+    totals = '　'.join(f'{labels[k]} {v}件' for k, v in report['summary'].items())
+    with (output / 'index.html').open('x', encoding='utf-8') as stream:
+        stream.write(f"""<!doctype html><html lang="ja"><meta charset="utf-8"><title>保存階層の比較</title>
+<style>body{{font:15px system-ui;margin:2em;color:#223}}table{{border-collapse:collapse}}
+th,td{{padding:.6em;border-bottom:1px solid #ddd;text-align:right}}th{{position:sticky;top:0;background:#edf2f8}}
+td:first-child,td:last-child{{text-align:left}}.needs-review,.failed,.different{{color:#ac320c;font-weight:bold}}
+a{{color:#165daa}}tr:hover{{background:#f5f8ff}}</style>
+<h1>保存階層の比較</h1><p>変換時のコミット {escape(report['conversionGitHead'][:7])}　全{len(rows)}件　{totals}
+　<a href="report.json">集計 JSON</a></p>
+<p>差分なしでも未検証項目や未対応スロットが残る場合があります。出力未対応には変換時に追加した補助スロットも含みます。
+Unity 解析の判定は別に表示します。
+VRM は Humanoid とまばたきが対象です。</p>
+<p>統合骨の列は、衣装などの統合先を推定できた使用骨をメッシュごとに数えます。
+使用骨未検証は接続を確定できない照合済みメッシュの件数です。ケース名から詳細を開けます。</p>
+<table><thead><tr><th>ケース</th><th>Unity 解析</th><th>保存階層</th><th>差分</th><th>未検証</th>
+<th>入力未対応</th><th>出力未対応</th><th>使用骨未検証</th><th>統合骨一致</th><th>統合骨不一致</th>
+<th>統合骨未検証</th><th>差分の内訳・エラー</th>
+</tr></thead><tbody>{''.join(rows)}</tbody></table></html>""")
 
 
 def check_case(case, directory, dump, timeout, mapping_path=None, initial_pose=None):
@@ -160,12 +201,14 @@ def main():
         write(output / (case['caseId'] + '.result.json'), result)
         print(case['caseId'] + ': ' + result['status'], flush=True)
     report['summary'] = dict(collections.Counter(c['status'] for c in report['cases']))
-    report['status'] = 'failed' if report['summary'].get('failed') else (
-        'matched-covered-fields' if all(c['status'] == 'matched-covered-fields' for c in report['cases']) else 'needs-review')
+    report['status'] = next(status for status in (
+        'failed', 'needs-review', 'different', 'not-compared', 'no-differences', 'matched-covered-fields'
+    ) if status in report['summary'])
     report['finishedUtc'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if comparison.sha256(batch_path) != report['batchSha256'] or comparison.sha256(dump) != report['dumpSha256']:
         report.update(status='failed', error='Batch report or capture binary changed during review')
     write(output / 'report.json', report)
+    write_index(output, report)
     print(json.dumps(report['summary']))
     return 0 if report['status'] == 'matched-covered-fields' else 1
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare Unity, parser and saved package structures. Diagnostic, not visual parity.
 
-Exit 0: covered structure matches; 1: differences/unmapped data require review;
+Exit 0: covered structure matches; 1: differences or incomplete evidence;
 2: invalid input. Name paths produce candidates, never provenance guarantees.
 """
 import argparse
@@ -308,13 +308,100 @@ def weighted_palette(record):
     return names, used
 
 
-def compare_bone_targets(renderer, component, source_record, mapping, differences, unverified, *, empty_geometry=False):
+def rig_helpers(slots):
+    """Only skip pivots confirmed by both the solver/driver and the rig bone."""
+    components = [c for s in slots.values() for c in s['components']]
+    rigs = [c['rigBones'] for c in components if c['type'] == '[FrooxEngine]FrooxEngine.BipedRig']
+    if len(rigs) != 1:
+        return {}, {}
+    rig = {role: ref['target'] for role, ref in rigs[0].items() if ref['status'] == 'resolved'}
+    helpers = {}
+    eye_driver = '[FrooxEngine]FrooxEngine.CommonAvatar.EyeRotationDriver'
+    solver = '[FrooxEngine]FrooxEngine.FinalIK.VRIK'
+    for component in components:
+        if component['type'] not in (eye_driver, solver):
+            continue
+        for ref in component['slotReferences']:
+            sid, field = ref['target'], ref['field']
+            name = slots[sid]['path'][-1]
+            for side in ('Left', 'Right'):
+                eye = (component['type'] == eye_driver
+                       and re.fullmatch(r'Eyes\[\d+\]\.Root', field) and name == side + ' Eye Pivot')
+                hand = (component['type'] == solver
+                        and field == 'Solver.BoneReferences.' + side.lower() + 'Hand' and name == 'Aligned Hand')
+                if eye or hand:
+                    bone = rig.get(side + ('Eye' if eye else 'Hand'))
+                    if bone and slots[bone]['parent'] == sid:
+                        helpers[bone] = sid
+    return rig, helpers
+
+
+def merged_bone_candidates(rows, mapping, hips, slots, generated):
+    """Predict accessory bone targets independently of the saved skin's bone references."""
+    by_source = {r['sourceId']: r for r in rows}
+    primary = next((sid for sid, target in mapping.items() if target == hips), None)
+    if not primary:
+        return {}
+    hip_name = slots[hips]['path'][-1]
+    paths = collections.defaultdict(list)
+    for sid, slot in slots.items():
+        if sid not in generated and (sid == hips or sid.startswith(hips + '/')):
+            paths[tuple(slot['path'][len(slots[hips]['path']) - 1:])].append(sid)
+    counts = collections.Counter(tuple(r['sourcePath']) for r in rows)
+    candidates = {}
+    for row in rows:
+        sid, path = row['sourceId'], tuple(row['sourcePath'])
+        # Require a separate accessory, its removed armature and a unique hips subtree.
+        if row['status'] != 'unmapped' or len(path) < 3 or not path[2].startswith(hip_name):
+            continue
+        suffix = path[2][len(hip_name):]
+        if suffix and (not re.fullmatch(r'\.\d+', suffix) or not all(n.endswith(suffix) for n in path[2:])):
+            continue
+        branch = []
+        armature = row
+        for _ in path[2:]:
+            branch.append(armature)
+            armature = by_source[armature['source']['parent']]
+        owner = armature['source']['parent']
+        if (owner not in mapping or primary.startswith(owner + '/') or
+                armature['status'] != 'unmapped' or
+                any(b['status'] != 'unmapped' for b in branch) or
+                any(counts[path[:i]] != 1 for i in range(2, len(path) + 1))):
+            continue
+        relative = tuple(n.removesuffix(suffix) for n in path[2:])
+        matches = paths[relative]
+        if len(matches) == 1:
+            # A numeric suffix needs independent evidence from the original Unity mesh.
+            required = {b['sourceId']: n for b, n in zip(reversed(branch), relative)} if suffix else {}
+            # For other rig names, require the renderer to identify this exact hip.
+            required_root = None if path[1].lower().startswith('armature') else branch[-1]['sourceId']
+            candidates[sid] = (owner, matches[0], required, required_root)
+    return candidates
+
+
+def compare_bone_targets(renderer, component, source_record, mapping, differences, unverified, *,
+                         merged=None, empty_geometry=False):
     bones, refs = renderer['bones'], component['bones']
     expected = [mapping.get(b) for b in bones]
     actual = [r['target'] for r in refs]
+    source = weighted_palette(source_record)
+    predictions = {}
+    if source and merged:
+        original_names = dict(zip(bones, source[0]))
+        counts = collections.Counter(bones)
+        for i in source[1]:
+            if i >= len(bones) or bones[i] not in merged:
+                continue
+            owner, target, required, required_root = merged[bones[i]]
+            if ((renderer['transform'] == owner or renderer['transform'].startswith(owner + '/')) and
+                    (required_root is None or renderer['rootBone'] == required_root) and
+                    all(counts[b] == 1 and original_names.get(b) == n for b, n in required.items())):
+                expected[i] = target
+                predictions[i] = dict(sourceIndex=i, sourceBone=bones[i], expected=target, status='unverified')
     layout = {'sourceCount': len(bones), 'savedCount': len(refs),
               'sameIndexDifferences': sum(a != b for a, b in zip(expected, actual))}
-    source = weighted_palette(source_record)
+    if predictions:
+        layout['mergedCandidates'] = list(predictions.values())
     saved_record = (component.get('skinSize') or {}).get('bindings')
     saved = weighted_palette(saved_record)
     if empty_geometry and not bones and not refs and not (source and source[1]) and not (saved and saved[1]):
@@ -337,12 +424,22 @@ def compare_bone_targets(renderer, component, source_record, mapping, difference
         saved_by_name = {saved_names[j]: j for j in saved_used if saved_counts[saved_names[j]] == 1}
         expected_targets = {expected[i] if i < len(expected) else None for i in used}
         actual_targets = {actual[j] for j in saved_used if j < len(actual)}
+        # Unnamed palettes can establish which bones are used, but not their assignment.
+        if None not in expected_targets and None not in actual_targets and all(j < len(actual) for j in saved_used):
+            layout['targetSet'] = 'matched' if expected_targets == actual_targets else 'different'
         paired = set()
         for i in used:
             name = names[i]
             target = expected[i] if i < len(expected) else None
             j = saved_by_name.get(name) if name and source_counts[name] == 1 else None
             detail = dict(sourceIndex=i, name=name, expected=target)
+            if i in predictions:
+                if j is not None:
+                    saved_target = actual[j] if j < len(actual) else None
+                    predictions[i].update(savedIndex=j, actual=saved_target,
+                                          status='matched' if saved_target == target else 'different')
+                elif target not in actual_targets:
+                    predictions[i]['status'] = 'different'
             if j is not None:
                 paired.add(j)
             if target is None:
@@ -439,11 +536,20 @@ def compare(unity, parser, converted, overrides=None):
                     and tip['parent'] == slot['parent'] and tip['path'][-1] == 'Authored Endpoint'
                     and not tip['components'] and not slot_children.get(tip['id'])):
                 generated_slots.add(tip['id'])
+    rig, helpers = rig_helpers(slots)
     for slot in slots.values():
         if slot['id'] in generated_slots:
             continue
         for length in range(1, len(slot['path'])):
             suffixes[tuple(slot['path'][-length:])].append(slot['id'])
+        ancestor = slot['id']
+        while ancestor:
+            if ancestor in helpers:
+                index = len(slots[helpers[ancestor]]['path']) - 1
+                path = slot['path'][:index] + slot['path'][index + 1:]
+                for start in range(1, index):
+                    suffixes[tuple(path[start:])].append(slot['id'])
+            ancestor = slots[ancestor]['parent']
     overrides = overrides or {}
     require(isinstance(overrides, dict) and all(k in sources and v in slots for k, v in overrides.items()),
             'mapping must contain source transform ID -> converted slot ID')
@@ -489,6 +595,37 @@ def compare(unity, parser, converted, overrides=None):
             del mapping[sid]
             row.update(status='ambiguous', target=None, converted=None, reason='competing collider at the parent origin')
     reverse = {target: source for source, target in mapping.items()}
+    hips = rig.get('Hips')
+    if (hips in reverse and 'r' not in overrides and 'r' not in overrides.values() and
+            'r' not in excluded and sources['r']['name'] == slots['r']['path'][0] and
+            slots[hips]['path'][1:2] == ['CenteredRoot']):
+        root = next(r for r in rows if r['sourceId'] == 'r')
+        root.update(target='r', converted=slots['r'], status='rig-root-candidate', candidates=['r'])
+        mapping['r'] = reverse['r'] = 'r'
+    # A top-level mesh can share a name with a bone. Only disambiguate if every
+    # other candidate is already under a different identified source branch.
+    if 'r' in mapping:
+        identified = reverse.copy()
+        for row in rows:
+            path = tuple(row['sourcePath'])
+            if (len(path) != 1 or len(by_path[path]) != 1 or row['status'] != 'ambiguous'
+                    or row['sourceId'] in overrides or len(row['candidates']) < 2):
+                continue
+            direct = []
+            for target in row['candidates']:
+                ancestor = target
+                while ancestor and ancestor not in identified:
+                    ancestor = slots[ancestor]['parent']
+                if ancestor == mapping['r'] and target not in overrides.values():
+                    direct.append(target)
+            if len(direct) == 1:
+                target = direct[0]
+                row.update(target=target, converted=slots[target], status='root-child-candidate')
+                mapping[row['sourceId']] = target
+                reverse[target] = row['sourceId']
+    # An inferred hierarchy root is not a reviewed basis for world-space measurements.
+    sphere_mapping = {target: sid for target, sid in reverse.items() if sid != 'r' or 'r' in overrides}
+    merged = merged_bone_candidates(rows, mapping, hips, slots, generated_slots)
     differences, unverified = [], []
     retained_editor_only = {}
     ambiguous_editor_only = set()
@@ -683,7 +820,7 @@ def compare(unity, parser, converted, overrides=None):
                                    sourceId=renderer['id'], targetComponent=component['id'], unityReason=empty_reason,
                                    unityHasGeometry=expected, savedHasGeometry=drawn))
         if sphere_mesh:
-            sphere = compare_sphere(sources, renderer['transform'], slots, target, component, reverse)
+            sphere = compare_sphere(sources, renderer['transform'], slots, target, component, sphere_mapping)
             row['sphere'] = sphere
             if sphere['status'] != 'matched':
                 issues = differences if sphere['status'] == 'different' else unverified
@@ -709,7 +846,7 @@ def compare(unity, parser, converted, overrides=None):
                         differences.append(dict(kind='blend-shape-weight', sourceId=renderer['id'], shape=name,
                                                 expected=expected, actual=weight, evaluatedNeutral=name in neutral))
             row['boneTargets'] = compare_bone_targets(renderer, component, palettes.get(renderer['id']),
-                                                      mapping, differences, unverified,
+                                                      mapping, differences, unverified, merged=merged,
                                                       empty_geometry=bool(empty_reason) and row.get('geometryStatus') == 'matched')
     incoming = collections.defaultdict(list)
     unresolved = []
@@ -753,17 +890,20 @@ def compare(unity, parser, converted, overrides=None):
         differences.append({'kind': 'viseme-bindings', **visemes})
     elif visemes['status'] == 'unverified' and 'lipSync' in unity:
         unverified.append({'kind': 'viseme-bindings', **visemes})
-    review = parser_status != "matched" or bool(differences or unverified or extras or unmatched_sources
-                                    or any(r.get('weighted') is not False for r in unresolved))
+    incomplete = (parser_status != 'matched' or unverified or extras or unmatched_sources
+                  or any(r.get('weighted') is not False for r in unresolved))
     bone_counts = collections.Counter(r['boneTargets']['status'] if 'boneTargets' in r else
                                      'excluded' if r['status'] == 'excluded' else 'unpaired'
                                      for r in renderer_rows if r['sourceId'] in source_skins)
+    merged_counts = collections.Counter(b['status'] for r in renderer_rows
+                                        for b in r.get('boneTargets', {}).get('mergedCandidates', []))
     return {'format': 'resopon.structure-comparison', 'schemaVersion': 1,
-            'status': 'needs-review' if review else 'matched-covered-fields',
+            'status': 'needs-review' if differences else 'no-differences' if incomplete else 'matched-covered-fields',
             'parserParity': {'status': parser_status, 'differences': before_diffs,
                              'blinkComparison': parity['blinkComparison'] if parity else {'status': 'not-run'}},
             'visemes': visemes,
             'summary': {'visemeStatus': visemes['status'], 'skinScale': dict(skin_counts), 'boneTargets': dict(bone_counts),
+                        'mergedBoneTargets': dict(merged_counts),
                         'unityTransforms': len(sources), 'convertedSlots': len(slots),
                         'mappingCandidates': len(mapping), 'unmappedSources': len(unmatched_sources),
                         'unmappedSlots': len(extras), 'differences': len(differences),
@@ -819,7 +959,7 @@ def main(argv=None):
         with args.report.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
         print(json.dumps(report['summary']))
-        return 1 if report['status'] == 'needs-review' else 0
+        return 0 if report['status'] == 'matched-covered-fields' else 1
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(str(error), file=sys.stderr)
         return 2

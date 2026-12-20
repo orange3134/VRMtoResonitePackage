@@ -50,7 +50,8 @@ class VrmReferenceTests(unittest.TestCase):
         self.blink = None
         result = self.compare()
         self.assertEqual("not-captured", result["blinkComparison"]["status"])
-        self.assertEqual("needs-review", result["status"])
+        self.assertEqual("no-differences", result["status"])
+        self.assertEqual("unverified", result["parserStatus"])
 
     def test_separate_blink_evidence_must_belong_to_same_vrm(self):
         self.blink["inputSha256"] = "b" * 64
@@ -163,10 +164,10 @@ class VrmReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "evidence changed"):
             self.compare()
 
-    def test_ambiguous_saved_path_needs_review(self):
+    def test_ambiguous_saved_path_remains_unverified(self):
         self.slots["r/2"] = dict(self.slots["r/1"], id="r/2", components=[])
         result = self.compare()
-        self.assertEqual("needs-review", result["status"])
+        self.assertEqual("no-differences", result["status"])
         self.assertEqual("Head", result["unverified"][0]["role"])
 
     def test_dangling_optional_bone_cannot_pass_as_absent(self):

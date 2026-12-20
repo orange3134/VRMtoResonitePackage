@@ -77,6 +77,125 @@ def sphere_fixture():
     return unity, converted, component
 
 
+class RigComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.unity, self.converted = fixtures(('Hips', 'Coat'))
+        root, hips, coat = self.converted['slots']
+        wrapper = dict(hips, path=['Avatar', 'CenteredRoot'], serializedId='center', components=[])
+        remap_slots(self.converted, {'r/0': 'r/0/0', 'r/1': 'r/0/1'})
+        for slot in (hips, coat):
+            slot['parent'] = 'r/0'
+            slot['path'].insert(1, 'CenteredRoot')
+        self.converted['slots'].insert(1, wrapper)
+        self.skin, = coat['components']
+        self.rig = {'Hips': self.skin['bones'][0].copy()}
+        root['components'].append(dict(id='r:0', type='[FrooxEngine]FrooxEngine.BipedRig',
+                                       bones=None, rigBones=self.rig, slotReferences=[]))
+        self.renderer, = self.unity['sections']['renderers']
+
+    def add_source(self, parent, name):
+        transforms = self.unity['sections']['transforms']
+        index = sum(t['parent'] == parent for t in transforms)
+        path = next(t['path'] for t in transforms if t['id'] == parent)
+        sid = parent + '/' + str(index)
+        transforms.append(dict(transforms[1], id=sid, parent=parent, siblingIndex=index,
+                               path=path + '/' + name, name=name))
+        return sid
+
+    def add_slot(self, parent, name):
+        slots = self.converted['slots']
+        index = sum(s['parent'] == parent for s in slots)
+        path = next(s['path'] for s in slots if s['id'] == parent)
+        sid = parent + '/' + str(index)
+        slots.append(dict(slots[2], id=sid, parent=parent, path=path + [name], siblingIndex=index,
+                          components=[], serializedId='saved:' + sid))
+        return sid
+
+    def compare(self):
+        return comparison.compare(self.unity, self.unity, self.converted)
+
+    def test_rig_root_disambiguates_names_below_other_mapped_branches(self):
+        self.add_slot('r/0/0', 'Coat')
+        result = self.compare()
+        self.assertEqual(['r', 'r/0/0', 'r/0/1'], [r['target'] for r in result['transforms']])
+        self.assertEqual([], result['unverified'])
+        self.assertEqual('no-differences', result['status'])
+        self.add_slot('r/0', 'Coat')
+        self.assertEqual('ambiguous', self.compare()['transforms'][2]['status'])
+        self.rig.clear()
+        self.assertIsNone(self.compare()['transforms'][0]['target'])
+
+    def test_helper_requires_both_rig_and_driver(self):
+        root = self.converted['slots'][0]
+        for role, label, component, field in (
+            ('LeftEye', 'Left Eye Pivot', 'CommonAvatar.EyeRotationDriver', 'Eyes[0].Root'),
+            ('RightHand', 'Aligned Hand', 'FinalIK.VRIK', 'Solver.BoneReferences.rightHand'),
+        ):
+            with self.subTest(role=role):
+                source = self.add_source('r/0', role)
+                pivot = self.add_slot('r/0/0', label)
+                target = self.add_slot(pivot, role)
+                root['components'].append(dict(id='r:' + str(len(root['components'])),
+                    type='[FrooxEngine]FrooxEngine.' + component, bones=None, rigBones=None,
+                    slotReferences=[dict(field=field, target=pivot)]))
+                def mapped():
+                    return next(r['target'] for r in self.compare()['transforms'] if r['sourceId'] == source)
+                self.assertIsNone(mapped())
+                self.rig[role] = dict(target=target, serializedId='saved:' + target, status='resolved')
+                self.assertEqual(target, mapped())
+                root['components'][-1]['slotReferences'].clear()
+                self.assertIsNone(mapped())
+
+    def test_merged_expected_target_does_not_follow_a_miswired_skin(self):
+        armature = self.add_source('r/1', 'Armature')
+        hips = self.add_source(armature, 'Hips')
+        self.renderer['bones'][0] = hips
+        result = self.compare()
+        self.assertEqual({'matched': 1}, result['summary']['mergedBoneTargets'])
+        self.assertIsNone(result['transforms'][-1]['target'])
+        self.skin['bones'].reverse()
+        result = self.compare()
+        self.assertEqual({'different': 1}, result['summary']['mergedBoneTargets'])
+        self.assertEqual('needs-review', result['status'])
+        self.assertEqual('bone-target', result['differences'][0]['kind'])
+        self.add_source(armature, 'Hips')
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+
+    def test_other_armature_names_require_matching_renderer_root(self):
+        armature = self.add_source('r/1', 'metarig')
+        hips = self.add_source(armature, 'Hips')
+        self.renderer['bones'][0] = hips
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+        self.renderer['rootBone'] = hips
+        self.assertEqual({'matched': 1}, self.compare()['summary']['mergedBoneTargets'])
+
+    def test_merged_bone_rejects_duplicate_targets_and_unrelated_skins(self):
+        armature = self.add_source('r/1', 'Armature')
+        hips = self.add_source(armature, 'Hips')
+        self.renderer['bones'][0] = self.add_source(hips, 'Skirt')
+        self.add_slot('r/0/0', 'Skirt')
+        self.assertEqual({'different': 1}, self.compare()['summary']['mergedBoneTargets'])
+        self.add_slot('r/0/0', 'Skirt')
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+        self.renderer['bones'][0] = hips
+        self.renderer.update(transform='r/0', id='r/0/c:UnityEngine.SkinnedMeshRenderer:0', path='Hips')
+        for key in ('skinSizes', 'skinBindings'):
+            self.unity[key][0]['rendererId'] = self.renderer['id']
+        self.skin['id'] = 'r/0/0:0'
+        self.converted['slots'][2]['components'] = [self.converted['slots'][3]['components'].pop()]
+        report = self.compare()
+        self.assertEqual({}, report['summary']['mergedBoneTargets'])
+        self.assertEqual('unverified', report['renderers'][0]['boneTargets']['status'])
+
+    def test_numbered_merge_requires_original_bone_name(self):
+        armature = self.add_source('r/1', 'Armature')
+        self.renderer['bones'][0] = self.add_source(armature, 'Hips.1')
+        self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+        for bindings in (self.unity['skinBindings'][0], self.skin['skinSize']['bindings']):
+            bindings['names'][0] = 'Hips'
+        self.assertEqual({'matched': 1}, self.compare()['summary']['mergedBoneTargets'])
+
+
 class ComparisonTests(unittest.TestCase):
     def test_cli_hashes_the_parser_snapshot_used_for_comparison(self):
         unity, converted = fixtures()
@@ -438,9 +557,9 @@ class ComparisonTests(unittest.TestCase):
         descriptor['renderer'] = 'missing'
         self.assertEqual(0, check()['declaredFallbacks'])
 
-    def test_root_requires_reviewed_mapping_and_only_covered_fields_match(self):
+    def test_root_without_rig_requires_reviewed_mapping_and_only_covered_fields_match(self):
         unity, converted = fixtures()
-        self.assertEqual('needs-review', comparison.compare(unity, unity, converted)['status'])
+        self.assertEqual('no-differences', comparison.compare(unity, unity, converted)['status'])
         report = comparison.compare(unity, unity, converted, {'r': 'r'})
         self.assertEqual('matched-covered-fields', report['status'])
         self.assertIn('not compared', report['limitations'][1])
@@ -468,7 +587,7 @@ class ComparisonTests(unittest.TestCase):
                 c['slots'][-1]['components'][0]['skinSize']['reason'] = 'missing weighted bone'
             report = comparison.compare(u, parser, c, {'r': 'r'})
             self.assertEqual({'unverified': 1}, report['summary']['skinScale'])
-            self.assertEqual('needs-review', report['status'])
+            self.assertEqual('no-differences', report['status'])
 
     def test_duplicate_source_names_are_not_matched(self):
         unity, converted = fixtures(('Twin', 'Twin'))
@@ -695,6 +814,7 @@ class ComparisonTests(unittest.TestCase):
         report = comparison.compare(unity, unity, converted)
         self.assertEqual([], report['differences'])
         self.assertEqual('unverified', report['renderers'][0]['boneTargets']['status'])
+        self.assertEqual('matched', report['renderers'][0]['boneTargets']['targetSet'])
         del unity['skinBindings']
         report = comparison.compare(unity, unity, converted)
         self.assertTrue(report['unverified'][-1]['entries'][0]['missingUnity'])
@@ -754,7 +874,7 @@ class ComparisonTests(unittest.TestCase):
         parser['sections']['transforms'][1]['localPosition']['x'] = 1.
         report = comparison.compare(unity, parser, converted, {'r': 'r'})
         self.assertEqual('different', report['parserParity']['status'])
-        self.assertEqual('needs-review', report['status'])
+        self.assertEqual('no-differences', report['status'])
 
     def test_numeric_transform_changes_are_observations_not_cross_space_assertions(self):
         unity, converted = fixtures()
@@ -883,7 +1003,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual('failed', report['status'])
         self.assertEqual('failed', report['stages']['parserParity'])
         self.assertEqual('captured', report['stages']['capture'])
-        self.assertEqual('needs-review', report['stages']['structureComparison'])
+        self.assertEqual('no-differences', report['stages']['structureComparison'])
         self.assertEqual({'no-scale-outlier': 1}, report['summary']['skinScale'])
         self.assertTrue(any('--inspect' in command for command in calls))
 
@@ -904,7 +1024,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_completed_unverified_parity_can_be_reviewed(self):
         code, report, calls = self.run_case('review-unverified')
-        self.assertEqual((1, 'needs-review', []), (code, report['status'], calls))
+        self.assertEqual((1, 'no-differences', []), (code, report['status'], calls))
         self.assertEqual('unverified', report['stages']['parserParity'])
         self.assertIn('previousRun', report)
         self.assertFalse(report['errors'])
