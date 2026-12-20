@@ -28,7 +28,7 @@ internal static class ImportedGestureAvatarChecks
                 .SingleOrDefault(v => v.VariableName.Value == "ExpressionSystem.Output/OriginalDriver")?.Reference.Target;
             if (original == null) continue;
             original.Target = null;
-            float frozenBase = ExpressionPackageSnapshot.AuthoredBase(output) ?? Get<float>(output, "Base");
+            float frozenBase = Get<float>(output, "Base");
             Check(output.WriteDynamicVariable("ExpressionSystem.Output/Base", frozenBase) == DynamicVariableWriteResult.Success,
                 "can stabilize tracking Base for fixed-pose comparison");
         }
@@ -43,7 +43,7 @@ internal static class ImportedGestureAvatarChecks
             for (int i = 0; i < 180; i++) await default(NextUpdate);
             var baselineRoot = baseline.FindExpressionRoot();
             await WaitForExpressionMeshes(baselineRoot);
-            Console.WriteLine("BASELINE graph (legacy board boundaries are reported, not asserted):");
+            Console.WriteLine("BASELINE graph:");
             ExpressionGraphChecks.Report(baselineRoot);
             string previous = ExpressionPackageSnapshot.Capture(baselineRoot, Path.Combine(artifacts, "baseline-expressions"));
             Check(current == previous, "Expression semantics differ from baseline; compare current-expressions/expressions.json and baseline-expressions/expressions.json");

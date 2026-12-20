@@ -142,12 +142,14 @@ internal static class ExpressionGraphChecks
             Check(consumers.Length > 0 && consumers.All(NeedsUser),
                 "GetActiveUserSelf is used only by sensors requiring a User");
         }
-        foreach (string flag in new[] { "AvatarWorn", "AvatarWornLocal" })
+        Check(expressions.GetComponentsInChildren<GlobalValue<string>>().All(v => v.Value.Value != "Avatar/AvatarWorn"),
+            "expression boards have no obsolete Avatar/AvatarWorn binding");
+        foreach (string flag in new[] { "HasUser", "HasLocalUser" })
         {
-            Check(expressions.GetComponentsInChildren<GlobalValue<string>>().Any(v => v.Value.Value == "modular_avatar/" + flag),
+            Check(expressions.GetComponentsInChildren<GlobalValue<string>>().Any(v => v.Value.Value == "Avatar/" + flag),
                 "expression boards read identification flag: " + flag);
             Check(Descendant(expressions, "API/Method").GetComponentsInChildren<GlobalValue<string>>()
-                .All(value => value.Value.Value != "modular_avatar/" + flag),
+                .All(value => value.Value.Value != "Avatar/" + flag),
                 "API contains no wearer flag binding after generation, clone and reload: " + flag);
         }
         Check(nodes.Count > 0 && nodes.GroupBy(n => n.Slot).All(g => g.Count() == 1), "one Flux node per slot");
@@ -305,8 +307,8 @@ internal static class ExpressionGraphChecks
             Check(board.All(n => n.GetType().Name is not "GetActiveUserSelf" and not "IsLocalUser" and not "For" and not "ComposeBits_byte"),
                 "keyboard uses the shared avatar worn variable and no per-key send loop");
             var names = board.SelectMany(n => n.Slot.GetComponentsInChildren<GlobalValue<string>>()).Select(v => v.Value.Value).ToArray();
-            Check(names.Count(n => n == "modular_avatar/AvatarWornLocal") == 1,
-                "each keyboard hand binds AvatarWornLocal once");
+            Check(names.Count(n => n == "Avatar/HasLocalUser") == 1,
+                "each keyboard hand binds HasLocalUser once");
         }
         foreach (var hand in keyboard.Children)
         {
@@ -392,7 +394,7 @@ internal static class ExpressionGraphChecks
             "ResetState contains only impulse-driven reset logic, without lifecycle monitoring");
         Check(resetNodes.All(node => node.GetType().Name != "If") &&
             Descendant(expressions, "API/Internal/ResetState").GetComponentsInChildren<GlobalValue<string>>()
-                .All(value => value.Value.Value != "modular_avatar/AvatarWornLocal"),
+                .All(value => value.Value.Value != "Avatar/HasLocalUser"),
             "ResetState receives requests without a local-wearer condition");
         var events = Descendant(expressions, "API/Event");
         Check(events.Children.Select(child => child.Name).OrderBy(name => name)
@@ -472,7 +474,7 @@ internal static class ExpressionGraphChecks
         var menuSelectNodes = Descendant(expressions, "API/Method/SelectMenuExpression").GetComponentsInChildren<ProtoFluxNode>();
         Check(TriggerTags(menuSelectNodes).SequenceEqual(new[] { "ExpressionSystem/Internal.ApplyExpression" }) &&
             !menuSelectNodes.SelectMany(node => node.Slot.GetComponentsInChildren<GlobalValue<string>>()).Any(value =>
-                value.Value.Value is "modular_avatar/AvatarWornLocal" or "modular_avatar/AvatarWorn"),
+                value.Value.Value is "Avatar/HasLocalUser" or "Avatar/HasUser"),
             "menu selection directly applies poses without an intermediate method or wear gate");
         var currentWrites = nodes.Where(n => n.GetType().Name == "WriteDynamicObjectVariable`1" &&
             n.Slot.Parent.GetComponentsInChildren<Nodes.ValueObjectInput<string>>().Any(v =>

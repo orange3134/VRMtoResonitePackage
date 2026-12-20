@@ -128,19 +128,15 @@ public static class PackageInspector
         return 0;
     }
 
-    /// <summary>
-    /// Focused report of the modular_avatar DynamicBone setup: lists each chain slot
-    /// (tagged with the controller tag), its selected template and binding field slots,
-    /// plus the shared template container. Always printed so it survives without --inspect-verbose.
-    /// </summary>
     internal static void ReportDynamicBones(DataTreeDictionary objectRoot, List<string> typeNames, TextWriter output)
     {
         var chains = new List<(string slotName, string templateName, int bindings, int colliders)>();
         var slotsById = new Dictionary<string, DataTreeDictionary>();
-        var publishedTargets = new HashSet<string>();
+        var settings = new HashSet<string>();
+        string rootId = ExtractField<object>(objectRoot.TryGetNode("ID"))?.ToString();
         var colliderSlots = new List<(string parent, float[] pos)>();
         var transformNotes = new List<string>();
-        bool sawSpace = false;
+        bool sawAvatar = false, sawLegacy = false;
 
         static IEnumerable<DataTreeDictionary> Children(DataTreeDictionary slot)
             => slot.TryGetNode("Children") is DataTreeList children ? children.Children.OfType<DataTreeDictionary>() : [];
@@ -149,16 +145,22 @@ public static class PackageInspector
         {
             if (ExtractField<object>(slot.TryGetNode("ID"))?.ToString() is string id) slotsById[id] = slot;
             string name = ExtractField<string>(slot.TryGetNode("Name")) ?? "(unnamed)";
-            string tag = ExtractField<string>(slot.TryGetNode("Tag"));
             DataTreeDictionary chain = null;
-            bool hasSphereCollider = false;
+            DataTreeDictionary selector = null;
+            bool hasSphereCollider = false, publishesRoot = false;
             foreach (var (type, data) in Components(slot, typeNames))
             {
-                if (AvatarSettingsTarget(type, data) is string target) publishedTargets.Add(target);
+                if (SlotVariable(type, data) is var (variable, target))
+                {
+                    if (variable == AvatarVariables.Settings) settings.Add(target);
+                    if (variable == AvatarVariables.Root && target == rootId) publishesRoot = true;
+                }
                 switch (type)
                 {
                     case "[FrooxEngine]FrooxEngine.DynamicVariableSpace":
-                        sawSpace |= ExtractField<string>(data?.TryGetNode("SpaceName")) == "modular_avatar";
+                        string space = ExtractField<string>(data?.TryGetNode("SpaceName"));
+                        sawAvatar |= space == AvatarVariables.Space;
+                        sawLegacy |= space == AvatarVariables.Legacy;
                         break;
                     case "[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider":
                         hasSphereCollider = true;
@@ -166,55 +168,59 @@ public static class PackageInspector
                     case "[FrooxEngine]FrooxEngine.DynamicBoneChain":
                         chain ??= data;
                         break;
+                    case "[FrooxEngine]FrooxEngine.ValueField<string>":
+                        selector ??= data;
+                        break;
                 }
             }
             if (hasSphereCollider) colliderSlots.Add((parentName, ExtractFloats(slot.TryGetNode("Position"))));
-            if (name is "CenteredRoot" or "Root" || name.EndsWith("_L_Hand") || name == "LeftHand")
+            if (!publishesRoot && (name is "CenteredRoot" or "Root" || name.EndsWith("_L_Hand") || name == "LeftHand"))
             {
                 float[] rot = ExtractFloats(slot.TryGetNode("Rotation"));
                 float[] pos = ExtractFloats(slot.TryGetNode("Position"));
                 transformNotes.Add($"{parentName}/{name}: pos={FormatVec(pos)} rot={FormatVec(rot)}");
             }
 
-            // A chain slot is tagged and carries a DynamicBoneChain.
-            if (tag == "modular_avatar/dynamic_bone_controller" && chain != null)
+            if (chain != null && ExtractField<string>(selector?.TryGetNode("Value")) is string template)
             {
-                var (chainName, templateName, bindings) = ReadDynamicBoneController(slot, typeNames, name, parentName);
-                var refs = chain.TryGetNode("StaticColliders");
-                if (refs is DataTreeDictionary wrapper) refs = wrapper.TryGetNode("Data");
-                int colliders = (refs as DataTreeList)?.Children.Count() ?? 0;
-                chains.Add((chainName, templateName, bindings, colliders));
+                int bindings = Children(slot).Count(child => Components(child, typeNames).Any(c =>
+                    c.Type.StartsWith("[FrooxEngine]FrooxEngine.DynamicField<", StringComparison.Ordinal) && c.Data != null));
+                if (bindings > 0)
+                {
+                    var refs = chain.TryGetNode("StaticColliders");
+                    if (refs is DataTreeDictionary wrapper) refs = wrapper.TryGetNode("Data");
+                    int colliders = (refs as DataTreeList)?.Children.Count() ?? 0;
+                    chains.Add((parentName, template, bindings, colliders));
+                }
             }
 
-            foreach (var child in Children(slot)) Walk(child, name);
+            foreach (var child in Children(slot))
+                Walk(child, name);
         }
 
         Walk(objectRoot, "");
-        var settingsRoots = publishedTargets.Where(slotsById.ContainsKey).Select(id => slotsById[id]).ToList();
-        bool sawSettingsRoot = settingsRoots.Count > 0;
-        if (!sawSettingsRoot)
-            settingsRoots.AddRange(Children(objectRoot).Where(slot =>
-                ExtractField<string>(slot.TryGetNode("Name")) is "Avatar Settings" or "<color=#00ffff>Avatar Settings</color>"));
-        var templates = settingsRoots.SelectMany(Children)
+        settings.IntersectWith(slotsById.Keys);
+        var templates = settings.SelectMany(id => Children(slotsById[id]))
             .Where(slot => ExtractField<string>(slot.TryGetNode("Name")) == "Dynamic Bone Settings")
             .SelectMany(Children).Where(slot => Components(slot, typeNames).Any(c =>
                 c.Type == "[FrooxEngine]FrooxEngine.DynamicBoneChain" && c.Data != null))
             .Select(slot => ExtractField<string>(slot.TryGetNode("Name")) ?? "(unnamed)").ToList();
 
-        if (!sawSpace && chains.Count == 0 && templates.Count == 0)
+        if (!sawAvatar && !sawLegacy && chains.Count == 0 && templates.Count == 0)
         {
             return;
         }
 
         output.WriteLine();
-        output.WriteLine("modular_avatar 揺れもの構成:");
-        output.WriteLine($"  DynamicVariableSpace(modular_avatar): {(sawSpace ? "あり" : "なし")}");
-        output.WriteLine($"  AvatarSettingsRoot 公開: {(sawSettingsRoot ? "あり" : "なし")}");
+        output.WriteLine("揺れもの構成:");
+        output.WriteLine($"  DynamicVariableSpace(Avatar): {(sawAvatar ? "あり" : "なし")}");
+        output.WriteLine($"  DynamicVariableSpace(modular_avatar): {(sawLegacy ? "あり" : "なし")}");
+        output.WriteLine($"  {AvatarVariables.Settings} 公開: {(settings.Count > 0 ? "あり" : "なし")}");
         output.WriteLine($"  テンプレート ({templates.Count}): {string.Join(", ", templates)}");
         output.WriteLine($"  チェーン ({chains.Count}):");
         foreach ((string slotName, string templateName, int bindings, int colliders) in chains)
         {
-            output.WriteLine($"    - {slotName}: template={templateName ?? "?"}, bindings={bindings}, colliders={colliders}");
+            output.WriteLine($"    - {slotName}: template={templateName}, bindings={bindings}, colliders={colliders}");
         }
         output.WriteLine($"  コライダースロット ({colliderSlots.Count}):");
         foreach ((string parent, float[] pos) in colliderSlots)
@@ -265,44 +271,11 @@ public static class PackageInspector
         }
     }
 
-    internal static (string BoneName, string Template, int Bindings) ReadDynamicBoneController(
-        DataTreeDictionary slot, List<string> typeNames, string name, string parentName)
-    {
-        DataTreeDictionary Selector(DataTreeDictionary child) => Components(child, typeNames)
-            .FirstOrDefault(c => c.Type == "[FrooxEngine]FrooxEngine.ValueField<string>" && c.Data != null).Data;
-        bool IsBinding(DataTreeDictionary child) => Components(child, typeNames)
-            .Any(c => c.Type.StartsWith("[FrooxEngine]FrooxEngine.DynamicField<", StringComparison.Ordinal) && c.Data != null);
-        var selector = Selector(slot);
-        DataTreeDictionary legacySelector = null;
-        int directBindings = 0, wrappedBindings = 0;
-        if (slot.TryGetNode("Children") is DataTreeList children)
-        {
-            foreach (var child in children.Children.OfType<DataTreeDictionary>())
-            {
-                if (IsBinding(child)) directBindings++;
-                switch (ExtractField<string>(child.TryGetNode("Name")))
-                {
-                    case "Template Name":
-                        legacySelector ??= Selector(child);
-                        break;
-                    case "Bindings" when child.TryGetNode("Children") is DataTreeList fields:
-                        wrappedBindings += fields.Children.OfType<DataTreeDictionary>().Count(IsBinding);
-                        break;
-                }
-            }
-        }
-        // A legacy bone may carry an unrelated string field. Its selector and bindings live in child slots.
-        if (legacySelector != null && (wrappedBindings > 0 || selector == null || directBindings == 0))
-            return (name, ExtractField<string>(legacySelector.TryGetNode("Value")), wrappedBindings);
-        if (selector != null)
-            return (parentName, ExtractField<string>(selector.TryGetNode("Value")), directBindings);
-        return (name, null, directBindings + wrappedBindings);
-    }
-
-    internal static string AvatarSettingsTarget(string type, DataTreeDictionary data)
+    internal static (string Name, string Target)? SlotVariable(string type, DataTreeDictionary data)
         => type == "[FrooxEngine]FrooxEngine.DynamicReferenceVariable<[FrooxEngine]FrooxEngine.Slot>" &&
-           ExtractField<string>(data?.TryGetNode("VariableName")) == "modular_avatar/AvatarSettingsRoot"
-            ? ExtractField<object>(data.TryGetNode("Reference"))?.ToString() : null;
+           ExtractField<string>(data?.TryGetNode("VariableName")) is string name &&
+           ExtractField<object>(data.TryGetNode("Reference"))?.ToString() is string target
+            ? (name, target) : null;
 
     private static string ResolveType(DataTreeNode typeNode, List<string> typeNames)
     {

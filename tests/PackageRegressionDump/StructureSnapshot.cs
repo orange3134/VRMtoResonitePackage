@@ -12,11 +12,13 @@ internal static class StructureSnapshot
         var nodes = new List<(DataTreeDictionary Data, string Id, string Parent, int Index, string[] Path, bool Active)>();
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
         var avatarSettingsRoots = new SortedSet<string>(StringComparer.Ordinal);
+        var generatedRoots = new SortedSet<string>(StringComparer.Ordinal);
         var world = new Dictionary<string, float4x4>();
         var meshes = new Dictionary<string, string>();
         var spheres = new Dictionary<string, float>();
         var meshInfo = new Dictionary<string, (bool HasGeometry, string[] Shapes)>();
         Index(root, "r", null, 0, System.Array.Empty<string>(), true, float4x4.Identity);
+        var directChildren = nodes.Where(n => n.Parent == "r").Select(n => n.Id).ToHashSet();
         foreach (var asset in Array(assets).OfType<DataTreeDictionary>()) IndexMesh(asset);
         var slots = nodes.Select(n => new
         {
@@ -32,7 +34,7 @@ internal static class StructureSnapshot
         {
             format = "resopon.converted-structure", schemaVersion = 1, packageSha256 = hash,
             coordinateSystem = "Resonite saved local TRS; quaternion xyzw; no Unity-space normalization",
-            slots, avatarSettingsRoots, visemeDrivers = VisemeDrivers()
+            slots, avatarSettingsRoots, generatedRoots, visemeDrivers = VisemeDrivers()
         };
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(snapshot, new JsonSerializerOptions { WriteIndented = true });
         using var file = new FileStream(output, FileMode.CreateNew);
@@ -175,14 +177,31 @@ internal static class StructureSnapshot
             return new { target, status = target != null ? "resolved" : raw == null ? "null" : "unresolved", serializedId = raw };
         }
 
+        void RecordGeneratedRoots(string slotId, string type, DataTreeDictionary data)
+        {
+            bool inDvFolder = type == "[FrooxEngine]FrooxEngine.DynamicField<string>" &&
+                Scalar(data.TryGetNode("VariableName")) == "vrm/meta";
+            if (PackageInspector.SlotVariable(type, data) is (var name, var target) &&
+                ids.TryGetValue(target, out string referenced))
+            {
+                if (name == AvatarVariables.Settings) avatarSettingsRoots.Add(referenced);
+                if (name is AvatarVariables.Settings or AvatarVariables.Systems && directChildren.Contains(referenced))
+                {
+                    generatedRoots.Add(referenced);
+                    inDvFolder = true;
+                }
+                if (name == AvatarVariables.Root && referenced == "r") inDvFolder = true;
+            }
+            if (inDvFolder && slotId.Split('/') is ["r", var dvFolder, _, _])
+                generatedRoots.Add("r/" + dvFolder);
+        }
+
         object Component(DataTreeNode node, string slotId, int index)
         {
             if (node is not DataTreeDictionary component || component.TryGetNode("Data") is not DataTreeDictionary data)
                 throw new InvalidDataException("Invalid component.");
             string type = TypeName(component);
-            if (PackageInspector.AvatarSettingsTarget(type, data) is string settingsId &&
-                ids.TryGetValue(settingsId, out string settingsSlot))
-                avatarSettingsRoots.Add(settingsSlot);
+            RecordGeneratedRoots(slotId, type, data);
             bool skin = type == "[FrooxEngine]FrooxEngine.SkinnedMeshRenderer";
             bool rig = type == "[FrooxEngine]FrooxEngine.BipedRig";
             var references = new List<object>();

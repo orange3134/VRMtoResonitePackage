@@ -178,8 +178,8 @@ internal sealed class ExpressionFlux
     public IWorldElement IsOwner(Slot root) => _ownerChecks.TryGetValue(root, out var check) ? check :
         _ownerChecks[root] = Node("IsLocalUser", null, ("User", Owner(root)));
     // Expression boards share the identification contract, not their own hierarchy checks.
-    public IWorldElement AvatarWorn => DynamicInput<bool>("modular_avatar", "AvatarWorn");
-    public IWorldElement AvatarWornLocal => DynamicInput<bool>("modular_avatar", "AvatarWornLocal");
+    public IWorldElement HasUser => DynamicInput<bool>(AvatarVariables.HasUser);
+    public IWorldElement HasLocalUser => DynamicInput<bool>(AvatarVariables.HasLocalUser);
 
     public static string Path(string spaceName, string key) => spaceName + "/" + key;
     public static string Path(Slot slot, string key) => Path(NamedSpace(slot)?.SpaceName.Value
@@ -193,14 +193,13 @@ internal sealed class ExpressionFlux
         if (source is Nodes.RefObjectInput<Slot> reference && reference.Target.Target is Slot slot &&
             NamedSpace(slot, spaceName) is { } space && space == NamedSpace(_root, spaceName))
         {
-            return DynamicInput<T>(spaceName, key);
+            return DynamicInput<T>(path);
         }
         return Read<T>(source, Text(path));
     }
 
-    public IWorldElement DynamicInput<T>(string spaceName, string key)
+    public IWorldElement DynamicInput<T>(string path)
     {
-        string path = Path(spaceName, key);
         if (_dynamicInputs.TryGetValue((typeof(T), path), out var cached)) return cached;
         var node = Node(typeof(T).IsValueType ? "DynamicVariableValueInput" : "DynamicVariableObjectInput", typeof(T));
         var name = node.Slot.AddSlot("VariableName").AttachComponent<GlobalValue<string>>();

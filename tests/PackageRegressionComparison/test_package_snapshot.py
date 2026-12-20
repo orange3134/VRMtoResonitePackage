@@ -43,6 +43,15 @@ class PackageComparisonTests(unittest.TestCase):
         self.assertEqual(self.result()["status"], "matched")
         self.assertEqual(self.result()["componentCounts"][CHAIN], 2)
 
+    def test_controller_selection_requires_both_slot_name_and_chain(self):
+        controller = self.snapshot["slots"][3]
+        controller.update(path=["Avatar", "Dynamic Bone"], tag="")
+        self.snapshot["slots"].append(dict(controller, id="r/4", components=[]))
+        self.expected["slotRules"][2]["selector"] = {"pathSuffix": ["Dynamic Bone"], "componentType": CHAIN}
+        self.assertEqual(self.result()["status"], "matched")
+        controller["components"] = []
+        self.assertEqual(self.result()["status"], "different")
+
     def test_old_nonzero_weight_regresses(self):
         self.snapshot["slots"][1]["components"][0]["blendShapeWeights"][0] = 1
         self.assertEqual(self.result()["status"], "different")

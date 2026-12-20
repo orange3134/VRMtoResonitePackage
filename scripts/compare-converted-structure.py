@@ -104,6 +104,9 @@ def validate_structure(data):
     settings = data.get('avatarSettingsRoots', [])
     require(isinstance(settings, list) and all(isinstance(s, str) and s in slots for s in settings),
             'invalid avatar settings root reference')
+    roots = data.get('generatedRoots', [])
+    require(isinstance(roots, list) and all(isinstance(s, str) and s in slots and slots[s]['parent'] == 'r'
+                                            for s in roots), 'invalid generated root reference')
     return slots
 
 
@@ -407,47 +410,37 @@ def compare(unity, parser, converted, overrides=None):
     slot_children = collections.defaultdict(list)
     for slot in slots.values():
         slot_children[slot['parent']].append(slot)
-    settings_roots = set(converted.get('avatarSettingsRoots', ())) or {
-        s['id'] for s in slot_children['r'] if s['path'][-1] in ('Avatar Settings', '<color=#00ffff>Avatar Settings</color>')}
-    template_containers = {c['id'] for root in settings_roots for c in slot_children[root]
-                           if c['path'][-1] == 'Dynamic Bone Settings'}
 
     def has_dynamic_field(slot):
         return any(c['type'].startswith('[FrooxEngine]FrooxEngine.DynamicField<') for c in slot['components'])
 
     suffixes = collections.defaultdict(list)
-    generated_physics_slots = set()
+    generated_slots = set(converted.get('generatedRoots', ()))
     selector_type = '[FrooxEngine]FrooxEngine.ValueField<string>'
     for slot in slots.values():
-        path = slot['path']
-        if slot['parent'] in generated_physics_slots or slot['id'] in generated_physics_slots:
-            generated_physics_slots.add(slot['id'])
+        if slot['parent'] in generated_slots or slot['id'] in generated_slots:
+            generated_slots.add(slot['id'])
             continue
         chain = next((c for c in slot['components'] if c['type'] == '[FrooxEngine]FrooxEngine.DynamicBoneChain'), None)
         children = slot_children.get(slot['id'], ())
-        # Older ResoPon packages emitted one sphere component on a dedicated leaf.
-        # An authored Transform may share its name and must remain a candidate.
-        if slot.get('tag') in ('ResoPon.DynamicBoneCollider', 'ResoPon.PhysBoneEndpoint') or (
-                not slot.get('tag') and path[-1] == 'DB Collider' and not children and
-                [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']):
+        if not children and [c['type'] for c in slot['components']] == ['[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider']:
+            generated_slots.add(slot['id'])
             continue
-        if chain and slot.get('tag') == 'modular_avatar/dynamic_bone_controller':
-            local_selector = any(c['type'] == selector_type for c in slot['components'])
-            selectors = [c['id'] for c in children if c['path'][-1] == 'Template Name'
-                         and any(field['type'] == selector_type for field in c['components'])]
-            wrappers = [c['id'] for c in children if c['path'][-1] == 'Bindings'
-                        and any(has_dynamic_field(f) for f in slot_children.get(c['id'], ()))]
-            direct = any(has_dynamic_field(c) for c in children)
-            if selectors and (wrappers or not local_selector or not direct):
-                # Legacy packages tag the authored bone. Only its generated children are excluded.
-                generated_physics_slots.update(selectors + wrappers)
-            elif local_selector and (direct or path[-1] == 'Dynamic Bone'):
-                generated_physics_slots.add(slot['id'])
-        elif chain and slot['parent'] in template_containers:
-            has_bindings = has_dynamic_field(slot) and any(c['path'][-1] == '(Internal) Bindings' for c in children)
-            if has_bindings or chain.get('enabled') is False:
-                generated_physics_slots.add(slot['id'])
-        if slot['id'] in generated_physics_slots:
+        if not chain or not any(c['type'] == selector_type for c in slot['components']):
+            continue
+        fields = {c['path'][-1] for c in children if has_dynamic_field(c)}
+        if not fields:
+            continue
+        generated_slots.add(slot['id'])
+        if 'Damping' in fields and fields.isdisjoint({'Stiffness', 'Gravity', 'SimulateTerminalBones'}):
+            bones = {r['field']: r['target'] for r in chain['slotReferences'] if r['field'].startswith('Bones[')}
+            tip = slots.get(bones.get('Bones[1].BoneSlot'))
+            if (len(bones) == 2 and bones.get('Bones[0].BoneSlot') == slot['parent'] and tip
+                    and tip['parent'] == slot['parent'] and tip['path'][-1] == 'Authored Endpoint'
+                    and not tip['components'] and not slot_children.get(tip['id'])):
+                generated_slots.add(tip['id'])
+    for slot in slots.values():
+        if slot['id'] in generated_slots:
             continue
         for length in range(1, len(slot['path'])):
             suffixes[tuple(slot['path'][-length:])].append(slot['id'])

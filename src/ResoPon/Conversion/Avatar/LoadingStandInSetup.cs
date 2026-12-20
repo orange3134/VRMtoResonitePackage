@@ -24,7 +24,7 @@ internal static class LoadingStandInSetup
         virtualParent.LocalPosition.Value = new float3(0, 0.05235994f, 0);
         virtualParent.LocalRotation.Value = floatQ.Identity;
         var headDriver = standIn.AttachComponent<DynamicReferenceVariableDriver<Slot>>();
-        headDriver.VariableName.Value = "modular_avatar/AvatarPoseNode.Head";
+        headDriver.VariableName.Value = AvatarVariables.HeadProxy;
         headDriver.Target.Target = virtualParent.OverrideParent;
 
         Slot visual = standIn.AddSlot("Visual");
@@ -60,8 +60,7 @@ internal static class LoadingStandInSetup
         urlDrive.GetRootProxy(addIfMissing: true).Drive.Target = texture.URL;
 
         var scaleGraph = new ExpressionFlux(standIn.AddSlot("AutoSetScale"));
-        var wornLocal = scaleGraph.And(scaleGraph.IsOwner(standIn),
-            scaleGraph.DynamicInput<bool>("modular_avatar", "AvatarWorn"));
+        var wornLocal = scaleGraph.And(scaleGraph.IsOwner(standIn), scaleGraph.HasUser);
         var hiddenScale = scaleGraph.Node("PackNullable", typeof(float3),
             ("Value", scaleGraph.Constant(float3.Zero)), ("HasValue", wornLocal));
         var hideDrive = (ObjectFieldDrive<float3?>)scaleGraph.Node("ObjectFieldDrive", typeof(float3?), ("Value", hiddenScale));
@@ -69,7 +68,7 @@ internal static class LoadingStandInSetup
 
         // Match the original thumbnail size: one quarter of the saved head-pose height.
         var headPosition = scaleGraph.Node("Mul_Float4x4_Float3", null,
-            ("A", scaleGraph.DynamicInput<float4x4>("modular_avatar", "HumanBonePose.head")),
+            ("A", scaleGraph.DynamicInput<float4x4>(AvatarVariables.HeadPose)),
             ("B", scaleGraph.Constant(float3.Zero)));
         var headCoordinates = scaleGraph.Node("Unpack_Float3", null, ("V", headPosition));
         var size = scaleGraph.Mul(Out(headCoordinates, "Y"), scaleGraph.Constant(0.25f));
