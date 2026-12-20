@@ -15,7 +15,7 @@ def _source_paths(path, root_name):
         yield path[:1] + path[2:]
 
 
-def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, excluded, helpers, parser_status,
+def resolve(trace, package_hash, rows, renderers, mapping, bound, slots, generated, excluded, helpers, parser_status,
             differences, unverified):
     if trace is None:
         return {}
@@ -104,6 +104,8 @@ def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, exc
             reason = 'duplicate source or excluded hierarchy'
         elif target is None or target in generated or entry['action'] == 'retained':
             reason = 'missing, generated or retained Slot'
+        elif not entry['sourceGuid'] and entry['action'] == 'proxy' and bound.get(sid) == target:
+            evidence = 'prefab-identity'
         elif not entry['sourceGuid']:
             roots = by_path[(owner,)]
             if len(roots) != 1 or roots[0] not in mapping or roots[0] == sid:

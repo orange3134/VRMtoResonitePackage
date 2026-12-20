@@ -137,13 +137,18 @@ class RigComparisonTests(unittest.TestCase):
     def traced(self, trace):
         return comparison.compare(self.unity, self.unity, self.converted, merge_trace=trace)
 
-    def compare_import(self, bindings, planned=(), added=(), model=(), scripts=None):
+    def prefab_parser(self, planned=(), model=(), scripts=None):
         parser = copy.deepcopy(self.unity)
         records = parser['transformOrigins'] = {
             t['id']: dict(key='key:' + t['id'], owner='go:' + t['id'], model=t['id'] in model,
                           planned=t['id'] in planned, components=[]) for t in parser['sections']['transforms']}
         for sid, script in (scripts or {}).items():
             records[sid]['components'].append(dict(classId=114, script=script))
+        return parser
+
+    def compare_import(self, bindings, planned=(), added=(), model=(), scripts=None):
+        parser = self.prefab_parser(planned, model, scripts)
+        records = parser['transformOrigins']
         origins = {s['id']: dict(path=s['path'][1:], keys=[], owners=[])
                    for s in self.converted['slots'] if s['id'] not in added}
         for source, target in bindings:
@@ -206,6 +211,19 @@ class RigComparisonTests(unittest.TestCase):
         self.assertFalse(report['differences'] or report['unverified'])
         entry.update(plannedParent='r/0/1', plannedParentPath=['CenteredRoot', 'Coat'], destinationPath=['Coat'])
         self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['differences']])
+
+    def test_authored_top_level_proxy_requires_its_prefab_identity(self):
+        source, saved, trace, entry = self.make_proxy('r')
+        entry['sourceGuid'] = None
+        parser = self.prefab_parser(planned=[source], scripts={source: comparison.evidence.BONE_PROXY})
+        trace['origins'][saved]['keys'] = ['key:' + source]
+        report = comparison.compare(self.unity, parser, self.converted, merge_trace=trace)
+        self.assertFalse(report['differences'] or report['unverified'])
+        self.assertEqual(saved, report['mergeTrace'][source]['target'])
+        trace['origins'][saved]['keys'].clear()
+        missing = comparison.compare(self.unity, parser, self.converted, merge_trace=trace)
+        self.assertNotIn(source, missing['mergeTrace'])
+        self.assertIn('merge-armature', [u['kind'] for u in missing['unverified']])
 
     def test_planned_or_model_child_is_never_an_empty_prefab_group(self):
         group = self.add_source('r/0', 'Controls')
@@ -463,6 +481,23 @@ class RigComparisonTests(unittest.TestCase):
         self.assertEqual('bone-target', result['differences'][0]['kind'])
         self.add_source(armature, 'Hips')
         self.assertEqual({}, self.compare()['summary']['mergedBoneTargets'])
+
+    def test_traced_skin_target_takes_precedence_over_inferred_hips(self):
+        hips = self.add_source(self.add_source('r/1', 'Armature'), 'Hips')
+        self.add_source('r', 'AlternateHips')
+        target = self.add_slot('r/0', 'AlternateHips')
+        self.renderer['bones'][0] = hips
+        entry = dict(index=1, action='merged', sourceGuid='a'*32, sourcePath=['Coat', 'Armature', 'Hips'],
+                     destinationPath=['AlternateHips'], target=target, targetPath=['CenteredRoot', 'AlternateHips'])
+        trace = dict(format='resopon.modular-avatar-merges', schemaVersion=1,
+                     packageSha256=self.converted['packageSha256'], entries=[entry], warnings=[])
+        wrong = self.traced(trace)
+        self.assertEqual(target, wrong['mergeTrace'][hips]['target'])
+        self.assertIn('bone-target', [d['kind'] for d in wrong['differences']])
+        self.skin['bones'][0].update(target=target, serializedId='saved:' + target)
+        correct = self.traced(trace)
+        self.assertEqual('matched', correct['renderers'][0]['boneTargets']['status'])
+        self.assertNotIn(hips, correct['mergedSources'])
 
     def test_other_armature_names_require_matching_renderer_root(self):
         armature = self.add_source('r/1', 'metarig')

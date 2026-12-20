@@ -36,7 +36,8 @@ def write(path, value):
 
 def write_merge_table(directory, report):
     actions = {'merged': '骨統合', 'reparented': '親変更', 'proxy': 'Bone Proxy', 'descendant': '子孫'}
-    evidence = {'model-guid': '元モデル', 'prefab-mesh-guid': '衣装メッシュ', 'placed-path': '配置と完全パス'}
+    evidence = {'model-guid': '元モデル', 'prefab-mesh-guid': '衣装メッシュ', 'placed-path': '配置と完全パス',
+                'prefab-identity': 'Prefab の識別子'}
     sources = {r['sourceId']: r['sourcePath'] for r in report['transforms']}
     with (directory / 'merges.html').open('x', encoding='utf-8') as stream:
         stream.write('''<!doctype html><html lang="ja"><meta charset="utf-8"><title>骨格統合の追跡</title>

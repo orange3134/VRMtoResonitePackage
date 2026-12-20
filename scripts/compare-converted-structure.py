@@ -410,9 +410,11 @@ def compare_bone_targets(renderer, component, source_record, mapping, difference
         original_names = dict(zip(bones, source[0]))
         counts = collections.Counter(bones)
         for i in source[1]:
-            if i >= len(bones) or bones[i] not in merged:
+            if i >= len(bones) or bones[i] not in merged or i in (recovered or {}):
                 continue
             owner, target, required, required_root = merged[bones[i]]
+            if expected[i] is not None and expected[i] != target:
+                continue
             if ((renderer['transform'] == owner or renderer['transform'].startswith(owner + '/')) and
                     (required_root is None or renderer['rootBone'] == required_root) and
                     all(counts[b] == 1 and original_names.get(b) == n for b, n in required.items())):
@@ -430,7 +432,7 @@ def compare_bone_targets(renderer, component, source_record, mapping, difference
             expected[i] = mapping.get(bone)
     if indexed:
         for i in source[1]:
-            if i < len(bones) and bones[i] in indexed and i not in (recovered or {}) and i not in predictions:
+            if i < len(bones) and expected[i] is None and bones[i] in indexed and i not in (recovered or {}):
                 expected[i] = indexed[bones[i]]
                 layout.setdefault('siblingIndexBindings', []).append(
                     dict(sourceIndex=i, sourceBone=bones[i], target=expected[i]))
@@ -787,7 +789,7 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
                       and c['enabled'] and c['activeInHierarchy'] and c['transform'] not in excluded}
     differences, unverified = [], []
     tracked = merge_tracking.resolve(merge_trace, converted['packageSha256'], transform_rows,
-                                     unity['sections']['renderers'], mapping, slots, generated_slots,
+                                     unity['sections']['renderers'], mapping, bound, slots, generated_slots,
                                      excluded, helpers, parser_status, differences, unverified)
     tracked_targets = {sid: e['target'] for sid, e in tracked.items()}
     placements = tracked_targets | mapping
