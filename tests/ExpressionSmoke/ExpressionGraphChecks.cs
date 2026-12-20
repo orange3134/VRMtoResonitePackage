@@ -149,14 +149,10 @@ internal static class ExpressionGraphChecks
         }
         Check(expressions.GetComponentsInChildren<GlobalValue<string>>().All(v => v.Value.Value != "Avatar/AvatarWorn"),
             "expression boards have no obsolete Avatar/AvatarWorn binding");
-        foreach (string flag in new[] { "HasUser", "HasLocalUser" })
-        {
-            Check(expressions.GetComponentsInChildren<GlobalValue<string>>().Any(v => v.Value.Value == "Avatar/" + flag),
-                "expression boards read identification flag: " + flag);
-            Check(Descendant(expressions, "API/Method").GetComponentsInChildren<GlobalValue<string>>()
-                .All(value => value.Value.Value != "Avatar/" + flag),
-                "API contains no wearer flag binding after generation, clone and reload: " + flag);
-        }
+        foreach (string path in new[] { "API/Internal/ApplyExpression", "Outputs" })
+            Check(Descendant(expressions, path).GetComponentsInChildren<GlobalValue<string>>()
+                .All(value => value.Value.Value is not ("Avatar/HasLocalUser" or "Avatar/HasUser")),
+                "pose application and tracking are independent of wear state: " + path);
         Check(nodes.Count > 0 && nodes.GroupBy(n => n.Slot).All(g => g.Count() == 1), "one Flux node per slot");
         Check(!expressions.GetComponentsInChildren<DynamicValueVariable<int>>().Any(v =>
             v.VariableName.Value == "ExpressionSystem/PairIndex"), "numeric PairIndex state is absent");
@@ -397,10 +393,6 @@ internal static class ExpressionGraphChecks
             "ResetState clears only the menu hold bool, preserving hand gesture permission settings");
         Check(resetNodes.All(node => node.GetType().Name is not ("OnStart" or "StoredValue`1" or "FireOnLocalValueChange`1" or "DelayUpdates")),
             "ResetState contains only impulse-driven reset logic, without lifecycle monitoring");
-        Check(resetNodes.All(node => node.GetType().Name != "If") &&
-            Descendant(expressions, "API/Internal/ResetState").GetComponentsInChildren<GlobalValue<string>>()
-                .All(value => value.Value.Value != "Avatar/HasLocalUser"),
-            "ResetState receives requests without a local-wearer condition");
         var events = Descendant(expressions, "API/Event");
         Check(events.Children.Select(child => child.Name).OrderBy(name => name)
                 .SequenceEqual(new[] { "OnAvatarWorn" }),
@@ -476,11 +468,9 @@ internal static class ExpressionGraphChecks
             rightClear.Value.Target is Nodes.ValueInput<int> rightZero && rightZero.Value.Value == 0 &&
             selectCalls[3] == selectNodes.Single(n => n.GetType().Name == "DynamicImpulseTriggerWithObject`1"),
             "Select clears State.Gesture.Left then State.Gesture.Right before dispatching the selected expression in one Sequence");
-        var menuSelectNodes = Descendant(expressions, "API/Method/SelectMenuExpression").GetComponentsInChildren<ProtoFluxNode>();
-        Check(TriggerTags(menuSelectNodes).SequenceEqual(new[] { "ExpressionSystem/Internal.ApplyExpression" }) &&
-            !menuSelectNodes.SelectMany(node => node.Slot.GetComponentsInChildren<GlobalValue<string>>()).Any(value =>
-                value.Value.Value is "Avatar/HasLocalUser" or "Avatar/HasUser"),
-            "menu selection directly applies poses without an intermediate method or wear gate");
+        foreach (var caller in new[] { selectNodes, resetNodes, core.FindChild("UpdateSelection").GetComponentsInChildren<ProtoFluxNode>() })
+            Check(TriggerTags(caller).SequenceEqual(new[] { "ExpressionSystem/Internal.ApplyExpression" }),
+                "menu, reset and gesture lookup dispatch directly to ApplyExpression");
         var currentWrites = nodes.Where(n => n.GetType().Name == "WriteDynamicObjectVariable`1" &&
             n.Slot.Parent.GetComponentsInChildren<Nodes.ValueObjectInput<string>>().Any(v =>
                 v.Value.Value == "ExpressionSystem/State.CurrentExpression")).ToArray();

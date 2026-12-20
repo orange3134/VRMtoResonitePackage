@@ -15,7 +15,7 @@ internal sealed partial class ExpressionSystemSetup
         var right = g.Read<int>(core, SystemSpace, "State.Gesture.Right");
         var candidate = ReadGesturePair(g, left, right);
         var select = g.Trigger<Slot>(core, g.Text(PlaybackTickTag), candidate);
-        ReceiveUpdate(g, SelectionTickTag, select);
+        Link(g.Receiver(SelectionTickTag, false), "OnTriggered", g.If(g.HasLocalUser, select));
     }
 
     private void BuildPlayback()
@@ -25,28 +25,23 @@ internal sealed partial class ExpressionSystemSetup
         // Apply static outputs as one selection operation. Tracking outputs have a
         // separate live driver, without per-shape change detectors or impulses.
         var value = g.Local<float>();
-        var wearer = g.HasLocalUser;
         var current = g.Read<Slot>(core, SystemSpace, "State.CurrentExpression");
         var refresh = g.Each(g.Ref(_outputs), output =>
         {
-            var result = MixOutput(g, output, wearer, current);
+            var result = MixOutput(g, output, current);
             return g.If(g.IsNull<ISyncRef>(g.Read<ISyncRef>(output, OutputSpace, "OriginalDriver")), g.Sequence(
                 g.Set<float>(value, result),
                 g.If(g.NotEqual<float>(value, g.Read<float>(output, OutputSpace, "Result")),
                     g.Write<float>(output, OutputSpace, "Result", value))));
         });
-        // Only the local wearer writes static outputs, including Base restoration.
         var receiver = g.Receiver<Slot>(PlaybackTickTag);
         var selected = Out(receiver, "Value");
-        // Explicit reset may clear state even without local wear authority.
-        // Non-null selections require the local wearer; unworn instances accept only clearing.
-        var accept = g.Or(wearer, g.And(g.Not(g.HasUser), g.IsNull<Slot>(selected)));
-        // Menu hold gates only application; inputs and gesture lookup keep updating.
+        // Callers check wear state before dispatch. A held menu pose blocks other selections.
         var menuReleased = g.Not(g.Read<bool>(core, SystemSpace, ContextMenuSelected));
         // Compare before writing CurrentExpression; repeated Slots (including null) do not sweep Outputs.
-        Link(receiver, "OnTriggered", g.If(g.And(accept, menuReleased, g.NotEqual<Slot>(selected, current)), g.Sequence(
+        Link(receiver, "OnTriggered", g.If(g.And(menuReleased, g.NotEqual<Slot>(selected, current)), g.Sequence(
             g.Write<Slot>(core, SystemSpace, "State.CurrentExpression", selected),
-            g.If(wearer, refresh))));
+            refresh)));
         // OnAvatarWorn initializes through ResetState's impulse; no separate startup or wear refresh.
         foreach (var output in _outputSlots.Values)
         {
@@ -66,12 +61,11 @@ internal sealed partial class ExpressionSystemSetup
         var target = output.FindChild("DV").GetComponentsInChildren<DynamicField<float>>()
             .Single(v => v.VariableName.Value == Path(OutputSpace, "Result")).TargetField.Target;
         var driver = (global::FrooxEngine.FrooxEngine.ProtoFlux.CoreNodes.ValueFieldDrive<float>)
-            g.Node("ValueFieldDrive", typeof(float), ("Value", MixOutput(g, g.Ref(output),
-                g.HasUser, current)));
+            g.Node("ValueFieldDrive", typeof(float), ("Value", MixOutput(g, g.Ref(output), current)));
         driver.GetRootProxy(addIfMissing: true).Drive.Target = target;
     }
 
-    private IWorldElement MixOutput(ExpressionFlux g, IWorldElement output, IWorldElement worn, IWorldElement expression)
+    private IWorldElement MixOutput(ExpressionFlux g, IWorldElement output, IWorldElement expression)
     {
         var baseValue = g.Read<float>(output, OutputSpace, "Base");
         var fallback = baseValue;
@@ -84,8 +78,7 @@ internal sealed partial class ExpressionSystemSetup
         var path = g.Node("ConcatenateString", null, ("A", g.Text(Path(ClipSpace, ""))),
             ("B", g.Read<string>(output, OutputSpace, "Id")));
         var pose = g.Node("ReadDynamicValueVariable", typeof(float), ("Source", expression), ("Path", path));
-        var desired = g.Choose<float>(g.And(worn, Out(pose, "FoundValue")),
-            Out(pose, "Value"), fallback);
+        var desired = g.Choose<float>(Out(pose, "FoundValue"), Out(pose, "Value"), fallback);
         desired = g.Lerp(desired, baseValue, g.Clamp01(g.Read<float>(output, OutputSpace, "TrackingWeight")));
         var blinkMode = g.Read<int>(output, OutputSpace, "BlinkMode");
         return g.Choose<float>(g.Equal<int>(blinkMode, g.Constant(1)), g.Binary<float>("ValueMax", desired, baseValue),

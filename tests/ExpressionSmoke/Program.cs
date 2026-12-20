@@ -482,7 +482,7 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         await Frames();
         Check(Math.Abs(field.Value - 0.7f) < 0.001f, "tracking applies the final pose without interpolation");
         var wearer = avatar.Parent;
-        // Departure retains state but suppresses the pose, even with mapped Neutral.
+        // Departure retains the pose, even with mapped Neutral.
         Apply("Angry");
         AllowInput(false);
         Set(core, "State.Gesture.Left", 3); Set(core, "State.Gesture.Right", 4);
@@ -491,8 +491,8 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         await Frames();
         Check(NoHandsAllowed(core) && Gestures(core) == (3, 4) &&
             Reference<Slot>(core, "State.CurrentExpression") == catalog.FindChild("Angry") &&
-            Math.Abs(field.Value - 0.4f) < 0.01,
-            "wearer departure retains state while the output returns to Base");
+            Math.Abs(field.Value - 0.7f) < 0.01,
+            "wearer departure retains state and the tracked pose");
         Set(table, "L0R0", (Slot)null);
         AllowInput();
         Gesture(0, 1); Gesture(1, 2);
@@ -500,8 +500,8 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
             Reference<Slot>(core, "State.CurrentExpression") == catalog.FindChild("Angry"),
             "unworn gesture APIs update both hands while Internal Selection retains its wearer gate");
         Apply("Animated");
-        Check(BothHandsAllowed(core) && Gestures(core) == (0, 0) && Reference<Slot>(core, "State.CurrentExpression") == catalog.FindChild("Angry"),
-            "unworn Playback rejects the pose with prepared neutral hand state");
+        Check(BothHandsAllowed(core) && Gestures(core) == (0, 0) && Reference<Slot>(core, "State.CurrentExpression") == catalog.FindChild("Animated"),
+            "unworn Playback applies the pose with prepared neutral hand state");
         AllowInput(false);
         Gesture(0, 7); Gesture(1, 7);
         Check(Gestures(core) == (0, 0),
@@ -526,7 +526,7 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         Set(table, "L0R0", (Slot)null);
         Request(ExpressionSystemSetup.SetGestureLeftTag, 3); Request(ExpressionSystemSetup.SetGestureRightTag, 4);
         AllowInput(false);
-        // Selection still requires a wearer; ResetState now accepts unworn requests.
+        // Gesture lookup requires a local wearer even though ResetState accepts unworn requests.
         var outputState = expressions.FindChild("Outputs").Children.Single();
         Check(ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulse(api, "ExpressionSystem/Internal.UpdateSelection", true) == 1,
             "shared API hierarchy reaches exactly one UpdateSelection receiver");

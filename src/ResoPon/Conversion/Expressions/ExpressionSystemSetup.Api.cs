@@ -56,6 +56,10 @@ internal sealed partial class ExpressionSystemSetup
         return g.Read<Slot>(null, path);
     }
 
+    // A held avatar can be posed before equip. Leave another wearer's state untouched.
+    private static IWorldElement CanUseExpressionMenu(ExpressionFlux g) =>
+        g.Or(g.HasLocalUser, g.Not(g.HasUser));
+
     private void BuildMenuSelectReceiver(ExpressionFlux g)
     {
         var receiver = g.Receiver<Slot>(MenuSelectTag);
@@ -63,8 +67,7 @@ internal sealed partial class ExpressionSystemSetup
         // Validate before releasing the hold so invalid menu requests preserve it.
         var valid = g.Or(g.IsNull<Slot>(selected),
             g.Equal<Slot>(g.Node("GetParentSlot", null, ("Instance", selected)), g.Ref(_clipRoot)));
-        // Wear authority is checked only when applying the pose.
-        Link(receiver, "OnTriggered", g.If(valid, g.Sequence(
+        Link(receiver, "OnTriggered", g.If(g.And(CanUseExpressionMenu(g), valid), g.Sequence(
             g.Write<bool>(g.Ref(_api), SystemSpace, ContextMenuSelected, g.Constant(false)),
             WriteHand(g, "Left", g.Constant(0)),
             WriteHand(g, "Right", g.Constant(0)),

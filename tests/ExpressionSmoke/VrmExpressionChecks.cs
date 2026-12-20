@@ -156,7 +156,6 @@ internal static class VrmExpressionChecks
 
     private static async Task Verify(Slot avatar, AvatarModel source, int version, bool sparse)
     {
-        EquipAvatar(avatar); await Frames(30);
         var root = avatar.FindExpressionRoot();
         var face = avatar.FindChild("Face").GetComponent<SkinnedMeshRenderer>();
         var second = avatar.FindChild("SecondFace")?.GetComponent<SkinnedMeshRenderer>();
@@ -166,6 +165,26 @@ internal static class VrmExpressionChecks
         var table = root.FindChild("DV").FindChild("GestureTable");
         var clips = root.FindChild("Clips");
         var api = root.FindChild("API");
+        // Like a grabbed avatar, this fixture is under the local UserRoot before equip.
+        var menu = root.GetComponentInChildren<RootContextMenuItem>();
+        Check(avatar.World.LocalUser.Root.GetRegisteredComponents<RootContextMenuItem>().Contains(menu),
+            "an unworn avatar under the local UserRoot registers its expression menu");
+        var buttons = ExpressionMenuGroupChecks.CheckMenu(root);
+        var happy = Reference<Slot>(table, "L0R4");
+        var happyButton = buttons.Single(b => b.PressedData.Reference.Target == happy);
+        happyButton.Pressed(null, default); await Frames(12);
+        Check(ContextMenuSelected(root) && Reference<Slot>(root, "State.CurrentExpression") == happy,
+            "the unworn menu selects and holds a pose");
+        ExpressionGraphChecks.CheckMenuColors(root);
+        Near(face.GetBlendShapeWeight("Smile"), 0.3f, "unworn menu applies the smile");
+        Near(face.GetBlendShapeWeight("Blink"), 0.3f, "unworn menu applies the tracked eyelids");
+        happyButton.Pressed(null, default); await Frames(12);
+        Check(!ContextMenuSelected(root) && Reference<Slot>(root, "State.CurrentExpression") == null,
+            "pressing the same unworn menu button releases the pose");
+        ExpressionGraphChecks.CheckMenuColors(root);
+        Near(face.GetBlendShapeWeight("Smile"), 0, "unworn menu restores the smile baseline");
+        Near(face.GetBlendShapeWeight("Blink"), 0, "unworn menu restores live eyelids");
+        EquipAvatar(avatar); await Frames(30);
         Check(table.Children.Count == 64 && table.FindChild("L7R7") != null && table.FindChild("L8R8") == null,
             "VRM exports exactly 0..7 on each hand");
         Check(clips.Children.Any(c => c.Name == "blinkLeft"), "a custom tracking namesake remains selectable after export");
@@ -212,7 +231,6 @@ internal static class VrmExpressionChecks
         Near(face.GetBlendShapeWeight("Blink"), 0.8f, "native blink composes with the VRM happy preset");
         eyes.LeftEyeCloseOverride.Value = 0; await Frames(6);
         Near(face.GetBlendShapeWeight("Blink"), 0.3f, "blink reopening preserves the VRM happy eyelid pose");
-        var buttons = ExpressionMenuGroupChecks.CheckMenu(root);
         ExpressionGraphChecks.CheckMenuColors(root);
         foreach (var button in buttons)
         {
