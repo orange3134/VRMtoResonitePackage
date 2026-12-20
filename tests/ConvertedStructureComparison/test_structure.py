@@ -271,6 +271,25 @@ class RigComparisonTests(unittest.TestCase):
         self.skin['bones'][0] = self.skin['bones'][1].copy()
         self.assertIn('bone-target', [d['kind'] for d in self.traced(trace)['differences']])
 
+    def test_moved_branch_checks_renderer_ownership_and_extra_renderers(self):
+        trace = self.make_trace()
+        sid = 'r/1/0/0/0'
+        target = trace['entries'][1]['target']
+        slot = next(s for s in self.converted['slots'] if s['id'] == target)
+        slot['components'].append(dict(id=target + ':0', type='[FrooxEngine]FrooxEngine.MeshRenderer',
+                                       enabled=True, bones=None, rigBones=None, slotReferences=[], hasGeometry=True))
+        self.assertIn('renderer-count', [d['kind'] for d in self.traced(trace)['differences']])
+        renderer = dict(self.renderer, id=sid + '/c:UnityEngine.MeshRenderer:0', transform=sid,
+                        path='Coat/Armature/Hips/Ribbon', type='UnityEngine.MeshRenderer', rootBone='', bones=[])
+        self.unity['sections']['renderers'].append(renderer)
+        self.unity['emptyMeshRenderers'] = []
+        report = self.traced(trace)
+        self.assertEqual(target + ':0', report['renderers'][-1]['targetComponent'])
+        self.assertEqual('matched', report['renderers'][-1]['geometryStatus'])
+        self.assertFalse(report['differences'])
+        slot['components'].clear()
+        self.assertIn('renderer-count', [d['kind'] for d in self.traced(trace)['differences']])
+
     def test_merge_trace_rejects_wrong_package_or_saved_path(self):
         trace = self.make_trace()
         with mock.patch.dict(trace, packageSha256='b'*64), self.assertRaisesRegex(ValueError, 'different package'):

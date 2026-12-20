@@ -962,17 +962,20 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
                                           for r in unity['sections']['renderers'] if r['type'] in supported_renderers)
     optional_counts = collections.Counter((r['transform'], supported_renderers[r['type']])
                                           for r in unity['sections']['renderers'] if r['id'] in exclusions and r['type'] in supported_renderers)
+    renderer_owners = {sid: target for sid, target in placements.items() if sid not in absorbed}
+    renderer_owners.update(retained_editor_only)
+    occupied = set(renderer_owners.values())
     renderer_slots = {}
-    for sid, target in (mapping | retained_editor_only).items():
+    for sid, target in renderer_owners.items():
         for kind in supported_renderers.values():
             count = expected_counts[sid, kind]
             owner = slots[target]
             if count == 1 and not any(c['type'] == kind for c in owner['components']):
                 # An imported FBX can keep its same-named mesh directly below the
                 # prefab object or under RootNode. Never claim another mapped object.
-                candidates = [s for s in slot_children[target] if s['id'] not in reverse]
+                candidates = [s for s in slot_children[target] if s['id'] not in occupied]
                 wrappers = [s for s in candidates if s['path'][-1] == 'RootNode']
-                candidates.extend(s for w in wrappers for s in slot_children[w['id']] if s['id'] not in reverse)
+                candidates.extend(s for w in wrappers for s in slot_children[w['id']] if s['id'] not in occupied)
                 matches = [s for s in candidates if s['path'][-1] == sources[sid]['name']
                            and s['activeInHierarchy'] == owner['activeInHierarchy']
                            and any(c['type'] == kind for c in s['components'])]
@@ -988,7 +991,7 @@ def compare(unity, parser, converted, overrides=None, merge_trace=None):
                                     'expected': count, 'actual': len(saved_ids), 'convertedComponents': saved_ids})
     for renderer in unity['sections']['renderers']:
         kind = supported_renderers.get(renderer['type'])
-        target = renderer_slots.get((renderer['transform'], kind), mapping.get(renderer['transform']))
+        target = renderer_slots.get((renderer['transform'], kind), renderer_owners.get(renderer['transform']))
         candidates = [c for c in slots[target]['components'] if c['type'] == kind] if target else []
         unique_pair = len(candidates) == 1 and expected_counts[renderer['transform'], kind] == 1
         row = {'sourceId': renderer['id'], 'targetSlot': target, 'sourceBones': renderer.get('bones'),
