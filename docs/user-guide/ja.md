@@ -84,6 +84,7 @@ VRChat SDK を導入したプロジェクトに [ALCOM または VCC で ResoPon
 ![ExpressionsメニューのSelect expression・Hand gestures・Reset](assets/expression-menu.png)
 
 変えたい表情を押してください。表情が9個以上ある場合は `Group 1`、`Group 2` などから選びます。
+選択中の表情と、その表情が入っているグループが緑色で表示されます。
 選んだ表情は保持されます。同じ表情をもう一度押すか、`Expressions` の `Reset` で解除できます。
 以下はトラスの `Group 1` の例です。表情の名前・数はアバターによって異なります。
 

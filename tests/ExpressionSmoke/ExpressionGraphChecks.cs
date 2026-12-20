@@ -44,6 +44,11 @@ internal static class ExpressionGraphChecks
                 Check(!driver.Label.IsLinkValid && !driver.Sprite.IsLinkValid,
                     "expression color driver preserves label and sprite bindings");
             }
+            else if (item.Slot.Parent == selection.Slot && item.Slot.Name != "Back")
+            {
+                active = current != null && item.Slot.Children.Any(child =>
+                    child.GetComponent<BooleanReferenceDriver<Slot>>()?.FalseTarget.Target == current);
+            }
             else if (item.Slot.GetComponents<ButtonValueSet<bool>>() is { Count: > 0 } setters)
             {
                 bool selected = setters.All(set => set.TargetValue.Target.Value == set.SetValue.Value);

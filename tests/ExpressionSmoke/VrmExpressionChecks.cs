@@ -169,7 +169,7 @@ internal static class VrmExpressionChecks
         Check(table.Children.Count == 64 && table.FindChild("L7R7") != null && table.FindChild("L8R8") == null,
             "VRM exports exactly 0..7 on each hand");
         Check(clips.Children.Any(c => c.Name == "blinkLeft"), "a custom tracking namesake remains selectable after export");
-        Check(clips.Children.Count == (version == 0 ? sparse ? 5 : 7 : sparse ? 6 : 8), "only resolved emotional/custom clips, without neutral or tracking presets");
+        Check(clips.Children.Count == (version == 0 ? sparse ? 5 : 9 : sparse ? 6 : 8), "only resolved emotional/custom clips, without neutral or tracking presets");
         var customSurprised = clips.Children.SingleOrDefault(c => c.Name == "Surprised");
         if (customSurprised != null)
         {
@@ -213,11 +213,13 @@ internal static class VrmExpressionChecks
         eyes.LeftEyeCloseOverride.Value = 0; await Frames(6);
         Near(face.GetBlendShapeWeight("Blink"), 0.3f, "blink reopening preserves the VRM happy eyelid pose");
         var buttons = ExpressionMenuGroupChecks.CheckMenu(root);
+        ExpressionGraphChecks.CheckMenuColors(root);
         foreach (var button in buttons)
         {
             var target = button.Slot.GetComponent<BooleanReferenceDriver<Slot>>().FalseTarget.Target;
             button.Pressed(null, default); await Frames(12);
             Check(ContextMenuSelected(root) && Reference<Slot>(root, "State.CurrentExpression") == target, "VRM menu selects every clip");
+            ExpressionGraphChecks.CheckMenuColors(root);
             Gesture("Left", 7); Gesture("Right", 7);
             Check(Reference<Slot>(root, "State.CurrentExpression") == target, "menu hold rejects VRM gesture overwrite");
             ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulse(api, ExpressionSystemSetup.ResetTag, true);
@@ -225,6 +227,7 @@ internal static class VrmExpressionChecks
         await Frames(12);
         Near(face.GetBlendShapeWeight("Rest"), 0.45f, "reset uses both-hands neutral instead of the original mesh weight");
         Check(Reference<Slot>(root, "State.CurrentExpression") == null && !ContextMenuSelected(root), "VRM reset clears menu and expression");
+        ExpressionGraphChecks.CheckMenuColors(root);
         var custom = clips.Children.Single(c => c.ExpressionVariables<DynamicValueVariable<float>>().Any(v => Math.Abs(v.Value.Value - 0.9f) < 0.0001f));
         Check(table.WriteDynamicVariable("ExpressionSystem/GestureTable.L1R1", custom) == DynamicVariableWriteResult.Success,
             "unassigned L1R1 can be assigned to a custom expression");
@@ -255,6 +258,12 @@ internal static class VrmExpressionChecks
         // Put a custom namesake before standard groups to catch name-based assignment.
         Add("sad", "unknown", 7, 0.9f, isCustom: true);
         Add("blinkLeft", "unknown", 7, 0.65f, isCustom: true);
+        // Exercise grouped selection at nine clips while the full VRM1 menu stays flat at eight.
+        if (version == 0 && !sparse)
+        {
+            Add("Grin", "unknown", 1, 0.8f, isCustom: true);
+            Add("Frown", "unknown", 3, 0.6f, isCustom: true);
+        }
         if (version != 0 || !sparse) Add("Surprised", "unknown", 5, 0.7f, isCustom: true);
         string[] v0 = { "neutral", "joy", "angry", "sorrow", "fun", "unknown" };
         for (int i = 5; i >= 0; i--)

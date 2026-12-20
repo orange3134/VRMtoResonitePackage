@@ -84,6 +84,7 @@ Press `Expressions` → `Select expression`.
 ![Expressions menu with Select expression, Hand gestures, and Reset](assets/expression-menu.png)
 
 Tap the expression you want to switch to. If there are nine or more, choose from `Group 1`, `Group 2`, and so on.
+The selected expression and its group appear in green.
 Your selection stays active. Tap the same expression again or use `Reset` under `Expressions` to release it.
 The example below shows Tolass's `Group 1`. Expression names and counts depend on the avatar.
 
