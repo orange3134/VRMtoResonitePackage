@@ -76,7 +76,7 @@ Enjoy Resonite with your favorite avatar!
 
 ## ☺️Changing Expressions
 
-Equip the avatar and open the context menu.
+Open the context menu while wearing or holding the avatar.
 (Quest: B/Y button　Index: B button　Desktop: mouse wheel button)
 
 Press `Expressions` → `Select expression`.
@@ -84,13 +84,16 @@ Press `Expressions` → `Select expression`.
 ![Expressions menu with Select expression, Hand gestures, and Reset](assets/expression-menu.png)
 
 Tap the expression you want to switch to. If there are nine or more, choose from `Group 1`, `Group 2`, and so on.
+The selected expression and its group appear in green.
 Your selection stays active. Tap the same expression again or use `Reset` under `Expressions` to release it.
+Equipping the avatar resets the expression you chose while holding it.
 The example below shows Tolass's `Group 1`. Expression names and counts depend on the avatar.
 
 ![Expressions in Tolass's Group 1](assets/select-expression.png)
 
 ### Keyboard controls
 
+Wear the avatar to change expressions with the keyboard or hand gestures.
 Use `Shift + numpad 0–7` to change the expression assigned to the left hand, and `Ctrl + numpad 0–7` to change the expression assigned to the right hand.
 
 The numpad numbers correspond to these hand gestures:

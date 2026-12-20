@@ -516,6 +516,20 @@ internal static class ExpressionInputEventChecks
             await Frames(5);
             Check(Get<int>(core, "State.Gesture.Left") == 6 && Reference<Slot>(core, "State.CurrentExpression") == retainedExpression,
                 "HasLocalUser false permits direct API values while keyboard input and Internal selection stay gated");
+            foreach (var board in new[] { api.FindChild("Method").FindChild("SelectMenuExpression"), core.FindChild("ResetState") })
+            {
+                var hasUser = board.GetComponentsInChildren<Nodes.FrooxEngine.Variables.DynamicVariableValueInput<bool>>()
+                    .Single(n => n.Slot.GetComponentInChildren<GlobalValue<string>>().Value.Value == "Avatar/HasUser");
+                Replace<bool>(board, ExpressionFlux.Out(hasUser, "Value")).Value.Value = true;
+            }
+            await Frames(5);
+            var hands = Gestures(core);
+            ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulseWithArgument(api, ExpressionSystemSetup.MenuSelectTag, true, smile);
+            Check(Gestures(core) == hands && !ContextMenuSelected(core) && Reference<Slot>(core, "State.CurrentExpression") == retainedExpression,
+                "menu selection leaves another wearer's hands, hold and pose untouched");
+            ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulse(api, ExpressionSystemSetup.ResetTag, true);
+            Check(Gestures(core) == hands && Reference<Slot>(core, "State.CurrentExpression") == retainedExpression,
+                "reset leaves another wearer's hands and pose untouched");
             foreach (var entry in wearerReferences) entry.Reference.Target = expressions.World.LocalUser;
             await Frames(5);
             Check(Get<int>(core, "State.Gesture.Left") == 1, "HasLocalUser true accepts a held chord when wearing begins");

@@ -32,16 +32,19 @@ internal sealed partial class ExpressionSystemSetup
         _root.FindChild("DV").GetComponentsInChildren<DynamicReferenceVariable<Slot>>()
             .Single(v => v.VariableName.Value == Path(SystemSpace, "State.CurrentExpression")).Reference;
 
-    private void SelectMenuColor(Slot item, Slot expression)
+    private void SelectMenuColor(Slot item, params Slot[] expressions)
     {
         var driver = item.AttachComponent<ReferenceOptionDescriptionDriver<Slot>>();
         driver.Reference.Target = CurrentExpressionReference;
         driver.DefaultOption.Color.Value = colorX.White;
         // Null must never appear selected, including an imported item whose clip was deleted.
         driver.Options.Add().Color.Value = colorX.White;
-        var selected = driver.Options.Add();
-        selected.ReferenceTarget.Target = expression;
-        selected.Color.Value = SelectedMenuColor;
+        foreach (var expression in expressions)
+        {
+            var selected = driver.Options.Add();
+            selected.ReferenceTarget.Target = expression;
+            selected.Color.Value = SelectedMenuColor;
+        }
         driver.Color.Target = item.GetComponent<ContextMenuItemSource>().Color;
     }
 
@@ -117,11 +120,15 @@ internal sealed partial class ExpressionSystemSetup
         var groups = ExpressionMenuGroups.Build(_clips.Keys, _compiled.Pairs, _compiled.GestureCount);
         for (int index = 0; index < groups.Count; index++)
         {
-            var children = _clips.Count <= 8 ? selection :
-                AddSubmenu(selection, "Group " + (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            foreach (string id in groups[index])
+            var expressions = groups[index].Select(id => _clips[id]).ToArray();
+            var children = selection;
+            if (_clips.Count > 8)
             {
-                var expression = _clips[id];
+                children = AddSubmenu(selection, "Group " + (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                SelectMenuColor(children, expressions);
+            }
+            foreach (var expression in expressions)
+            {
                 var item = children.AddSlot(expression.Name);
                 var source = MenuItem(item, expression.Name);
                 source.Sprite.Target = expression.GetComponent<ContextMenuItemSource>().Sprite.Target;

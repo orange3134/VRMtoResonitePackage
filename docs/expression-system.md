@@ -54,6 +54,7 @@ VRChatの元Animatorから取り込む64セルは従来の割り当てを使う�
 ### コンテキストメニュー
 
 左右どちらの手からも共通の `Expressions` メニューを開く。
+未装着のアバターも、つかんで自分の `UserRoot` 配下に入ると `RootContextMenuItem` が登録され、表情を選べる。
 ルートにはneutral用、`Reset` にはリセット用のアイコンを設定する。
 画像の定義とSprite生成は `Conversion/Expressions/ExpressionMenuIcons.cs` に集約している。
 VRMから取り込んだ標準の感情表情には、表情直接選択でプリセット別のアイコンを設定する。
@@ -96,6 +97,8 @@ VR・デスクトップ共通でハンドジェスチャーの許可を4択で�
 この操作は左右ジェスチャー値・表情・メニュー保持を変更しない。
 ラベル更新用の `Gesture menu label` は `Hand gesture options` の子に配置する。
 `Select expression` の入口はメニュー保持中に緑、それ以外は白になる。
+表情ボタンと、その表情を含む `Group` は `State.CurrentExpression` が指す表情に合わせて緑になる。
+ジェスチャーで選んだ場合も同じで、選択を解除するとどちらも白に戻る。
 
 メニュー保持中も左右の入力値と対応表の評価は更新されるが、表情への適用は拒否される。
 瞬き・口パクなどの追跡合成は継続する。解除時は左右値を0に戻し、次の入力要求から適用を再開する。
@@ -175,9 +178,17 @@ L0R0をnullへ置き換える前に、その合成済み最終ポーズを通常
 瞬き等でBaseが追跡入力の場合は、差分のあるNeutral値をDefaultへ保存して
 通常の表情と同じ合成式を使う。解除・Reset・着用初期化はこのデフォルトへ戻る。
 
+`Internal.ApplyExpression` は装着状態を判定しない。呼び出し元が次の条件で表情Slotを送る。
+
+| 呼び出し元 | 装着条件 | 送る値 |
+|---|---|---|
+| `Method.SelectMenuExpression` | 未装着または自分が装着中 | 自分のClips直下のSlot、または解除のnull |
+| `Internal.UpdateSelection` | 自分が装着中 | 左右のジェスチャーに対応するSlot、未割当ならnull |
+| `Internal.ResetState` | 未装着または自分が装着中 | null。公開Resetと着用開始の初期化で共用 |
+
+未装着または自分が装着中の判定は `!Avatar/HasUser || Avatar/HasLocalUser`。
+他ユーザーの装着中は、メニュー選択とリセットを保持や左右値の変更前に拒否する。
 `ApplyExpression` はメニュー保持がなく、受信Slotが現在と異なる場合だけ処理する。
-非nullはローカル装着者だけが受理する。未装着時はnullによる参照解除を受理するが、
-通常出力への書き込みは行わない。他ユーザーが装着しているアバターへの適用も行わない。
 
 通常出力は選択時にOutputsを1回走査し、値が異なる場合だけ書く。同じSlotの再送では走査しない。
 既存の瞬き・口パク等がある出力は、ドライバーをBaseへ付け替え、専用Driveで表情と継続合成する。
@@ -192,8 +203,8 @@ ResetStateはメニュー保持をfalse、左右値を0にし、ApplyExpression�
 ハンドジェスチャーの許可設定は維持する。
 
 脱着時は初期化フラグだけを解除し、共有の左右値・選択・許可設定は保持する。
-通常出力は最後の値を保持し、追跡出力は未装着中にDefault（なければBase）と追跡を合成する。
-公開Resetは未装着でも状態クリアを受け付けるが、通常出力のBase復帰にはローカル着用が必要。
+通常出力は最後の値を保持し、追跡出力は選択中の表情と追跡の合成を続ける。
+未装着でもメニューから表情を変更でき、解除やResetで通常出力と追跡出力がデフォルトに戻る。
 
 ## 表情と対応表の編集
 
@@ -204,8 +215,10 @@ ResetStateはメニュー保持をfalse、左右値を0にし、ApplyExpression�
   追跡出力は選択中の名前付き変数を継続して読むため、値の変更を自動反映する。
 - メニューありで生成した表情を追加するにはClips直下の既存表情を複製し、値と
   `ContextMenuItemSource.Label` を編集する。Slot名の変更ではラベルは変わらない。対応表への割り当ては任意。
-- グループメニューは生成時に構築する。追加した表情のボタンは既存ボタンを複製して参照を設定するか、
-  APIから選択する。Clipsの編集だけでグループ一覧が自動再構築されるわけではない。
+- グループメニューは生成時に構築する。Clipsに表情を追加してもボタンやグループの色設定は自動で更新されない。
+  メニューに追加するには既存ボタンを複製し、参照先を新しい表情Slotに変更する。
+  選択時にグループも緑にするには、そのGroupの `ReferenceOptionDescriptionDriver<Slot>` の `Options` に
+  項目を追加し、`ReferenceTarget` に同じ表情Slot、`Color` に緑を設定する。APIから直接選ぶ場合はボタンの追加は不要。
 - 選択中のClipを削除してもメニュー保持は残る。Resetまたは別のメニュー操作で解除する。
   ClipのActive状態は選択可否の条件ではない。
 
@@ -222,12 +235,12 @@ ResetStateはメニュー保持をfalse、左右値を0にし、ApplyExpression�
 | Method.ToggleHandGestures | なし | 両手とも許可なら両手を停止、それ以外なら両手を許可 |
 | Method.Reset | なし | ResetStateを呼ぶ |
 
-公開操作は7受信口。左右値や許可の更新自体には着用条件を置かず、実際の表情適用で判定する。
+公開操作は7受信口。ジェスチャーの左右値や許可の更新自体には着用条件を置かない。
 無効なSlotをSelectMenuExpressionへ送っても保持・左右値は変わらない。
-未装着で有効な非nullを送ると保持と左右値は更新するが、表情は適用されず、次の着用でリセットされる。
+未装着で選んだ表情と保持は次の着用でリセットされる。
 
 内部タグは `Internal.UpdateSelection`（引数なし）、`Internal.ApplyExpression`（Slot）、
-`Internal.ResetState`（引数なし）。内部ApplyExpressionはClips所属を検証しないため、
+`Internal.ResetState`（引数なし）。内部ApplyExpressionはClips所属や装着状態を検証しないため、
 外部の直接選択は公開SelectMenuExpressionを使う。State.CurrentExpressionの直接編集だけでは通常出力は更新されない。
 
 ## 診断と検証

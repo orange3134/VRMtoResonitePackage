@@ -213,12 +213,11 @@ internal static class ExpressionOutputWriteChecks
             await Frames(); Select(1); await Frames();
             Near(a.Value, 1, "new variable with the same name is resolved without Output references");
             tracking.Value = 0.8f; await Frames();
-            // A worn source can copy a transient true wear flag; tracking settles to Base.
             Select(1); await Frames();
             var unworn = avatar.Duplicate(avatar.World.RootSlot);
             await Frames();
             var unwornOutput = unworn.FindExpressionRoot().FindChild("Outputs").FindChild("A");
-            Near(Get<float>(unwornOutput, "Result"), 0.8f, "unworn clone writes Base despite retained selection");
+            Near(Get<float>(unwornOutput, "Result"), SelectedValue(unwornOutput), "clone tracks its own selection after initialization");
             Near(a.Value, 1, "unworn clone does not change the original result");
             unworn.Destroy();
             // Dequip must also work while the avatar remains beneath the same UserRoot.
@@ -227,52 +226,63 @@ internal static class ExpressionOutputWriteChecks
             await Frames(30);
             Check(Get<int>(core, "State.Gesture.Right") == 1 && Reference<Slot>(core, "State.CurrentExpression") == shortClip,
                 "identification dequip retains selection without a hierarchy change");
-            Near(a.Value, 0.8f, "dequip restores tracked output Base");
+            Near(a.Value, 1, "dequip retains the tracked pose");
             Near(b.Value, 0.8f, "dequip retains static output even on the host");
             b.Value = 0.123f;
             var unwornCopy = avatar.Duplicate(avatar.World.RootSlot);
             await Frames();
-            var unwornStatic = unwornCopy.FindExpressionRoot().FindChild("Outputs").FindChild("B");
+            var copiedOutputs = unwornCopy.FindExpressionRoot().FindChild("Outputs");
+            Near(Get<float>(copiedOutputs.FindChild("A"), "Result"), 1, "an unworn copy keeps the tracked pose");
+            var unwornStatic = copiedOutputs.FindChild("B");
             Near(Get<float>(unwornStatic, "Result"), 0.123f, "cloning an unworn avatar does not write static Base on startup");
             unwornCopy.Destroy();
             Playback(ramp);
-            Check(Reference<Slot>(core, "State.CurrentExpression") == shortClip, "unworn Playback rejects non-null payloads and retains selection");
-            Near(b.Value, 0.123f, "unworn non-null Playback does not write static output");
-            Set<Slot>(core, "State.CurrentExpression", ramp);
+            Check(Reference<Slot>(core, "State.CurrentExpression") == ramp, "unworn Playback accepts a new pose");
+            Near(b.Value, 0, "unworn Playback writes static output");
             Playback(null);
             Check(Reference<Slot>(core, "State.CurrentExpression") == null, "unworn Playback accepts explicit clearing");
-            Near(b.Value, 0.123f, "unworn clearing does not write static Base");
+            Near(b.Value, 0.3f, "unworn clearing restores static Base");
+            Playback(shortClip);
             ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulse(api, "ExpressionSystem/Internal.ResetState", true);
             await Frames();
-            Near(b.Value, 0.123f, "unworn ResetState does not write static Base");
+            Near(b.Value, 0.3f, "unworn ResetState restores static Base");
+            Near(a.Value, 0.8f, "unworn ResetState restores tracking Base");
             Select(1);
             ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulseWithArgument(api, ExpressionSystemSetup.SetGestureRightTag, true, 1);
             ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulseWithArgument(api, ExpressionSystemSetup.MenuSelectTag, true,
                 catalog.FindChild("Short"));
             await Frames();
             Check(Get<int>(core, "State.Gesture.Right") == 0 && BothHandsAllowed(core) &&
-                Reference<Slot>(core, "State.CurrentExpression") == null && ContextMenuSelected(core),
-                "unworn menu selection clears hands and sets the hold while Playback rejects the pose");
+                Reference<Slot>(core, "State.CurrentExpression") == shortClip && ContextMenuSelected(core),
+                "unworn menu selection clears hands and holds the pose");
+            Near(a.Value, 1, "unworn menu selection applies the tracked pose");
+            Near(b.Value, 0.8f, "unworn menu selection applies the static pose");
             ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulseWithArgument(api, ExpressionSystemSetup.MenuSelectTag, true, catalog);
-            Check(ContextMenuSelected(core), "invalid unworn menu selection preserves the hold");
-            Set<Slot>(core, "State.CurrentExpression", ramp);
+            Playback(ramp);
+            Check(ContextMenuSelected(core) && Reference<Slot>(core, "State.CurrentExpression") == shortClip,
+                "invalid menu and direct playback requests preserve the unworn hold");
             ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulseWithArgument<Slot>(api, ExpressionSystemSetup.MenuSelectTag, true, null);
             Check(!ContextMenuSelected(core) && Reference<Slot>(core, "State.CurrentExpression") == null,
                 "unworn menu clearing releases the hold and clears saved selection");
+            Near(b.Value, 0.3f, "unworn menu clearing restores static Base");
             ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulseWithArgument(api, ExpressionSystemSetup.MenuSelectTag, true,
-                catalog.FindChild("Short"));
+                shortClip);
+            Set(outputA, "TrackingWeight", 0.5f);
             tracking.Value = 0.65f; await Frames();
-            Near(a.Value, 0.65f, "unworn tracking continues to follow Base");
-            Near(b.Value, 0.123f, "unworn inputs and tracking leave static output untouched");
+            Near(a.Value, 0.825f, "unworn tracking mixes the selected pose with live Base");
+            Near(b.Value, 0.8f, "unworn tracking leaves the selected static output untouched");
+            Set(outputA, "TrackingWeight", 0f);
             EquipAvatar(avatar); await Frames(30);
-            Check(!ContextMenuSelected(core), "wear initialization releases a hold selected while unworn");
-            Near(b.Value, 0.123f, "re-equip skips static output when selection was already cleared while unworn");
+            Check(!ContextMenuSelected(core) && Reference<Slot>(core, "State.CurrentExpression") == null,
+                "wear initialization clears a pose selected while unworn");
+            Near(a.Value, 0.65f, "re-equip restores tracking Base");
+            Near(b.Value, 0.3f, "re-equip restores static Base");
             Select(1); await Frames();
             Near(a.Value, 1, "re-equip re-enables selection without a hierarchy change");
             avatar.Parent = avatar.World.RootSlot; await Frames(30);
             Check(Get<int>(core, "State.Gesture.Right") == 1 && Reference<Slot>(core, "State.CurrentExpression") == shortClip,
                 "hierarchy departure retains state despite different worn-flag update order");
-            Near(a.Value, 0.65f, "hierarchy departure restores tracking Base");
+            Near(a.Value, 1, "hierarchy departure retains the tracked pose");
             Near(b.Value, 0.8f, "hierarchy departure retains static output without a reset impulse");
             avatar.Parent = parent; await Frames(30);
             Check(Get<int>(core, "State.Gesture.Right") == 0 && Reference<Slot>(core, "State.CurrentExpression") == null,

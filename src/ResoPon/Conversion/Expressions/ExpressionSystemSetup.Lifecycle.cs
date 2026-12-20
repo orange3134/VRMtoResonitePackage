@@ -6,12 +6,6 @@ namespace VrmToResonitePackage.Expressions;
 
 internal sealed partial class ExpressionSystemSetup
 {
-    private void ReceiveUpdate(ExpressionFlux g, string tag, IWorldElement action)
-    {
-        var receiver = g.Receiver(tag, false);
-        Link(receiver, "OnTriggered", g.If(g.HasLocalUser, action));
-    }
-
     private void BuildResetState()
     {
         var g = new ExpressionFlux(_resetState);
@@ -24,10 +18,8 @@ internal sealed partial class ExpressionSystemSetup
         }
         cleanup.Add(g.Trigger<Slot>(g.Ref(_api), g.Text(PlaybackTickTag), g.Ref<Slot>(null)));
         // Reset is shared by explicit requests and wear initialization.
-        // It preserves hand permissions, does not select the neutral table entry,
-        // and does not depend on local wear state.
         var receiver = g.Receiver(ResetStateTag, false);
-        Link(receiver, "OnTriggered", g.Sequence(cleanup.ToArray()));
+        Link(receiver, "OnTriggered", g.If(IsUnwornOrLocallyWorn(g), g.Sequence(cleanup.ToArray())));
     }
 
     private void BuildLifecycle()

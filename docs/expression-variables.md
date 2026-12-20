@@ -91,15 +91,15 @@ OutputのIdとClip変数のキーを一致させる。明示した0は有効な�
 
 ```text
 fallback = Defaultがある ? Default : Base
-sample  = 装着中かつ選択表情にId名のfloat変数がある ? 表情値 : fallback
+sample  = 選択表情にId名のfloat変数がある ? 表情値 : fallback
 desired = lerp(sample, Base, clamp01(TrackingWeight))
 Result  = BlinkMode == 1 ? max(desired, Base)
         : BlinkMode == 2 ? min(desired, Base) : desired
 ```
 
-通常出力はローカル装着者の選択変更時にだけ上式を評価し、Resultが変わる場合に書く。
-未装着中は最後の通常出力を保持する。OriginalDriverが非nullの出力は通常Writeから除外する。
-追跡出力は専用のTrackingボードが全クライアントで評価し、未装着中はfallbackとBaseを合成する。
+通常出力はApplyExpressionで選択が変わったときに上式を評価し、Resultが変わる場合に書く。
+OriginalDriverが非nullの追跡出力は通常Writeから除外し、専用のTrackingボードが全クライアントで継続して評価する。
+どちらも未装着時に選んだ表情を反映する。
 
 メッシュ出力はRendererごとに `DynamicBlendShapeDriver` を作り、使用するシェイプだけを登録する。
 同名Rendererはコンポーネントの同一性で区別する。登録時は各駆動参照を明示的にリンクする。
