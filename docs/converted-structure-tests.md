@@ -58,7 +58,7 @@ Unityと保存パッケージの両方で、元頂点にbind pose・各骨のワ
 一方の最長辺が他方の対角線の2倍を1 mm超えて上回る場合だけ `expanded`／`shrunk` とし、
 `differences` に `skin-scale` を追加する。`no-scale-outlier` はこの閾値での判定で、
 小さな形状差、位置だけのずれ、モーフや動作中の破綻は検出対象外。
-旧基準の寸法欠落、ウェイト付き骨の欠落、比較先が曖昧なケースは `unverified` にする。
+旧基準の寸法欠落、ウェイト付き骨の欠落から寸法を復元できない場合、比較先が曖昧なケースは `unverified` にする。
 旧Unityデータには `scripts/check-prefab-unity.py` での再採取が必要。
 
 MANUKA DR_05 Variant 1では、修正前の下着2件で巨大化を検出し、修正後はどちらも閾値内となった。
@@ -152,10 +152,15 @@ Unity/parserが外部プロジェクト依存を補って解析したアーカ�
   途中に加わったため、範囲内5本も含めた使用骨14本の参照を復元する。
   比較側は解析一致を前提に、Unity が採取した元モデルの骨名、参照元の GUID、欠落区間と後続の並びから
   復元先を別に求め、保存先と一致した場合は `recovered` とする。`recoveredBindings` に元の参照と復元先を残す。
-  Unity が `missing weighted bone` で寸法を採取できなかった場合、寸法は引き続き未検証になる。
+  Unity が `missing weighted bone` で寸法を採取できなかった場合、元の FBX から重み付き頂点を読み取る。
+  メッシュ ID、骨表と全使用骨の対応が確定した場合に限り、Unity の姿勢で寸法を再計算する。
+  `skinScale.sizeReference` は `fbx-unity-pose`、計算値は `referenceSizeMeters` に記録する。
+  Unity の欠測理由を残し、計算できなければ未検証とする。
 - 元の骨名がすべて空、または名前の相違が他の骨と衝突しない1か所だけのとき、両側の骨表と参照配列の
   長さが等しく、使用添字とその全参照先が添字ごとに一致すれば `pairedByIndex` に記録する。
-  Nagma のように同じ親の下に同名骨が並ぶ場合は、対応済みの親から同名の子の数と兄弟位置を照合する。
+  Nagma のように同じ親の下に同名骨が並ぶ場合は、Prefab の配置ごとの識別子と fileID を使う。
+  保存スロットまで一意にたどれる候補を `prefab-identity` とし、親・有効状態・兄弟順も照合する。
+  識別子で確定できない場合は、対応済みの親から同名の子の数と兄弟位置を照合する。
   位置を使った骨接続の照合は `siblingIndexBindings` に記録し、兄弟順の判定には使わない。
 - Unity でメッシュ参照が空、またはジオメトリが空と確認でき、保存側にも候補がない Renderer は除外する。
   両側で骨参照・骨表が空でウェイトがないことを確認した場合、スキン寸法は `not-applicable` とする。
@@ -259,11 +264,13 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
 
 1. 全件の保存階層レポートで「MA 追跡」の件数を開く。`merges.html` の各行は Unity の
    Transform ID・階層と、再読込した Slot ID・階層の組である。処理は統合先への置換
-   (`merged`)、親の変更 (`reparented`)、移動した枝の子孫 (`descendant`) に分かれる。
+   (`merged`)、親の変更 (`reparented`)、Bone Proxy による取り付け (`proxy`)、
+   移動した枝の子孫 (`descendant`) に分かれる。
    連続した統合は最後の置換先までたどる。同じ保存先に複数の入力が統合されることがある。
 2. `comparison.json` の `mergeTrace` は Unity の Transform ID で引ける。
    `index` は統合前の変換シーンでの番号、`sourcePath` はその時点のパス、
-   `destinationPath` は最終的な置換先の統合前パス、`target` と `targetPath` は保存先を表す。
+   `target` と `targetPath` は保存先を表す。`destinationPath` は最終的な置換先の統合前パス。
+   `proxy` では `destinationPath` が取り付け先の統合前パス、`target` が移動したスロット自身を指す。
    `tracedSources` は対応できた入力数、`tracedSlots` は通常の一対一対応に含まれない追跡先の実数。
    使用骨から照合した `mergedSources` と重複するので加算しない。
 3. 追跡は Unity と変換前解析の一致を前提にする。インポート時のルートを考慮して完全パスを照合し、
@@ -272,14 +279,47 @@ Lyphosのように別チャンネルが同じGeometry名を持つケースでは
    完全パスを使う。パスの重複や由来の矛盾、消失した追跡先は `merge-armature` の未検証に残す。
 4. 本体側の既知の統合先と矛盾した場合は `merge-target`、追跡した枝の親子関係の差は
    `merge-parent` を調べる。統合先に移った子同士の相対順も検査する。本体の骨に吸収された子の
-   元の順序は未検証に残す。Fyuett Hina の `FY_Chignon_Hina` では頭の下に移動した
+   元の位置は `siblingOrders[].projectedOut` に理由を記録してから比較対象を決める。
+   Fyuett Hina の `FY_Chignon_Hina` では頭の下に移動した
    花・髪・リボンの3枝の順序を確認できる。Clonka Variant 4 では帽子・髪・耳の10枝、
-   Variant 5 では左右の手の下に移った指の枝が対象になる。統合先の既存骨も混ざる場合は、
-   比較できる子の順序差と兄弟全体の未検証を両方記録する。物理の挙動、見た目は別途検証する。
+   Variant 5 では左右の手の下に移った指の枝が対象になる。残る子が2つ未満なら順序は
+   `not-applicable` とする。用途不明の子があれば分かる範囲で相対順を調べ、全体は未検証に残す。
+5. Bone Proxy は計画時の取り付け先と保存後の親を照合する。`proxy-parent` が出た行は
+   `mergeTrace` に載らない。差分は `differences` の `expected` と `actual`、未検証は
+   `unverified` の `reason` を調べる。計画上の親は元の `*.merges.json` の `entries` にある
+   `plannedParent` と `destinationPath` で確認する。物理の挙動、見た目は別途検証する。
 
 単体比較 CLI で使うときは `compare-converted-structure.py` に `--merge-trace FILE` を指定する。
 変換記録の SHA-256、追跡ファイルが指すパッケージの SHA-256、保存側の ID とパスを照合する。
-古いレポートに追跡ファイルがない場合は従来の照合範囲のまま扱う。
+旧レポートで追跡ファイルやその `origins`・`added`、解析の `transformOrigins` が欠けると、
+入力の識別子を使った照合ができない。既存の Unity 基準を使い、現行の `convert-all-local-avatars.py`
+または `check-converted-avatar.py` で変換からやり直す。保存済みの比較を再実行するだけでは記録は増えない。
+
+## 独立した保存先を持たない入力を調べる
+
+全件一覧の「独立スロットなし」は、用途を確認した入力の数を示す。
+ケース別の `comparison.json` で `projections` のキーを `transforms[].sourceId` と照合する。
+Unity と解析結果が一致したケースで、解析時の配置計画、コンポーネント、骨や描画の参照、
+変換中に記録したスロットの由来を使う。配置予定の子や不明な枝が消えた場合は入力未対応に残す。
+
+| `role` | 確認した用途 |
+|---|---|
+| `prefab-group`、`empty-transform` | 独立して配置しないグループ、空の Transform |
+| `component-only` | メニューやパーティクルなどの設定用オブジェクト。各機能の動作は照合範囲外 |
+| `empty-mesh` | メッシュ参照または描画面が空の Renderer |
+| `bounds-anchor` | スキンが `rootBone` として参照し、骨配列には含まれない単独のアンカー。参照元は `rootBoneFor` |
+| `collider-owner` | PhysBone コライダーの設定元。保存後の接続先は `colliders` に記録 |
+
+独立スロットなしと確認したコライダー設定元について、Unity の参照元・ルートと解析側の形状を使う。
+球とカプセルは保存した
+`DynamicBoneChain.StaticColliders` の順序、球の数・親・位置・半径を照合する。
+未参照と無効は別に記録する。平面と内側判定は球の外側との衝突では再現できないため、
+一覧の内訳に形状の変換対象外として表示する。「対象一致」は階層の判定であり、衝突の再現を保証しない。
+
+出力側では変換前からあったスロットを追跡ファイルの `origins`、後から生成したものを
+`added` で区別する。`setupRoles` は部位コライダー、一人称用メッシュ、離席表示の用途を示す。
+他の出力は、FBX の親スロットを `modelContainers`、入力のオブジェクトと別のスロットに
+描画を保存した場合は `separateRendererSlots` で確認できる。生成時期だけでは用途を確定しない。
 
 ## 統合後の衣装と使用骨を確認する
 
@@ -309,7 +349,8 @@ Unity の採取値には Modular Avatar の統合指定が含まれないため�
 1. `parserParity` が不一致なら、先にUnityと変換前の `parser-comparison.json` を確認する。
    元のUnity基準を保持し、Prefab合成・FBX解析など原因の工程を修正する。
 2. `transforms` の対応候補と `unmappedSlots` を確認する。完全なルート相対名前パスを
-   変換後パスの末尾と照合する。複数候補は対応済みの親と子から一意に絞れなければ
+   変換後パスの末尾と照合する。複数候補はまず `prefab-identity` で区別する。
+   その後も対応済みの親と子から一意に絞れなければ
    `ambiguous` とする。名前中の `/` は区切らず親IDからパスを復元する。
    同じFBX由来の子を探す際は、モデルルート直下に同名で変形もコンポーネントもない有効な
    ラッパーだけがある場合、その直下も調べる。Aizara の武器でこの構造が使われる。

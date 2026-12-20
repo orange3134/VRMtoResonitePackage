@@ -452,6 +452,19 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
         var mergeSources = new Dictionary<Slot, string> { [sourceHips] = "clothing", [untouchedHips] = "other" };
         var mergePaths = new Dictionary<Slot, string> { [sourceHips] = "Hips", [untouchedHips] = "Hips" };
         var mergeAvatar = new VrchatAvatar();
+        var existingEar = targetHips.AddSlot("Ear");
+        var existingEye = targetHips.AddSlot("Eye");
+        var ribbon = sourceHips.AddSlot("Ribbon");
+        var matchingEye = sourceHips.AddSlot("Eye");
+        var flower = sourceHips.AddSlot("Flower");
+        VrchatBoneTarget ClothingChild(Slot slot)
+        {
+            mergeSources[slot] = "clothing";
+            mergePaths[slot] = "Hips/" + slot.Name;
+            return new("clothing", slot.Name, mergePaths[slot]);
+        }
+        mergeAvatar.HierarchyOrders.Add(new(new("clothing", "Hips", "Hips"),
+            [ClothingChild(flower), ClothingChild(matchingEye), ClothingChild(ribbon)]));
         mergeAvatar.ModularMergeArmatures.Add(new VrchatModularMergeArmature
             { SourceName = "ClothingArmature", TargetName = "AvatarArmature" });
         var mergeNodes = new Dictionary<int, Slot>
@@ -459,7 +472,11 @@ static async Task Run(string fbxPath, string rendererName, string nativePrefab, 
               [3] = sourceHips.Parent, [4] = sourceHips.Parent };
         mergeNodes[0] = (Slot)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ResolveImportedTarget",
             new VrchatBoneTarget("clothing", "Hips", "Hips"), mergeSources, mergePaths);
-        await (Task)Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ApplyModularAvatar", mergeRoot, mergeAvatar, mergeNodes);
+        var sourceOrder = VrchatSceneSetup.ResolveHierarchyOrder(mergeAvatar, mergeSources, mergePaths, null, null);
+        await VrchatSceneSetup.ApplyModularAvatar(mergeRoot, mergeAvatar, mergeNodes, sourceOrder: sourceOrder);
+        VrchatSceneSetup.ApplyHierarchyOrder(mergeAvatar, mergeSources, mergePaths, null);
+        Check(matchingEye.IsDestroyed && targetHips.Children.SequenceEqual([existingEar, existingEye, flower, ribbon]),
+            "Merge Armature appends moved siblings in Unity order after target children, skipping absorbed bones");
         Check(Call("VrmToResonitePackage.Vrchat.VrchatSceneSetup", "ResolveImportedTarget",
                 new VrchatBoneTarget("clothing", "Hips", "Hips"), mergeSources, mergePaths) == null,
             "Post-merge source identity lookup reproduces the destroyed physics target");

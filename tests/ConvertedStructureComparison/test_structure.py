@@ -137,6 +137,98 @@ class RigComparisonTests(unittest.TestCase):
     def traced(self, trace):
         return comparison.compare(self.unity, self.unity, self.converted, merge_trace=trace)
 
+    def compare_import(self, bindings, planned=(), added=(), model=(), scripts=None):
+        parser = copy.deepcopy(self.unity)
+        records = parser['transformOrigins'] = {
+            t['id']: dict(key='key:' + t['id'], owner='go:' + t['id'], model=t['id'] in model,
+                          planned=t['id'] in planned, components=[]) for t in parser['sections']['transforms']}
+        for sid, script in (scripts or {}).items():
+            records[sid]['components'].append(dict(classId=114, script=script))
+        origins = {s['id']: dict(path=s['path'][1:], keys=[], owners=[])
+                   for s in self.converted['slots'] if s['id'] not in added}
+        for source, target in bindings:
+            origins[target]['keys'].append(records[source]['key'])
+        trace = dict(format='resopon.modular-avatar-merges', schemaVersion=1,
+                     packageSha256=self.converted['packageSha256'], warnings=[], entries=[],
+                     origins=origins, added=list(added))
+        return comparison.compare(self.unity, parser, self.converted, merge_trace=trace)
+
+    def test_prefab_identity_verifies_namesakes_independently_of_order(self):
+        twins = [self.add_source('r/0', 'Twin') for _ in range(2)]
+        slots = [self.add_slot('r/0/0', 'Twin') for _ in range(2)]
+        report = self.compare_import(zip(twins, slots))
+        self.assertEqual('matched', report['siblingOrders'][-1]['status'])
+        self.assertEqual(0, report['summary']['unmappedSources'])
+        swapped = self.compare_import(zip(twins, reversed(slots)))
+        self.assertIn('sibling-order', [d['kind'] for d in swapped['differences']])
+        ambiguous = self.compare_import([(twins[0], slot) for slot in slots])
+        self.assertEqual('unverified', ambiguous['siblingOrders'][-1]['status'])
+
+    def test_unique_name_cannot_overrule_a_contradictory_binding(self):
+        report = self.compare_import([('r/0', 'r/0/1')])
+        self.assertIn('prefab-identity', [d['kind'] for d in report['differences']])
+
+    def test_missing_ma_leaf_cannot_be_projected_as_a_settings_object(self):
+        leaf = self.add_source('r/0', 'Accessory')
+        for script in (comparison.evidence.MERGE_ARMATURE, comparison.evidence.BONE_PROXY):
+            report = self.compare_import([], scripts={leaf: script})
+            self.assertNotIn(leaf, report['projections'])
+            self.assertEqual(1, report['summary']['unmappedSources'])
+
+    def test_proxy_requires_the_planned_parent_even_when_source_parent_is_not_traced(self):
+        source = self.add_source('r/1', 'Accessory')
+        saved = self.add_slot('r/0/0', 'Accessory')
+        origins = {s['id']: dict(path=s['path'][2:], keys=[], owners=[]) for s in self.converted['slots']}
+        entry = dict(index=1, action='proxy', sourceGuid='a'*32, sourcePath=['Coat', 'Accessory'],
+                     target=saved, targetPath=['CenteredRoot', 'Hips', 'Accessory'],
+                     destinationPath=['Hips'], plannedParent='r/0/0', plannedParentPath=['CenteredRoot', 'Hips'])
+        trace = dict(format='resopon.modular-avatar-merges', schemaVersion=1, origins=origins, added=[],
+                     packageSha256=self.converted['packageSha256'], entries=[entry], warnings=[])
+        report = self.traced(trace)
+        self.assertEqual(saved, report['mergeTrace'][source]['target'])
+        self.assertFalse(report['differences'] or report['unverified'])
+        entry.update(plannedParent='r/0/1', plannedParentPath=['CenteredRoot', 'Coat'], destinationPath=['Coat'])
+        self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['differences']])
+        entry['plannedParent'] = None
+        self.assertIn('proxy-parent', [d['kind'] for d in self.traced(trace)['unverified']])
+        entry['action'] = 'reparented'
+        self.assertIn('merge-parent', [d['kind'] for d in self.traced(trace)['unverified']])
+
+    def test_planned_or_model_child_is_never_an_empty_prefab_group(self):
+        group = self.add_source('r/0', 'Controls')
+        child = self.add_source(group, 'Marker')
+        report = self.compare_import([])
+        self.assertEqual('prefab-group', report['projections'][group]['role'])
+        self.assertEqual('empty-transform', report['projections'][child]['role'])
+        for protected in (dict(planned=[child]), dict(model=[child])):
+            self.assertEqual(2, self.compare_import([], **protected)['summary']['unmappedSources'])
+        self.renderer['bones'][0] = child
+        self.assertEqual({}, self.compare_import([])['projections'])
+
+    def test_projection_preserves_order_checks_and_unknown_setup_slots(self):
+        self.add_source('r/0', 'First')
+        marker = self.add_source('r/0', 'Marker')
+        self.add_source('r/0', 'Last')
+        self.add_slot('r/0/0', 'Last')
+        self.add_slot('r/0/0', 'First')
+        unknown = self.add_slot('r/0/0', 'Helper')
+        report = self.compare_import([], added=[unknown])
+        self.assertEqual('different', report['siblingOrders'][-1]['status'])
+        self.assertIn(marker, report['siblingOrders'][-1]['projectedOut'])
+        self.assertIn(unknown, [s['id'] for s in report['unmappedSlots']])
+        self.assertEqual('unverified', self.compare_import([], planned=[marker])['siblingOrders'][-1]['status'])
+        with self.assertRaisesRegex(ValueError, 'import evidence'):
+            self.compare_import([], added=['r/999'])
+
+    def test_root_bone_only_is_reported_separately_from_skin_targets(self):
+        anchor = self.add_source('r/0', 'Bounds')
+        self.renderer['rootBone'] = anchor
+        projection = self.compare_import([])['projections'][anchor]
+        self.assertEqual('bounds-anchor', projection['role'])
+        self.assertEqual([self.renderer['id']], projection['rootBoneFor'])
+        self.renderer['bones'][1] = anchor
+        self.assertNotIn(anchor, self.compare_import([])['projections'])
+
     def test_merge_trace_resolves_moved_bones_and_checks_the_saved_skin(self):
         trace = self.make_trace()
         result = self.traced(trace)

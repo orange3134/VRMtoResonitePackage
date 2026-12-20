@@ -76,6 +76,16 @@ class BatchReviewTests(unittest.TestCase):
         self.assertEqual('no-differences', result['status'])
         self.assertEqual(1, result['summary']['unmappedSources'])
 
+    def test_confirmed_omissions_do_not_hide_unsupported_shapes(self):
+        case = dict(caseId='example', status='matched-covered-fields', parserStatus='matched',
+                    comparisonPath='comparison.json', summary=dict(projectedSources=2,
+                        colliderProjections={'unsupported-plane': 1, 'sphere': 1}))
+        batch.write_index(self.root, dict(cases=[case], conversionGitHead='test', summary={case['status']: 1}))
+        html = (self.root / 'index.html').read_text(encoding='utf-8')
+        self.assertIn('独立スロットなし', html)
+        self.assertIn('物理形状の変換対象外 平面 × 1', html)
+        self.assertNotIn('物理形状の変換対象外 sphere', html)
+
     def test_batch_cli_applies_mapping_only_to_the_named_case(self):
         other = dict(self.case, caseId='other')
         # Both registered cases select the same input. Only the first mapping was reviewed.

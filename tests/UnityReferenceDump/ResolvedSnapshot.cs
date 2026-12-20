@@ -166,6 +166,8 @@ internal sealed class ResolvedSnapshot
         var skinnedRenderers = new List<SkinnedRenderer>();
         var bones = new List<object>();
         var colliders = new List<object>();
+        var fbxSkinVertices = new Dictionary<string, FbxSkinVertices>();
+        var colliderShapes = new Dictionary<string, object>();
         foreach (var node in ordered)
         {
             var r = Identity(node.Key, node, node.Document.ClassId == 224 ? "UnityEngine.RectTransform" : "UnityEngine.Transform");
@@ -199,10 +201,16 @@ internal sealed class ResolvedSnapshot
                     record["mesh"] = Asset(key, mesh);
                     record["materials"] = Items(doc.Root["m_Materials"]).Select(n => Asset(key, n)).ToArray();
                     record["rootBone"] = skinned ? Address(key, doc.Root["m_RootBone"]) : "";
-                    record["bones"] = skinned ? Items(doc.Root["m_Bones"]).Select(n => Address(key, n)).ToArray() : Array.Empty<string>();
-                    var shapes = skinned ? Shapes(key, mesh, doc.Root["m_BlendShapeWeights"]) : Array.Empty<Shape>();
+                    var targets = skinned ? Items(doc.Root["m_Bones"]).Select(n => Address(key, n)).ToArray() : Array.Empty<string>();
+                    record["bones"] = targets;
+                    Shape[] shapes = [];
+                    if (skinned)
+                    {
+                        shapes = ReadSkin(key, mesh, doc.Root["m_BlendShapeWeights"], targets.Length, out var samples);
+                        if (samples != null) fbxSkinVertices.Add(ids[key], samples);
+                        skinnedRenderers.Add(new(key, node, shapes));
+                    }
                     record["blendShapes"] = shapes;
-                    if (skinned) skinnedRenderers.Add(new(key, node, shapes));
                     renderers.Add(record);
                 }
                 else
@@ -213,6 +221,22 @@ internal sealed class ResolvedSnapshot
                     record["parameters"] = type == Bone ? new[] { "pull", "spring", "stiffness", "gravity", "gravityFalloff", "immobile", "radius" }
                         .Select(name => (object)new { name, value = Number(doc.Root[name]) }).ToArray() : Array.Empty<object>();
                     (type == Bone ? bones : colliders).Add(record);
+                    if (type != Bone)
+                    {
+                        static float Optional(YamlNode field) => field == null ? 0f : Number(field);
+                        var rotation = doc.Root["rotation"];
+                        var q = new System.Numerics.Quaternion(Optional(rotation?["x"]), Optional(rotation?["y"]),
+                            Optional(rotation?["z"]), rotation?["w"] == null ? 1f : Number(rotation["w"]));
+                        var axis = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitY, q);
+                        colliderShapes.Add(ids[key], new
+                        {
+                            shapeType = doc.Root["shapeType"]?.AsInt(0) ?? 0,
+                            insideBounds = doc.Root["insideBounds"]?.AsBool(false) ?? false,
+                            radius = Optional(doc.Root["radius"]), height = Optional(doc.Root["height"]),
+                            position = "xyz".Select(a => Optional(doc.Root["position"]?[a.ToString()])).ToArray(),
+                            axis = new[] { axis.X, axis.Y, axis.Z }
+                        });
+                    }
                 }
             }
         }
@@ -221,9 +245,24 @@ internal sealed class ResolvedSnapshot
         string error = null;
         try { avatar = parseAvatar?.Invoke(); }
         catch (Exception ex) { error = ex.Message; }
+        var planned = avatar?.FbxParentTransforms.Concat(avatar.AdditionalFbxs.SelectMany(m => m.ParentTransforms))
+            .Concat(avatar.PhysicsPlacements.SelectMany(p => p.Transforms))
+            .Concat(avatar.MeshCopies.SelectMany(c => c.ParentTransforms.Append(c.Transform)))
+            .Select(t => t?.Key).ToHashSet();
         return new { format = ReferenceSnapshot.Format, schemaVersion = 2, projection = Projection, prefabGuid = guid,
+            transformOrigins = ordered.ToDictionary(n => n.Id, n => new
+            {
+                key = n.Key.Occurrence + ":" + Id(n.Key.FileId),
+                planned = planned?.Contains(n.Key.Occurrence + ":" + Id(n.Key.FileId)) ?? true,
+                owner = n.Owner.Occurrence + ":" + Id(n.Owner.FileId),
+                model = models.ContainsKey(n.Key.Occurrence),
+                components = n.Components.Select(k => new
+                {
+                    classId = documents[k].ClassId, script = documents[k].Root["m_Script"]?.Guid
+                }).ToArray()
+            }),
             blink = Blink(avatar, skinnedRenderers, error), animatorInitialPose = AnimatorInitialPose(avatar, skinnedRenderers),
-            sections = new { transforms, renderers, physBones = bones, colliders } };
+            fbxSkinVertices, colliderShapes, sections = new { transforms, renderers, physBones = bones, colliders } };
     }
 
     // Derive the release pose from source curves before creating any Resonite
@@ -392,8 +431,10 @@ internal sealed class ResolvedSnapshot
     private AssetReference Asset(UnityObjectId context, YamlNode reference) => reference == null || reference.FileID == 0
         ? new("", "0") : new(OriginalGuid(reference.Guid ?? context.Occurrence),
             Id(reference.FileID ?? throw new InvalidDataException("Malformed asset reference.")));
-    private Shape[] Shapes(UnityObjectId context, YamlNode mesh, YamlNode weights)
+    private Shape[] ReadSkin(UnityObjectId context, YamlNode mesh, YamlNode weights, int boneCount,
+        out FbxSkinVertices samples)
     {
+        samples = null;
         if (mesh == null || mesh.FileID == 0) return Array.Empty<Shape>();
         var asset = view.ByGuid(mesh.Guid ?? context.Occurrence);
         if (asset?.HasContent != true) throw new InvalidDataException("Missing mesh asset for blendshape metadata.");
@@ -404,6 +445,7 @@ internal sealed class ResolvedSnapshot
             string path = models.TryGetValue(asset.Guid, out var model)
                 ? model.ResolveMeshPath(mesh.FileID ?? 0, context.Occurrence == asset.Guid ? context.FileId : 0) : null;
             path ??= resolver.ResolveNodePath(mesh.FileID ?? 0);
+            samples = FbxSkinVertices.Read(asset, Asset(context, mesh), resolver, path, boneCount);
             if (resolver.PossibleBlendShapeNames == null || (path == null && resolver.PossibleBlendShapeNames.Count != 0))
                 throw new InvalidDataException("Unresolved FBX mesh/blendshape metadata: " + asset.LogicalPath);
             // A successful scan proving that the entire FBX has no shapes does not

@@ -104,7 +104,8 @@ internal static class SpringBoneSetup
                     void Include(Slot slot, int depth)
                     {
                         if ((include == null || include(slot)) && (!chain.IgnoreMultiChild ||
-                            slot.Children.Count(child => include == null || include(child)) <= 1))
+                            (childOrder?.GetValueOrDefault(slot) ?? slot.Children)
+                                .Count(child => include == null || include(child)) <= 1))
                             depths.Add(slot, depth);
                     }
 

@@ -57,14 +57,14 @@ def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, exc
                 or not _path(entry.get('destinationPath'))
                 or (entry.get('sourceGuid') is not None and not isinstance(entry['sourceGuid'], str))
                 or entry.get('action') not in
-                ('merged', 'retained', 'reparented', 'descendant')):
+                ('merged', 'retained', 'reparented', 'proxy', 'descendant')):
             raise ValueError('invalid or duplicate merge trace entry')
         indices.add(entry['index'])
         target = entry['target']
         if target is not None and (not isinstance(target, str) or target not in slots or
                                    slots[target]['path'][1:] != entry['targetPath']):
             raise ValueError(f'merge trace saved Slot ID/path mismatch at {target}')
-        if target is not None and entry['action'] in ('reparented', 'descendant'):
+        if target is not None and entry['action'] in ('reparented', 'proxy', 'descendant'):
             if target in surviving:
                 raise ValueError('duplicate surviving merge trace target')
             surviving.add(target)
@@ -107,6 +107,22 @@ def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, exc
         if sid in mapping and mapping[sid] != target:
             differences.append(dict(kind='merge-target', sourceId=sid, expected=mapping[sid], actual=target))
             continue
+        if entry['action'] == 'proxy':
+            parent = entry.get('plannedParent')
+            if parent is None:
+                unverified.append(dict(kind='proxy-parent', sourceId=sid, reason='missing planned attachment'))
+                continue
+            if (not isinstance(parent, str) or parent not in slots
+                    or slots[parent]['path'][1:] != entry.get('plannedParentPath')):
+                raise ValueError('proxy parent Slot ID/path mismatch')
+            origin = trace.get('origins', {}).get(parent)
+            if not origin or origin['path'] != entry['destinationPath']:
+                unverified.append(dict(kind='proxy-parent', sourceId=sid, reason='attachment origin mismatch'))
+                continue
+            actual = slots[helpers.get(target, target)]['parent']
+            if actual != parent:
+                differences.append(dict(kind='proxy-parent', sourceId=sid, expected=parent, actual=actual))
+                continue
         if entry['action'] == 'merged':
             # Cross-check the destination using the independently matched body
             # path. Never infer the expected target from a saved skin reference.
@@ -123,7 +139,11 @@ def resolve(trace, package_hash, rows, renderers, mapping, slots, generated, exc
     # traced branch each child must follow its own parent, including singletons.
     for sid, entry in confirmed.items():
         parent = rows[sid]['source']['parent']
+        if entry['action'] == 'proxy':
+            continue
         if parent not in confirmed:
+            if entry['action'] in ('reparented', 'descendant'):
+                unverified.append(dict(kind='merge-parent', sourceId=sid, reason='missing planned parent'))
             continue
         target = entry['target']
         actual = slots[helpers.get(target, target)]['parent']

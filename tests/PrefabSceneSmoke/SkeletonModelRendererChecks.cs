@@ -1,7 +1,9 @@
 using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
+using VrmToResonitePackage;
 using VrmToResonitePackage.Vrchat;
+using VrmToResonitePackage.Vrm;
 
 internal static class SkeletonModelRendererChecks
 {
@@ -59,6 +61,7 @@ internal static class SkeletonModelRendererChecks
             "template cleanup preserves the skin's skeleton, fields and parents");
         Console.WriteLine("PASS: skeleton-only model renderer removal preserves authored meshes, skeleton references and real instances");
         CheckUnusedBranches(parent);
+        CheckTemplatePhysics(parent);
         CheckHierarchyOrder(parent);
         CheckHierarchyActiveState(parent);
     }
@@ -189,6 +192,43 @@ internal static class SkeletonModelRendererChecks
             "skin, humanoid, field, authored, consumed Rig and real-instance nodes must survive");
         Require(rig.Bones.All(bone => bone != null && !bone.IsDestroyed), "registry must not retain destroyed references");
         Console.WriteLine("PASS: unused skeleton templates are pruned while authored and consumed references survive");
+    }
+
+    private static void CheckTemplatePhysics(Slot parent)
+    {
+        var root = parent.AddSlot("Template physics");
+        var bone = root.AddSlot("Earring");
+        var old = bone.AddSlot("Old parent");
+        var obsolete = old.AddSlot("Pendant");
+        var obsoleteTip = obsolete.AddSlot("Tip");
+        var late = bone.AddSlot("Late reference");
+        var imports = VrchatSceneSetup.CaptureImportedObjects(new Dictionary<string, Slot> { ["template"] = bone });
+        var pendant = bone.AddSlot("Pendant");
+        var tip = pendant.AddSlot("Tip");
+        foreach (Slot slot in new[] { old, obsolete, obsoleteTip, late, pendant, tip })
+            slot.LocalPosition = new float3(0, .1f, 0);
+        var rig = root.AttachComponent<Rig>();
+        foreach (Slot slot in imports.Keys) rig.Bones.Add(slot);
+        var avatar = new VrchatAvatar();
+        avatar.UninstantiatedFbxGuids.Add("template");
+        Slot[] authored = [bone, pendant, tip];
+        var order = new Dictionary<Slot, IReadOnlyList<Slot>> { [bone] = [old, pendant, late] };
+        VrchatSceneSetup.ExcludeUnusedSkeletonFromPhysics(root, avatar, imports, authored, order);
+        Require(order[bone].SequenceEqual([pendant]) && !old.IsDestroyed,
+            "physics traversal excludes unused imported branches without deleting them during setup");
+        var model = new AvatarModel { Source = ModelSource.VrchatFbx };
+        model.NodeNames.Add(bone.Name);
+        model.SpringChains.Add(new VrmSpringChain { RootNodes = { 0 }, IgnoreMultiChild = true });
+        SpringBoneSetup.Prepare(root, model, childOrder: order)();
+        var chain = bone.GetComponentInChildren<DynamicBoneChain>();
+        Require(chain != null && chain.Bones.Select(b => b.BoneSlot.Target).SequenceEqual([bone, pendant, tip]),
+            "obsolete siblings must not affect multi-child filtering or enter the generated chain");
+        root.AttachComponent<ReferenceField<Slot>>().Reference.Target = late;
+        VrchatSceneSetup.RemoveUnusedSkeletonTemplateNodes(root, avatar, imports, authored);
+        Require(old.IsDestroyed && obsolete.IsDestroyed && obsoleteTip.IsDestroyed &&
+            !late.IsDestroyed && !tip.IsDestroyed && rig.Bones.SequenceEqual([bone, late]),
+            "final cleanup must remove the old branch and honor references added during setup");
+        Console.WriteLine("PASS: physics excludes obsolete template branches and cleanup rechecks late references");
     }
 
     private static void Require(bool condition, string message)

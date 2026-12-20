@@ -222,6 +222,15 @@ internal static class StructureSnapshot
             return new
             {
                 id = slotId + ":" + index, type,
+                // StaticColliders references components, not the slots containing them.
+                physics = type switch
+                {
+                    "[FrooxEngine]FrooxEngine.DynamicBoneChain" => (object)new
+                        { staticColliders = Array(data.TryGetNode("StaticColliders")).Select(Scalar).ToArray() },
+                    "[FrooxEngine]FrooxEngine.DynamicBoneSphereCollider" => new
+                        { serializedId = Scalar(data.TryGetNode("ID")), radius = Value<float>(data.TryGetNode("Radius")) },
+                    _ => null
+                },
                 enabled = data.TryGetNode("Enabled") is {} enabled ? (bool?)Value<bool>(enabled) : null,
                 bones = skin ? Array(data.TryGetNode("Bones")).Select(Reference).ToArray() : null,
                 skinSize = geometry.Skin, blendShapeNames = geometry.Shapes, sphereRadius, hasGeometry = geometry.HasGeometry,

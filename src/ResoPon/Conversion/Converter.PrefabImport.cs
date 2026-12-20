@@ -149,13 +149,22 @@ public static partial class Converter
         public async Task ApplyModularAvatar(Dictionary<int, Slot> physicsNodes, bool hasChains)
         {
             if (Environment.GetEnvironmentVariable("RESOPON_TRACE_MODULAR_AVATAR") == "1")
+            {
                 MergeTrace = new VrchatMergeTrace(avatar, importedMeshSources);
+                MergeTrace.CaptureImport(root, prefabSlots, authoredObjects, importedNodePaths, importedFbxRoots);
+            }
             MetersPerUnit = hasChains || avatar.ModularBoneProxies.Any(p => p.MatchScale)
                 ? VrchatSceneSetup.CaptureTransformUnits(root, avatar, importedMeshSources, authoredObjects) : null;
+            var sourceOrder = avatar.ModularMergeArmatures.Count == 0 ? null : VrchatSceneSetup.ResolveHierarchyOrder(
+                avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
             await VrchatSceneSetup.ApplyModularAvatar(root, avatar, physicsNodes,
-                Resolve, descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins, MetersPerUnit, MergeTrace);
+                Resolve, descriptorRoot is { IsDestroyed: false } ? descriptorRoot : root, skins, MetersPerUnit, MergeTrace,
+                sourceOrder);
             PhysicsOrder = !hasChains ? null : VrchatSceneSetup.ResolveHierarchyOrder(
                 avatar, importedMeshSources, importedNodePaths, prefabSlots, importedFbxRoots);
+            if (hasChains)
+                VrchatSceneSetup.ExcludeUnusedSkeletonFromPhysics(root, avatar, importedMeshSources,
+                    RetainedSlots(physicsNodes), PhysicsOrder);
         }
 
         public MaterialInput ProjectMaterials() => VrchatMaterialBuilder.Project(root, avatar, package,
@@ -164,10 +173,13 @@ public static partial class Converter
         public void ApplyState() => VrchatSceneSetup.Apply(root, avatar, importedMeshSources, authoredObjects,
             importedNodePaths, prefabSlots, importedFbxRoots);
 
+        private IEnumerable<Slot> RetainedSlots(Dictionary<int, Slot> physicsNodes) =>
+            prefabSlots.Values.Concat(authoredObjects.Values).Concat(physicsNodes.Values).Append(descriptorRoot)
+                .Concat(avatar.AuthoredImportedBones.Select(Resolve));
+
         public void RemoveTemplates(Dictionary<int, Slot> physicsNodes)
         {
-            var retainedAuthoredSlots = prefabSlots.Values.Concat(authoredObjects.Values).Concat(physicsNodes.Values).Append(descriptorRoot)
-                    .Concat(avatar.AuthoredImportedBones.Select(Resolve)).ToArray();
+            var retainedAuthoredSlots = RetainedSlots(physicsNodes).ToArray();
             VrchatSceneSetup.RemoveUnusedSkeletonTemplateNodes(root, avatar, importedMeshSources, retainedAuthoredSlots);
             VrchatSceneSetup.RemoveEmptyMeshTemplates(root, replacedTemplateSlots, retainedAuthoredSlots);
             VrchatSceneSetup.RemoveUnusedMeshTemplateModels(root,
