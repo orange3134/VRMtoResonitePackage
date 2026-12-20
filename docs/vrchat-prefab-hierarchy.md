@@ -105,6 +105,13 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   その祖先は保持する。別componentがRig自体またはそのfieldを参照する場合は登録骨も保持する。
   実配置されたFBXや新規生成した補助階層は対象外。Omanekoの髪・耳をPhysBone用の親へ移した後の
   旧FBX枝が回帰例で、眼球PivotやIKのAligned Handは使用中の補助階層として残す。
+  unpack 済みの骨を `EditorOnly` にしても、衣装や本体の `m_Bones` にその Transform が残る場合がある。
+  `CollectAuthoredMeshCopy` は解決済みの Prefab インスタンスと所有 GameObject の ID で除外対象を特定し、
+  元の骨配列の添字を `EditorOnlyBoneIndices` に記録する。複製スキンの接続時にインポート後の添字から
+  元の添字を引き、全頂点の全ウェイトが0の対象だけ参照を空にする。骨配列と bind pose の順序は変えない。
+  メッシュ未読込、骨数不一致、ウェイトが不正な場合は参照を保持する。
+  その後、他のスキンや物理などからも参照されていない枝を既存のテンプレート削除処理で除く。
+  Legnia 4P の髪・リボン・スカートと NoraMiaree の尻尾が回帰例。
   外側で追加されたメッシュ用に同じFBXを再importした場合、その骨格が本体とは別に残ることがある。
   `UnityAsset.IsMeshTemplate` を `VrchatFbxAsset` へ引き継ぎ、追加モデルの用途を明示する。
   `RemoveUnusedMeshTemplateModels` はコピーの接続・骨格統合・アバター設定後に、用途がtemplateである

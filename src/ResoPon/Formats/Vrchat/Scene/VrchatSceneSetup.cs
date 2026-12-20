@@ -1,3 +1,4 @@
+using Elements.Assets;
 using Elements.Core;
 using FrooxEngine;
 
@@ -174,11 +175,15 @@ internal static class VrchatSceneSetup
                 var renderer = slot.GetComponent<SkinnedMeshRenderer>();
                 if (renderer == null) continue;
                 var bones = renderer.Bones.ToArray();
+                var unused = copy.EditorOnlyBoneIndices.Count == 0 ? null :
+                    UnusedSkinBones(renderer.Mesh.Asset?.Data, bones.Length);
                 for (int i = 0; i < bones.Length; i++)
                 {
                     int sourceIndex = sourceBoneIndices.TryGetValue(slot, out var indices) ? indices[i] : i;
                     if (!copy.BoneTargets.TryGetValue(sourceIndex, out var target)) continue;
-                    if (target.Name == null)
+                    // Preserve mesh indices. The template cleanup can now remove an excluded
+                    // branch if no other skin, authored object or component needs it.
+                    if (target.Name == null || (unused?[i] == true && copy.EditorOnlyBoneIndices.Contains(sourceIndex)))
                     {
                         bones[i] = null;
                         continue;
@@ -346,6 +351,25 @@ internal static class VrchatSceneSetup
             UniLog.Log($"Removing unused mesh-template model: {template.Name} (fbx={guid}, slots={slots.Count})");
             template.Destroy();
         }
+    }
+
+    internal static bool[] UnusedSkinBones(MeshX mesh, int count)
+    {
+        if (mesh == null || !mesh.HasBoneBindings || mesh.BoneCount != count || mesh.VertexCount == 0) return null;
+        var unused = Enumerable.Repeat(true, count).ToArray();
+        for (int v = 0; v < mesh.VertexCount; v++)
+        {
+            var binding = mesh.RawBoneBindings[v];
+            for (int j = 0; j < 4; j++)
+            {
+                float weight = binding.GetWeight(j);
+                if (weight == 0) continue;
+                int index = binding.GetBoneIndex(j);
+                if (!float.IsFinite(weight) || weight < 0 || (uint)index >= count) return null;
+                unused[index] = false;
+            }
+        }
+        return unused;
     }
 
     public static void RemoveUnusedSkeletonTemplateNodes(Slot root, VrchatAvatar avatar,

@@ -46,6 +46,7 @@ SkinnedMeshRenderer:
             using var view = UnityPrefabInstances.CreateView(package, prefabGuid, null);
             var scene = view.PrefabGraph.Scene(prefabGuid);
             var avatar = new VrchatAvatar { FbxGuid = scene.Doc(2).Root["m_Mesh"].Guid };
+            if (local) avatar.EditorOnlyPrefabObjects[prefabGuid] = new() { 201 };
             var resolver = view.ModelFileIds(avatar.FbxGuid);
             if (!resolver.MeshBoneNames["TailMesh"].SequenceEqual(expectedPalette) ||
                 !resolver.MeshWeightedBonesByPath["RootNode/TailMesh"].SequenceEqual(expectedPalette.Select(name => name != "Unused")))
@@ -55,6 +56,10 @@ SkinnedMeshRenderer:
                 throw new Exception("Bone table recovery must not change input assets");
             return avatar.MeshCopies.Single();
         }
+
+        var localCopy = Read(new[] { hips, unused, tail }, local: true);
+        if (!localCopy.EditorOnlyBoneIndices.SetEquals(new[] { 1 }))
+            throw new Exception("Only the excluded prefab owner can mark its skin index, even with a same-named sibling");
 
         foreach (bool stripped in new[] { false, true })
         foreach (var references in new[] { new[] { hips, tail }, new[] { tail, hips } })

@@ -301,6 +301,7 @@ public sealed record VrchatMeshCopy(string FbxGuid, string SourceName, string Na
     internal string ParentNodePath { get; set; }
     public List<VrchatPrefabTransform> ParentTransforms { get; } = new();
     public Dictionary<int, VrchatBoneTarget> BoneTargets { get; } = new();
+    internal HashSet<int> EditorOnlyBoneIndices { get; } = new();
     public List<string> SourceBoneNames { get; } = new();
 }
 

@@ -1,3 +1,5 @@
+using Elements.Assets;
+using Elements.Core;
 using FrooxEngine;
 using VrmToResonitePackage.Vrchat;
 
@@ -5,6 +7,7 @@ internal static class SkeletonModelRendererChecks
 {
     public static void Run(Slot parent)
     {
+        CheckUnusedSkinBones();
         var root = parent.AddSlot("Skeleton-only FBX renderers");
         var model = root.AddSlot("Skeleton template");
         var body = model.AddSlot("Body");
@@ -135,6 +138,23 @@ internal static class SkeletonModelRendererChecks
         VrchatSceneSetup.ApplyHierarchyOrder(avatar, empty, empty, slots);
         Require(root.Children.SequenceEqual(wanted), "merged sibling branches must remain explicitly unresolved rather than arbitrarily ordered");
         Console.WriteLine("PASS: Unity sibling order preserves skin indices, duplicate-name identities, helper branches and generated order");
+    }
+
+    private static void CheckUnusedSkinBones()
+    {
+        var mesh = new MeshX { HasBoneBindings = true };
+        mesh.AddBone("First");
+        mesh.AddBone("Unused");
+        mesh.AddBone("Last");
+        mesh.AddVertex(float3.Zero);
+        mesh.RawBoneBindings[0] = new BoneBinding { boneIndex0 = 0, weight0 = 1, boneIndex3 = 2, weight3 = .0001f };
+        Require(VrchatSceneSetup.UnusedSkinBones(mesh, 3).SequenceEqual(new[] { false, true, false }),
+            "even a tiny fourth influence must keep its bone");
+        Require(VrchatSceneSetup.UnusedSkinBones(mesh, 2) == null &&
+            VrchatSceneSetup.UnusedSkinBones(null, 3) == null, "unknown binding data must preserve the original palette");
+        mesh.RawBoneBindings[0] = new BoneBinding { boneIndex0 = 3, weight0 = 1 };
+        Require(VrchatSceneSetup.UnusedSkinBones(mesh, 3) == null, "out-of-range influences must block pruning");
+        Console.WriteLine("PASS: skin usage checks all influences and preserves uncertain bindings");
     }
 
     private static void CheckUnusedBranches(Slot parent)

@@ -315,6 +315,10 @@ Modular Avatarで移動した子が、削除された別の同名オブジェク
 Legniaの `PBcollider_chest` はこの判別が必要で、元の無効な本体側オブジェクトと、髪側の
 有効なcolliderを同じものと見なさない。元Prefab occurrence/Transform ID、除外指定、
 配置・Merge Armatureの情報で出典を確認し、候補pathだけで有効状態を戻さない。
+除外元が親の原点から離れ、保存先だけが原点にあり、親と自身の名前が同じ未対応の非除外コライダーも
+原点にある場合は、`editor-only-transform` を未検証に残す。確認済みの明示対応があればそちらを優先する。
+未使用の除外骨を調べるときは、修正前後で削除されたパス、使用骨の参照先、メッシュ寸法を照合する。
+骨配列の空きは `unresolvedOrNullBones` の `status` が `null` で `weighted` が `false` であることを確認する。
 変換後のTRSは階層・単位・座標軸が異なるため、そのままUnityと数値一致判定しない。
 RootBone相当、bind pose、頂点ウェイト、物理の挙動、実行時のEnabledを駆動するリンクも別検証。
 `matched-covered-fields` でもこれら未比較範囲が検証済みになるわけではない。

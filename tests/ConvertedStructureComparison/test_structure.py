@@ -301,6 +301,14 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual('ambiguous', next(r for r in result['transforms'] if r['sourceId']==body['id'])['status'])
         self.assertEqual([], result['differences'])
         self.assertIn('activeSelf',[i['kind'] for i in check({body['id']: body['id']})['differences']])
+        unity['editorOnlyTransforms'] = [body['id']]
+        result = check()
+        self.assertEqual([], result['differences'])
+        issue, = [x for x in result['unverified'] if x['kind'] == 'editor-only-transform']
+        self.assertEqual('competing collider at the parent origin', issue['reason'])
+        self.assertEqual('editor-only-transform', check({body['id']: body['id']})['differences'][0]['kind'])
+        other['localPosition']['x'] = .05
+        self.assertEqual('editor-only-transform', check()['differences'][0]['kind'])
 
     def test_only_proven_export_exclusions_allow_a_missing_renderer(self):
         unity, converted = fixtures()

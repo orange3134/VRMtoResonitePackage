@@ -582,16 +582,20 @@ def compare(unity, parser, converted, overrides=None):
     # A merged accessory collider can occupy the path of a discarded body collider.
     # A zero local offset is invariant to a change of units or axis conventions.
     # Leave identity unresolved if the saved offset fits the other collider alone.
-    collider_owners = {c['transform'] for c in unity['sections']['colliders']} - excluded
+    collider_owners = {c['transform'] for c in unity['sections']['colliders']}
     def at_parent_origin(v):
         return all(abs(n) <= 1e-6 for n in (v.values() if isinstance(v, dict) else v))
+
+    def competing_collider(sid, target):
+        if (sid not in collider_owners or len(source_path(sid)) < 2
+                or at_parent_origin(sources[sid]['localPosition']) or not at_parent_origin(slots[target]['localPosition'])):
+            return False
+        return any(other not in mapping and other not in excluded and source_path(other)[-2:] == source_path(sid)[-2:]
+                   and at_parent_origin(sources[other]['localPosition']) for other in collider_owners)
+
     for row in rows:
         sid = row['sourceId']
-        if (sid not in collider_owners or row['status'] != 'unique-path-candidate' or len(source_path(sid)) < 2
-                or at_parent_origin(sources[sid]['localPosition']) or not at_parent_origin(row['converted']['localPosition'])):
-            continue
-        if any(other not in mapping and source_path(other)[-2:] == source_path(sid)[-2:]
-               and at_parent_origin(sources[other]['localPosition']) for other in collider_owners):
+        if row['status'] == 'unique-path-candidate' and competing_collider(sid, row['target']):
             del mapping[sid]
             row.update(status='ambiguous', target=None, converted=None, reason='competing collider at the parent origin')
     reverse = {target: source for source, target in mapping.items()}
@@ -652,7 +656,11 @@ def compare(unity, parser, converted, overrides=None):
         row['candidates'] = candidates
         if candidates:
             detail = dict(kind='editor-only-transform', sourceId=sid, candidates=candidates)
-            if sid in overrides or len(candidates) == 1 and len(by_path[source_path(sid)]) == 1:
+            unique = len(candidates) == 1 and len(by_path[source_path(sid)]) == 1
+            if sid not in overrides and unique and competing_collider(sid, candidates[0]):
+                row['reason'] = detail['reason'] = 'competing collider at the parent origin'
+                unique = False
+            if sid in overrides or unique:
                 differences.append(detail)
                 retained_editor_only[sid] = candidates[0]
                 row.update(status='unexpected', target=candidates[0], converted=slots[candidates[0]])

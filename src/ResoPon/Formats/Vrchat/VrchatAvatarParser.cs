@@ -1998,6 +1998,15 @@ public static partial class VrchatAvatarParser
                         if (sourceIndices != null && sourceIndices[i] >= bones.Count)
                             copy.BoneTargets[sourceIndices[i]] = bone;
                     }
+                    // Unpacked bones have a prefab owner even when no FBX object carries the tag.
+                    foreach (var (index, bone) in copy.BoneTargets)
+                    {
+                        if (bone.PrefabGuid == null ||
+                            !avatar.EditorOnlyPrefabObjects.TryGetValue(bone.PrefabGuid, out var excludedOwners)) continue;
+                        var boneTransform = package.PrefabGraph?.Scene(bone.PrefabGuid)?.Doc(bone.TransformFileId);
+                        if (boneTransform?.Root?["m_GameObject"]?.FileID is long owner && excludedOwners.Contains(owner))
+                            copy.EditorOnlyBoneIndices.Add(index);
+                    }
                 }
                 avatar.MeshCopies.Add(copy);
                 var shapeNames = builtInSphere ? null : generated != null
