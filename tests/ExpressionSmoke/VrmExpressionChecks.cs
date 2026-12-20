@@ -165,7 +165,6 @@ internal static class VrmExpressionChecks
         var table = root.FindChild("DV").FindChild("GestureTable");
         var clips = root.FindChild("Clips");
         var api = root.FindChild("API");
-        // Like a grabbed avatar, this fixture is under the local UserRoot before equip.
         var menu = root.GetComponentInChildren<RootContextMenuItem>();
         Check(avatar.World.LocalUser.Root.GetRegisteredComponents<RootContextMenuItem>().Contains(menu),
             "an unworn avatar under the local UserRoot registers its expression menu");
@@ -276,7 +275,6 @@ internal static class VrmExpressionChecks
         // Put a custom namesake before standard groups to catch name-based assignment.
         Add("sad", "unknown", 7, 0.9f, isCustom: true);
         Add("blinkLeft", "unknown", 7, 0.65f, isCustom: true);
-        // Exercise grouped selection at nine clips while the full VRM1 menu stays flat at eight.
         if (version == 0 && !sparse)
         {
             Add("Grin", "unknown", 1, 0.8f, isCustom: true);

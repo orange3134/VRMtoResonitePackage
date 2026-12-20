@@ -213,7 +213,6 @@ internal static class ExpressionOutputWriteChecks
             await Frames(); Select(1); await Frames();
             Near(a.Value, 1, "new variable with the same name is resolved without Output references");
             tracking.Value = 0.8f; await Frames();
-            // A worn source can copy a transient true wear flag and trigger initialization.
             Select(1); await Frames();
             var unworn = avatar.Duplicate(avatar.World.RootSlot);
             await Frames();

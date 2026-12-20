@@ -18,9 +18,8 @@ internal sealed partial class ExpressionSystemSetup
         }
         cleanup.Add(g.Trigger<Slot>(g.Ref(_api), g.Text(PlaybackTickTag), g.Ref<Slot>(null)));
         // Reset is shared by explicit requests and wear initialization.
-        // It preserves hand permissions and does not select the neutral table entry.
         var receiver = g.Receiver(ResetStateTag, false);
-        Link(receiver, "OnTriggered", g.If(CanUseExpressionMenu(g), g.Sequence(cleanup.ToArray())));
+        Link(receiver, "OnTriggered", g.If(IsUnwornOrLocallyWorn(g), g.Sequence(cleanup.ToArray())));
     }
 
     private void BuildLifecycle()

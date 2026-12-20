@@ -36,7 +36,6 @@ internal sealed partial class ExpressionSystemSetup
         });
         var receiver = g.Receiver<Slot>(PlaybackTickTag);
         var selected = Out(receiver, "Value");
-        // Callers check wear state before dispatch. A held menu pose blocks other selections.
         var menuReleased = g.Not(g.Read<bool>(core, SystemSpace, ContextMenuSelected));
         // Compare before writing CurrentExpression; repeated Slots (including null) do not sweep Outputs.
         Link(receiver, "OnTriggered", g.If(g.And(menuReleased, g.NotEqual<Slot>(selected, current)), g.Sequence(

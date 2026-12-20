@@ -516,7 +516,6 @@ internal static class ExpressionInputEventChecks
             await Frames(5);
             Check(Get<int>(core, "State.Gesture.Left") == 6 && Reference<Slot>(core, "State.CurrentExpression") == retainedExpression,
                 "HasLocalUser false permits direct API values while keyboard input and Internal selection stay gated");
-            // Simulate another wearer by keeping HasLocalUser false and supplying HasUser=true.
             foreach (var board in new[] { api.FindChild("Method").FindChild("SelectMenuExpression"), core.FindChild("ResetState") })
             {
                 var hasUser = board.GetComponentsInChildren<Nodes.FrooxEngine.Variables.DynamicVariableValueInput<bool>>()

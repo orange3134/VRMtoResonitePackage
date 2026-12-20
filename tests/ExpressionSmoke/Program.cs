@@ -482,7 +482,6 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         await Frames();
         Check(Math.Abs(field.Value - 0.7f) < 0.001f, "tracking applies the final pose without interpolation");
         var wearer = avatar.Parent;
-        // Departure retains the pose, even with mapped Neutral.
         Apply("Angry");
         AllowInput(false);
         Set(core, "State.Gesture.Left", 3); Set(core, "State.Gesture.Right", 4);
@@ -526,7 +525,6 @@ static async Task Run(string resonite, string artifacts, string importedPackage,
         Set(table, "L0R0", (Slot)null);
         Request(ExpressionSystemSetup.SetGestureLeftTag, 3); Request(ExpressionSystemSetup.SetGestureRightTag, 4);
         AllowInput(false);
-        // Gesture lookup requires a local wearer even though ResetState accepts unworn requests.
         var outputState = expressions.FindChild("Outputs").Children.Single();
         Check(ProtoFluxHelper.DynamicImpulseHandler.TriggerDynamicImpulse(api, "ExpressionSystem/Internal.UpdateSelection", true) == 1,
             "shared API hierarchy reaches exactly one UpdateSelection receiver");
