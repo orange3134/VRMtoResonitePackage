@@ -75,7 +75,7 @@ public static partial class VrchatAvatarParser
             var scene = graph.Scene(id.Occurrence);
             var transform = scene?.Doc(id.FileId);
             if (transform?.ClassId == 1) transform = scene.TransformOfGameObject(id.FileId);
-            if (transform?.ClassId != 4) return null;
+            if (transform?.ClassId is not (4 or 224)) return null;
             return new(null, null, null, id.Occurrence, transform.FileId);
         }
 
@@ -95,7 +95,7 @@ public static partial class VrchatAvatarParser
         // Older prefabs serialize the insertion position on the child itself.
         var legacy = new List<ModelChild>();
         foreach (var (guid, scene) in graph.Scenes)
-        foreach (var doc in scene.Documents.Values.Where(d => d.ClassId == 4 && !d.Stripped))
+        foreach (var doc in scene.Documents.Values.Where(d => d.ClassId is 4 or 224 && !d.Stripped))
         {
             if (doc.Root["m_RootOrder"]?.AsInt(-1) is not int index || index < 0) continue;
             var father = doc.Root["m_Father"];

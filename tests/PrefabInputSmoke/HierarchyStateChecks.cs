@@ -62,10 +62,18 @@ Transform:
 GameObject:
   m_Name: EditorAttachment
   m_TagString: EditorOnly
---- !u!4 &108
-Transform:
+--- !u!224 &108
+RectTransform:
   m_GameObject: {fileID: 107}
   m_Father: {fileID: 93}
+--- !u!1 &109
+GameObject:
+  m_Name: LegacyCanvas
+--- !u!224 &110
+RectTransform:
+  m_GameObject: {fileID: 109}
+  m_Father: {fileID: 92}
+  m_RootOrder: 2
 
 --- !u!1 &1
 GameObject:
@@ -139,7 +147,7 @@ Transform:
                     if (!order.Children.Where(t => t.FbxGuid != null).Select(t => t.Name).SequenceEqual(expected))
                         throw new Exception("Model hierarchy must honor sortHierarchyByName, including explicit false.");
                     var childIds = order.Children.Select(t => t.TransformFileId).ToArray();
-                    if (guid == guids[0] ? childIds is not [0, 106, 0, 0] : childIds is not [104, 0, 0, 0, 102])
+                    if (guid == guids[0] ? childIds is not [0, 106, 110, 0, 0] : childIds is not [104, 0, 0, 0, 102])
                         throw new Exception($"Unexpected child order after EditorOnly exclusion: {string.Join(", ", childIds)}.");
                 }
             }

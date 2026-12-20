@@ -155,7 +155,8 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   `m_AddedGameObjects` の `insertIndex` に挿入する。負数は末尾を表す。
   `EditorOnly` の子は挿入位置の計算に含め、すべての追加が終わってから除く。
   親と追加対象の両方でstripped参照を解決し、基底PrefabからVariantの順に適用する。
-  この配列にない旧形式の子にはTransformの `m_RootOrder` を使う。
+  この配列にない旧形式の子には `m_RootOrder` を使う。どちらの形式でも
+  `Transform` と `RectTransform` を同じ兄弟順に含める。
   YuzukiのArmature直下は先頭への連続挿入、Sanatiaの胸のColliderは末尾への追加順を確認する例。
   順序指定は既存Slotだけに適用し、除外対象の子を新規生成しない。残っているtemplateの子も、
   元配列にあれば相対順を復元する。
