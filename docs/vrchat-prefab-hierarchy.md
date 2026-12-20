@@ -468,7 +468,10 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   FBX更新で未使用boneが増えたり並びが変わったケースに対応するが、省かれたboneに
   頂点weightがある場合、null・ローカル骨・別モデル・重複などで対応を確定できない場合は
   変換を止める。weightの有無もmaterial分割前のgeometryから取得する。
-  同じ長さの配列は従来どおりindex指定のoverrideとして扱う。
+  範囲外はFBXの対応から復元する。範囲外に使用骨があり、未使用骨の欠落が連続した1区間で、
+  その直後から末尾まで全参照が同じ幅だけずれている場合は、区間後の範囲内の使用骨も復元する。
+  書き戻す前に全参照を退避して、復元先が別の復元元と重なる場合も元の参照を使う。
+  後続の並びが異なる場合の範囲内の参照と、同じ長さの配列はindex指定のoverrideとして扱う。
 - 同名のauthored rendererの一方がEditorOnlyでも、残るobjectのmodel/nameをkeep-listに残す。
   除外objectのmaterialと外側overrideは取り込まず、残るrendererへ流用しない。
 - outer variant自身の変更を読むときは、descriptorの親sceneではなく選択候補のsourceを再読込する。

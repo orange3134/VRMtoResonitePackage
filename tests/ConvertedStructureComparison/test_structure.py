@@ -114,6 +114,85 @@ class RigComparisonTests(unittest.TestCase):
     def compare(self):
         return comparison.compare(self.unity, self.unity, self.converted)
 
+    def test_numbered_root_requires_distinct_rig_anchors_and_all_branches(self):
+        for slot in self.converted['slots']:
+            slot['path'][0] = 'Avatar 2'
+        self.assertIsNone(self.compare()['transforms'][0]['target'])
+        self.rig['Head'] = self.skin['bones'][1].copy()
+        self.assertEqual('r', self.compare()['transforms'][0]['target'])
+        self.add_source('r', 'Missing')
+        self.assertIsNone(self.compare()['transforms'][0]['target'])
+
+    def test_identity_model_wrapper_requires_original_guid_and_identity(self):
+        placement = self.add_source('r/1', 'Model')
+        self.unity['sections']['transforms'][-1]['originalSource'] = dict(guid='a' * 32, fileId='-8679921383154817045')
+        self.add_source(placement, 'Part')
+        wrapper = self.add_slot(self.add_slot('r/0/1', 'Model'), 'Model')
+        part = self.add_slot(wrapper, 'Part')
+        self.assertEqual(part, self.compare()['transforms'][-1]['target'])
+        self.converted['slots'][-2]['localPosition'] = [1, 0, 0]
+        self.assertIsNone(self.compare()['transforms'][-1]['target'])
+
+    def test_indexed_namesakes_verify_skin_only_and_detect_swaps(self):
+        self.renderer['bones'] = [self.add_source('r/0', 'Twin') for _ in range(2)]
+        targets = [self.add_slot('r/0/0', 'Twin') for _ in range(2)]
+        for bone, target in zip(self.skin['bones'], targets):
+            bone.update(target=target, serializedId='saved:' + target)
+        result = self.compare()
+        self.assertEqual('unverified', result['siblingOrders'][-1]['status'])
+        binding = result['renderers'][0]['boneTargets']
+        self.assertEqual('matched', binding['status'])
+        self.assertEqual(targets, [b['target'] for b in binding['siblingIndexBindings']])
+        self.skin['bones'].reverse()
+        self.assertEqual(2, sum(d['kind'] == 'bone-target' for d in self.compare()['differences']))
+        self.add_slot('r/0/0', 'Twin')
+        self.assertEqual('unverified', self.compare()['renderers'][0]['boneTargets']['status'])
+
+    def test_partial_order_retains_unknown_and_reports_reversed_subset(self):
+        for name in ('A', 'B', 'C'):
+            self.add_source('r/0', name)
+        for name in ('C', 'A'):
+            self.add_slot('r/0/0', name)
+        result = self.compare()
+        self.assertEqual('different', result['siblingOrders'][-1]['partialOrder'])
+        self.assertEqual('sibling-order', result['unverified'][-1]['kind'])
+        self.assertTrue(result['differences'][-1]['partial'])
+
+    def test_live_merged_collider_requires_active_physics(self):
+        body = self.add_source('r/0', 'Collider')
+        self.add_slot('r/0/0', 'Collider')
+        self.unity['editorOnlyTransforms'] = [body]
+        sections = self.unity['sections']
+        sections['transforms'][-1].update(activeSelf=False, activeInHierarchy=False,
+                                          localPosition=dict(x=.1, y=0., z=0.))
+        hips = self.add_source(self.add_source('r/1', 'Armature'), 'Hips')
+        other = self.add_source(hips, 'Collider')
+        def component(sid, kind, colliders):
+            t = next(t for t in sections['transforms'] if t['id'] == sid)
+            return dict(t, id=sid + '/c:' + kind + ':0', transform=sid, type=kind, enabled=True,
+                        root=sid, colliders=colliders, parameters=[])
+        sections['colliders'] = [component(sid, 'Collider', []) for sid in (body, other)]
+        pb = component('r/1', 'PhysBone', [sections['colliders'][1]['id']])
+        sections['physBones'] = [pb]
+        result = self.compare()
+        self.assertEqual(other, result['transforms'][3]['mergedCollider'])
+        pb['enabled'] = False
+        self.assertIn('editor-only-transform', [u['kind'] for u in self.compare()['unverified']])
+
+    def test_asset_folder_requires_component_evidence_and_keeps_unknown_children(self):
+        assets = self.add_slot('r', 'Assets')
+        self.converted['slots'][-1]['serializedId'] = 'asset-folder'
+        mesh = self.add_slot(assets, 'Mesh')
+        self.assertNotIn(assets, self.compare()['generatedSlots'])
+        self.converted['slots'][-1]['components'] = [
+            dict(id=mesh + ':0', type='[FrooxEngine]FrooxEngine.StaticMesh', bones=None,
+                 rigBones=None, slotReferences=[], enabled=True)]
+        self.assertEqual([assets, mesh], self.compare()['generatedSlots'])
+        unknown = self.add_slot(assets, 'Other')
+        report = self.compare()
+        self.assertEqual([mesh], report['generatedSlots'])
+        self.assertIn(unknown, [s['id'] for s in report['unmappedSlots']])
+
     def test_rig_root_disambiguates_names_below_other_mapped_branches(self):
         self.add_slot('r/0/0', 'Coat')
         result = self.compare()
@@ -152,10 +231,12 @@ class RigComparisonTests(unittest.TestCase):
         self.renderer['bones'][0] = hips
         result = self.compare()
         self.assertEqual({'matched': 1}, result['summary']['mergedBoneTargets'])
+        self.assertEqual({hips: 'r/0/0'}, result['mergedSources'])
         self.assertIsNone(result['transforms'][-1]['target'])
         self.skin['bones'].reverse()
         result = self.compare()
         self.assertEqual({'different': 1}, result['summary']['mergedBoneTargets'])
+        self.assertEqual({}, result['mergedSources'])
         self.assertEqual('needs-review', result['status'])
         self.assertEqual('bone-target', result['differences'][0]['kind'])
         self.add_source(armature, 'Hips')
@@ -658,6 +739,8 @@ class ComparisonTests(unittest.TestCase):
         converted['slots'].extend((folder, child))
         converted['generatedRoots'] = ['r/2']
         report = comparison.compare(unity, unity, converted)
+        self.assertEqual(['r/2', 'r/2/0'], report['generatedSlots'])
+        self.assertEqual(2, report['summary']['generatedSlots'])
         self.assertEqual('r/0', report['transforms'][1]['target'])
         self.assertEqual('matched', report['renderers'][0]['boneTargets']['status'])
         converted['generatedRoots'] = []
@@ -815,6 +898,53 @@ class ComparisonTests(unittest.TestCase):
         converted['slots'][-1]['components'][0]['bones'].reverse()
         report = comparison.compare(unity, unity, converted, {'r': 'r'})
         self.assertEqual(2, sum(d['kind'] == 'bone-target' for d in report['differences']))
+
+    def test_recover_unused_gap_and_detect_old_in_range_target(self):
+        unity, converted = fixtures()
+        source = unity['skinBindings'][0]
+        source.update(names=['Unused', 'Bone', 'Mesh'], used=[1, 2])
+        component = converted['slots'][-1]['components'][0]
+        component['skinSize']['bindings']['names'] = ['Bone', 'Mesh']
+        result = comparison.compare(unity, unity, converted)
+        binding = result['renderers'][0]['boneTargets']
+        self.assertEqual('recovered', binding['status'])
+        self.assertEqual(['r/1', None], [r['original'] for r in binding['recoveredBindings']])
+        component['bones'][0] = component['bones'][1].copy()
+        result = comparison.compare(unity, unity, converted)
+        self.assertIn('bone-target', [d['kind'] for d in result['differences']])
+        for names, used in ((['Unused', 'Mesh', 'Bone'], [1, 2]), (['Unused', 'Bone', 'Mesh'], [0, 2])):
+            source.update(names=names, used=used)
+            result = comparison.compare(unity, unity, converted)
+            self.assertNotIn('recoveredBindings', result['renderers'][0]['boneTargets'])
+
+    def test_unnamed_or_single_renamed_palette_requires_index_agreement(self):
+        for names in (['', ''], ['First', 'Second 1']):
+            unity, converted = fixtures()
+            unity['skinBindings'][0]['names'] = names
+            binding = comparison.compare(unity, unity, converted)['renderers'][0]['boneTargets']
+            self.assertEqual('matched', binding['status'])
+            self.assertIn(1, binding['pairedByIndex'])
+            converted['slots'][-1]['components'][0]['bones'].reverse()
+            binding = comparison.compare(unity, unity, converted)['renderers'][0]['boneTargets']
+            self.assertNotEqual('matched', binding['status'])
+
+    def test_empty_mesh_with_no_slot_is_excluded_only_with_source_evidence(self):
+        unity, converted = fixtures()
+        converted['slots'].pop()
+        self.assertEqual('unverified', comparison.compare(unity, unity, converted)['renderers'][0]['status'])
+        unity['emptyMeshRenderers'] = [unity['sections']['renderers'][0]['id']]
+        self.assertEqual('excluded', comparison.compare(unity, unity, converted)['renderers'][0]['status'])
+
+    def test_unweighted_renderer_requires_both_empty_palettes(self):
+        unity, converted = fixtures()
+        unity['sections']['renderers'][0]['bones'] = []
+        unity['skinBindings'][0].update(names=[], used=[])
+        unity['skinSizes'][0].update(sizeMeters=None, reason='missing vertex weights')
+        component = converted['slots'][-1]['components'][0]
+        component.update(bones=[], skinSize=dict(reason='no bone bindings', bindings=dict(names=[], used=[])))
+        self.assertEqual({'not-applicable': 1}, comparison.compare(unity, unity, converted)['summary']['skinScale'])
+        del unity['skinBindings']
+        self.assertEqual({'unverified': 1}, comparison.compare(unity, unity, converted)['summary']['skinScale'])
 
     def test_weighted_targets_survive_reindex_and_unused_tail_removal(self):
         unity, converted = fixtures()

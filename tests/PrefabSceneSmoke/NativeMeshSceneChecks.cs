@@ -71,6 +71,11 @@ internal static class NativeMeshSceneChecks
             var source = copy.GeneratedMesh == null ? null : UnityNativeMesh.Decode(copy.GeneratedMesh);
             float units = copy.GeneratedMesh != null ? 1f : copy.FbxGuid == avatar.FbxGuid ? avatar.FbxImportScale :
                 avatar.AdditionalFbxs.Single(model => model.Guid == copy.FbxGuid).ImportScale;
+            // The YAML renderer frame is in meters. A skinned copy mounted inside
+            // another FBX keeps that parent's units, independent of the mesh units.
+            float placementUnits = avatar.ImportScaleFor(copy.ParentFbxGuid);
+            if (!float.IsFinite(placementUnits) || placementUnits <= 0)
+                throw new InvalidDataException("Invalid renderer placement units: " + copy.Name);
             if (source != null && (actual.VertexCount != source.VertexCount || actual.BoneCount != source.BoneCount ||
                 !actual.RawPositions.Take(actual.VertexCount).SequenceEqual(source.RawPositions.Take(source.VertexCount)) ||
                 !actual.BlendShapes.Select(s => s.Name).SequenceEqual(source.BlendShapes.Select(s => s.Name))))
@@ -104,7 +109,8 @@ internal static class NativeMeshSceneChecks
                              System.Numerics.Vector3.UnitY, System.Numerics.Vector3.UnitZ })
                 {
                     var wanted = System.Numerics.Vector3.Transform(point * units, basis);
-                    var got = renderer.Slot.GlobalPointToLocal(renderer.Bones[i].LocalPointToGlobal(new float3(point.X, point.Y, point.Z)));
+                    var got = renderer.Slot.GlobalPointToLocal(renderer.Bones[i].LocalPointToGlobal(
+                        new float3(point.X, point.Y, point.Z))) * placementUnits;
                     float error = MathX.Distance(got, new float3(wanted.X, wanted.Y, wanted.Z));
                     maxError = Math.Max(maxError, error);
                     if (error > .0001f) throw new Exception($"Saved authored bone pose mismatch: {copy.Name}/{copy.BoneTargets[indices[i]].Name}, error={error}, expected={wanted}, actual={got}");

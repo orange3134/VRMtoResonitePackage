@@ -48,10 +48,14 @@ def write_index(output, report):
         differences = case.get('differenceKinds', {})
         unknown = case.get('unverifiedKinds', {})
         counts = [sum(differences.values()), sum(unknown.values()), summary.get('unmappedSources', '—'),
-                  summary.get('unmappedSlots', '—'), unknown.get('bone-target', 0),
+                  summary.get('mergedSources', '—'), summary.get('unmappedSlots', '—'),
+                  summary.get('generatedSlots', '—'), summary.get('partialSiblingOrders', '—'),
+                  unknown.get('bone-target', 0), summary.get('boneTargets', {}).get('recovered', 0),
                   merged.get('matched', 0), merged.get('different', 0), merged.get('unverified', 0)]
         cells = ''.join(f'<td>{n if compared else "—"}</td>' for n in counts)
-        notes = case.get('error') or case.get('reason') or '、'.join(f'{k} × {v}' for k, v in differences.items())
+        details = [f'{k} × {v}' for k, v in differences.items()]
+        details.extend(f'未検証 {k} × {v}' for k, v in unknown.items())
+        notes = case.get('error') or case.get('reason') or '、'.join(details)
         rows.append(f'<tr><td><a href="{link}">{key}</a></td><td>{escape(labels.get(parser, parser))}</td>'
                     f'<td class="{status}">{labels[status]}</td>{cells}<td>{escape(notes)}</td></tr>')
     totals = '　'.join(f'{labels[k]} {v}件' for k, v in report['summary'].items())
@@ -63,14 +67,16 @@ td:first-child,td:last-child{{text-align:left}}.needs-review,.failed,.different{
 a{{color:#165daa}}tr:hover{{background:#f5f8ff}}</style>
 <h1>保存階層の比較</h1><p>変換時のコミット {escape(report['conversionGitHead'][:7])}　全{len(rows)}件　{totals}
 　<a href="report.json">集計 JSON</a></p>
-<p>差分なしでも未検証項目や未対応スロットが残る場合があります。出力未対応には変換時に追加した補助スロットも含みます。
+<p>差分なしでも未検証項目や未対応スロットが残る場合があります。統合先を確認できた使用骨と、生成元を特定できた補助スロットは未対応数から除いて別に表示します。
 Unity 解析の判定は別に表示します。
 VRM は Humanoid とまばたきが対象です。</p>
-<p>統合骨の列は、衣装などの統合先を推定できた使用骨をメッシュごとに数えます。
+<p>子順の部分照合は一部の子だけで順序を比較した親の数です。全体の順序は未検証です。
+骨復元は短い Prefab の参照を元モデルの骨表で補って照合したメッシュ数です。統合骨の列は、衣装などの統合先を推定できた使用骨をメッシュごとに数えます。
 使用骨未検証は接続を確定できない照合済みメッシュの件数です。ケース名から詳細を開けます。</p>
 <table><thead><tr><th>ケース</th><th>Unity 解析</th><th>保存階層</th><th>差分</th><th>未検証</th>
-<th>入力未対応</th><th>出力未対応</th><th>使用骨未検証</th><th>統合骨一致</th><th>統合骨不一致</th>
-<th>統合骨未検証</th><th>差分の内訳・エラー</th>
+<th>入力未対応</th><th>統合済み入力</th><th>出力未対応</th><th>補助出力</th><th>子順の部分照合</th>
+<th>使用骨未検証</th><th>骨復元</th><th>統合骨一致</th><th>統合骨不一致</th>
+<th>統合骨未検証</th><th>差分・未検証の内訳とエラー</th>
 </tr></thead><tbody>{''.join(rows)}</tbody></table></html>""")
 
 

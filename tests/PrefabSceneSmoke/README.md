@@ -34,6 +34,10 @@ but accessory models retain separate imported hierarchies, which the single-YAML
 pose oracle does not reconstruct. Nagma's eight primary body/clothing renderers
 exercise this mode; matching duplicate renderer names also uses their full source
 hierarchy. This does not verify accessory poses or replace client visual checks.
+For a copied renderer mounted inside an FBX, the saved renderer frame uses its
+parent model's units. Convert the measured basis to meters using the placement
+scale, independently of the mesh's own units. Nagma's hip sword exercises this
+case in the full 13-copy check. The test covers copied skins recorded in YAML.
 The synthetic helper fixture additionally attaches an FBX through an authored mount
 before creating skins: the attachment and skin must share the original bone,
 including mixed import units, nonuniform mount scale and unchanged skinned vertices.
