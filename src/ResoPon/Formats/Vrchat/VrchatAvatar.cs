@@ -106,6 +106,7 @@ public sealed class VrchatAvatar
 
     /// <summary>Blink shape, resolved by blendshape index on a named mesh (VRChat stores an index).</summary>
     public VrchatBlink Blink { get; set; }
+    internal string BlinkFallbackSource { get; set; }
     internal UnityObjectId? UnresolvedBlinkRenderer { get; set; }
     internal bool HasMissingAnimatorBlinkChannel { get; set; }
     public List<VrchatBlink> AdditionalBlinks { get; } = new();

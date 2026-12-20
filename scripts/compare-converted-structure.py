@@ -718,6 +718,8 @@ def compare(unity, parser, converted, overrides=None):
     sizes = {}
     source_skins = {r['id'] for r in unity['sections']['renderers'] if r['type'] == 'UnityEngine.SkinnedMeshRenderer'}
     initial_pose = unity.get('initialPoseWeights', {})
+    animator_pose = parser.get('animatorInitialPose', {}) if parser_status == 'matched' else {}
+    require(isinstance(animator_pose, dict) and animator_pose.keys() <= source_skins, 'unknown animator pose renderer')
     require(isinstance(initial_pose, dict) and initial_pose.keys() <= source_skins, 'unknown initial pose renderer')
     for size in unity.get('skinSizes', []):
         require(isinstance(size, dict) and size.get('rendererId') in source_skins and
@@ -845,14 +847,20 @@ def compare(unity, parser, converted, overrides=None):
                                         unity=[s['name'] for s in source_shapes], saved=shape_names, weights=len(weights)))
             else:
                 neutral = initial_pose.get(renderer['id'], {})
+                authored = animator_pose.get(renderer['id'], {})
+                require(isinstance(authored, dict) and set(authored).issubset(shape_names) and
+                        all(type(v) in (int, float) and math.isfinite(v) for v in authored.values()),
+                        'invalid animator initial pose weights')
+                if authored:
+                    row['animatorInitialPose'] = authored
                 require(isinstance(neutral, dict) and set(neutral).issubset(shape_names) and all(type(v) in (int, float) and math.isfinite(v)
                         for v in neutral.values()), 'invalid evaluated initial pose weights')
                 for shape, weight in zip(source_shapes, weights):
                     name = shape['name']
-                    expected = neutral.get(name, shape['weight'] / 100)
+                    expected = neutral.get(name, authored.get(name, shape['weight'] / 100))
                     if abs(weight - expected) > 1e-5:
                         differences.append(dict(kind='blend-shape-weight', sourceId=renderer['id'], shape=name,
-                                                expected=expected, actual=weight, evaluatedNeutral=name in neutral))
+                                                expected=expected, actual=weight, evaluatedNeutral=name in neutral or name in authored))
             row['boneTargets'] = compare_bone_targets(renderer, component, palettes.get(renderer['id']),
                                                       mapping, differences, unverified, merged=merged,
                                                       empty_geometry=bool(empty_reason) and row.get('geometryStatus') == 'matched')

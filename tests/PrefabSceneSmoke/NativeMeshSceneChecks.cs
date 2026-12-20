@@ -1,5 +1,6 @@
 using Elements.Core;
 using FrooxEngine;
+using FrooxEngine.FinalIK;
 using FrooxEngine.Store;
 using SkyFrost.Base;
 using VrmToResonitePackage;
@@ -51,11 +52,21 @@ internal static class NativeMeshSceneChecks
             var matches = renderers.Where(r => r.Slot.Name == copy.Name).ToArray();
             if (matches.Length > 1)
                 matches = matches.Where(r => SavedPath(r.Slot).EndsWith("/" + sourcePath, StringComparison.Ordinal)).ToArray();
+            // A collapsed descriptor's direct children are on the rig's model
+            // root. A nested accessory can still have an identically named skin.
+            if (matches.Length == 0 && avatar.HasUnpackedRootPlacement && sourcePath.Count(c => c == '/') == 1)
+            {
+                var modelRoot = parent.GetComponentsInChildren<VRIK>().Single().Solver.BoneReferences.root.Target;
+                matches = renderers.Where(r => r.Slot.Name == copy.Name && r.Slot.Parent == modelRoot).ToArray();
+            }
             // A retained imported skeleton lives below RootNode instead of the
             // authored descriptor wrapper. Keep every path segment below that root.
             if (matches.Length == 0 && sourcePath.Count(c => c == '/') > 1)
                 matches = renderers.Where(r => SavedPath(r.Slot).EndsWith(sourcePath[sourcePath.IndexOf('/')..], StringComparison.Ordinal)).ToArray();
-            var renderer = matches.Single();
+            if (matches.Length != 1)
+                throw new InvalidOperationException($"Expected one skin at {sourcePath}, found {matches.Length}. Candidates: " +
+                    string.Join(", ", renderers.Where(r => r.Slot.Name == copy.Name).Select(r => SavedPath(r.Slot))));
+            var renderer = matches[0];
             var actual = renderer.Mesh.Asset?.Data ?? throw new Exception("Mesh not loaded: " + copy.Name);
             var source = copy.GeneratedMesh == null ? null : UnityNativeMesh.Decode(copy.GeneratedMesh);
             float units = copy.GeneratedMesh != null ? 1f : copy.FbxGuid == avatar.FbxGuid ? avatar.FbxImportScale :

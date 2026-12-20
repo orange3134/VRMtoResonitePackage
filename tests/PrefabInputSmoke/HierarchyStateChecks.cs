@@ -25,6 +25,37 @@ PrefabInstance:
 """;
         string input = asset("Assets/HierarchyStates.prefab", prefabGuid, Instance(10, "0") + Instance(20, "1") + $$"""
 
+    m_AddedGameObjects:
+    - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
+      insertIndex: 0
+      addedObject: {fileID: 104}
+    - targetCorrespondingSourceObject: {fileID: {{rootTransform}}, guid: {{modelGuid}}}
+      insertIndex: -1
+      addedObject: {fileID: 102}
+--- !u!1 &101
+GameObject:
+  m_Name: Attachment
+--- !u!4 &102
+Transform:
+  m_GameObject: {fileID: 101}
+  m_Father: {fileID: 93}
+  m_RootOrder: 0
+--- !u!1 &103
+GameObject:
+  m_Name: Attachment
+--- !u!4 &104
+Transform:
+  m_GameObject: {fileID: 103}
+  m_Father: {fileID: 93}
+--- !u!1 &105
+GameObject:
+  m_Name: Legacy
+--- !u!4 &106
+Transform:
+  m_GameObject: {fileID: 105}
+  m_Father: {fileID: 92}
+  m_RootOrder: 1
+
 --- !u!1 &1
 GameObject:
   m_Name: Avatar
@@ -93,8 +124,11 @@ Transform:
                 {
                     var order = avatar.HierarchyOrders.Single(o => o.Parent.FbxGuid == guid && o.Parent.Path == "RootNode");
                     var expected = sort ? new[] { "Body", "Left", "Right" } : new[] { "Left", "Right", "Body" };
-                    if (!order.Children.Select(t => t.Name).SequenceEqual(expected))
+                    if (!order.Children.Where(t => t.FbxGuid != null).Select(t => t.Name).SequenceEqual(expected))
                         throw new Exception("Model hierarchy must honor sortHierarchyByName, including explicit false.");
+                    var childIds = order.Children.Select(t => t.TransformFileId).ToArray();
+                    if (guid == guids[0] ? childIds is not [0, 106, 0, 0] : childIds is not [104, 0, 0, 0, 102])
+                        throw new Exception("Prefab insertions must use occurrence identity, explicit indices and legacy root order.");
                 }
             }
         }

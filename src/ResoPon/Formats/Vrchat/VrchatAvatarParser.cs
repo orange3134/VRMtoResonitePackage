@@ -260,7 +260,18 @@ public static partial class VrchatAvatarParser
             selected.FbxPlacements ??= CollectFbxPlacements(package, selected.Source.Guid, primaryFbxGuid);
             FbxPlacement primaryPlacement = null;
             selected.FbxPlacements?.TryGetValue(primaryFbxGuid, out primaryPlacement);
-            ApplyFbxPlacement(avatar.PrimaryFbx, fbx, primaryPlacement);
+            // A direct Mesh reference also creates a placement record. Only an
+            // actual FBX instance supplies a root for the imported skeleton.
+            var ownerScene = package.PrefabGraph.Scene(descriptorRoot.Guid);
+            if (ownerScene?.Doc(descriptorRoot.Id) is { ClassId: 1, Stripped: false } owner &&
+                primaryFbxGuid == selected.DescriptorFbxGuid && primaryPlacement?.ParentFbxGuid == null &&
+                !(primaryPlacement?.ParentTransforms.Count > 0) &&
+                RootAnimatorFbxGuid(package, ownerScene, owner) == primaryFbxGuid &&
+                !package.PrefabGraph.Scenes.SelectMany(entry => entry.Scene.Documents.Values)
+                    .Any(d => d.ClassId == ClassPrefabInstance && d.Root["m_SourcePrefab"]?.Guid == primaryFbxGuid))
+                ApplyUnpackedRootPlacement(package, descriptorRoot.Guid, ownerScene, owner, avatar);
+            else
+                ApplyFbxPlacement(avatar.PrimaryFbx, fbx, primaryPlacement);
             foreach (string guid in selected.FbxGuidOverrides.Where(g =>
                          !string.Equals(g, primaryFbxGuid, StringComparison.OrdinalIgnoreCase)))
             {
@@ -2928,7 +2939,7 @@ public static partial class VrchatAvatarParser
     private static List<PhysBoneInput> ReadPhysics(UnityPackage package,
         IReadOnlyDictionary<string, HashSet<long>> includedByScene, VrchatAvatar avatar)
     {
-        ParseModelHierarchyState(package, avatar);
+        ParseModelHierarchyState(package, avatar, includedByScene);
         var physics = new List<PhysBoneInput>();
         var colliders = new Dictionary<UnityObjectId, ColliderInput>();
         foreach (var entry in package.PrefabGraph.Scenes)

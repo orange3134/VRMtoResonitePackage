@@ -56,6 +56,18 @@ class ResolvedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare(absent, dict(status="captured", bindings=assigned["bindings"] * 2))
 
+    def test_inferred_blink_is_separate_from_observed_motion(self):
+        target = dict(path="Body", shape="Blink", index=3, side="Combined")
+        absent = dict(status="captured", bindings=[])
+        inferred = dict(absent, fallback=dict(source="neutral-pose", bindings=[target]))
+        compare = comparison.blink_reference.compare
+        self.assertEqual("matched", compare(absent, inferred)["status"])
+        self.assertEqual("different", compare(dict(absent, bindings=[target]), inferred)["status"])
+        with self.assertRaises(ValueError):
+            compare(absent, dict(inferred, bindings=[target]))
+        with self.assertRaises(ValueError):
+            compare(absent, dict(absent, fallback=dict(source="unknown", bindings=[target])))
+
     def test_renderer_enabled_is_ignored_across_capture_versions(self):
         for fixture in (authored, snapshot):
             older = fixture()

@@ -299,7 +299,9 @@ FBX親子索引の検証には自作fixtureを使う。実アバターによる�
 
 全件比較で見つかったFBX兄弟順・有効状態の修正は、本リポジトリのモデル階層・Prefab graphと
 インストール済みFrooxEngineのSlot APIを使う独立実装。`sortHierarchyByName` の扱いは既存の
-Unity参照比較実装とローカルUnity採取結果を照合し、外部実装は取り込まない。回帰fixtureは自作し、
+Unity参照比較実装とローカルUnity採取結果を照合した。Prefabで追加した子の挿入順、
+展開済み骨格の配置、表情初期値とまばたき補完先の照合も、同じ採取結果とリポジトリ内の
+Prefab・FX解析処理を参照し、外部実装は取り込まない。回帰fixtureは自作し、
 登録済みの実アバターは従来の許諾範囲で非公開検証する。追加の外部依存・通知対象はない。
 
 Descriptor視点の採取・比較はUnity 2022.3.22f1のSerializedObject/Animator API、ローカルの

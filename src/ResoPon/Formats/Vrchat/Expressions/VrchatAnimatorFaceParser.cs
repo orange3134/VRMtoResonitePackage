@@ -558,6 +558,8 @@ public static class VrchatAnimatorFaceParser
         if (avatar.Blink == null && preferred.Count == 1)
         {
             var loop = preferred[0];
+            if (preferred == selected.Neutral) avatar.BlinkFallbackSource = "neutral-pose";
+            if (preferred == selected.Recovered) avatar.BlinkFallbackSource = "packaged-pose";
             avatar.Blink = loop.Bindings[0];
             avatar.AdditionalBlinks.AddRange(loop.Bindings.Skip(1));
             foreach (var entry in loop.InitialValues) avatar.BlinkInitialValues.Add(entry.Key, entry.Value);

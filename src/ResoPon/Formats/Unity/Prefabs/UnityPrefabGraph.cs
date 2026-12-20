@@ -118,6 +118,8 @@ internal sealed class UnityPrefabGraph
     public UnityScene Scene(string guid) => guid == null ? null : _resolved.GetValueOrDefault(guid);
     public UnityScene UnfilteredScene(string guid) => guid == null ? null : _unfiltered.GetValueOrDefault(guid);
     public bool IsRemoved(string guid, long id) => IsExcluded(_removed, guid, id);
+    public bool IsRemovedModelPath(string guid, string path)
+        => _removed.ModelPaths.TryGetValue(guid, out var paths) && paths.Contains(path);
 
     private bool IsExcluded(Exclusions excluded, string guid, long id)
     {

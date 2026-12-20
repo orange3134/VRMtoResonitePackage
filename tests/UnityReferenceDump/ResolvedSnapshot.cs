@@ -1,4 +1,5 @@
 using System.Globalization;
+using VrmToResonitePackage.Expressions;
 using VrmToResonitePackage.Unity;
 using VrmToResonitePackage.Vrchat;
 
@@ -216,19 +217,62 @@ internal sealed class ResolvedSnapshot
             }
         }
         if (renderers.Count + bones.Count + colliders.Count == 0) throw new InvalidDataException("Empty resolved capture.");
+        VrchatAvatar avatar = null;
+        string error = null;
+        try { avatar = parseAvatar?.Invoke(); }
+        catch (Exception ex) { error = ex.Message; }
         return new { format = ReferenceSnapshot.Format, schemaVersion = 2, projection = Projection, prefabGuid = guid,
-            blink = Blink(parseAvatar, skinnedRenderers), sections = new { transforms, renderers, physBones = bones, colliders } };
+            blink = Blink(avatar, skinnedRenderers, error), animatorInitialPose = AnimatorInitialPose(avatar, skinnedRenderers),
+            sections = new { transforms, renderers, physBones = bones, colliders } };
     }
 
-    private object Blink(Func<VrchatAvatar> parseAvatar, List<SkinnedRenderer> renderers)
+    // Derive the release pose from source curves before creating any Resonite
+    // objects. Keep the serialized prefab weights intact for Unity parity.
+    private Dictionary<string, Dictionary<string, float>> AnimatorInitialPose(VrchatAvatar avatar, List<SkinnedRenderer> renderers)
+    {
+        var result = new Dictionary<string, Dictionary<string, float>>();
+        if (avatar == null) return result;
+        var faces = ResolveRenderers(renderers, avatar.ExpressionFacePath, avatar.ExpressionFaceTarget).Take(2).ToArray();
+        if (faces.Length != 1 || renderers.Count(r => r.Node.Path == faces[0].Node.Path) != 1) return result;
+        var face = faces[0];
+        var original = face.Shapes.GroupBy(s => s.name).Where(g => g.Count() == 1)
+            .ToDictionary(g => new ExpressionBinding(face.Node.Path, g.Key), g => g.Single().weight / 100f);
+        var values = original.Where(p => !avatar.ExpressionVisemeNames.Contains(p.Key.Shape) &&
+            !VrchatExpressionDetection.IsViseme(p.Key.Shape)).ToDictionary();
+        foreach (var (binding, value) in avatar.BaseExpressionInitialValues.Concat(avatar.BlinkInitialValues))
+            if (values.ContainsKey(binding)) values[binding] = value;
+
+        var model = avatar.Expressions;
+        VrchatExpressionDetection.FilterFaceCurves(model, values);
+        var clips = model.Clips.Where(c => c.Curves.All(curve => values.ContainsKey(curve.Binding))).ToArray();
+        var compiler = new GesturePairCompiler(model, clips, binding => values[binding]);
+        var release = clips.Concat(compiler.Generated).FirstOrDefault(c => c.Id == compiler.Pairs[0]);
+        if (release != null)
+            foreach (var curve in release.Curves)
+                values[curve.Binding] = curve.Keys[^1].Value;
+        var changed = values.Where(p => p.Value != original[p.Key]).ToDictionary(p => p.Key.Shape, p => p.Value);
+        if (changed.Count > 0) result[ids[face.Key]] = changed;
+        return result;
+    }
+
+    private IEnumerable<SkinnedRenderer> ResolveRenderers(List<SkinnedRenderer> renderers, string path, VrchatBoneTarget target)
+    {
+        if (path != null) return renderers.Where(r => r.Node.Path == path);
+        if (target?.PrefabGuid != null && target.TransformFileId != 0)
+            return renderers.Where(r => r.Node.Key == Canonical(new(target.PrefabGuid, target.TransformFileId)));
+        if (target?.FbxGuid != null && target.Path != null)
+            return renderers.Where(r => r.Key.Occurrence == target.FbxGuid &&
+                models.TryGetValue(target.FbxGuid, out var model) && model.RendererPath(r.Key.FileId) == target.Path);
+        return [];
+    }
+
+    private object Blink(VrchatAvatar avatar, List<SkinnedRenderer> renderers, string error)
     {
         var combined = new List<object>();
         var left = new List<object>();
         var right = new List<object>();
         static object Unverified(string reason) => new { status = "unverified", reason, bindings = Array.Empty<object>() };
-        VrchatAvatar avatar;
-        try { avatar = parseAvatar?.Invoke(); }
-        catch (Exception error) { return Unverified(error.Message); }
+        if (error != null) return Unverified(error);
         var rootKey = avatar?.DescriptorRootKey?.Split(':');
         if (rootKey?.Length != 2 || !long.TryParse(rootKey[1], out long id) ||
             !owners.TryGetValue(Canonical(new(rootKey[0], id)), out var root) || root.Parent != null)
@@ -243,18 +287,7 @@ internal sealed class ResolvedSnapshot
             if (side == null) return Unverified("Unknown blink preset: " + blink.Preset);
             bool namedAnimatorBinding = blink.MeshTarget == null && blink.MeshGameObjectPath != null &&
                 blink.BlendShapeIndex < 0 && blink.BlendShapeName != null;
-            var target = blink.MeshTarget;
-            IEnumerable<SkinnedRenderer> candidates;
-            if (blink.MeshGameObjectPath != null)
-                candidates = renderers.Where(r => r.Node.Path == blink.MeshGameObjectPath);
-            else if (target?.PrefabGuid != null && target.TransformFileId != 0)
-                candidates = renderers.Where(r => r.Node.Key == Canonical(new(target.PrefabGuid, target.TransformFileId)));
-            else if (target?.FbxGuid != null && target.Path != null)
-                candidates = renderers.Where(r => r.Key.Occurrence == target.FbxGuid &&
-                    models.TryGetValue(target.FbxGuid, out var model) && model.RendererPath(r.Key.FileId) == target.Path);
-            else return Unverified("Missing renderer identity for " + blink.MeshGameObjectName);
-
-            var matches = candidates.Take(2).ToArray();
+            var matches = ResolveRenderers(renderers, blink.MeshGameObjectPath, blink.MeshTarget).Take(2).ToArray();
             if (matches.Length == 0)
             {
                 if (!namedAnimatorBinding) return Unverified("Missing blink renderer: " + blink.MeshGameObjectName);
@@ -284,6 +317,9 @@ internal sealed class ResolvedSnapshot
             return Unverified("No valid Animator blink binding.");
         if (bindings.Length == 0 && left.Count + right.Count > 0)
             return Unverified("Incomplete left/right blink bindings.");
+        if (avatar.BlinkFallbackSource != null && bindings.Length > 0)
+            return new { status = "captured", bindings = Array.Empty<object>(),
+                fallback = new { source = avatar.BlinkFallbackSource, bindings } };
         return new { status = "captured", bindings };
     }
 

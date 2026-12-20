@@ -382,6 +382,13 @@ Rendererに親の単位の補正を適用し、子の取付位置とスケール
 
 保存した表情はMeshXのチャンネル名・順序とRendererの初期ウェイトを検査する。
 通常はUnityのPrefab値を100で割り、絶対差 `1e-5` を超えたら報告する。
+VRChatの変換前解析では、顔のRendererとチャンネルが一意に特定できる場合に、
+FXの定数、開眼時の値、左右の手を離した状態（L0R0）の元クリップから初期表情を求める。
+Prefab値から変わるチャンネルだけを `animatorInitialPose` に記録する。
+たとえばTolassの口と頬は3チャンネルが変わる。Unityとパーサの比較には元のPrefab値を使う。
+解析が一致したときだけ、保存後の比較にこの初期表情を使い、対象Rendererの比較結果にも残す。
+この値はResoPonの表情解析を使った予測であり、UnityでのAnimator再生結果は別途確認する。
+同じチャンネルの `initialPoseWeights` があればそちらを優先する。
 neutralで初期値を上書きする入力には、元クリップ・VRMプリセットから取得した証跡を
 `compare-converted-structure.py --initial-pose pose.json` に渡せる。
 JSONには `unitySha256` と `initialPoseWeights`（Renderer ID → チャンネル名 → 0–1単位の値）を記録する。

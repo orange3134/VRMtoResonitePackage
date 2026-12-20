@@ -187,6 +187,9 @@ def compare_saved_blink(unity, report):
             or comparison.get("expected") is None or comparison.get("actual") is None):
         return None
     source = comparison["expected"]["bindings"]
+    fallback = comparison["actual"].get("fallback")
+    if fallback and not source:
+        source = fallback["bindings"]
     if unity.get("projection") == "vrm-humanoid":
         separate = {"Left", "Right"} <= {binding["side"] for binding in source}
         selected = {"Left", "Right"} if separate else {"Combined"}
@@ -218,6 +221,8 @@ def compare_saved_blink(unity, report):
                    for (path, side, shape, index), count in sorted(targets.items())]
     result = dict(status="different" if differences else "unverified" if unresolved else "matched",
                   differences=differences)
+    if fallback:
+        result["fallbackSource"] = fallback["source"]
     if unresolved:
         result["unresolvedRendererPaths"] = unresolved
     return result

@@ -423,6 +423,26 @@ class ComparisonTests(unittest.TestCase):
         component['blendShapeWeights'][0] = .4
         self.assertEqual(2, len(comparison.compare(unity, unity, converted)['differences']))
 
+    def test_animator_release_requires_parser_parity_and_defers_to_unity(self):
+        unity, converted = fixtures()
+        skin, = unity['sections']['renderers']
+        skin['blendShapes'] = [dict(index=0, name='Smile', weight=100.)]
+        component, = converted['slots'][-1]['components']
+        component.update(blendShapeNames=['Smile'], blendShapeWeights=[0.])
+        parsed = copy.deepcopy(unity)
+        parsed['animatorInitialPose'] = {skin['id']: {'Smile': 0.}}
+        def differences():
+            return comparison.compare(unity, parsed, converted)['differences']
+        self.assertEqual([], differences())
+        component['blendShapeWeights'][0] = 1.
+        self.assertEqual(0., differences()[0]['expected'])
+        component['blendShapeWeights'][0] = 0.
+        unity['initialPoseWeights'] = {skin['id']: {'Smile': .5}}
+        self.assertEqual(.5, differences()[0]['expected'])
+        del unity['initialPoseWeights']
+        parsed['sections']['renderers'][0]['blendShapes'][0]['weight'] = 0.
+        self.assertEqual(1., differences()[0]['expected'])
+
     def test_silence_may_share_a_vowel_only_while_undriven(self):
         unity, converted = fixtures()
         renderer = unity['sections']['renderers'][0]['id']

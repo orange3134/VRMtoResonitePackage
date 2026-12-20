@@ -148,6 +148,11 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   FBX内部は `VrchatAvatarParser.HierarchyState.cs` が元の階層と `ModelImporter.meshes.sortHierarchyByName`
   （省略時true）から順序を採取する。falseなら元FBXの順序を保持し、明示的なPrefabの
   `m_Children` を後から優先する。改名後の表示名で再ソートせず、元pathを照合キーにする。
+  FBXの子にPrefabでオブジェクトを追加した場合は、削除済みの子を除いてから
+  `m_AddedGameObjects` の `insertIndex` に挿入する。負数は末尾を表す。
+  親と追加対象の両方でstripped参照を解決し、基底PrefabからVariantの順に適用する。
+  この配列にない旧形式の子にはTransformの `m_RootOrder` を使う。
+  YuzukiのArmature直下は先頭への連続挿入、Sanatiaの胸のColliderは末尾への追加順を確認する例。
   順序指定は既存Slotだけに適用し、除外対象の子を新規生成しない。残っているtemplateの子も、
   元配列にあれば相対順を復元する。
   `HierarchyActiveStates` はFBXの明示的な `m_IsActive` 上書きと、合成済みローカルGameObjectの
@@ -220,6 +225,10 @@ BlendShapeはボーンのあるメッシュに限定せず、morphだけを持�
   この段階で通常の親Slotとして骨格を複製すると、そのPrefab identityがskinの接続先になってしまう。
   `ResolvePrefabParent`へimport済み参照と単位を渡し、追加した中間親の位置も同じ単位へ換算する。
   Nagmaは手の剣の親階層がこの複製を起こし、胸・腕の骨が100倍の基底となって本体と衣装が破裂した回帰例。
+  剣だけがFBXインスタンスで、本体は展開済みの骨格とMeshの直接参照を持つ。
+  Mesh参照だけでも配置レコードができるため、本体FBXのインスタンスの有無を別に確認する。
+  本体に配置親がなく、DescriptorのルートAnimatorが同じ本体FBXを指す場合は、
+  展開済みのルートに骨格を置く。保存後に `accessory`、`Armature`、`Body` の順を確認する。
   `UnpackedFbxAttachmentChecks`で配置収集、`FbxTransformHelperChecks`で追加モデルとskinの骨共有・
   中間親の非一様scale・異なるFBX単位・変形後頂点を検証する。
 - prefabの外側にあるattachmentも複製の親階層へ含める。上書きは表示名ではなく、

@@ -1803,6 +1803,28 @@ MonoBehaviour:
             "Missing baked face renderers retain strict identity instead of selecting another renderer");
     }
     asset("Assets/PhysicsAccessory.fbx", extraModelGuid, File.ReadAllText(model));
+    if (!multipleMaterials && !transformHelpers)
+    {
+        string composed = asset("Assets/UnpackedWithAccessory.prefab", "ba242424242424242424242424242424",
+            File.ReadAllText(bakedFile).Replace(bakedMeshGuid, guid) + $$"""
+
+--- !u!114 &401
+MonoBehaviour:
+  m_GameObject: {fileID: 100}
+  m_Script: {fileID: 542108242, guid: {{VrchatConstants.AvatarDescriptorScriptGuid}}}
+--- !u!1001 &402
+PrefabInstance:
+  m_Modification:
+    m_TransformParent: {fileID: 151}
+  m_SourcePrefab: {fileID: 100100000, guid: {{extraModelGuid}}}
+""");
+        using var composedPackage = UnityPackage.Open(composed);
+        var parsed = VrchatAvatarParser.Parse(composedPackage);
+        Check(parsed.HasUnpackedRootPlacement && parsed.FbxGuid == guid &&
+              parsed.FbxParentTransforms.Single().Key == $"{composedPackage.InputPrefab.Guid}:101" &&
+              parsed.AdditionalFbxs.Single(m => m.Guid == extraModelGuid).ParentTransforms.Last().Name == "Attachment",
+            "Nested FBX placement keeps the unpacked skeleton under the authored avatar root");
+    }
     foreach (var (units, scale, nested, expectedScale) in new[]
              { (100, 0.01f, false, 0.01f), (100, 1.1f, false, 1.1f),
                (1, 0.01f, false, 0.01f), (100, 0.01f, true, 0.01f) })

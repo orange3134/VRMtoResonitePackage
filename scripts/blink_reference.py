@@ -11,6 +11,12 @@ def validate(projection):
     bindings = projection.get("bindings")
     if not isinstance(bindings, list) or (projection["status"] == "unverified" and bindings):
         raise ValueError("invalid blink bindings for capture status")
+    if "fallback" in projection:
+        fallback = projection["fallback"]
+        if (bindings or projection["status"] != "captured" or not isinstance(fallback, dict)
+                or fallback.get("source") not in ("neutral-pose", "packaged-pose") or not fallback.get("bindings")):
+            raise ValueError("invalid inferred blink evidence")
+        validate(dict(status="captured", bindings=fallback["bindings"]))
     seen = set()
     for binding in bindings:
         if (not isinstance(binding, dict) or not isinstance(binding.get("path"), str)

@@ -240,6 +240,19 @@ class SavedBlinkTests(BatchFixture, unittest.TestCase):
                                                        **self.evidence})
         return subprocess.CompletedProcess(command, 0)
 
+    def test_inferred_blink_must_survive_on_the_selected_renderer_and_channel(self):
+        target = dict(path="Body", shape="Blink", index=3, side="Combined")
+        absent = dict(status="captured", bindings=[])
+        inferred = dict(absent, fallback=dict(source="packaged-pose", bindings=[target]))
+        unity = dict(blinkComparison=dict(status="matched", expected=absent, actual=inferred))
+        saved = dict(RendererPath=["Body"], Side="Combined", Shape="Blink", ShapeIndex=3)
+        with mock.patch.object(batch, 'saved_renderer_paths', return_value={("Body",): "Body"}):
+            result = batch.compare_saved_blink(unity, dict(bindings=[saved]))
+            self.assertEqual("matched", result["status"])
+            self.assertEqual("packaged-pose", result["fallbackSource"])
+            for bindings in ([], [dict(saved, ShapeIndex=2)], [dict(saved, Shape="Other")]):
+                self.assertEqual("different", batch.compare_saved_blink(unity, dict(bindings=bindings))["status"])
+
     def test_missing_saved_blink_fails_even_when_unity_and_parser_match(self):
         target = dict(path="Face", shape="Blink", index=0, side="Combined")
         code, report = self.compare([target], [])
